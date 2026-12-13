@@ -36,7 +36,7 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   );
   expect(desktopOverflow).toBeLessThanOrEqual(1);
 
-  // Interactive hero stage: drag via mouse pan
+  // Interactive hero stage: slow pan with brief pause ends as Pan (below swipe velocity bar)
   const stage = page.locator('#heroStage');
   const box = await stage.boundingBox();
   expect(box).not.toBeNull();
@@ -47,29 +47,56 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await page.mouse.down();
   await page.mouse.move(cx + 60, cy + 20, { steps: 6 });
   await expect(page.locator('#heroGestureLabel')).toContainText(/Pan/i);
+  await page.waitForTimeout(110);
   await page.mouse.up();
+  await expect(page.locator('#heroGestureLabel')).toContainText(/Pan ended/i);
+
+  // Interactive hero stage: pan around then fast flick triggers Swipe right on release
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ id: 1, x: cx, y: cy }],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ id: 1, x: cx - 50, y: cy }],
+  });
+  await expect(page.locator('#heroGestureLabel')).toContainText(/Pan/i);
+  for (let i = 1; i <= 4; i++) {
+    await page.waitForTimeout(10);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: cx - 50 + i * 32, y: cy }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('#heroGestureLabel')).toContainText(/Swipe right/i);
+  await expect(page.locator('#heroCardTitle')).toHaveText('Swipe right');
 
   // Keyboard WCAG 2.2 AA nudge on hero stage
   await stage.focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#heroCardMeta')).not.toHaveText('(0, 0) px · 1.00× · 0.0°');
 
-  // Switch hero mode to Hold -> Drag Sequence and verify sequence activates
+  // Switch hero mode to Hold -> Drag Sequence and verify sequence pan + flick swipe
   await page.locator('#modeSequenceBtn').click();
   await expect(page.locator('#modeSequenceBtn')).toHaveAttribute('aria-pressed', 'true');
-  const cdp = await page.context().newCDPSession(page);
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
     touchPoints: [{ id: 1, x: cx, y: cy }],
   });
   await page.waitForTimeout(360);
   await expect(page.locator('#heroCard')).toHaveAttribute('data-hold', 'lifted');
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchMove',
-    touchPoints: [{ id: 1, x: cx + 70, y: cy + 15 }],
-  });
+  for (let i = 1; i <= 4; i++) {
+    await page.waitForTimeout(10);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: cx + i * 30, y: cy + 5 }],
+    });
+  }
   await expect(page.locator('#heroGestureLabel')).toContainText(/Sequence Pan/i);
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('#heroGestureLabel')).toContainText(/Hold → Swipe right/i);
   await cdp.detach();
 
   // Accessible Quick Start tabs: click + keyboard ArrowRight

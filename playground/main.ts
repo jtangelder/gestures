@@ -378,7 +378,46 @@ function boot(): void {
         }),
       );
 
-    // 3. Hold & optional sequence(hold, pan)
+    const panRec = cfg.enablePan && !cfg.sequenceHoldToPan ? createPanRecognizer('pan') : null;
+    const seqPanActive = cfg.enableHold && cfg.sequenceHoldToPan;
+    const hasAnyPan = Boolean(panRec || seqPanActive || cfg.enableTransform);
+
+    // 3. Swipe recognizer — when composed alongside pan/transform, stays armed across the entire pan
+    // and recognizes on release whenever velocity meets the threshold; standalone keeps 4-gate defaults.
+    const swipeRec = cfg.enableSwipe
+      ? wrapPalm(
+          swipe({
+            id: 'swipe',
+            pointers: hasAnyPan && !cfg.enableTransform ? cfg.panPointers : 1,
+            directions:
+              cfg.panAxis === 'x'
+                ? (['left', 'right'] as const)
+                : cfg.panAxis === 'y'
+                  ? (['up', 'down'] as const)
+                  : (['left', 'right', 'up', 'down'] as const),
+            ...(hasAnyPan
+              ? {
+                  maxDurationMs: Infinity,
+                  maxAngleDeg: cfg.panAxis === 'x' || cfg.panAxis === 'y' ? 35 : 45,
+                  requireDisplacementAlignment: false,
+                }
+              : {}),
+            onRecognize: (p: SwipePayload) => {
+              flashStage();
+              showDetected(`Swipe (${p.direction})`, 'ended', 'direct', p, {
+                delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
+                velocity: `${Math.round(p.speed)} px/s`,
+              });
+              pushLog('lifecycle', `Swipe:${p.direction}`, `dist=(${round(p.deltaX)},${round(p.deltaY)}) v=${Math.round(p.speed)}`);
+              settleIfNotPersisting(p.vx * 0.6, p.vy * 0.6);
+            },
+          }),
+        )
+      : null;
+
+    let swipePlaced = false;
+
+    // 4. Hold & optional sequence(hold, simultaneous(pan, swipe))
     if (cfg.enableHold) {
       const holdRec = wrapPalm(
         hold({
@@ -409,40 +448,19 @@ function boot(): void {
       );
 
       if (cfg.sequenceHoldToPan) {
-        nodes.push(sequence(holdRec, createPanRecognizer('seq-pan')));
+        const seqPan = createPanRecognizer('seq-pan');
+        if (swipeRec) {
+          nodes.push(sequence(holdRec, simultaneous(seqPan, swipeRec)));
+          swipePlaced = true;
+        } else {
+          nodes.push(sequence(holdRec, seqPan));
+        }
       } else {
         nodes.push(holdRec);
       }
     }
 
-    // 4. Swipe (4-gate)
-    if (cfg.enableSwipe) {
-      const dirs =
-        cfg.panAxis === 'x'
-          ? (['left', 'right'] as const)
-          : cfg.panAxis === 'y'
-            ? (['up', 'down'] as const)
-            : (['left', 'right', 'up', 'down'] as const);
-      nodes.push(
-        wrapPalm(
-          swipe({
-            id: 'swipe',
-            directions: dirs,
-            onRecognize: (p: SwipePayload) => {
-              flashStage();
-              showDetected(`Swipe (${p.direction})`, 'ended', 'direct', p, {
-                delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
-                velocity: `${Math.round(p.speed)} px/s`,
-              });
-              pushLog('lifecycle', `Swipe:${p.direction}`, `dist=(${round(p.deltaX)},${round(p.deltaY)}) v=${Math.round(p.speed)}`);
-              settleIfNotPersisting(p.vx * 0.6, p.vy * 0.6);
-            },
-          }),
-        ),
-      );
-    }
-
-    // 5. Pinch, Rotate & Pan composition
+    // 5. Pinch, Rotate, Pan & Swipe composition (pan ordered before swipe so swipe wins release HUD on flick)
     const pinchRec = cfg.enablePinch
       ? wrapPalm(
           pinch({
@@ -499,15 +517,24 @@ function boot(): void {
         )
       : null;
 
-    const panRec = cfg.enablePan && !cfg.sequenceHoldToPan ? createPanRecognizer('pan') : null;
-
     if (cfg.panSimultaneousMulti && panRec && (pinchRec || rotateRec)) {
       const simGroup: GestureNode[] = [panRec];
+      if (swipeRec && !swipePlaced) {
+        simGroup.push(swipeRec);
+        swipePlaced = true;
+      }
       if (pinchRec) simGroup.push(pinchRec);
       if (rotateRec) simGroup.push(rotateRec);
       nodes.push(simultaneous(...simGroup));
     } else {
-      if (panRec) nodes.push(panRec);
+      if (panRec) {
+        if (swipeRec && !swipePlaced) {
+          nodes.push(simultaneous(panRec, swipeRec));
+          swipePlaced = true;
+        } else {
+          nodes.push(panRec);
+        }
+      }
       if (pinchRec && rotateRec) {
         nodes.push(cfg.pinchRotateSimultaneous ? simultaneous(pinchRec, rotateRec) : race(pinchRec, rotateRec));
       } else {
@@ -518,37 +545,45 @@ function boot(): void {
 
     // 6. Unified Transform (2D Camera)
     if (cfg.enableTransform) {
-      nodes.push(
-        wrapPalm(
-          transform({
-            id: 'transform',
-            minScale: 0.35,
-            maxScale: 4,
-            onStart: (p: TransformPayload) => {
-              showDetected('Transform (2D Camera)', 'began', p.modality, p);
-              pushLog('lifecycle', 'Transform:start', `modality=${p.modality}`);
-            },
-            onMove: (p: TransformPayload) => {
-              stageCtrl.apply({
-                tx: stageCtrl.current.tx + p.deltaX,
-                ty: stageCtrl.current.ty + p.deltaY,
-                scale: stageCtrl.current.scale * p.deltaScale,
-                rotDeg: stageCtrl.current.rotDeg + (p.deltaRotationRad * 180) / Math.PI,
-              });
-              showDetected('Transform (2D Camera)', 'changed', p.modality, p, {
-                delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
-                scaleRot: `${p.scale.toFixed(2)}× · ${((p.rotationRad * 180) / Math.PI).toFixed(1)}°`,
-              });
-              pushLog('move', 'Transform:move', `s=${p.scale.toFixed(2)}× r=${((p.rotationRad * 180) / Math.PI).toFixed(1)}°`);
-            },
-            onEnd: (p: TransformPayload) => {
-              showDetected('Transform (2D Camera)', 'ended', p.modality, p);
-              pushLog('lifecycle', 'Transform:end', `s=${p.scale.toFixed(2)}×`);
-              settleIfNotPersisting();
-            },
-          }),
-        ),
+      const transformRec = wrapPalm(
+        transform({
+          id: 'transform',
+          minScale: 0.35,
+          maxScale: 4,
+          onStart: (p: TransformPayload) => {
+            showDetected('Transform (2D Camera)', 'began', p.modality, p);
+            pushLog('lifecycle', 'Transform:start', `modality=${p.modality}`);
+          },
+          onMove: (p: TransformPayload) => {
+            stageCtrl.apply({
+              tx: stageCtrl.current.tx + p.deltaX,
+              ty: stageCtrl.current.ty + p.deltaY,
+              scale: stageCtrl.current.scale * p.deltaScale,
+              rotDeg: stageCtrl.current.rotDeg + (p.deltaRotationRad * 180) / Math.PI,
+            });
+            showDetected('Transform (2D Camera)', 'changed', p.modality, p, {
+              delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
+              scaleRot: `${p.scale.toFixed(2)}× · ${((p.rotationRad * 180) / Math.PI).toFixed(1)}°`,
+            });
+            pushLog('move', 'Transform:move', `s=${p.scale.toFixed(2)}× r=${((p.rotationRad * 180) / Math.PI).toFixed(1)}°`);
+          },
+          onEnd: (p: TransformPayload) => {
+            showDetected('Transform (2D Camera)', 'ended', p.modality, p);
+            pushLog('lifecycle', 'Transform:end', `s=${p.scale.toFixed(2)}×`);
+            settleIfNotPersisting();
+          },
+        }),
       );
+      if (swipeRec && !swipePlaced) {
+        nodes.push(simultaneous(transformRec, swipeRec));
+        swipePlaced = true;
+      } else {
+        nodes.push(transformRec);
+      }
+    }
+
+    if (swipeRec && !swipePlaced) {
+      nodes.push(swipeRec);
     }
 
     // 7. QuickScale

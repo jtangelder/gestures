@@ -3,6 +3,7 @@ import {
   asContactEpoch,
   GestureSession,
   sequence,
+  simultaneous,
   type DirectContact,
   type DirectContactFrame,
   type IndirectScrollFrame,
@@ -262,5 +263,128 @@ describe('swipe recognizer (Task 6: T26, T31, T32)', () => {
     expect(swipes).toHaveLength(1);
     expect(swipes[0]?.direction).toBe('left');
     expect(swipes[0]?.speed).toBeGreaterThan(1000);
+  });
+
+  it('recognizes swipe at the end of a long or direction-changing pan when requireDisplacementAlignment is false', () => {
+    const events: string[] = [];
+    const swipes: SwipePayload[] = [];
+    const session = new GestureSession({
+      gestures: simultaneous(
+        pan({
+          axis: 'both',
+          onStart: () => events.push('pan:start'),
+          onEnd: () => events.push('pan:end'),
+        }),
+        swipe({
+          maxDurationMs: Infinity,
+          maxAngleDeg: 45,
+          requireDisplacementAlignment: false,
+          onRecognize: (p) => {
+            events.push(`swipe:${p.direction}`);
+            swipes.push(p);
+          },
+        }),
+      ),
+    });
+
+    // 1. Long pan (> 600ms) moving left first, then whipping right at release (> 300 px/s)
+    session.dispatch(df('down', 0, [c(200, 200, 0)]));
+    session.dispatch(df('move', 200, [c(140, 200, 200)]));
+    session.dispatch(df('move', 450, [c(60, 200, 450)]));
+    session.dispatch(df('move', 620, [c(80, 200, 620)]));
+    session.dispatch(df('move', 640, [c(115, 200, 640)]));
+    session.dispatch(df('move', 660, [c(155, 200, 660)])); // still left of startX=200, but vx >> 300 px/s right
+    session.dispatch(df('up', 668, [c(165, 200, 668)]));
+
+    expect(events).toEqual(['pan:start', 'pan:end', 'swipe:right']);
+    expect(swipes).toHaveLength(1);
+    expect(swipes[0]?.speed).toBeGreaterThan(300);
+
+    // 2. Exact 45-degree diagonal flick passes maxAngleDeg: 45 without float precision failure
+    events.length = 0;
+    swipes.length = 0;
+    session.dispatch(df('down', 1000, [c(100, 100, 1000)]));
+    session.dispatch(df('move', 1016, [c(130, 130, 1016)]));
+    session.dispatch(df('move', 1032, [c(160, 160, 1032)]));
+    session.dispatch(df('up', 1040, [c(170, 170, 1040)]));
+    expect(events).toEqual(['pan:start', 'pan:end', 'swipe:right']);
+
+    // 3. Vertical release-velocity flicks (down & up) and steep-cone rejection
+    events.length = 0;
+    swipes.length = 0;
+    session.dispatch(df('down', 1500, [c(100, 100, 1500)]));
+    session.dispatch(df('move', 1516, [c(100, 140, 1516)]));
+    session.dispatch(df('move', 1532, [c(100, 190, 1532)]));
+    session.dispatch(df('up', 1540, [c(100, 200, 1540)]));
+    expect(events).toEqual(['pan:start', 'pan:end', 'swipe:down']);
+
+    events.length = 0;
+    swipes.length = 0;
+    session.dispatch(df('down', 1700, [c(100, 200, 1700)]));
+    session.dispatch(df('move', 1716, [c(100, 160, 1716)]));
+    session.dispatch(df('move', 1732, [c(100, 110, 1732)]));
+    session.dispatch(df('up', 1740, [c(100, 100, 1740)]));
+    expect(events).toEqual(['pan:start', 'pan:end', 'swipe:up']);
+
+    // 4. Slow pan below velocity bar ends pan only without swipe
+    events.length = 0;
+    swipes.length = 0;
+    session.dispatch(df('down', 2000, [c(100, 100, 2000)]));
+    session.dispatch(df('move', 2300, [c(140, 100, 2300)]));
+    session.dispatch(df('move', 2600, [c(180, 100, 2600)]));
+    session.dispatch(df('up', 2620, [c(185, 100, 2620)]));
+    expect(events).toEqual(['pan:start', 'pan:end']);
+    expect(swipes).toHaveLength(0);
+  });
+
+  it('activates swipe mid-contact inside sequence(hold, simultaneous(pan, swipe))', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    const session = new GestureSession({
+      clock,
+      gestures: sequence(
+        hold({ delayMs: 300, onStart: () => events.push('hold:start') }),
+        simultaneous(
+          pan({ axis: 'both', onStart: () => events.push('pan:start'), onEnd: () => events.push('pan:end') }),
+          swipe({
+            maxDurationMs: Infinity,
+            requireDisplacementAlignment: false,
+            onRecognize: (p) => events.push(`swipe:${p.direction}`),
+          }),
+        ),
+      ),
+    });
+
+    session.dispatch(df('down', 0, [c(100, 100, 0)]));
+    clock.advance(300);
+    session.dispatch(df('move', 316, [c(130, 100, 316)]));
+    session.dispatch(df('move', 332, [c(175, 100, 332)]));
+    session.dispatch(df('move', 348, [c(225, 100, 348)]));
+    session.dispatch(df('up', 356, [c(235, 100, 356)]));
+
+    expect(events).toEqual(['hold:start', 'pan:start', 'pan:end', 'swipe:right']);
+  });
+
+  it('tolerates brief mouse button release gaps (<=80ms) while rejecting 120ms pauses', () => {
+    const swipes: SwipePayload[] = [];
+    const session = new GestureSession({
+      gestures: swipe({ onRecognize: (p) => swipes.push(p) }),
+    });
+
+    // 55ms mouse lift gap after fast drag still recognizes swipe (matching pan assumeStoppedMs: 80)
+    session.dispatch(df('down', 0, [c(0, 0, 0, 1, 'mouse')]));
+    session.dispatch(df('move', 16, [c(35, 0, 16, 1, 'mouse')]));
+    session.dispatch(df('move', 32, [c(80, 0, 32, 1, 'mouse')]));
+    session.dispatch(df('up', 87, [c(80, 0, 87, 1, 'mouse')]));
+    expect(swipes).toHaveLength(1);
+    expect(swipes[0]?.direction).toBe('right');
+
+    // 120ms pause before mouse release still aborts swipe
+    swipes.length = 0;
+    session.dispatch(df('down', 500, [c(0, 0, 500, 2, 'mouse')]));
+    session.dispatch(df('move', 516, [c(35, 0, 516, 2, 'mouse')]));
+    session.dispatch(df('move', 532, [c(80, 0, 532, 2, 'mouse')]));
+    session.dispatch(df('up', 652, [c(80, 0, 652, 2, 'mouse')]));
+    expect(swipes).toHaveLength(0);
   });
 });

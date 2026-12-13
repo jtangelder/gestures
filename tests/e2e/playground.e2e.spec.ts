@@ -75,14 +75,33 @@ test('playground loads with zero errors, switches presets, shows detected gestur
     touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
   });
   for (let i = 1; i <= 6; i++) {
+    await page.waitForTimeout(10);
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
-      touchPoints: [{ id: 1, x: cxCard + i * 12, y: cyCard }],
+      touchPoints: [{ id: 1, x: cxCard + i * 24, y: cyCard }],
     });
   }
   await expect(page.locator('#hudGestureName')).toContainText('Pan');
   await expect(page.locator('#hudStatePill')).toHaveText('changed');
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('#hudStatePill')).toHaveText('ended');
+  await expect(page.locator('#hudGestureName')).toHaveText('Swipe (right)');
+  await expect(page.locator('#payloadCode')).toContainText('"direction": "right"');
+  await expect(page.locator('#eventLogCode')).toContainText('Pan:start');
+  await expect(page.locator('#eventLogCode')).toContainText('Swipe:right');
+
+  // Slow pan with pause before lift ends as Pan without firing Swipe
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [{ id: 1, x: cxCard + 60, y: cyCard }],
+  });
+  await page.waitForTimeout(100);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('#hudGestureName')).toContainText('Pan');
   await expect(page.locator('#hudStatePill')).toHaveText('ended');
 
   // 2-finger pinch starting on center card

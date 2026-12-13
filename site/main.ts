@@ -95,15 +95,17 @@ function mountHeroDemo(): () => void {
     hudBadge.textContent = badge;
   };
 
-  const springToRest = () => {
+  const clampSpringVel = (v: number) => Math.max(-900, Math.min(900, v));
+
+  const springToRest = (vx = 0, vy = 0) => {
     cancelSpring();
     if (reducedMotion) {
       pose = { ...ZERO_POSE };
       renderPose();
       return;
     }
-    const sx = new Spring({ from: pose.x, to: 0, duration: 0.36, bounce: 0.14 });
-    const sy = new Spring({ from: pose.y, to: 0, duration: 0.36, bounce: 0.14 });
+    const sx = new Spring({ from: pose.x, to: 0, velocity: vx, duration: 0.36, bounce: 0.14 });
+    const sy = new Spring({ from: pose.y, to: 0, velocity: vy, duration: 0.36, bounce: 0.14 });
     const ss = new Spring({ from: pose.scale, to: 1, duration: 0.36, bounce: 0.12 });
     const sr = new Spring({ from: pose.rotDeg, to: 0, duration: 0.36, bounce: 0.12 });
     const t0 = performance.now();
@@ -133,8 +135,8 @@ function mountHeroDemo(): () => void {
       if (activeContacts.length === 0) {
         setHud(
           mode === 'canvas'
-            ? 'Ready — drag, pinch, tap, or scroll'
-            : 'Hold 300ms to lift card, then drag immediately',
+            ? 'Ready — drag, swipe, pinch, tap, or scroll'
+            : 'Hold 300ms to lift card, then drag or flick',
           'idle',
           'idle',
         );
@@ -179,32 +181,46 @@ function mountHeroDemo(): () => void {
               springToRest();
             },
           }),
-          pan({
-            axis: 'both',
-            onStart: (e) => {
-              cancelSpring();
-              pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
-              renderPose();
-              setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
-            },
-            onMove: (e) => {
-              pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
-              renderPose();
-              setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
-            },
-            onEnd: () => {
-              clearHoldStyles();
-              cardTitle.textContent = 'Hold 300ms → Drag';
-              setHud('Hold → Pan completed', 'ended', 'recognized');
-              springToRest();
-              scheduleIdleHud();
-            },
-            onCancel: () => {
-              clearHoldStyles();
-              cardTitle.textContent = 'Hold 300ms → Drag';
-              springToRest();
-            },
-          }),
+          simultaneous(
+            pan({
+              axis: 'both',
+              onStart: (e) => {
+                cancelSpring();
+                pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
+                renderPose();
+                setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
+              },
+              onMove: (e) => {
+                pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
+                renderPose();
+                setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
+              },
+              onEnd: (e) => {
+                clearHoldStyles();
+                cardTitle.textContent = 'Hold 300ms → Drag';
+                setHud(`Hold → Pan completed (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
+                springToRest(clampSpringVel(e.vx * 0.15), clampSpringVel(e.vy * 0.15));
+                scheduleIdleHud();
+              },
+              onCancel: () => {
+                clearHoldStyles();
+                cardTitle.textContent = 'Hold 300ms → Drag';
+                springToRest();
+              },
+            }),
+            swipe({
+              maxDurationMs: Infinity,
+              maxAngleDeg: 45,
+              requireDisplacementAlignment: false,
+              onRecognize: (e) => {
+                clearHoldStyles();
+                cardTitle.textContent = `Swipe ${e.direction}`;
+                setHud(`Hold → Swipe ${e.direction} (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
+                springToRest(clampSpringVel(e.vx * 0.3), clampSpringVel(e.vy * 0.3));
+                scheduleIdleHud();
+              },
+            }),
+          ),
         ),
       ];
     }
@@ -255,11 +271,26 @@ function mountHeroDemo(): () => void {
             },
             onEnd: (e) => {
               setHud(`Pan ended (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
-              if (activeContacts.length === 0) springToRest();
+              if (activeContacts.length === 0) {
+                springToRest(clampSpringVel(e.vx * 0.15), clampSpringVel(e.vy * 0.15));
+              }
               scheduleIdleHud();
             },
             onCancel: () => {
               if (activeContacts.length === 0) springToRest();
+            },
+          }),
+          swipe({
+            maxDurationMs: Infinity,
+            maxAngleDeg: 45,
+            requireDisplacementAlignment: false,
+            onRecognize: (e) => {
+              cardTitle.textContent = `Swipe ${e.direction}`;
+              setHud(`Swipe ${e.direction} (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
+              if (activeContacts.length === 0) {
+                springToRest(clampSpringVel(e.vx * 0.3), clampSpringVel(e.vy * 0.3));
+              }
+              scheduleIdleHud();
             },
           }),
           pinch({
@@ -325,13 +356,6 @@ function mountHeroDemo(): () => void {
             scheduleIdleHud();
           },
         }),
-        swipe({
-          onRecognize: (e) => {
-            cardTitle.textContent = `Swipe ${e.direction}`;
-            setHud(`Swipe ${e.direction} (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
-            scheduleIdleHud();
-          },
-        }),
         hold({
           delayMs: 420,
           onHighlight: () => {
@@ -383,11 +407,11 @@ function mountHeroDemo(): () => void {
     cardHint.textContent =
       mode === 'canvas'
         ? 'Touch, trackpad pinch/scroll, pen, mouse, or keyboard'
-        : 'Press & hold 300ms to lift, then drag without lifting your finger';
+        : 'Press & hold 300ms to lift, then drag or flick without lifting';
     modeDesc.replaceChildren();
     if (mode === 'canvas') {
       const c1 = document.createElement('code');
-      c1.textContent = 'simultaneous(pan, pinch, rotate)';
+      c1.textContent = 'simultaneous(pan, swipe, pinch, rotate)';
       const c2 = document.createElement('code');
       c2.textContent = 'exclusive(dblTap, tap)';
       const c3 = document.createElement('code');
@@ -395,13 +419,13 @@ function mountHeroDemo(): () => void {
       modeDesc.append(c1, ' + ', c2, ' + ', c3);
     } else {
       const c1 = document.createElement('code');
-      c1.textContent = 'sequence(hold({ delayMs: 300 }), pan({ axis: "both" }))';
+      c1.textContent = 'sequence(hold({ delayMs: 300 }), simultaneous(pan, swipe))';
       modeDesc.append(c1);
     }
     setHud(
       mode === 'canvas'
-        ? 'Ready — drag, pinch, tap, or scroll'
-        : 'Hold 300ms to lift card, then drag immediately',
+        ? 'Ready — drag, swipe, pinch, tap, or scroll'
+        : 'Hold 300ms to lift card, then drag or flick',
       'idle',
       'idle',
     );
