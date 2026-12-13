@@ -99,7 +99,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       const sens = (cfg.sensitivity ?? 0.008) * (cfg.invertY ? -1 : 1);
 
       if (frame.phase === 'down') {
-        if (frame.active.length > 1) {
+        if (frame.active.length > 1 || stage === 'scaling') {
           const was = stage === 'scaling';
           clearTimer(ctx);
           reset();

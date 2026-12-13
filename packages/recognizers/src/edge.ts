@@ -143,7 +143,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       if (frame.kind !== 'direct') return { state: phase === 'active' ? 'changed' : phase };
 
       if (frame.phase === 'down') {
-        if (frame.active.length !== 1) {
+        if (frame.active.length !== 1 || phase === 'active') {
           const was = phase === 'active';
           reset();
           return { state: was ? 'cancelled' : 'failed' };

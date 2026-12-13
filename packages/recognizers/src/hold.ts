@@ -119,7 +119,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       const hlDelay = cfg.highlightDelayMs ?? 100;
 
       if (frame.phase === 'down') {
-        if (frame.active.length > targetPtrs) {
+        if (frame.active.length > targetPtrs || held) {
           clearTimers(ctx);
           const wasHeld = held;
           reset();

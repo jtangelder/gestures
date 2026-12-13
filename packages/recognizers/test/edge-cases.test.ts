@@ -230,4 +230,57 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
       ]),
     );
   });
+
+  it('cancels active hold, edge, and quickScale cleanly if a stale primary contact is replaced by a fresh down', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+
+    // 1. hold: active held state receives recycled primary down without intervening up
+    const holdS = new GestureSession({
+      clock,
+      gestures: hold({
+        delayMs: 200,
+        onStart: () => events.push('hold:start'),
+        onCancel: () => events.push('hold:cancel'),
+      }),
+    });
+    holdS.dispatch(df('down', 0, [c(10, 10, 0, 1)]));
+    clock.advance(200);
+    holdS.dispatch(df('down', 220, [c(10, 10, 220, 2)]));
+    expect(holdS.isActive).toBe(false);
+
+    // 2. edge: active edge swipe receives recycled primary down without intervening up
+    const edgeS = new GestureSession({
+      metrics: { width: 300, height: 300 },
+      gestures: edge({
+        edge: 'left',
+        zoneWidthPx: 24,
+        thresholdPx: 16,
+        onStart: () => events.push('edge:start'),
+        onCancel: () => events.push('edge:cancel'),
+      }),
+    });
+    edgeS.dispatch(df('down', 0, [c(5, 100, 0, 1)]));
+    edgeS.dispatch(df('move', 16, [c(40, 100, 16, 1)]));
+    edgeS.dispatch(df('down', 32, [c(5, 100, 32, 2)]));
+    expect(edgeS.isActive).toBe(false);
+
+    // 3. quickScale: active scaling receives recycled primary down without intervening up
+    const qsS = new GestureSession({
+      clock,
+      gestures: quickScale({
+        onStart: () => events.push('qs:start'),
+        onCancel: () => events.push('qs:cancel'),
+      }),
+    });
+    clock.set(0);
+    qsS.dispatch(df('down', 0, [c(100, 100, 0, 1)]));
+    qsS.dispatch(df('up', 40, [], [c(100, 100, 40, 1)]));
+    qsS.dispatch(df('down', 100, [c(100, 100, 100, 2)]));
+    qsS.dispatch(df('move', 120, [c(100, 130, 120, 2)]));
+    qsS.dispatch(df('down', 140, [c(100, 100, 140, 3)]));
+    expect(qsS.isActive).toBe(false);
+
+    expect(events).toEqual(['hold:start', 'hold:cancel', 'edge:start', 'edge:cancel', 'qs:start', 'qs:cancel']);
+  });
 });
