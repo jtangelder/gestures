@@ -1,0 +1,927 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>@gestures V1 — Manual Testing Playground</title>
+    <style>
+:root {
+  color-scheme: light dark;
+
+  --bg-light: #f1f5f9;
+  --bg-dark: #0b1120;
+  --surface-light: #ffffff;
+  --surface-dark: #111827;
+  --surface-alt-light: #f8fafc;
+  --surface-alt-dark: #1e293b;
+  --border-light: #cbd5e1;
+  --border-dark: #334155;
+  --text-light: #0f172a;
+  --text-dark: #f1f5f9;
+  --muted-light: #475569;
+  --muted-dark: #94a3b8;
+  --accent-light: #0284c7;
+  --accent-dark: #38bdf8;
+  --accent-soft-light: rgba(2, 132, 199, 0.12);
+  --accent-soft-dark: rgba(56, 189, 248, 0.18);
+  --ok-light: #059669;
+  --ok-dark: #34d399;
+  --warn-light: #d97706;
+  --warn-dark: #fbbf24;
+  --danger-light: #dc2626;
+  --danger-dark: #f87171;
+  --grid-light: rgba(15, 23, 42, 0.06);
+  --grid-dark: rgba(248, 250, 252, 0.06);
+  --code-bg-light: #0f172a;
+  --code-bg-dark: #020617;
+
+  --bg: var(--bg-light);
+  --surface: var(--surface-light);
+  --surface-alt: var(--surface-alt-light);
+  --border: var(--border-light);
+  --text: var(--text-light);
+  --muted: var(--muted-light);
+  --accent: var(--accent-light);
+  --accent-soft: var(--accent-soft-light);
+  --ok: var(--ok-light);
+  --warn: var(--warn-light);
+  --danger: var(--danger-light);
+  --grid: var(--grid-light);
+  --code-bg: var(--code-bg-light);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  accent-color: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: var(--bg-dark);
+    --surface: var(--surface-dark);
+    --surface-alt: var(--surface-alt-dark);
+    --border: var(--border-dark);
+    --text: var(--text-dark);
+    --muted: var(--muted-dark);
+    --accent: var(--accent-dark);
+    --accent-soft: var(--accent-soft-dark);
+    --ok: var(--ok-dark);
+    --warn: var(--warn-dark);
+    --danger: var(--danger-dark);
+    --grid: var(--grid-dark);
+    --code-bg: var(--code-bg-dark);
+  }
+}
+
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg: light-dark(var(--bg-light), var(--bg-dark));
+    --surface: light-dark(var(--surface-light), var(--surface-dark));
+    --surface-alt: light-dark(var(--surface-alt-light), var(--surface-alt-dark));
+    --border: light-dark(var(--border-light), var(--border-dark));
+    --text: light-dark(var(--text-light), var(--text-dark));
+    --muted: light-dark(var(--muted-light), var(--muted-dark));
+    --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
+    --ok: light-dark(var(--ok-light), var(--ok-dark));
+    --warn: light-dark(var(--warn-light), var(--warn-dark));
+    --danger: light-dark(var(--danger-light), var(--danger-dark));
+    --grid: light-dark(var(--grid-light), var(--grid-dark));
+    --code-bg: light-dark(var(--code-bg-light), var(--code-bg-dark));
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  min-block-size: 100dvb;
+}
+
+/* Keep >= 1rem on form controls so iOS Safari does not auto-zoom on focus */
+input,
+select,
+button {
+  font-family: inherit;
+  font-size: 1rem;
+  color: inherit;
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--font-mono);
+}
+
+kbd {
+  display: inline-block;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+}
+
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.topbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 20;
+  background: var(--surface);
+  border-block-end: 1px solid var(--border);
+}
+
+.topbar-inner {
+  max-inline-size: 1400px;
+  margin-inline: auto;
+  padding: 0.65rem 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.brand-home {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  padding: 0.25rem 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.brand-home:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.brand h1 {
+  margin: 0;
+  font-size: clamp(1.05rem, 0.95rem + 0.5vw, 1.3rem);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.version-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.toolbar-controls select {
+  max-inline-size: min(360px, 75vw);
+}
+
+select,
+input[type='number'] {
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  min-block-size: 2.25rem;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.75rem;
+  min-block-size: 2.25rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.btn:focus-visible,
+select:focus-visible,
+input:focus-visible,
+.stage:focus-visible,
+.code-viewer:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.btn-secondary {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.btn-secondary:hover {
+  border-color: var(--accent);
+}
+
+.page {
+  max-inline-size: 1400px;
+  margin-inline: auto;
+  padding: 0.85rem 1rem 1.5rem;
+}
+
+.preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  gap: 0.4rem;
+  margin-block-end: 0.9rem;
+}
+
+.preset-chip {
+  padding: 0.3rem 0.65rem;
+  min-block-size: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.preset-chip:hover {
+  border-color: var(--accent);
+}
+
+.preset-chip[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.playground-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .playground-grid {
+    grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  }
+}
+
+.stage-column,
+.config-column {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  min-inline-size: 0;
+  overflow: clip;
+}
+
+.panel-header {
+  padding: 0.65rem 0.9rem;
+  border-block-end: 1px solid var(--border);
+  background: var(--surface-alt);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.panel-header h2 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.panel-title-group,
+.inline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: safe center;
+  gap: 0.45rem 0.75rem;
+  min-inline-size: 0;
+}
+
+.meta-chip {
+  font-size: 0.75rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.meta-chip[data-warn='true'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.switch-label,
+.check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.stage-host {
+  container: stage / inline-size;
+  padding: 0.85rem;
+}
+
+/* IMPORTANT: Do NOT set touch-action in CSS — @gestures/dom SurfacePolicy owns it! */
+.stage {
+  position: relative;
+  inline-size: 100%;
+  min-block-size: clamp(290px, 46dvh, 450px);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-alt);
+  background-image:
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 28px 28px;
+  display: grid;
+  place-items: center;
+  overflow: clip;
+  cursor: grab;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.stage:active {
+  cursor: grabbing;
+  border-color: var(--accent);
+}
+
+.stage[data-flash='true'] {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+/* Prominent on-screen detected gesture banner */
+.detected-hud {
+  position: absolute;
+  inset-block-start: 0.75rem;
+  inset-inline: 0.75rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  pointer-events: none;
+}
+
+.hud-state-dot {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: 999px;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.detected-hud[data-state='began'] .hud-state-dot,
+.detected-hud[data-state='changed'] .hud-state-dot {
+  background: var(--accent);
+}
+
+.detected-hud[data-state='ended'] .hud-state-dot {
+  background: var(--ok);
+}
+
+.detected-hud[data-state='highlight'] .hud-state-dot {
+  background: var(--warn);
+}
+
+.detected-hud[data-state='cancelled'] .hud-state-dot {
+  background: var(--danger);
+}
+
+.hud-copy {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  flex: 1 1 auto;
+}
+
+.hud-kicker {
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.hud-name {
+  font-size: clamp(0.95rem, 2.5cqi, 1.25rem);
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-pill {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.pointer-overlay {
+  display: block;
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.transform-card {
+  position: relative;
+  z-index: 2;
+  padding: 1rem 1.25rem;
+  min-inline-size: min(260px, 82cqi);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  text-align: center;
+  will-change: transform;
+  margin-block-start: 2.5rem;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.card-gesture {
+  font-size: 1rem;
+}
+
+.card-coords {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.45rem;
+  margin-block-start: 0.25rem;
+}
+
+.stage-popover {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  max-inline-size: 280px;
+}
+
+.stage-popover p {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.surface-footer {
+  padding: 0 0.9rem 0.7rem;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.35rem 1rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.preset-desc {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.telemetry-grid {
+  margin: 0;
+  padding: 0.75rem 0.85rem 0.85rem;
+  border-block-start: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+}
+
+.metric-cell {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  min-inline-size: 0;
+}
+
+.metric-cell dt {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-block-end: 0.15rem;
+}
+
+.metric-cell dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.code-viewer {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  background: var(--code-bg);
+  color: #e2e8f0;
+  color-scheme: dark;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  max-block-size: 230px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.log-viewer {
+  max-block-size: 250px;
+}
+
+.config-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.config-section {
+  border-block-end: 1px solid var(--border);
+}
+
+.config-section:last-child {
+  border-block-end: none;
+}
+
+.config-section > summary {
+  padding: 0.65rem 0.9rem;
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+  background: var(--surface-alt);
+}
+
+.section-body {
+  padding: 0.75rem 0.9rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.group-box {
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-alt);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.group-box h3 {
+  margin: 0;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.5rem;
+}
+
+.field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.env-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.env-table th,
+.env-table td {
+  padding: 0.3rem 0.4rem;
+  border-block-end: 1px solid var(--border);
+  text-align: start;
+}
+
+.env-table th {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.env-table td {
+  font-family: var(--font-mono);
+  word-break: break-word;
+}
+
+.audit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.audit-item {
+  font-size: 0.78rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--warn);
+  color: var(--warn);
+  background: var(--surface-alt);
+}
+
+.audit-ok {
+  font-size: 0.78rem;
+  color: var(--ok);
+}
+
+.footer {
+  max-inline-size: 1400px;
+  margin-inline: auto;
+  padding: 0 1rem 1.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage,
+  .btn {
+    transition: none;
+  }
+}
+
+</style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <a href="./" class="brand-home" aria-label="Back to @gestures overview">← Home</a>
+          <h1>@gestures <span class="version-pill">V1 Playground</span></h1>
+        </div>
+        <div class="toolbar-controls">
+          <label class="sr-only" for="presetSelect">Setup preset</label>
+          <select id="presetSelect" aria-label="Setup preset"></select>
+          <button id="resetAllBtn" type="button" class="btn btn-secondary">Reset</button>
+          <a
+            href="https://github.com/jtangelder/gestures"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-secondary"
+          >
+            GitHub ↗
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="page">
+      <nav class="preset-bar" aria-label="Quick setup presets" id="presetChips"></nav>
+
+      <div class="playground-grid">
+        <section class="stage-column" aria-label="Gesture test surface and live event data">
+          <article class="panel stage-panel">
+            <header class="panel-header">
+              <div class="panel-title-group">
+                <h2>Gesture Stage</h2>
+                <span class="meta-chip" id="touchActionBadge" title="Applied inline style.touchAction">
+                  touch-action: <code id="appliedTouchAction">(auto)</code>
+                </span>
+              </div>
+              <div class="inline-row">
+                <label class="switch-label" for="persistToggle">
+                  <input id="persistToggle" type="checkbox" role="switch" />
+                  <span>Persist</span>
+                </label>
+                <button id="centerBtn" type="button" class="btn btn-secondary">Center</button>
+              </div>
+            </header>
+
+            <div class="stage-host">
+              <div id="stage" class="stage" tabindex="0" aria-label="Interactive gesture test area. Touch, drag, pinch, rotate, scroll, or use keyboard arrows, plus, minus, and brackets.">
+                <div class="detected-hud" id="detectedHud" data-state="idle" aria-live="polite" aria-atomic="true">
+                  <span class="hud-state-dot" aria-hidden="true"></span>
+                  <div class="hud-copy">
+                    <span class="hud-kicker">Detected Gesture</span>
+                    <strong class="hud-name" id="hudGestureName">Ready — interact on stage</strong>
+                  </div>
+                  <span class="hud-pill" id="hudStatePill">idle</span>
+                </div>
+
+                <svg id="pointerOverlay" class="pointer-overlay" aria-hidden="true"></svg>
+
+                <div id="transformCard" class="transform-card">
+                  <strong class="card-gesture" id="cardGestureLabel">Touch · Drag · Pinch · Scroll</strong>
+                  <span class="card-coords" id="cardTransformMeta">(0, 0) px · 1.00× · 0.0°</span>
+                  <div class="card-actions">
+                    <button id="childButton" type="button" class="btn btn-primary">
+                      Child Button (<span id="childClickCount">0</span>)
+                    </button>
+                    <button
+                      id="popoverTrigger"
+                      type="button"
+                      class="btn btn-secondary"
+                      popovertarget="testPopover"
+                    >
+                      Popover
+                    </button>
+                  </div>
+                </div>
+
+                <div id="testPopover" popover="auto" class="stage-popover">
+                  <strong>Light-Dismiss Popover</strong>
+                  <p>Tap or click outside to test deferred <code>setPointerCapture()</code> preservation (W72).</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="surface-footer">
+              <span id="presetDescription" class="preset-desc"></span>
+              <span class="meta-muted" id="activeEngineMeta"></span>
+            </div>
+
+            <dl class="telemetry-grid" aria-label="Live gesture telemetry">
+              <div class="metric-cell">
+                <dt>Last Gesture</dt>
+                <dd id="telGesture">—</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Modality / State</dt>
+                <dd id="telModality">—</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Pointers</dt>
+                <dd id="telPointers">0 active</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Delta / Pos</dt>
+                <dd id="telDelta">0, 0 px</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Velocity</dt>
+                <dd id="telVelocity">0 px/s</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Scale / Rotation</dt>
+                <dd id="telScaleRot">1.00× · 0.0°</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="panel">
+            <header class="panel-header">
+              <h2>Last Event Payload</h2>
+              <div class="inline-row">
+                <span class="meta-chip" id="payloadMeta">No events yet</span>
+                <button id="copyPayloadBtn" type="button" class="btn btn-secondary">Copy JSON</button>
+              </div>
+            </header>
+            <pre id="payloadInspector" class="code-viewer" tabindex="0"><code id="payloadCode">{
+  "hint": "Perform any gesture on the stage (or press Arrow / + / - / [ / ] keys when focused) to inspect canonical event data."
+}</code></pre>
+          </article>
+
+          <article class="panel">
+            <header class="panel-header">
+              <div class="panel-title-group">
+                <h2>Event Log (<span id="logCount">0</span>)</h2>
+                <span class="meta-chip" id="anomalyBadge">0 anomalies</span>
+              </div>
+              <div class="inline-row">
+                <label class="check-label"><input id="filterLifecycle" type="checkbox" checked />Lifecycle</label>
+                <label class="check-label"><input id="filterMove" type="checkbox" />Move</label>
+                <label class="check-label"><input id="filterFrame" type="checkbox" />InputFrame</label>
+                <label class="check-label"><input id="filterAnomaly" type="checkbox" checked />Anomalies</label>
+                <button id="copyTraceBtn" type="button" class="btn btn-secondary">Copy JSONL</button>
+                <button id="clearLogBtn" type="button" class="btn btn-secondary">Clear</button>
+              </div>
+            </header>
+            <pre id="eventLog" class="code-viewer log-viewer" tabindex="0"><code id="eventLogCode">Waiting for gestures… Touch, drag, swipe, pinch, rotate, hold, or use trackpad/keyboard above.</code></pre>
+          </article>
+        </section>
+
+        <aside class="config-column" aria-label="Setup configuration and diagnostics">
+          <article class="panel">
+            <header class="panel-header">
+              <h2>Setup &amp; Configuration</h2>
+              <span class="meta-chip" id="activePresetTag">all</span>
+            </header>
+
+            <div id="configPanelBody" class="config-stack"></div>
+
+            <details class="config-section">
+              <summary>Device Capabilities &amp; Surface Audit</summary>
+              <div class="section-body">
+                <table class="env-table">
+                  <tbody id="envTableBody"></tbody>
+                </table>
+                <div id="auditWarnings" class="audit-list"></div>
+              </div>
+            </details>
+          </article>
+        </aside>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <p>
+        <strong>Keyboard &amp; WCAG 2.2:</strong> Focus the stage and press <kbd>Arrow</kbd> keys (<kbd>Shift</kbd> = 4×) to pan, <kbd>+</kbd>/<kbd>-</kbd> to zoom, <kbd>[</kbd>/<kbd>]</kbd> to rotate, or <kbd>Enter</kbd>/<kbd>Space</kbd> for semantic tap.
+        Switch to <em>Horizontal Carousel</em> or <em>Vertical Pull Sheet</em> to verify native scroll coexistence.
+      </p>
+    </footer>
+
+    <script>
+"use strict";(()=>{var Pt=o=>o,$e=Pt;var ot=Pt,Pn=1,En=2,Rn=4,Mn=8,Ie=o=>(o.shiftKey?Pn:0)|(o.ctrlKey?En:0)|(o.altKey?Rn:0)|(o.metaKey?Mn:0),Et={width:0,height:0,visualScale:1,safeInsets:{top:0,right:0,bottom:0,left:0},reducedMotion:!1,writingMode:"horizontal-tb",direction:"ltr"},Cn={"while-active":1,surface:2,all:3},Tt=o=>typeof o=="number"?o:Cn[o]??0;function De(o){let e={suppressSelection:"never",suppressNativeDrag:"none",minContacts:1};for(let a of o)for(let[t,i]of Object.entries(a))t in e?Tt(i)>Tt(e[t])&&(e[t]=i):i&&(e[t]=!0);return e}function Rt(){let o=globalThis,e=new Map,a=1,t=i=>o.clearTimeout(i);return{now:()=>o.performance?.now()??Date.now(),schedule(i,n){let d=a++;return e.set(d,o.setTimeout(()=>{e.delete(d),n()},i)),d},cancel(i){t(e.get(i)),e.delete(i)},dispose(){e.forEach(t),e.clear()}}}var at=class extends Error{name="GestureGraphCycleError"},wn=o=>"combinator"in o,Ke=o=>(...e)=>({combinator:o,children:e}),rt=Ke("simultaneous"),Mt=Ke("exclusive"),Ct=Ke("sequence"),qe=Ke("race");function it(o){let e=[],a=new Set,t=new Set,i=[],n=[],d=[],r=s=>{let p=wn(s);if(a.has(s)||!p&&(t.has(s)||t.has(s.id)))throw new at(p?"Cycle":s.id);if(!p)return t.add(s).add(s.id),i.push(new Set),n.push(new Set),d.push(-1),[e.push(s)-1];a.add(s);let y=s.children.map(r),P=s.combinator;return P!=="race"&&y.forEach((c,u)=>{if(P==="sequence"){let S=y[u-1]?.at(-1);if(S!==void 0)for(let m of c)d[m]=S}else for(let S=u+1;S<y.length;S++)for(let m of c)for(let g of y[S])P==="simultaneous"?(i[m].add(g),i[g].add(m)):n[g].add(m)}),a.delete(s),y.flat()};return r(Array.isArray(o)?qe(...o):o),{leaves:e,simultaneousWith:i,blockedBy:n,sequencePredecessor:d,mergedPolicy:De(e.map(s=>s.policy))}}var pe=o=>o==="began"||o==="changed",st=o=>pe(o)||o==="ended",wt=o=>o==="idle"||o==="possible",lt=o=>o==="failed"||o==="cancelled",An=0,We=class{constructor(e){let a={...e},t=e.clock??Rt(),i=e.surfaceId??++An,n=e.invokeHandlers??!0,d={...Et,...e.metrics},r,s,p,y,P,c=[],u=[],S=[],m=new Map,g=[],l=0,b=!1,w=!1,f=()=>b||w,h=v=>s[v].policy.minContacts??1,C=(v,D)=>{for(let k of y[v])if(D(c[k]))return!0;return!1},R=v=>{m.delete(v),t.cancel(v)},x=v=>{for(let[D,k]of m)(v===void 0||k===v)&&R(D)},M=v=>({surfaceId:i,metrics:d,scheduleTimer(D){let k=t.schedule(D,()=>{m.delete(k);let H=s[v]?.onTimer;!f()&&H&&W(()=>{let A=t.now();Y(v,H(k,A,M(v)),A,!0),!f()&&!g.length&&J()})});return m.set(k,v),k},cancelTimer:R,yieldBoundary:(D,k)=>a.onYieldBoundary?.(D,k)??!1,requestCapture:D=>a.onRequestCapture?.(D),projectLogical(D,k){let{writingMode:H,direction:A}=d;if(a.projectLogical)return a.projectLogical(D,k,H,A);let X=A==="rtl"?-D:D;return{inlineHandle:X,blockHandle:k,inlineAdvance:-X,blockAdvance:-k,writingMode:H,direction:A}}}),O=v=>{c=s.map(D=>(v&&D.reset(),"idle")),u=P.map(D=>D<0),S=[]},N=(v,D)=>{p=v.simultaneousWith,y=v.blockedBy,P=v.sequencePredecessor,D||(s=v.leaves,O()),r=D?De(s.map(k=>k.policy)):v.mergedPolicy},q=(v,D)=>{b||(D&&(b=!0),s.forEach((k,H)=>{(c[H]==="possible"||pe(c[H]))&&T(H,v),D&&k.reset()}),x(),D?(c=[],t.dispose()):O())},W=v=>{l++;try{v()}finally{--l===0&&w&&q("disposed",!0)}},J=()=>{!m.size&&!c.some(pe)&&O(!0)},ee=(v,D,k,H,A)=>{if(c[v]=D,D==="changed"&&k===void 0)return;let X=s[v];a.onEmit?.({recognizerId:X.id,kind:X.kind,state:D,payload:k,timeStamp:H,isTrusted:A});let _=X.handlers;!_||!n||f()||D!=="ended"&&D!=="cancelled"&&c[v]!==D||(st(D)&&_.onSync?.(k,D),D==="began"?_.onStart?.(k):D==="changed"?_.onMove&&!a.deferMove?.(X.id,k,_.onMove)&&_.onMove(k):D==="ended"?(_.onEnd?.(k),_.onRecognize?.(k)):_.onCancel?.(k))},T=(v,D)=>{let k=c[v];c[v]="cancelled",S[v]=void 0,x(v),s[v].onCancel(D,M(v)),!b&&pe(k)&&ee(v,"cancelled",{reason:D},t.now(),!0)},z=v=>{let D=h(v),k=p[v];s.forEach((H,A)=>{if(A===v||k.has(A)||P[A]===v)return;let X=c[A];(X==="possible"||pe(X)||S[A])&&T(A,D>=2&&h(A)===1?"escalated":"arbitration-denied")})},G=()=>{S.forEach((v,D)=>{f()||!v||C(D,wt)||(S[D]=void 0,C(D,st)?T(D,"arbitration-denied"):(z(D),v.forEach(k=>!f()&&ee(D,...k))))})},Y=(v,D,k,H)=>{let A=c[v],X=D.state,_=D.payload;if(st(X)){let U=S[v];if(C(v,wt)){if(c[v]="possible",X==="changed")U&&(U[0]=["began",_??U[0][1],k,H]);else{let ae=[X,_,k,H];S[v]=X==="ended"&&U?[U[0],ae]:[ae]}return}S[v]=void 0;let $=X==="changed"&&U?"began":X;($==="began"||$==="ended"&&!pe(A))&&z(v),ee(v,$,_,k,H),!f()&&$!=="changed"&&s.forEach((ae,oe)=>{P[oe]===v&&!u[oe]&&(u[oe]=!0,ae.onActivate?.({activeContacts:g,timeStamp:k},M(oe)))});return}c[v]=X,lt(X)&&(S[v]=void 0,X==="cancelled"&&pe(A)&&ee(v,"cancelled",{reason:D.cancelReason??"platform-cancel"},k,H),G())};return N(it(e.gestures)),Object.setPrototypeOf({surfaceId:i,get policy(){return r},get isDisposed(){return b},get isActive(){return c.some(pe)},getRecognizer:v=>s.find(D=>D.id===v),updateMetrics(v){d={...d,...v}},updateOptions(v){if(b||(Object.assign(a,v),!v.gestures))return;let D=it(v.gestures),k=D.leaves,H=k.length===s.length&&s.every((A,X)=>{let _=k[X];return A.id===_.id||!A.explicitId&&!_.explicitId&&A.kind===_.kind});H?s.forEach((A,X)=>{let _=k[X];A!==_&&_.config&&A.updateOptions?.(_.config)}):q("disposed"),N(D,H)},shouldInterceptWheel:v=>!b&&s.some((D,k)=>D.shouldInterceptWheel?.(v,M(k))==="intercept")?"intercept":"passthrough",dispatch(v){if(f())return;let D=v.kind,k=D==="direct",H=D==="semantic",A=k||D==="indirect"?v.phase:"";k&&(g=v.active),!c.some(pe)&&(H||A==="down"||A==="start")&&s.forEach((_,U)=>{lt(c[U])&&(_.reset(),c[U]="idle")});let X=H?c.map(pe):null;W(()=>{let _=k?v.active.length:1;s.forEach((U,$)=>{let ae=c[$];if(f()||!u[$]||lt(ae)||ae==="ended")return;let oe=h($),le=p[$];!pe(ae)&&(oe<2||_<oe)&&c.some((ce,de)=>pe(ce)&&!le.has(de)&&P[$]!==de)||Y($,U.onFrame(v,M($)),v.timeStamp,v.isTrusted)}),!(f()||!(H||(k?(A==="up"||A==="cancel")&&!v.active.length:A==="end"||A==="cancel")))&&(X&&s.forEach((U,$)=>{!X[$]&&pe(c[$])&&(U.reset(),c[$]="idle")}),(!X||!g.length)&&J())})},cancelAll:q,dispose(){l>0?w=!b:q("disposed",!0)}},new.target.prototype)}};function kn(o){if("nativeEvent"in o){let e={...o};return delete e.nativeEvent,e}return o}function At(o){let e=[];for(let a=0;a<o.length;a++){let t=o[a];t&&e.push(JSON.stringify({v:1,frame:kn(t)}))}return e.join(`
+`)}var In=["pointerdown","pointermove","pointerup","pointercancel","lostpointercapture","wheel","gesturestart","gesturechange","gestureend","dragstart"];function Dn(o){let e=[],a=new Map,t=-1/0,i=-1/0,n=!1;for(let d=0;d<o.length;d++){let r=o[d];if(!r)continue;r.timeStamp<t&&e.push({code:"NON_MONOTONIC_TIMESTAMP",severity:"warn",timeStamp:r.timeStamp,message:`Timestamp regressed from ${t}ms to ${r.timeStamp}ms on ${r.type}.`}),t=r.timeStamp,r.type==="gesturestart"&&(n=!0),r.type==="gestureend"&&(n=!1),r.type==="wheel"&&r.ctrlKey&&n&&e.push({code:"SAFARI_DOUBLE_ZOOM",severity:"error",timeStamp:r.timeStamp,message:"Paired wheel(ctrlKey) arrived while Safari GestureEvent is active (W45)."}),r.type==="dragstart"&&!r.defaultPrevented&&a.size>0&&e.push({code:"UNPREVENTED_DRAGSTART",severity:"warn",timeStamp:r.timeStamp,message:"Native HTML5 dragstart fired unprevented while pointers were active."}),(r.coalescedCount??0)>32&&e.push({code:"COALESCED_OVERFLOW",severity:"warn",timeStamp:r.timeStamp,message:`getCoalescedEvents() returned ${r.coalescedCount} samples (> 32 cap).`});let s=r.pointerId;if(s===void 0)continue;let p=a.get(s);if(r.type==="pointerdown")p&&e.push({code:"UNMATCHED_POINTER_DOWN",severity:"error",timeStamp:r.timeStamp,message:`Duplicate pointerdown for pointerId=${s} without prior pointerup/cancel.`}),r.pointerType==="touch"&&r.timeStamp-i<40&&e.push({code:"TOUCH_BOUNCE_RAPID_TAP",severity:"warn",timeStamp:r.timeStamp,message:`Touch bounce detected (${(r.timeStamp-i).toFixed(1)}ms < 40ms).`}),r.pointerType==="touch"&&r.pressure===0&&e.push({code:"PRESSURE_ZERO_TOUCH",severity:"warn",timeStamp:r.timeStamp,message:"Touch pointerdown reported pressure === 0 (Safari W08)."}),a.set(s,{x:r.clientX??0,y:r.clientY??0,t:r.timeStamp,trusted:r.isTrusted,type:r.pointerType??"unknown"});else if(r.type==="pointermove"&&p){p.trusted&&!r.isTrusted&&e.push({code:"UNTRUSTED_MUTATION",severity:"error",timeStamp:r.timeStamp,message:`Untrusted pointermove targeted active trusted pointerId=${s}.`});let y=r.clientX??p.x,P=r.clientY??p.y;r.timeStamp-p.t<32&&Math.hypot(y-p.x,P-p.y)>500&&e.push({code:"HIGH_DELTA_JUMP",severity:"warn",timeStamp:r.timeStamp,message:`Single-frame pointer teleport > 500px detected on pointerId=${s}.`}),p.x=y,p.y=P,p.t=r.timeStamp}else r.type==="pointerup"?(p?.type==="touch"&&(i=r.timeStamp),a.delete(s)):(r.type==="pointercancel"||r.type==="lostpointercapture")&&(p&&(r.clientX??0)===0&&(r.clientY??0)===0&&Math.hypot(p.x,p.y)>20&&e.push({code:"ZERO_COORDS_ON_CANCEL",severity:"warn",timeStamp:r.timeStamp,message:`${r.type} reported (0,0) while prior sample was (${p.x},${p.y}) (W01).`}),a.delete(s))}for(let[d,r]of a)e.push({code:"UNMATCHED_POINTER_DOWN",severity:"error",timeStamp:r.t,message:`Leaked pointerId=${d} never received pointerup or pointercancel.`});return e}var Be=class{#o=new Array(4096);#n=0;#e=0;#t=null;start(e){this.stop();let a=new AbortController;this.#t=a;let t={passive:!0,capture:!0,signal:a.signal},i=n=>{let d=n,r=n,s={type:n.type,timeStamp:n.timeStamp,...typeof d.pointerId=="number"?{pointerId:d.pointerId}:{},...typeof d.pointerType=="string"&&d.pointerType?{pointerType:d.pointerType}:{},...typeof d.isPrimary=="boolean"?{isPrimary:d.isPrimary}:{},...typeof d.clientX=="number"?{clientX:d.clientX,clientY:d.clientY}:{},...typeof d.pressure=="number"?{pressure:d.pressure}:{},...typeof d.buttons=="number"?{buttons:d.buttons}:{},...typeof d.getCoalescedEvents=="function"?{coalescedCount:d.getCoalescedEvents().length}:{},...typeof r.ctrlKey=="boolean"?{ctrlKey:r.ctrlKey}:{},isTrusted:n.isTrusted,defaultPrevented:n.defaultPrevented};this.push(s)};for(let n of In)e.addEventListener(n,i,t)}push(e){this.#o[this.#n]=e,this.#n=this.#n+1&4095,this.#e<4096&&this.#e++}entries(){let e=[],a=this.#n-this.#e&4095;for(let t=0;t<this.#e;t++){let i=this.#o[a+t&4095];i&&e.push(i)}return e}analyze(){return Dn(this.entries())}clear(){this.#n=0,this.#e=0}stop(){this.#t?.abort(),this.#t=null}};var Ln=/\bpan-(left|right|up|down)\b/,Fn=new Set(["A","BUTTON","INPUT","SELECT","TEXTAREA","SUMMARY"]);function kt(o){let e=[],a=typeof o.getBoundingClientRect=="function"?o.getBoundingClientRect():null;a&&(a.width>0||a.height>0)&&(a.width<24||a.height<24)&&e.push({code:"TARGET_TOO_SMALL",message:`WCAG 2.2 SC 2.5.8: target size ${Math.round(a.width)}x${Math.round(a.height)}px is below 24x24px minimum.`});let t=o.ownerDocument.defaultView,i=t&&typeof t.getComputedStyle=="function"?t.getComputedStyle(o):null,d=((o instanceof HTMLElement?o.style.getPropertyValue("touch-action"):"")||i?.touchAction||"").trim();Ln.test(d)&&e.push({code:"TOUCH_ACTION_DIRECTIONAL_TRAP",message:`Avoid unguarded directional touch-action "${d}" (Safari/iOS W20 unsupported).`}),d==="pinch-zoom"&&e.push({code:"TOUCH_ACTION_STANDALONE_PINCH",message:"Standalone touch-action: pinch-zoom breaks on iOS Safari (W23); use manipulation or pan-x/pan-y."});let r=i?.overflowX??"",s=i?.overflowY??"";return d==="none"&&(r==="auto"||r==="scroll"||s==="auto"||s==="scroll")&&e.push({code:"TOUCH_ACTION_NONE_ON_SCROLLER",message:"touch-action: none on a scrollable container disables native touch scrolling."}),!Fn.has(o.tagName)&&o.getAttribute("tabindex")===null&&e.push({code:"NOT_KEYBOARD_FOCUSABLE",message:'Gesture surface lacks tabindex; add tabindex="0" for WCAG 2.2 keyboard operation.'}),e}var It=new WeakMap;function ie(o){let e=It.get(o);return e||It.set(o,e={}),e}function Fe(o){return o.claimPinchZoom||o.claimPanX&&o.claimPanY?"none":o.claimPanX?o.preservePinchZoom?"pan-y pinch-zoom":"pan-y":o.claimPanY?o.preservePinchZoom?"pan-x pinch-zoom":"pan-x":""}function Dt(o,e){let a=!!e.signal?.aborted,t=e.onEmit,i=ie(o),n=new AbortController,d="style"in o?o.style:null,r=null,s=new We({gestures:e.gestures,invokeHandlers:!a,onRequestCapture:c=>i.captureEpoch?.(c),onEmit:c=>y.emit(c)}),p=c=>{if(!d||!r)return;let u=c||r[0];u?d.setProperty("touch-action",u,c?"":r[1]):d.removeProperty("touch-action")},y={target:o,session:s,signal:n.signal,touchActionMode:e.touchActionMode??"auto",dispatch(c){a||(e.onFrame?.(c),s.dispatch(c))},emit(c){t?.(c)},update(c){a||(c.onEmit!==void 0&&(t=c.onEmit),c.gestures!==void 0&&s.updateOptions({gestures:c.gestures}),c.touchActionMode&&(y.touchActionMode=c.touchActionMode),y.touchActionMode==="auto"&&p(Fe(s.policy)))}};if(a)s.dispose();else{e.projector&&(i.projector=e.projector),(i.sessions??=new Set).add(s);for(let c of e.plugins??[])c(y);d&&y.touchActionMode==="auto"&&(r=[d.getPropertyValue("touch-action"),d.getPropertyPriority("touch-action")],p(Fe(s.policy)));for(let c of e.sensors??[])c.connect(o,u=>y.dispatch(u),n.signal);e.signal?.addEventListener("abort",P,{once:!0})}function P(){a||(a=!0,n.abort(),p(""),i.sessions?.delete(s),e.projector&&i.projector===e.projector&&(i.projector=null),s.dispose())}return{element:o,session:s,get isDisposed(){return a},update:c=>y.update(c),trigger:c=>y.dispatch(c),dispose:P}}var Lt=Symbol.for("@gestures/coord:v1"),zn=64;function Ft(o){if(o.parentElement)return o.parentElement;let e=o.getRootNode();return e instanceof ShadowRoot?e.host:null}var ct=class{#o=new WeakMap;#n=new Map;#e=new Map;get activeEpochCount(){return this.#e.size}registerSurface(e,a,t){let i={id:a,el:e,cb:t};return this.#o.set(e,i),this.#n.set(a,i),()=>{this.#o.get(e)===i&&this.#o.delete(e),this.#n.delete(a);for(let n of this.#e.values())n.barriers.delete(a),n.states.delete(a),n.owner===a&&(n.owner=null,n.ownerMinContacts=0)}}observe(e,a){let t=this.#t(e);t.states.has(a)||t.states.set(a,"observing")}registerBarrier(e,a){let t=this.#t(e);t.barriers.add(a),t.states.has(a)||t.states.set(a,"observing")}releaseBarrier(e,a){this.#e.get(e)?.barriers.delete(a)}claim(e,a,t={}){let i=this.#t(e),n=t.minContacts??1;for(let d of i.barriers)if(d!==a)return i.states.set(a,"waiting-barrier"),"waiting-barrier";if(i.owner===a)return"claimed";if(i.owner!==null)if(n>=2&&i.ownerMinContacts<2){let d=i.owner;i.states.set(d,"preempted"),this.#n.get(d)?.cb.onPreempt(e)}else return i.states.set(a,"denied"),"denied";i.owner=a,i.ownerMinContacts=n,i.states.set(a,"claimed");for(let[d,r]of i.states)d!==a&&(r==="observing"||r==="waiting-barrier")&&(i.states.set(d,"denied"),this.#n.get(d)?.cb.onDeny(e));return"claimed"}yieldBoundary(e,a,t,i){let n=this.#e.get(e),d=this.#o.get(a);if(!n||!d||n.owner!==d.id)return!1;let r=Ft(a);for(;r;){let s=this.#o.get(r);if(s&&n.states.has(s.id)){let p=n.states.get(s.id);if(p==="observing"||p==="denied"||p==="waiting-barrier")return n.states.set(d.id,"yielded"),n.owner=s.id,n.states.set(s.id,"claimed"),s.cb.onYieldReceive(t,i),!0}r=Ft(r)}return!1}endEpoch(e){this.#e.delete(e)}#t(e){let a=this.#e.get(e);if(!a){if(this.#e.size>=zn){let t=this.#e.keys().next().value;t!==void 0&&this.#e.delete(t)}a={owner:null,ownerMinContacts:0,states:new Map,barriers:new Set},this.#e.set(e,a)}return a}};function zt(o){let e=o,a=e[Lt];return a||(a=new ct,e[Lt]=a),a}var Ot=new WeakMap,On=["pointermove","pointerup","pointercancel","lostpointercapture"];function Hn(o){let e=new Set,a=new Set,t=null,i=(n,d)=>{for(let r of e)r(null,n,d)};return{get isArmed(){return t!==null},registerGuard(n){return a.add(n),()=>{a.delete(n)}},isBlocked(n,d){for(let r of a)if(r(n,d))return!0;return!1},broadcastCancel:i,setActive(n,d){if(d?e.add(n):e.delete(n),e.size>0&&!t){t=new AbortController;let r=o.defaultView??globalThis,s=t.signal,p=(c,u,S,m=!1)=>c.addEventListener(u,S,{passive:!0,capture:m,signal:s}),y=c=>{for(let u of e)u(c)};for(let c of On)p(o,c,y,c==="lostpointercapture");let P=c=>i("window-blur",c.timeStamp);p(r,"blur",P),p(r,"pagehide",P),p(o,"visibilitychange",c=>{o.visibilityState==="hidden"&&P(c)})}else e.size===0&&t&&(t.abort(),t=null)}}}function je(o){let e=Ot.get(o);return e||Ot.set(o,e=Hn(o)),e}function Ve(o,e){if(!o||typeof o.matchMedia!="function")return e(!1),()=>{};let a=o.matchMedia("(prefers-reduced-motion: reduce)");e(!!a.matches);let t=i=>e(!!i.matches);return typeof a.addEventListener=="function"?(a.addEventListener("change",t),()=>a.removeEventListener("change",t)):()=>{}}var dt=Math.PI*2,Gn=1e-6;function Ht(o,e,a,t){let i=a[0]!=="h",n=(i?a==="sideways-lr"?-e:e:o)*(t==="rtl"?-1:1),d=i?a.endsWith("rl")?-o:o:e;return{inlineHandle:n,blockHandle:d,inlineAdvance:-n,blockAdvance:-d,writingMode:a,direction:t}}function Yn(o){let e=((o+Math.PI)%dt+dt)%dt-Math.PI;return e===-Math.PI?Math.PI:e}function Nn(o){let e=o.length,a=0,t=0;for(let r=0;r<e;r++){let s=o[r];a+=s.x,t+=s.y}let i=e?a/e:0,n=e?t/e:0,d=0;for(let r=0;r<e;r++){let s=o[r],p=s.x-i,y=s.y-n;d+=p*p+y*y}return{cx:i,cy:n,span:e>=2?2*Math.sqrt(d/e):0,spp:d}}var Ee=class{#o;#n=[];#e=0;#t=0;#r=0;#a=0;#i=0;#s=0;#h=1;#g=1;#b=0;#d=0;#u=0;#l=1;#c=1;#p=0;#m=0;#y=0;constructor(e={}){this.#o=e.minSpanPx??16}update(e){let a=e.length;if(a===0)return this.#f(0,this.#e,this.#t,0,0,0,1,1,0);let t=a===1?[e[0]]:[...e].sort((S,m)=>S.epoch-m.epoch),i=t.length===this.#n.length;for(let S=0;i&&S<a;S++)t[S]?.epoch!==this.#n[S]?.epoch&&(i=!1);let n=Nn(t);if(!i)return this.#i=this.#d,this.#s=this.#u,this.#h=this.#l,this.#g=this.#c,this.#b=this.#p,this.#n=t.map(S=>({epoch:S.epoch,x:S.x,y:S.y})),this.#e=n.cx,this.#t=n.cy,this.#r=n.span,this.#a=n.spp,this.#m=0,this.#y=0,this.#f(a,n.cx,n.cy,0,0,n.span,1,1,0);let d=this.#i+(n.cx-this.#e),r=this.#s+(n.cy-this.#t),s=d-this.#d,p=r-this.#u,y=1,P=1,c=0,u=a*(this.#o*.5)**2;if(a>=2&&this.#a>=u&&n.spp>=u){let S=0,m=0;for(let l=0;l<a;l++){let b=this.#n[l],w=t[l],f=b.x-this.#e,h=b.y-this.#t,C=w.x-n.cx,R=w.y-n.cy;S+=f*C+h*R,m+=f*R-h*C}let g=Math.hypot(S,m);if(g>Gn*this.#a){let l=g/this.#a,b=n.span/this.#r;if(Number.isFinite(l)&&l>0){let h=this.#h*l;y=this.#l>0?h/this.#l:1,this.#l=h}if(Number.isFinite(b)&&b>0){let h=this.#g*b;P=this.#c>0?h/this.#c:1,this.#c=h}let w=Math.atan2(m,S);this.#y+=Yn(w-this.#m),this.#m=w;let f=this.#b+this.#y;c=f-this.#p,this.#p=f}}return this.#d=d,this.#u=r,this.#f(a,n.cx,n.cy,s,p,n.span,y,P,c)}reset(){this.#n=[],this.#e=this.#t=this.#r=this.#a=0,this.#i=this.#s=this.#b=this.#d=this.#u=this.#p=this.#m=this.#y=0,this.#h=this.#g=this.#l=this.#c=1}#f(e,a,t,i,n,d,r,s,p){return{contactCount:e,centroidX:a,centroidY:t,deltaX:i,deltaY:n,totalX:this.#d,totalY:this.#u,span:d,scale:this.#l,deltaScale:r,rmsScale:this.#c,deltaRmsScale:s,rotationRad:this.#p,deltaRotationRad:p}}};var _n=["touch-action","user-select","-webkit-user-select","-webkit-touch-callout"],Oe=new WeakMap;function Gt(o){let e=o.tagName;return e==="INPUT"||e==="TEXTAREA"||!!o.isContentEditable||o.getAttribute("contenteditable")!==null}function ze(o,e,a,t){if(t)o.setProperty(a,t);else{let i=e.get(a);i?.[0]?o.setProperty(a,i[0],i[1]):o.removeProperty(a)}}function Ue(o,e,a,t,i){if(a&&!t){let n=i();return o.addEventListener(e,n),n}return!a&&t?(o.removeEventListener(e,t),null):t}function ut(o,e){let a=o.style;if(e.leases.size===0){for(let y of e.saved.keys())ze(a,e.saved,y,"");e.ctxListener=Ue(o,"contextmenu",!1,e.ctxListener,()=>()=>{}),e.dragListener=Ue(o,"dragstart",!1,e.dragListener,()=>()=>{}),Oe.delete(o);return}let t=[],i=!1,n=!1;for(let y of e.leases)t.push(y.req),y.mode==="auto"&&(i=!0),y.active&&(n=!0);let d=De(t);i&&ze(a,e.saved,"touch-action",Fe(d));let s=!Gt(o)&&(d.suppressSelection==="surface"||d.suppressSelection==="while-active"&&n)?"none":"";ze(a,e.saved,"user-select",s),ze(a,e.saved,"-webkit-user-select",s),ze(a,e.saved,"-webkit-touch-callout",d.suppressCallout?"none":""),e.ctxListener=Ue(o,"contextmenu",!!d.suppressTouchContextMenu,e.ctxListener,()=>y=>{ie(o).lastPointerType==="touch"&&y.cancelable&&y.preventDefault()});let p=d.suppressNativeDrag??"none";e.dragMode=p,e.dragListener=Ue(o,"dragstart",p!=="none",e.dragListener,()=>y=>{y.cancelable&&(e.dragMode==="surface"&&y.target instanceof Element&&Gt(y.target)||y.preventDefault())})}function Yt(o,e,a={}){let t=Oe.get(o);if(!t){let r=new Map;for(let s of _n)r.set(s,[o.style.getPropertyValue(s),o.style.getPropertyPriority(s)]);t={saved:r,leases:new Set,ctxListener:null,dragListener:null,dragMode:"none"},Oe.set(o,t)}let i={req:e,mode:a.touchActionMode??"auto",active:!1};t.leases.add(i),ut(o,t);let n=!1,d=()=>{let r=Oe.get(o);r&&ut(o,r)};return{update(r,s){n||(i.req=r,s?.touchActionMode&&(i.mode=s.touchActionMode),d())},setActive(r){n||i.active===r||(i.active=r,d())},release(){if(n)return;n=!0;let r=Oe.get(o);r&&(r.leases.delete(i),ut(o,r))}}}var Xn=100;function $n(){return o=>{let e=zt(o.target.ownerDocument),a=null;o.session.updateOptions({onYieldBoundary:(r,s)=>a!==null?e.yieldBoundary(a,o.target,r,s):!1});let t=o.session.surfaceId,i=e.registerSurface(o.target,t,{onDeny:()=>o.session.cancelAll("arbitration-denied"),onPreempt:()=>o.session.cancelAll("escalated"),onYieldReceive:(r,s)=>{o.session.dispatch({kind:"semantic",action:"nudge",deltaX:r,deltaY:s,timeStamp:Date.now(),isTrusted:!0})}});o.signal.addEventListener("abort",i,{once:!0});let n=o.dispatch;o.dispatch=r=>{if(r.kind==="direct"){let s=r.active[0]?.epoch??r.changed[0]?.epoch??null;r.phase==="down"&&s!==null&&(a=s,e.observe(s,t))}n(r),r.kind==="direct"&&(r.phase==="up"||r.phase==="cancel")&&r.active.length===0&&a!==null&&(e.endEpoch(a),a=null)};let d=o.emit;o.emit=r=>{if((r.state==="began"||r.state==="ended")&&a!==null){let s=o.session.getRecognizer(r.recognizerId)?.policy.minContacts??1;if(e.claim(a,t,{minContacts:s})==="denied"){o.session.cancelAll("arbitration-denied");return}}d(r)}}}function Nt(){return o=>{let e=o.target.ownerDocument.defaultView,a=new Map,t=null,i=!1,n=()=>{if(t=null,!(i||a.size===0)){for(let[s,p]of a.values())p(s);a.clear()}},d=()=>{if(t!==null)return;let s=e?.requestAnimationFrame??globalThis.requestAnimationFrame;typeof s=="function"?t=s(n):n()};o.session.updateOptions({deferMove(s,p,y){return a.set(s,[p,y]),d(),!0}});let r=o.emit;o.emit=s=>{(s.state==="ended"||s.state==="cancelled")&&a.delete(s.recognizerId),r(s)},o.signal.addEventListener("abort",()=>{i=!0,t!==null&&((e?.cancelAnimationFrame??globalThis.cancelAnimationFrame)?.(t),t=null),a.clear()},{once:!0})}}function Kn(){return o=>{let e=Ve(o.target.ownerDocument.defaultView,a=>{o.session.updateMetrics({reducedMotion:a})});o.signal.addEventListener("abort",e,{once:!0})}}function qn(){return o=>{let e=o.target.ownerDocument.defaultView,a=ie(o.target),t="horizontal-tb",i="ltr";if(e&&typeof e.getComputedStyle=="function"){let r=e.getComputedStyle(o.target);t=r.writingMode||"horizontal-tb",i=r.direction==="rtl"?"rtl":"ltr"}o.session.updateMetrics({visualScale:e?.visualViewport?.scale??1,writingMode:t,direction:i}),o.session.updateOptions({projectLogical:Ht});let n=null;typeof ResizeObserver=="function"&&(n=new ResizeObserver(r=>{let s=r[0]?.contentRect;s&&o.session.updateMetrics({width:s.width,height:s.height}),a.projector?.invalidate()}),n.observe(o.target));let d=()=>{o.session.updateMetrics({visualScale:e?.visualViewport?.scale??1}),a.projector?.invalidate()};e?.visualViewport?.addEventListener?.("resize",d,{passive:!0,signal:o.signal}),o.signal.addEventListener("abort",()=>{n?.disconnect(),n=null},{once:!0})}}function Wn(o,e){let a=je(o),t=o.defaultView??globalThis,i=new AbortController,n={capture:!0,passive:!0,signal:i.signal},d={passive:!0,signal:i.signal},r=!1,s=-1/0;o.addEventListener("compositionstart",()=>{r=!0,a.broadcastCancel("ime-composition",Date.now())},n),o.addEventListener("compositionend",c=>{r=!1,s=c.timeStamp},n);let p=c=>a.broadcastCancel("environment-change",c.timeStamp);t.addEventListener("orientationchange",p,d),o.addEventListener("fullscreenchange",p,d),o.addEventListener("pointerlockchange",p,d),t.addEventListener("dragstart",c=>{c.defaultPrevented||a.broadcastCancel("drag-start",c.timeStamp)},{capture:!1,passive:!0,signal:i.signal});let y=a.registerGuard((c,u)=>{if(r||c.timeStamp-s<Xn)return!0;try{let S=o.querySelector("dialog:modal");if(!S)return!1;let m=c.composedPath?.()[0]??c.target;return!S.contains(u)||m instanceof Element&&!S.contains(m)}catch{return!1}}),P=()=>{i.abort(),y()};return e.addEventListener("abort",P,{once:!0}),P}function Bn(){return o=>{let e=o.target;if(!("style"in e))return;let a=o.touchActionMode;o.touchActionMode="manual";let t=Yt(e,o.session.policy,{touchActionMode:a});o.signal.addEventListener("abort",()=>t.release(),{once:!0});let i=o.dispatch;o.dispatch=r=>{i(r),t.setActive(o.session.isActive)};let n=o.emit;o.emit=r=>{n(r),t.setActive(o.session.isActive)};let d=o.update;o.update=r=>{d(r),o.touchActionMode="manual",t.update(o.session.policy,r.touchActionMode?{touchActionMode:r.touchActionMode}:void 0)}}}function jn(){return o=>{Wn(o.target.ownerDocument,o.signal)}}function _t(){return[$n(),Bn(),Kn(),qn(),jn()]}function Xt(o={}){return{id:"hover",connect(e,a,t){if(t.aborted)return;let i=ie(e),n=o.allowedDeviceKinds;e.addEventListener("pointermove",d=>{let r=d;if(r.buttons!==0)return;let s=r.pointerType||"mouse";if(n&&!n.includes(s))return;let p=i.projector?.projectPoint(r.clientX,r.clientY),y={epoch:$e(0),pointerId:r.pointerId,deviceKind:s,isPrimary:r.isPrimary,x:p?.x??r.clientX,y:p?.y??r.clientY,width:r.width>0?r.width:1,height:r.height>0?r.height:1,pressure:r.pressure||0,hasPressure:!1,altitudeAngle:Math.PI/2,azimuthAngle:0,tiltX:r.tiltX||0,tiltY:r.tiltY||0,twist:r.twist||0,tangentialPressure:r.tangentialPressure||0,button:r.button,buttons:0,isEraser:!1,timeStamp:r.timeStamp,isTrusted:r.isTrusted};a({kind:"direct",phase:"hover",timeStamp:r.timeStamp,changed:[y],active:[],coalesced:[y],predicted:[],isTrusted:r.isTrusted,modifiers:Ie(r),nativeEvent:r})},{passive:!0,signal:t})}}}var Vn=32,Un=32,Qn=32,Zn=5,$t=o=>o==="mouse"||o==="pen",pt=o=>o.pointerType||"mouse",Jn=0,Kt=new WeakMap;function qt(o={}){return{id:"pointer",connect(e,a,t){let i=je(e.ownerDocument),n=ie(e),d=o.allowedDeviceKinds,r=new Map,s=new Set,p=(l,b)=>{let w=n.projector?.projectPoint(l.clientX,l.clientY),f=pt(l),h=l,C=h.altitudeAngle??-1,R=l.pressure||0;return{epoch:b,pointerId:l.pointerId,deviceKind:f,isPrimary:l.isPrimary,x:w?.x??l.clientX,y:w?.y??l.clientY,width:l.width>0?l.width:1,height:l.height>0?l.height:1,pressure:R,hasPressure:R>0&&(f==="pen"||R!==.5),altitudeAngle:C>0||f==="pen"&&C===0?C:Math.PI/2,azimuthAngle:h.azimuthAngle||0,tiltX:l.tiltX||0,tiltY:l.tiltY||0,twist:l.twist||0,tangentialPressure:l.tangentialPressure||0,button:l.button,buttons:l.buttons,isEraser:(l.buttons&Qn)!==0||l.button===Zn,timeStamp:l.timeStamp,isTrusted:l.isTrusted}},y=()=>{let l=0;for(let b of r.values())b.deviceKind==="touch"&&l++;n.activeTouchCount=l,i.setActive(g,r.size>0)},P=(l,b)=>{r.delete(l),r.set(l,b)},c=l=>{s.delete(l),r.delete(l)&&y()},u=()=>{r.clear(),s.clear(),y()},S=(l,b,w,f=b)=>{let h=b[0];a({kind:"direct",phase:l,timeStamp:h.timeStamp,changed:b,active:[...r.values()],coalesced:f,predicted:[],isTrusted:w?h.isTrusted:!0,modifiers:w?Ie(w):0,nativeEvent:w})},m=(l,b,w)=>{c(l),S("cancel",[{...b,buttons:0,timeStamp:w.timeStamp}],w)};n.captureEpoch=l=>{for(let[b,w]of r)if(w.epoch===l){if(!s.has(b)&&e.isConnected&&w.buttons&&w.isTrusted)try{e.setPointerCapture(w.pointerId),s.add(b)}catch{}return}};let g=(l,b,w)=>{if(!l){if(!r.size)return;let O=w??Date.now(),N=[...r.values()].map(q=>({...q,buttons:0,timeStamp:O}));u(),S("cancel",N);return}let f=pt(l),h=`${f}:${l.pointerId}`,C=r.get(h);if(!C)return;let R=l.type;if(R!=="lostpointercapture"&&C.isTrusted&&!l.isTrusted)return;let x=$t(f),M=R==="pointerup";if(R==="pointermove"||M){let O=p(l,C.epoch),N=l.buttons;if(M?!(x&&N):x&&!N&&C.buttons){c(h),S("up",[O],l);return}if(P(h,O),M||x&&N!==C.buttons){S("chord",[O],l);return}let q=l.getCoalescedEvents?.();S("move",[O],l,q?.length?q.slice(0,Un).map(W=>p(W,C.epoch)):[O])}else if(R==="pointercancel")m(h,C,l);else{let O=l.target;(O?.isConnected===!1||!e.isConnected||O===e&&s.has(h))&&m(h,C,l)}};e.addEventListener("pointerdown",l=>{let b=l,w=pt(b);if(d&&!d.includes(w)||i.isBlocked(b,e))return;n.lastPointerType=w,n.lastPointerDownTime=b.timeStamp;let f=`${w}:${b.pointerId}`,h=r.get(f);if(h){if(h.isTrusted&&!b.isTrusted)return;if($t(w)){let x=p(b,h.epoch);P(f,x),S("chord",[x],b);return}c(f)}if(b.isPrimary)for(let[x,M]of r)M.deviceKind===w&&M.isPrimary&&x!==f&&c(x);r.size>=Vn&&c(r.keys().next().value);let C=Kt.get(b);C||Kt.set(b,C=$e(++Jn));let R=p(b,C);P(f,R),y(),S("down",[R],b)},{passive:!0,signal:t}),t.addEventListener("abort",()=>{u(),n.captureEpoch=null},{once:!0})}}}function Wt(o={}){let e=o.pixelsPerLine??40,a=o.idleTimeoutMs??150,t=o.discreteZoomFactor??1.12;return{id:"trackpad",connect(i,n,d){if(d.aborted)return;let r=i.ownerDocument,s=r.defaultView??globalThis,p=ie(i),y=new AbortController,P=typeof s.innerHeight=="number"&&s.innerHeight>0?s.innerHeight:800,c=null;typeof ResizeObserver=="function"&&(c=new ResizeObserver(Y=>{let v=Y[0]?.contentRect.height;v&&v>0&&(P=v)}),c.observe(i));let u=!1,S={passive:!0,signal:y.signal},m={capture:!0,passive:!0,signal:y.signal},g=Y=>{Y.key==="Control"&&(u=Y.type==="keydown")};s.addEventListener("keydown",g,m),s.addEventListener("keyup",g,m),s.addEventListener("blur",()=>{u=!1},S),r.addEventListener("visibilitychange",()=>{r.visibilityState==="hidden"&&(u=!1)},S),s.addEventListener("pointermove",Y=>{u=Y.ctrlKey},S);let l=4,b=l-1,w=!1,f=new Float64Array(l),h=0,C=0,R=!1,x=null,M=1,O=0,N=0,q=null,W=()=>{q!==null&&(clearTimeout(q),q=null)},J=Y=>{if(p.shouldInterceptWheel?.(Y)==="intercept")return!0;if(p.sessions){for(let v of p.sessions)if(v.shouldInterceptWheel(Y)==="intercept")return!0}return!1},ee=(Y,v)=>{v&&v.cancelable&&J(Y)&&v.preventDefault(),n(Y)},T=Y=>{if(W(),!x)return;let v=x;x=null,h=0,R=!1;let D={kind:"indirect",phase:"end",timeStamp:Y,x:O,y:N,isDiscrete:!1,isTrusted:!0,modifiers:0};if(v==="pinch"){let k=M;M=1,ee({...D,modality:"pinch",deltaScale:1,scale:k})}else ee({...D,modality:"scroll",deltaX:0,deltaY:0,isMomentum:!1})},z=(Y,v)=>{let D=Y.momentum;if(D!==void 0)return w=!0,!!D&&D!=="none";if(w)return!1;if(h>=3){let k=f[C-1&b],H=f[C-2&b];v>k*1.25&&v>4?R=!1:v>0&&v<=k&&k<=H&&v<H*.85&&(R=!0)}return f[C]=v,C=C+1&b,h<l&&h++,R},G=Y=>{let v=Y,D=v.deltaMode,k=v.deltaX,H=v.deltaY;if(v.ctrlKey&&p.safariGestureActive)return;let A=D===1?e:D===2?P:1,X=k*A,_=H*A,U=p.projector?.projectPoint(v.clientX,v.clientY),$=U?.x??v.clientX,ae=U?.y??v.clientY;O=$,N=ae;let oe=v.ctrlKey?"pinch":"scroll";x!==null&&x!==oe&&T(v.timeStamp);let le=x===null;x=oe;let ce={kind:"indirect",phase:le?"start":"move",timeStamp:v.timeStamp,x:$,y:ae,isTrusted:v.isTrusted,modifiers:Ie(v),nativeEvent:v};if(v.ctrlKey){let de=D!==0||u&&Math.abs(_)>=80&&Number.isInteger(_),re=de?_<0?t:_>0?1/t:1:Math.exp(-Math.max(-50,Math.min(50,_))/100);le&&(M=1),M*=re,ee({...ce,modality:"pinch",deltaScale:re,scale:M,isDiscrete:de},v)}else{let de=D!==0,re=de?!1:z(v,Math.hypot(X,_));ee({...ce,modality:"scroll",deltaX:X,deltaY:_,isMomentum:re,isDiscrete:de},v)}W(),q=setTimeout(()=>T(v.timeStamp+a),a)};i.addEventListener("wheel",G,{passive:!1,signal:y.signal}),d.addEventListener("abort",()=>{W(),y.abort(),c?.disconnect(),c=null},{once:!0})}}}var eo=Math.PI/180,to=["gesturestart","gesturechange","gestureend"];function Bt(){return{id:"webkit-gesture",connect(o,e,a){if(a.aborted||!("GestureEvent"in(o.ownerDocument.defaultView??globalThis)))return;let i=ie(o),n=new AbortController,d=!1,r=1,s=0,p=P=>{let c=P,u=c.type==="gesturestart",S=c.type==="gestureend";if(u?(i.activeTouchCount??0)>0:!d)return;c.cancelable&&c.preventDefault(),u?(d=!0,i.safariGestureActive=!0,r=1,s=0):S&&(d=!1,i.safariGestureActive=!1);let m=typeof c.scale=="number"&&c.scale>0?c.scale:1,g=typeof c.rotation=="number"&&Number.isFinite(c.rotation)?c.rotation:0,l=u?1:r>0?m/r:1,b=u?0:(g-s)*eo;r=m,s=g;let w=c.clientX??0,f=c.clientY??0,h=i.projector?.projectPoint(w,f),C={kind:"indirect",modality:"pinch",phase:u?"start":S?"end":"move",timeStamp:c.timeStamp,x:h?.x??w,y:h?.y??f,deltaScale:l,scale:m,deltaRotationRad:b,isDiscrete:!1,isTrusted:c.isTrusted,modifiers:0,nativeEvent:c};e(C)},y={passive:!1,signal:n.signal};for(let P of to)o.addEventListener(P,p,y);a.addEventListener("abort",()=>{n.abort(),d&&(i.safariGestureActive=!1),d=!1},{once:!0})}}}var jt=1,Vt=2,no=1;function Ut(){return{id:"force-touch",connect(o,e,a){if(a.aborted)return;let t=ie(o),i=new AbortController,n=!1,d=(r,s)=>{let p=typeof s.webkitForce=="number"&&Number.isFinite(s.webkitForce)?s.webkitForce:0,y=p>=Vt?2:p>=jt?1:0,P=y===2?Math.min(1,Math.max(0,p-Vt)):y===1?Math.min(1,Math.max(0,p-jt)):Math.min(1,Math.max(0,p)),c=t.projector?.projectPoint(s.clientX??0,s.clientY??0),u={kind:"indirect",modality:"force",phase:r,timeStamp:s.timeStamp,x:c?c.x:s.clientX??0,y:c?c.y:s.clientY??0,stage:y,stageProgress:P,isTrusted:s.isTrusted,modifiers:0,nativeEvent:s};e(u)};o.addEventListener("webkitmouseforcewillbegin",r=>{r.cancelable&&r.preventDefault()},{passive:!1,signal:i.signal}),o.addEventListener("webkitmouseforcechanged",r=>{let s=r,p=n?"move":"start";n=!0,d(p,s)},{passive:!0,signal:i.signal}),o.addEventListener("webkitmouseforcedown",r=>{n=!0,d("move",r)},{passive:!0,signal:i.signal}),o.addEventListener("webkitmouseforceup",r=>{let s=r;(s.webkitForce??0)===0&&(s.buttons&no)!==0||n&&(n=!1,d("end",s))},{passive:!0,signal:i.signal}),a.addEventListener("abort",()=>i.abort(),{once:!0})}}}var oo=Math.PI/180;function ao(o){if(!(o instanceof HTMLElement))return!1;let e=o.tagName;return e==="INPUT"||e==="TEXTAREA"||e==="SELECT"||o.isContentEditable}function Qt(o={}){let e=o.enableKeyboard!==!1,a=o.stepPx??24,t=o.shiftMultiplier??4,i=o.zoomFactor??1.2,n=(o.rotateStepDeg??15)*oo,d=o.pointerClickWindowMs??600;return{id:"a11y",connect(r,s,p){if(p.aborted)return;let y=ie(r),P=new AbortController;r.addEventListener("click",c=>{let u=c;if(!(u.detail===0||u.pointerId===-1||u.timeStamp-(y.lastPointerDownTime??-1/0)>d))return;let m={kind:"semantic",action:"tap",timeStamp:u.timeStamp,isTrusted:u.isTrusted};s(m)},{passive:!0,signal:P.signal}),e&&r.addEventListener("keydown",c=>{let u=c;if(ao(u.target))return;let S=u.shiftKey?a*t:a,m=null;switch(u.key){case"ArrowLeft":m={kind:"semantic",action:"nudge",deltaX:-S,deltaY:0,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"ArrowRight":m={kind:"semantic",action:"nudge",deltaX:S,deltaY:0,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"ArrowUp":m={kind:"semantic",action:"nudge",deltaX:0,deltaY:-S,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"ArrowDown":m={kind:"semantic",action:"nudge",deltaX:0,deltaY:S,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"+":case"=":m={kind:"semantic",action:"zoom",scaleFactor:i,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"-":case"_":m={kind:"semantic",action:"zoom",scaleFactor:1/i,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"[":m={kind:"semantic",action:"rotate",deltaRotationRad:-n,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"]":m={kind:"semantic",action:"rotate",deltaRotationRad:n,timeStamp:u.timeStamp,isTrusted:u.isTrusted};break;case"Escape":m={kind:"semantic",action:"cancel",timeStamp:u.timeStamp,isTrusted:u.isTrusted};break}m&&(u.cancelable&&u.preventDefault(),s(m))},{passive:!1,signal:P.signal}),p.addEventListener("abort",()=>P.abort(),{once:!0})}}}var ro=0;function se(o,e){return e!==void 0?{id:ot(e),explicitId:!0}:{id:ot(`${o}#${++ro}`),explicitId:!1}}function me(o){let e=o.length;if(e===0)return{x:0,y:0};let a=0,t=0;for(let i=0;i<e;i++){let n=o[i];a+=n.x,t+=n.y}return{x:a/e,y:t/e}}function ye(o,e,a){return(a??(o==="mouse"?4:10))/Math.max(1,e)}function Qe(o={}){let{id:e,explicitId:a}=se("tap",o.id),t={...o},i=0,n=!1,d=0,r=0,s=0,p=0,y=0,P=-1/0,c=0,u=0,S=0,m="touch",g,l,b=new Map,w=x=>{x&&(g!==void 0&&x.cancelTimer(g),l!==void 0&&x.cancelTimer(l)),g=void 0,l=void 0},f=()=>{i=0,n=!1,d=r=s=p=y=c=u=S=0,P=-1/0,g=void 0,l=void 0,b.clear()},h=x=>(w(x),f(),{state:"failed"}),C=(x,M)=>{for(let O of x){let N=b.get(O.pointerId);if(N&&Math.hypot(O.x-N[0],O.y-N[1])>M)return!0}return!1};return{id:e,explicitId:a,kind:"tap",get policy(){return{minContacts:t.pointers??1}},handlers:{onRecognize:x=>t.onRecognize?.(x),onSync:(x,M)=>t.onSync?.(x,M)},get config(){return t},updateOptions(x){t={...t,...x}},onFrame(x,M){let O=t.taps??1,N=t.pointers??1;if(x.kind==="semantic")return x.action==="tap"&&O===1?{state:"ended",payload:{x:M.metrics.width*.5,y:M.metrics.height*.5,taps:1,pointers:1,deviceKind:"semantic",timeStamp:x.timeStamp,isTrusted:x.isTrusted}}:{state:"idle"};let q=()=>({state:i>0||n?"possible":"idle"});if(x.kind!=="direct")return q();let W=t.maxDurationMs??300,J=t.maxIntervalMs??300,ee=t.interTapSlopPx??100;if(x.phase==="down"){if(x.active.length>N)return h(M);let T=x.active[0];if(!T)return{state:"idle"};let z=me(x.active);if(n)S=Math.max(S,x.active.length);else{if(m=T.deviceKind,i>0){let G=x.timeStamp-P,Y=t.minIntervalMs??(m==="touch"?40:0);if(G<Y||G>J||Math.hypot(z.x-c,z.y-u)>ee)return h(M)}w(M),b.clear(),n=!0,d=x.timeStamp,S=x.active.length,g=M.scheduleTimer(W)}r=p=z.x,s=y=z.y;for(let G of x.changed)b.set(G.pointerId,[G.x,G.y]);return{state:"possible"}}if(x.phase==="move"){if(!n)return q();let T=me(x.active);p=T.x,y=T.y;let z=ye(m,M.metrics.visualScale,t.slopPx);return C(x.active,z)||Math.hypot(T.x-r,T.y-s)>z?h(M):{state:"possible"}}if(x.phase==="up"){if(!n)return q();let T=ye(m,M.metrics.visualScale,t.slopPx);if(C(x.changed,T))return h(M);if(N===1&&x.changed[0]&&(p=x.changed[0].x,y=x.changed[0].y),x.active.length>0)return{state:"possible"};if(w(M),n=!1,b.clear(),x.timeStamp-d>W||S!==N)return h();if(t.bounds){let z=t.boundsHysteresisPx??0,G=t.bounds;if(p<G.minX-z||p>G.maxX+z||y<G.minY-z||y>G.maxY+z)return h()}if(i++,P=x.timeStamp,c=p,u=y,i===O){let z={x:p,y,taps:i,pointers:N,deviceKind:m,timeStamp:x.timeStamp,isTrusted:x.isTrusted};return f(),{state:"ended",payload:z}}return l=M.scheduleTimer(J),{state:"possible"}}return x.phase==="cancel"?h(M):q()},onTimer(x,M,O){return x===g||x===l?h(O):{state:i>0||n?"possible":"idle"}},onCancel(x,M){w(M),f()},reset:f}}function Zt(o={}){let{id:e,explicitId:a}=se("hold",o.id),t={...o},i=!1,n=!1,d=0,r=0,s=0,p=0,y=0,P,c="touch",u=!0,S,m,g=f=>{f&&(S!==void 0&&f.cancelTimer(S),m!==void 0&&f.cancelTimer(m)),S=void 0,m=void 0},l=()=>{i=!1,n=!1,d=r=s=p=y=0,P=void 0,S=void 0,m=void 0},b=(f,h)=>({x:p,y,durationMs:Math.max(0,h-d),stage:f,deviceKind:c,timeStamp:h,isTrusted:u});return{id:e,explicitId:a,kind:"hold",get policy(){return{minContacts:t.pointers??1,suppressCallout:!0,suppressSelection:"while-active",suppressTouchContextMenu:t.suppressTouchContextMenu??!0}},handlers:{onStart:f=>t.onStart?.(f),onMove:f=>t.onMove?.(f),onEnd:f=>t.onEnd?.(f),onCancel:f=>t.onCancel?.(f),onRecognize:f=>t.onRecognize?.(f),onSync:(f,h)=>t.onSync?.(f,h)},get config(){return t},updateOptions(f){t={...t,...f}},onFrame(f,h){if(f.kind!=="direct")return{state:n?"changed":i?"possible":"idle"};let C=t.pointers??1,R=t.delayMs??400,x=t.highlightDelayMs??100;if(f.phase==="down"){if(f.active.length>C){g(h);let M=n;return l(),{state:M?"cancelled":"failed"}}if(f.active.length===C){let M=me(f.active),O=f.active[0];i=!0,n=!1,d=f.timeStamp,r=p=M.x,s=y=M.y,P=O?.epoch,c=O?.deviceKind??"touch",u=f.isTrusted,g(h),x>0&&x<R&&(S=h.scheduleTimer(x)),m=h.scheduleTimer(R)}return{state:"possible"}}if(f.phase==="move"){if(!i)return{state:"idle"};let M=me(f.active);if(p=M.x,y=M.y,u=f.isTrusted,!n){let O=ye(c,h.metrics.visualScale,t.slopPx);return Math.hypot(p-r,y-s)>O?(g(h),l(),{state:"failed"}):{state:"possible"}}return t.allowableMovementPx!==void 0&&Math.hypot(p-r,y-s)>t.allowableMovementPx?(g(h),l(),{state:"cancelled"}):{state:"changed",payload:b("held",f.timeStamp)}}if(f.phase==="up"){if(!i)return{state:"idle"};if(f.active.length>0&&!n)return{state:"possible"};if(g(h),n){let M=b("held",f.timeStamp);return l(),{state:"ended",payload:M}}return l(),{state:"failed"}}if(f.phase==="cancel"){let M=n;return g(h),l(),{state:M?"cancelled":"failed"}}return{state:n?"changed":i?"possible":"idle"}},onTimer(f,h,C){return f===S&&i&&!n?(S=void 0,t.onHighlight?.(b("highlight",h)),{state:"possible"}):f===m&&i&&!n?(m=void 0,n=!0,P!==void 0&&C.requestCapture(P),{state:"began",payload:b("held",h)}):{state:n?"changed":i?"possible":"idle"}},onCancel(f,h){g(h),l()},reset:l}}var mt={vx:0,vy:0,speed:0};function io(o,e,a,t){if(a<2)return 0;let i=o[a-1],n=a>4,d=0,r=0,s=0,p=0,y=0,P=0,c=0,u=0;for(let R=0;R<a;R++){let x=i-o[R],M=n&&t?t(x):1,O=-x*.001,N=e[R],q=M*O,W=q*O;d+=M,r+=q,s+=W,P+=M*N,c+=q*N,n&&(p+=W*O,y+=W*O*O,u+=W*N)}let S=1/d,m=s-r*r*S,g=c-r*P*S,l=Math.abs(m)<1e-10?0:g/m;if(!n)return l;let b=p-r*s*S,w=u-s*P*S,f=y-s*s*S,h=m*f-b*b,C=Math.abs(h)<1e-10?l:(g*f-w*b)/h;return Number.isFinite(C)?C:0}function He(){return{name:"lsq2-restricted",compute(o,e,a){let t=io(o,e,a),i=e[a-1]-e[0];return i!==0&&t*i<0?0:t}}}function Jt(){return{name:"impulse",compute(o,e,a){let t=0,i=!0;for(let d=0;d<a-1;d++){let r=(o[d+1]-o[d])*.001;if(r<=0)continue;let s=(e[d+1]-e[d])/r;t+=(s-Math.sign(t)*Math.sqrt(2*Math.abs(t)))*Math.abs(s),i&&(t*=.5,i=!1)}let n=Math.sign(t)*Math.sqrt(2*Math.abs(t));return Number.isFinite(n)?n:0}}}var Re=class{constructor(e={}){let a=e.strategy??He(),t=e.horizonMs??100,i=e.assumeStoppedMs??40,n=e.mouseLiftGapToleranceMs??i,d=e.minSampleGapMs??1,r=e.minSpeed??50,s=e.maxSpeed??8e3,p=new Float64Array(32),y=new Float64Array(32),P=new Float64Array(32),c=new Float64Array(32),u=new Float64Array(32),S=new Float64Array(32),m=0,g=0,l=-1/0,b=()=>{m=0,g=0,l=-1/0},w=(f,h)=>f-l>(h?n:i);return Object.setPrototypeOf({addSample(f,h,C){if(!Number.isFinite(f+h+C))return;let R=m;if(g>0){let x=f-l;if(x<0)return;if(x>i)b(),R=0;else if(x<d){R=m-1&31,p[R]=f,y[R]=h,P[R]=C,l=f;return}}p[R]=f,y[R]=h,P[R]=C,m=R+1&31,g<32&&g++,l=f},endSample(f,h=!1){g>0&&w(f,h)&&b()},compute(f,h=!1){if(g<2||f!==void 0&&w(f,h))return mt;let C=l-t,R=m-g&31,x=0;for(let W=0;W<g;W++){let J=R+W&31,ee=p[J];ee>=C&&(c[x]=ee,u[x]=y[J],S[x]=P[J],x++)}if(x<2)return mt;let M=f??l,O=a.compute(c,u,x,M),N=a.compute(c,S,x,M),q=Math.hypot(O,N);if(!Number.isFinite(q)||q<r)return mt;if(q>s){let W=s/q;O*=W,N*=W,q=s}return{vx:O,vy:N,speed:q}},reset:b},new.target.prototype)}};var so={vx:0,vy:0,speed:0};function en(o={}){let{id:e,explicitId:a}=se("pan",o.id),t={...o},i=new Re({strategy:t.velocityStrategy??He(),assumeStoppedMs:80}),n="",d=0,r=0,s=0,p=0,y=0,P=0,c="idle",u=null,S=0,m=0,g=0,l=0,b=0,w=0,f=0,h=null,C=!1,R="touch",x=T=>{let z=me(T),G=T.length===1?String(T[0].epoch):T.map(Y=>Y.epoch).sort((Y,v)=>Y-v).join(",");return G!==n?(n=G,s=y,p=P,d=z.x,r=z.y):(y=s+(z.x-d),P=p+(z.y-r)),z},M=()=>{i.reset(),n="",c="idle",u=null,h=null,d=r=s=p=y=P=S=m=g=l=b=w=f=0,C=!1},O=(T,z)=>{let G=u??(t.axis==="x"||t.axis==="y"?t.axis:"both");return G==="x"?[T,0]:G==="y"?[0,z]:[T,z]},N=(T,z,G,Y,v,D,k,H,A,X)=>{let _=!!t.physical;return{state:T,payload:{x:Y,y:v,deltaX:D,deltaY:k,totalX:w,totalY:f,vx:H.vx,vy:H.vy,speed:H.speed,lockedAxis:u,logical:_?{inlineHandle:D,blockHandle:k,inlineAdvance:-D,blockAdvance:-k,writingMode:z.metrics.writingMode,direction:z.metrics.direction}:z.projectLogical(D,k),physical:_,reducedMotion:z.metrics.reducedMotion,pointers:A,modality:X,timeStamp:G.timeStamp,isTrusted:G.isTrusted}}},q=(T,z,G)=>{if(!t.canConsume)return[z,G,!1];let{consumedX:Y,consumedY:v}=t.canConsume(z,G),D=z-Y,k=G-v;return(Math.abs(D)>1e-6||Math.abs(k)>1e-6)&&Math.abs(Y)<1e-6&&Math.abs(v)<1e-6&&T.yieldBoundary(D,k)?[0,0,!0]:[Y,v,!1]},W=T=>(M(),{state:T?"cancelled":"failed"}),J=(T,z,G)=>{let Y=Math.abs(z),v=Math.abs(G);return T==="x"&&Y<v||T==="y"&&v<Y};return{id:e,explicitId:a,kind:"pan",get policy(){let T=t.axis??"both";return{claimPanX:T!=="y",claimPanY:T!=="x",preservePinchZoom:!!t.preservePinchZoom,suppressSelection:"while-active",suppressNativeDrag:"surface",requireTick1Wheel:t.acceptWheel??!0,minContacts:t.pointers??1}},handlers:{onStart:T=>t.onStart?.(T),onMove:T=>t.onMove?.(T),onEnd:T=>t.onEnd?.(T),onCancel:T=>t.onCancel?.(T),onSync:(T,z)=>t.onSync?.(T,z)},get config(){return t},updateOptions(T){t={...t,...T}},shouldInterceptWheel(T){let z=t.axis??"both";if(t.acceptWheel===!1||T.modality!=="scroll"||T.isMomentum&&!t.acceptMomentum||!T.deltaX&&!T.deltaY||J(z,T.deltaX,T.deltaY))return"passthrough";if(t.canConsume){let[G,Y]=z==="x"?[T.deltaX,0]:z==="y"?[0,T.deltaY]:[T.deltaX,T.deltaY],v=t.canConsume(G,Y);if(Math.abs(v.consumedX)<1e-6&&Math.abs(v.consumedY)<1e-6)return"passthrough"}return"intercept"},onActivate(T){M(),T.activeContacts.length>0&&(x(T.activeContacts),c="possible",C=!0,R=T.activeContacts[0]?.deviceKind??"touch")},onFrame(T,z){let G=t.axis??"both",Y=()=>({state:c==="active"?"changed":"idle"});if(T.kind==="semantic"){if(T.action==="nudge"&&t.acceptSemantic!==!1){let[k,H]=O(T.deltaX,T.deltaY);return w+=k,f+=H,N("changed",z,T,0,0,k,H,so,1,"semantic")}return Y()}if(T.kind==="indirect"){let k=T.modality==="scroll"&&t.acceptWheel!==!1,H=T.modality==="delta"&&t.acceptDelta!==!1;if(!k&&!H)return Y();let A=k?"wheel":"delta";if(h&&h!==A)return{state:"changed"};let X=h===A,_=k?T.x:0,U=k?T.y:0,$=k?0:1;if(T.phase==="cancel"||T.phase==="end"){if(!X)return{state:T.phase==="cancel"?"failed":"idle"};if(T.phase==="cancel"&&k)return W(!0);let re=N(T.phase==="cancel"?"cancelled":"ended",z,T,_,U,0,0,i.compute(T.timeStamp),$,A);return M(),re}if(k){if(T.isMomentum&&!t.acceptMomentum)return{state:X?"changed":"idle"};if(!X){if(!T.deltaX&&!T.deltaY)return{state:"idle"};if(J(G,T.deltaX,T.deltaY))return{state:"failed"};u=G==="lock"?Math.abs(T.deltaX)>=Math.abs(T.deltaY)?"x":"y":G}}let[ae,oe]=O(T.deltaX,T.deltaY),[le,ce,de]=k?q(z,ae,oe):[ae,oe,!1];return de?(M(),{state:"cancelled",cancelReason:"yielded"}):(w+=le,f+=ce,i.addSample(T.timeStamp,w,f),h=A,c="active",N(X?"changed":"began",z,T,_,U,le,ce,i.compute(T.timeStamp),$,A))}if(T.kind!=="direct")return Y();if(h&&h!=="direct")return{state:"changed"};let v=t.pointers??1,D=t.maxPointers??1/0;if(T.phase==="down")return T.active.length>D?W(c==="active"):(T.active.length>=v&&(x(T.active),R=T.active[0]?.deviceKind??"touch",c==="idle"&&(c="possible",i.addSample(T.timeStamp,y,P))),{state:c==="active"?"changed":c});if(T.phase==="move"||T.phase==="chord"){if(c==="idle"||T.active.length<v)return{state:c==="active"?"changed":c};let k=x(T.active),H=T.coalesced.length>0?T.coalesced:T.changed;if(T.active.length===1&&H.length>1)for(let re=0;re<H.length-1;re++){let ue=H[re];ue&&i.addSample(ue.timeStamp,s+(ue.x-d),p+(ue.y-r))}i.addSample(T.timeStamp,y,P);let A=Math.hypot(y,P),X=c==="possible";if(X){let re=C?0:ye(R,z.metrics.visualScale,t.slopPx);if(A<re)return{state:"possible"};let ue=Math.max(1,Math.tan((t.lockAngleDeg??30)*Math.PI/180)),be=Math.abs(y),Se=Math.abs(P);if(G==="x"&&Se>be*ue||G==="y"&&be>Se*ue)return W(!1);G==="lock"?(u=be>=Se?"x":"y",l=y,b=P):u=G,g=re,S=A>0?y/A*re:0,m=A>0?P/A*re:0,c="active",h="direct";let ve=T.active[0];ve&&z.requestCapture(ve.epoch)}else G==="lock"&&u!=="both"&&t.breakoutDistancePx!==void 0&&Math.abs(u==="x"?P-b:y-l)>=t.breakoutDistancePx&&(u="both");let _=t.catchUpDistancePx??32,U=_>0?Math.min(1,Math.max(0,(A-g)/_)):0,$=U*U*(3-2*U),[ae,oe]=O(y-S*(1-$),P-m*(1-$)),[le,ce,de]=q(z,ae-w,oe-f);return de?(M(),{state:"cancelled",cancelReason:"yielded"}):(w+=le,f+=ce,N(X?"began":"changed",z,T,k.x,k.y,le,ce,i.compute(T.timeStamp,R==="mouse"),T.active.length,"direct"))}if(T.phase==="up"){if(T.active.length>=v&&c==="active")return x(T.active),{state:"changed"};if(c==="active"){let k=R==="mouse";i.endSample(T.timeStamp,k);let H=T.changed[0],A=N("ended",z,T,H?.x??0,H?.y??0,0,0,i.compute(T.timeStamp,k),T.active.length,"direct");return M(),A}return W(!1)}return T.phase==="cancel"?W(c==="active"):{state:c==="active"?"changed":c}},onCancel(){M()},reset:M}}function tn(o={}){let{id:e,explicitId:a}=se("swipe",o.id),t={...o},i=new Re({strategy:t.velocityStrategy??Jt(),minSpeed:0}),n=!1,d=!1,r=0,s=0,p=0,y=0,P=0,c="touch",u=()=>{n=!1,d=!1,r=s=p=y=P=0,i.reset()};return{id:e,explicitId:a,kind:"swipe",get policy(){let m=t.directions??["left","right","up","down"],g=m.includes("left")||m.includes("right"),l=m.includes("up")||m.includes("down");return{claimPanX:g,claimPanY:l,minContacts:t.pointers??1}},handlers:{onRecognize:m=>t.onRecognize?.(m),onSync:(m,g)=>t.onSync?.(m,g)},get config(){return t},updateOptions(m){t={...t,...m}},onFrame(m,g){if(m.kind!=="direct")return{state:n?"possible":"idle"};let l=t.pointers??1;if(m.phase==="down"){if(m.active.length>l)return u(),{state:"failed"};if(m.active.length===l){let b=me(m.active);n=!0,d=!1,r=m.timeStamp,s=y=b.x,p=P=b.y,c=m.active[0]?.deviceKind??"touch",i.reset(),i.addSample(m.timeStamp,b.x,b.y)}return{state:"possible"}}if(m.phase==="move"||m.phase==="chord"){if(!n)return{state:"idle"};let b=me(m.active);if(y=b.x,P=b.y,d=!0,m.active.length===1&&m.coalesced.length>0){let w=-1/0;for(let f=0;f<m.coalesced.length;f++){let h=m.coalesced[f];h&&(i.addSample(h.timeStamp,h.x,h.y),w=h.timeStamp)}m.timeStamp>w&&i.addSample(m.timeStamp,b.x,b.y)}else i.addSample(m.timeStamp,b.x,b.y);return m.timeStamp-r>(t.maxDurationMs??500)?(u(),{state:"failed"}):{state:"possible"}}if(m.phase==="up"){if(!n)return{state:"idle"};let b=m.changed[0];if(b&&(y=b.x,P=b.y,d||i.addSample(m.timeStamp,b.x,b.y)),m.active.length>0)return{state:"possible"};let w=m.timeStamp-r,f=y-s,h=P-p,C=Math.hypot(f,h);i.endSample(m.timeStamp,c==="mouse");let R=i.compute(m.timeStamp,c==="mouse");u();let x=t.minDistancePx??30,M=t.minVelocityPxPerSec??300,O=t.maxDurationMs??500,N=Math.tan((t.maxAngleDeg??35)*Math.PI/180),q=t.directions??["left","right","up","down"];if(w>O||C<x)return{state:"failed"};let W=Math.abs(f)>=Math.abs(h),J=W?f:h,ee=W?h:f,T=W?R.vx:R.vy;if(Math.abs(ee)>Math.abs(J)*N)return{state:"failed"};if(T*J<=0||Math.abs(T)<M)return{state:"failed"};let z=W?f>0?"right":"left":h>0?"down":"up";return q.includes(z)?{state:"ended",payload:{direction:z,deltaX:f,deltaY:h,vx:R.vx,vy:R.vy,speed:R.speed,durationMs:w,logical:g.projectLogical(f,h),timeStamp:m.timeStamp,isTrusted:m.isTrusted}}:{state:"failed"}}return m.phase==="cancel"?(u(),{state:"failed"}):{state:n?"possible":"idle"}},onCancel(){u()},reset:u}}function nn(o={}){let{id:e,explicitId:a}=se("pinch",o.id),t={...o},i=new Ee({minSpanPx:t.minSpanPx??16}),n="idle",d=0,r=1,s=0,p=0,y=!1,P=()=>{i.reset(),n="idle",d=0,r=1,s=p=0,y=!1};return{id:e,explicitId:a,kind:"pinch",get policy(){return{claimPinchZoom:!0,requireTick1Wheel:t.acceptIndirect!==!1,requireSafariGesture:t.acceptIndirect!==!1,minContacts:2}},handlers:{onStart:u=>t.onStart?.(u),onMove:u=>t.onMove?.(u),onEnd:u=>t.onEnd?.(u),onCancel:u=>t.onCancel?.(u),onSync:(u,S)=>t.onSync?.(u,S)},get config(){return t},updateOptions(u){t={...t,...u}},shouldInterceptWheel(u){return t.acceptIndirect!==!1&&u.modality==="pinch"?"intercept":"passthrough"},onFrame(u,S){if(u.kind==="semantic"){if(u.action==="zoom"&&t.acceptSemantic!==!1){let m=u.scaleFactor>0?u.scaleFactor:1;return r*=m,{state:"changed",payload:{scale:r,deltaScale:m,focalX:u.x??S.metrics.width*.5,focalY:u.y??S.metrics.height*.5,span:0,pointers:0,modality:"semantic",isDiscrete:!0,timeStamp:u.timeStamp,isTrusted:u.isTrusted}}}return{state:n==="active"?"changed":"idle"}}if(u.kind==="indirect"&&u.modality==="pinch"&&t.acceptIndirect!==!1){if(n==="active"&&!y)return{state:"changed"};if(u.phase==="cancel"){let g=y;return P(),{state:g?"cancelled":"failed"}}if(u.phase==="end"){if(!y)return{state:"idle"};let g={scale:u.scale,deltaScale:1,focalX:u.x,focalY:u.y,span:0,pointers:0,modality:"indirect",isDiscrete:u.isDiscrete,timeStamp:u.timeStamp,isTrusted:u.isTrusted};return P(),{state:"ended",payload:g}}let m=!y;return y=!0,n="active",r=u.scale,s=u.x,p=u.y,{state:m?"began":"changed",payload:{scale:u.scale,deltaScale:u.deltaScale,focalX:u.x,focalY:u.y,span:0,pointers:0,modality:"indirect",isDiscrete:u.isDiscrete,timeStamp:u.timeStamp,isTrusted:u.isTrusted}}}if(u.kind!=="direct")return{state:n==="active"?"changed":"idle"};if(y)return{state:"changed"};if(u.phase==="down"){if(u.active.length>=2){let m=i.update(u.active);n==="idle"&&(n="possible",d=m.span),s=m.centroidX,p=m.centroidY}return{state:n==="active"?"changed":n}}if(u.phase==="move"){if(u.active.length<2)return{state:n==="active"?"changed":n};let m=i.update(u.active);if(s=m.centroidX,p=m.centroidY,r=m.rmsScale,n==="idle")return n="possible",d=m.span,{state:"possible"};if(n==="possible"){let g=(t.slopPx??8)/Math.max(1,S.metrics.visualScale),l=t.scaleThreshold??.05;if(Math.abs(m.span-d)<g&&Math.abs(m.rmsScale-1)<l)return{state:"possible"};n="active";for(let b of u.active)S.requestCapture(b.epoch);return{state:"began",payload:{scale:m.rmsScale,deltaScale:m.deltaRmsScale,focalX:m.centroidX,focalY:m.centroidY,span:m.span,pointers:u.active.length,modality:"direct",isDiscrete:!1,timeStamp:u.timeStamp,isTrusted:u.isTrusted}}}return{state:"changed",payload:{scale:m.rmsScale,deltaScale:m.deltaRmsScale,focalX:m.centroidX,focalY:m.centroidY,span:m.span,pointers:u.active.length,modality:"direct",isDiscrete:!1,timeStamp:u.timeStamp,isTrusted:u.isTrusted}}}if(u.phase==="up"){if(u.active.length>=2)return i.update(u.active),{state:n==="active"?"changed":"possible"};if(n==="active"){let m={scale:r,deltaScale:1,focalX:s,focalY:p,span:0,pointers:u.active.length,modality:"direct",isDiscrete:!1,timeStamp:u.timeStamp,isTrusted:u.isTrusted};return P(),{state:"ended",payload:m}}return P(),{state:"failed"}}if(u.phase==="cancel"){let m=n==="active";return P(),{state:m?"cancelled":"failed"}}return{state:n==="active"?"changed":n}},onCancel(){P()},reset:P}}var Le=180/Math.PI,on=Math.PI/180;function an(o={}){let{id:e,explicitId:a}=se("rotate",o.id),t={...o},i=new Ee({minSpanPx:t.minSpanPx??16}),n="idle",d=0,r=0,s=0,p=!1,y=()=>{i.reset(),n="idle",d=r=s=0,p=!1};return{id:e,explicitId:a,kind:"rotate",get policy(){return{claimPinchZoom:!0,requireSafariGesture:t.acceptIndirect!==!1,minContacts:2}},handlers:{onStart:c=>t.onStart?.(c),onMove:c=>t.onMove?.(c),onEnd:c=>t.onEnd?.(c),onCancel:c=>t.onCancel?.(c),onSync:(c,u)=>t.onSync?.(c,u)},get config(){return t},updateOptions(c){t={...t,...c}},onFrame(c,u){if(c.kind==="semantic")return c.action==="rotate"&&t.acceptSemantic!==!1?(d+=c.deltaRotationRad,{state:"changed",payload:{rotationRad:d,deltaRotationRad:c.deltaRotationRad,rotationDeg:d*Le,focalX:u.metrics.width*.5,focalY:u.metrics.height*.5,pointers:0,modality:"semantic",timeStamp:c.timeStamp,isTrusted:c.isTrusted}}):{state:n==="active"?"changed":"idle"};if(c.kind==="indirect"&&t.acceptIndirect!==!1&&(c.modality==="rotate"||c.modality==="pinch"&&c.deltaRotationRad!==void 0)){if(n==="active"&&!p)return{state:"changed"};let S=c.modality==="rotate"?c.deltaRotationRad:c.deltaRotationRad??0;if(c.phase==="cancel"){let g=p;return y(),{state:g?"cancelled":"failed"}}if(c.phase==="end"){if(!p)return{state:"idle"};let g={rotationRad:d,deltaRotationRad:0,rotationDeg:d*Le,focalX:c.x,focalY:c.y,pointers:0,modality:"indirect",timeStamp:c.timeStamp,isTrusted:c.isTrusted};return y(),{state:"ended",payload:g}}let m=!p;return p=!0,n="active",d=c.modality==="rotate"?c.rotationRad:d+S,r=c.x,s=c.y,{state:m?"began":"changed",payload:{rotationRad:d,deltaRotationRad:S,rotationDeg:d*Le,focalX:c.x,focalY:c.y,pointers:0,modality:"indirect",timeStamp:c.timeStamp,isTrusted:c.isTrusted}}}if(c.kind!=="direct")return{state:n==="active"?"changed":"idle"};if(p)return{state:"changed"};if(c.phase==="down"){if(c.active.length>=2){let S=i.update(c.active);n==="idle"&&(n="possible"),r=S.centroidX,s=S.centroidY}return{state:n==="active"?"changed":n}}if(c.phase==="move"){if(c.active.length<2)return{state:n==="active"?"changed":n};let S=i.update(c.active);if(r=S.centroidX,s=S.centroidY,d=S.rotationRad,n==="idle")return n="possible",{state:"possible"};if(n==="possible"){let m=(t.arcSlopPx??12)/Math.max(1,u.metrics.visualScale),g=(t.minAngleDeg??6)*on,l=(t.maxAngleDeg??45)*on,b=Math.max(S.span*.5,1),w=Math.min(l,Math.max(g,m/b));if(Math.abs(S.rotationRad)<w)return{state:"possible"};n="active";for(let f of c.active)u.requestCapture(f.epoch);return{state:"began",payload:{rotationRad:S.rotationRad,deltaRotationRad:S.deltaRotationRad,rotationDeg:S.rotationRad*Le,focalX:S.centroidX,focalY:S.centroidY,pointers:c.active.length,modality:"direct",timeStamp:c.timeStamp,isTrusted:c.isTrusted}}}return{state:"changed",payload:{rotationRad:S.rotationRad,deltaRotationRad:S.deltaRotationRad,rotationDeg:S.rotationRad*Le,focalX:S.centroidX,focalY:S.centroidY,pointers:c.active.length,modality:"direct",timeStamp:c.timeStamp,isTrusted:c.isTrusted}}}if(c.phase==="up"){if(c.active.length>=2)return i.update(c.active),{state:n==="active"?"changed":"possible"};if(n==="active"){let S={rotationRad:d,deltaRotationRad:0,rotationDeg:d*Le,focalX:r,focalY:s,pointers:c.active.length,modality:"direct",timeStamp:c.timeStamp,isTrusted:c.isTrusted};return y(),{state:"ended",payload:S}}return y(),{state:"failed"}}if(c.phase==="cancel"){let S=n==="active";return y(),{state:S?"cancelled":"failed"}}return{state:n==="active"?"changed":n}},onCancel(){y()},reset:y}}function rn(o={}){let{id:e,explicitId:a}=se("transform",o.id),t={...o},i=new Ee({minSpanPx:t.minSpanPx??16}),n=t.initial?.x??0,d=t.initial?.y??0,r=t.initial?.scale??1,s=t.initial?.rotationRad??0,p="none",y=!1,P=0,c=0,u=(l,b,w,f,h,C)=>{let R=t.minScale??1e-4,x=t.maxScale??1/0,M=t.allowRotate===!1?0:C,O=Math.min(x,Math.max(R,r*h)),N=r>0?O/r:1,q=Math.cos(M),W=Math.sin(M),J=n-l,ee=d-b,T=w+(J*q-ee*W)*N,z=f+(J*W+ee*q)*N,G=T-n,Y=z-d;return n=T,d=z,r=O,s+=M,{dx:G,dy:Y,effScale:N,effRot:M}},S=()=>{i.reset(),p="none",y=!1},m=(l,b,w,f,h,C,R,x,M,O)=>({x:n,y:d,scale:r,rotationRad:s,deltaX:l,deltaY:b,deltaScale:w,deltaRotationRad:f,focalX:h,focalY:C,pointers:R,modality:x,timeStamp:M,isTrusted:O});return{id:e,explicitId:a,kind:"transform",get policy(){return{claimPanX:!0,claimPanY:!0,claimPinchZoom:!0,suppressSelection:"while-active",suppressNativeDrag:"surface",requireTick1Wheel:!0,requireSafariGesture:!0,minContacts:t.allowSinglePointerPan===!1?2:1}},handlers:{onStart:l=>t.onStart?.(l),onMove:l=>t.onMove?.(l),onEnd:l=>t.onEnd?.(l),onCancel:l=>t.onCancel?.(l),onSync:(l,b)=>t.onSync?.(l,b)},get config(){return t},updateOptions(l){t={...t,...l}},shouldInterceptWheel(l){return l.modality==="pinch"||l.modality==="scroll"&&!l.isMomentum?"intercept":"passthrough"},onFrame(l,b){let w=p!=="none";if(l.kind==="semantic"){let h=b.metrics.width*.5,C=b.metrics.height*.5;if(l.action==="nudge")return n+=l.deltaX,d+=l.deltaY,{state:"changed",payload:m(l.deltaX,l.deltaY,1,0,h,C,0,"semantic",l.timeStamp,l.isTrusted)};if(l.action==="zoom"){let R=l.x??h,x=l.y??C,M=u(R,x,R,x,l.scaleFactor,0);return{state:"changed",payload:m(M.dx,M.dy,M.effScale,0,R,x,0,"semantic",l.timeStamp,l.isTrusted)}}if(l.action==="rotate"){let R=u(h,C,h,C,1,l.deltaRotationRad);return{state:"changed",payload:m(R.dx,R.dy,1,R.effRot,h,C,0,"semantic",l.timeStamp,l.isTrusted)}}return{state:w?"changed":"idle"}}if(l.kind==="indirect"){if(p==="direct")return{state:"changed"};if(l.phase==="cancel"||l.phase==="end"){if(p!=="indirect")return{state:"idle"};let C="x"in l?l.x:0,R="y"in l?l.y:0,x=m(0,0,1,0,C,R,0,"indirect",l.timeStamp,l.isTrusted);return S(),{state:l.phase==="cancel"?"cancelled":"ended",payload:x}}let h=p==="none";if(l.modality==="pinch"){p="indirect";let C=u(l.x,l.y,l.x,l.y,l.deltaScale,l.deltaRotationRad??0);return{state:h?"began":"changed",payload:m(C.dx,C.dy,C.effScale,C.effRot,l.x,l.y,0,"indirect",l.timeStamp,l.isTrusted)}}if(l.modality==="rotate"){p="indirect";let C=u(l.x,l.y,l.x,l.y,1,l.deltaRotationRad);return{state:h?"began":"changed",payload:m(C.dx,C.dy,1,C.effRot,l.x,l.y,0,"indirect",l.timeStamp,l.isTrusted)}}return l.modality==="scroll"?h&&l.deltaX===0&&l.deltaY===0?{state:"idle"}:(p="indirect",n+=l.deltaX,d+=l.deltaY,{state:h?"began":"changed",payload:m(l.deltaX,l.deltaY,1,0,l.x,l.y,0,"indirect",l.timeStamp,l.isTrusted)}):{state:w?"changed":"idle"}}if(l.kind!=="direct")return{state:w?"changed":"idle"};if(p==="indirect")return{state:"changed"};let f=t.allowSinglePointerPan===!1?2:1;if(l.phase==="down"){if(l.active.length>=f){let h=i.update(l.active);P=h.centroidX,c=h.centroidY,y=!0}return{state:p==="direct"?"changed":"possible"}}if(l.phase==="move"||l.phase==="chord"){if(l.active.length<f)return{state:p==="direct"?"changed":"possible"};let h=i.update(l.active);if(!y)return P=h.centroidX,c=h.centroidY,y=!0,{state:"possible"};let C=u(P,c,h.centroidX,h.centroidY,h.deltaRmsScale,h.deltaRotationRad);P=h.centroidX,c=h.centroidY;let R=p==="none";if(p="direct",R)for(let x of l.active)b.requestCapture(x.epoch);return{state:R?"began":"changed",payload:m(C.dx,C.dy,C.effScale,C.effRot,h.centroidX,h.centroidY,l.active.length,"direct",l.timeStamp,l.isTrusted)}}if(l.phase==="up"){if(l.active.length>=f&&p==="direct"){let h=i.update(l.active);return P=h.centroidX,c=h.centroidY,{state:"changed"}}if(p==="direct"){let h=m(0,0,1,0,P,c,l.active.length,"direct",l.timeStamp,l.isTrusted);return S(),{state:"ended",payload:h}}return S(),{state:"failed"}}if(l.phase==="cancel"){let h=p==="direct";return S(),{state:h?"cancelled":"failed"}}return{state:p==="direct"?"changed":"idle"}},onCancel(){S()},reset:S}}function sn(o={}){let{id:e,explicitId:a}=se("quick-scale",o.id),t={...o},i="idle",n=0,d=0,r=0,s=0,p=0,y=1,P="touch",c,u=g=>{g&&c!==void 0&&g.cancelTimer(c),c=void 0},S=()=>{i="idle",n=d=r=s=p=0,y=1,c=void 0};return{id:e,explicitId:a,kind:"quick-scale",policy:{claimPinchZoom:!0,suppressSelection:"while-active",suppressNativeDrag:"surface",minContacts:1},handlers:{onStart:g=>t.onStart?.(g),onMove:g=>t.onMove?.(g),onEnd:g=>t.onEnd?.(g),onCancel:g=>t.onCancel?.(g),onSync:(g,l)=>t.onSync?.(g,l)},get config(){return t},updateOptions(g){t={...t,...g}},onFrame(g,l){if(g.kind!=="direct")return{state:i==="scaling"?"changed":i==="idle"?"idle":"possible"};let b=t.maxTapDurationMs??300,w=t.maxIntervalMs??300,f=t.interTapSlopPx??80,h=(t.dragSlopPx??8)/Math.max(1,l.metrics.visualScale),C=(t.sensitivity??.008)*(t.invertY?-1:1);if(g.phase==="down"){if(g.active.length>1){let x=i==="scaling";return u(l),S(),{state:x?"cancelled":"failed"}}let R=g.active[0];if(!R)return{state:"idle"};if(i==="idle")return i="tap1-down",n=g.timeStamp,r=R.x,s=R.y,P=R.deviceKind,c=l.scheduleTimer(b),{state:"possible"};if(i==="await-tap2"){let x=g.timeStamp-d,M=t.minIntervalMs??(P==="touch"?40:0);return u(l),x<M||x>w||Math.hypot(R.x-r,R.y-s)>f?(S(),{state:"failed"}):(i="tap2-down",p=R.y,y=1,{state:"possible"})}return{state:"possible"}}if(g.phase==="move"){let R=g.active[0];if(!R)return{state:"idle"};if(i==="tap1-down"){let x=ye(P,l.metrics.visualScale,t.tapSlopPx);return Math.hypot(R.x-r,R.y-s)>x?(u(l),S(),{state:"failed"}):{state:"possible"}}if(i==="tap2-down"){let x=R.y-p;if(Math.abs(x)<h)return{state:"possible"};i="scaling",l.requestCapture(R.epoch);let M=Math.exp(x*C),O=M/y;return y=M,{state:"began",payload:{scale:M,deltaScale:O,focalX:r,focalY:s,deltaY:x,timeStamp:g.timeStamp,isTrusted:g.isTrusted}}}if(i==="scaling"){let x=R.y-p,M=Math.exp(x*C),O=M/y;return y=M,{state:"changed",payload:{scale:M,deltaScale:O,focalX:r,focalY:s,deltaY:x,timeStamp:g.timeStamp,isTrusted:g.isTrusted}}}return{state:"possible"}}if(g.phase==="up"){if(i==="tap1-down")return u(l),g.timeStamp-n>b?(S(),{state:"failed"}):(i="await-tap2",d=g.timeStamp,c=l.scheduleTimer(w),{state:"possible"});if(i==="tap2-down")return u(l),S(),{state:"failed"};if(i==="scaling"){let R={scale:y,deltaScale:1,focalX:r,focalY:s,deltaY:0,timeStamp:g.timeStamp,isTrusted:g.isTrusted};return S(),{state:"ended",payload:R}}return{state:"idle"}}if(g.phase==="cancel"){let R=i==="scaling";return u(l),S(),{state:R?"cancelled":"failed"}}return{state:i==="scaling"?"changed":i==="idle"?"idle":"possible"}},onTimer(g,l,b){return g===c?(u(b),S(),{state:"failed"}):{state:i==="scaling"?"changed":"possible"}},onCancel(g,l){u(l),S()},reset:S}}function ln(o){let{id:e,explicitId:a}=se(`edge-${o.edge}`,o.id),t={...o},i=new Re({strategy:He()}),n="idle",d=0,r=0,s=0,p=0,y="touch",P=()=>{n="idle",d=r=s=p=0,i.reset()},c=(g,l,b)=>{let w=t.thresholdPx??24,f=b.metrics.safeInsets,h=t.excludeSafeArea!==!1,C=b.metrics.width,R=b.metrics.height;switch(t.edge){case"left":{let x=h?f.left:0;return g>=x&&g<=f.left+w}case"right":{let x=C-(h?f.right:0);return g<=x&&g>=C-f.right-w}case"top":{let x=h?f.top:0;return l>=x&&l<=f.top+w}case"bottom":{let x=R-(h?f.bottom:0);return l<=x&&l>=R-f.bottom-w}}},u=(g,l)=>{switch(t.edge){case"left":return g;case"right":return-g;case"top":return l;case"bottom":return-l}},S=(g,l,b,w,f,h,C)=>{let R=l-d,x=b-r,M=t.edge==="left"||t.edge==="right"?Math.max(1,g.metrics.width):Math.max(1,g.metrics.height),O=i.compute(h,y==="mouse");return{edge:t.edge,x:l,y:b,deltaX:w,deltaY:f,totalX:R,totalY:x,progress:Math.max(0,Math.min(1,u(R,x)/M)),vx:O.vx,vy:O.vy,timeStamp:h,isTrusted:C}};return{id:e,explicitId:a,kind:"edge",get policy(){let g=t.edge==="left"||t.edge==="right";return{claimPanX:g,claimPanY:!g,suppressSelection:"while-active",minContacts:1}},handlers:{onStart:g=>t.onStart?.(g),onMove:g=>t.onMove?.(g),onEnd:g=>t.onEnd?.(g),onCancel:g=>t.onCancel?.(g),onSync:(g,l)=>t.onSync?.(g,l)},get config(){return t},updateOptions(g){t={...t,...g}},onFrame(g,l){if(g.kind!=="direct")return{state:n==="active"?"changed":n};if(g.phase==="down"){if(g.active.length!==1){let w=n==="active";return P(),{state:w?"cancelled":"failed"}}let b=g.active[0];return!b||!c(b.x,b.y,l)?{state:"failed"}:(n="possible",d=s=b.x,r=p=b.y,y=b.deviceKind,i.reset(),i.addSample(g.timeStamp,b.x,b.y),{state:"possible"})}if(g.phase==="move"){let b=g.active[0];if(!b||n==="idle")return{state:"idle"};i.addSample(g.timeStamp,b.x,b.y);let w=b.x-s,f=b.y-p,h=b.x-d,C=b.y-r;if(n==="possible"){let R=ye(y,l.metrics.visualScale,t.slopPx);if(Math.hypot(h,C)<R)return{state:"possible"};let M=u(h,C),O=t.edge==="left"||t.edge==="right"?Math.abs(C):Math.abs(h);return M<=0||O>M?(P(),{state:"failed"}):(n="active",l.requestCapture(b.epoch),s=b.x,p=b.y,{state:"began",payload:S(l,b.x,b.y,h,C,g.timeStamp,g.isTrusted)})}return s=b.x,p=b.y,{state:"changed",payload:S(l,b.x,b.y,w,f,g.timeStamp,g.isTrusted)}}if(g.phase==="up"){if(n==="active"){let b=g.changed[0],w=b?.x??s,f=b?.y??p;i.endSample(g.timeStamp,y==="mouse");let h=S(l,w,f,0,0,g.timeStamp,g.isTrusted);return P(),{state:"ended",payload:h}}return P(),{state:"failed"}}if(g.phase==="cancel"){let b=n==="active";return P(),{state:b?"cancelled":"failed"}}return{state:n==="active"?"changed":n}},onCancel(){P()},reset:P}}var yt=class{#o;#n;#e=-1/0;#t=!1;constructor(e={}){this.#o=e.penCooldownMs??300,this.#n=e.maxTouchDiameterPx??45}isPalm(e,a){if(e.deviceKind!=="touch")return!1;if(this.#t||a-this.#e<=this.#o)return!0;let t=Math.max(e.width,e.height);return t>1&&t>this.#n}filterFrame(e){let a=e.active.some(d=>d.deviceKind==="pen"),t=e.changed.some(d=>d.deviceKind==="pen");(a||t)&&(this.#e=e.timeStamp,this.#t=a&&e.phase!=="hover");let i=e.active.filter(d=>!this.isPalm(d,e.timeStamp)),n=e.changed.filter(d=>!this.isPalm(d,e.timeStamp));return n.length===0&&i.length===0&&e.changed.length>0?null:i.length===e.active.length&&n.length===e.changed.length?e:{...e,active:i,changed:n,coalesced:e.coalesced.filter(d=>!this.isPalm(d,e.timeStamp)),predicted:e.predicted.filter(d=>!this.isPalm(d,e.timeStamp))}}reset(){this.#t=!1,this.#e=-1/0}};function cn(o,e={}){let a=new yt(e),t={...o,get policy(){return{...o.policy,requireHoverFrames:!0}},onFrame(i,n){if(i.kind==="direct"){let d=a.filterFrame(i);return d?o.onFrame(d,n):{state:"idle"}}return o.onFrame(i,n)},onCancel(i,n){a.reset(),o.onCancel(i,n)},reset(){a.reset(),o.reset()}};return"config"in o&&Object.defineProperty(t,"config",{get:()=>o.config,enumerable:!0}),t}function Z(o,e,a,t=!1){let i=document.createElement("label");i.className="check-label";let n=document.createElement("input");n.type="checkbox",n.checked=e,n.disabled=t,n.addEventListener("change",()=>a(n.checked));let d=document.createElement("span");return d.textContent=o,i.append(n,d),i}function Ge(o,e,a,t){let i=document.createElement("label");i.className="field-label";let n=document.createElement("span");n.textContent=o;let d=document.createElement("select");for(let[r,s]of a){let p=document.createElement("option");p.value=r,p.textContent=s,r===e&&(p.selected=!0),d.appendChild(p)}return d.addEventListener("change",()=>t(d.value)),i.append(n,d),i}function ht(o,e,a,t,i,n){let d=document.createElement("label");d.className="field-label";let r=document.createElement("span");r.textContent=o;let s=document.createElement("input");return s.type="number",s.min=String(a),s.max=String(t),s.step=String(i),s.value=String(e),s.addEventListener("change",()=>{let p=Number(s.value);Number.isFinite(p)&&p>=a&&p<=t&&n(p)}),d.append(r,s),d}function dn(o,e,a){let t=document.createElement("details");t.className="config-section",t.open=e;let i=document.createElement("summary");i.textContent=o;let n=document.createElement("div");return n.className="section-body",n.append(...a),t.append(i,n),t}function Me(o,...e){let a=document.createElement("div");a.className="group-box";let t=document.createElement("h3");return t.textContent=o,a.append(t,...e),a}function Ce(...o){let e=document.createElement("div");return e.className="inline-row",e.append(...o),e}function Ze(...o){let e=document.createElement("div");return e.className="field-grid",e.append(...o),e}function un(o,e,a){o.replaceChildren();let t=dn("Sensors, Scheduling & Policy",!0,[Me("Pointer Types",Ce(Z("Touch",e.pointerTouch,n=>a({pointerTouch:n})),Z("Pen / Stylus",e.pointerPen,n=>a({pointerPen:n})),Z("Mouse",e.pointerMouse,n=>a({pointerMouse:n})),Z("PalmGuard",e.enablePalmGuard,n=>a({enablePalmGuard:n})))),Me("Additional Sensors",Ce(Z("Trackpad Wheel",e.enableTrackpad,n=>a({enableTrackpad:n})),Z("Safari GestureEvent",e.enableWebKitGesture,n=>a({enableWebKitGesture:n})),Z("Force Touch",e.enableForceTouch,n=>a({enableForceTouch:n})),Z("A11y / Keyboard",e.enableA11y,n=>a({enableA11y:n})))),Me("Engine & Touch-Action Policy",Ze(Ge("Schedule",e.schedule,[["sync","sync (immediate)"],["raf","raf (coalesce onMove)"]],n=>a({schedule:n})),Ge("touchActionMode",e.touchActionMode,[["auto","auto (SurfacePolicy)"],["manual","manual (untouched)"]],n=>a({touchActionMode:n}))),Ce(Z("preservePinchZoom (WCAG 1.4.4 opt-in)",e.preservePinchZoom,n=>a({preservePinchZoom:n}))))]),i=dn("Recognizers & Composition Algebra",!0,[Me("Tap & Multi-Tap",Ce(Z("Single Tap",e.enableSingleTap,n=>a({enableSingleTap:n})),Z("Double Tap",e.enableDoubleTap,n=>a({enableDoubleTap:n})),Z("2-Finger Tap",e.enableTwoFingerTap,n=>a({enableTwoFingerTap:n})),Z("exclusive(double, single)",e.exclusiveDoubleTap,n=>a({exclusiveDoubleTap:n}),!e.enableSingleTap||!e.enableDoubleTap))),Me("Two-Stage Hold",Ce(Z("Hold",e.enableHold,n=>a({enableHold:n})),Z("sequence(hold, pan)",e.sequenceHoldToPan,n=>a({sequenceHoldToPan:n}))),Ze(ht("Highlight (ms)",e.holdHighlightMs,0,400,25,n=>a({holdHighlightMs:n})),ht("Hold Delay (ms)",e.holdDelayMs,150,1500,50,n=>a({holdDelayMs:n})))),Me("Pan & Swipe",Ce(Z("Pan",e.enablePan,n=>a({enablePan:n})),Z("Swipe (4-gate)",e.enableSwipe,n=>a({enableSwipe:n})),Z("simultaneous w/ Pinch+Rotate",e.panSimultaneousMulti,n=>a({panSimultaneousMulti:n}))),Ze(Ge("Pan Axis",e.panAxis,[["both","both (2D)"],["x","x (horizontal)"],["y","y (vertical)"],["lock","lock (sticky-rail)"]],n=>a({panAxis:n})),Ge("Min Pointers",String(e.panPointers),[["1","1 pointer"],["2","2 pointers"]],n=>a({panPointers:Number(n)})),ht("Breakout (px)",e.panBreakoutPx,10,200,4,n=>a({panBreakoutPx:n})))),Me("Pinch, Rotate, Transform, QuickScale & Edge",Ce(Z("Pinch",e.enablePinch,n=>a({enablePinch:n})),Z("Rotate",e.enableRotate,n=>a({enableRotate:n})),Z("Pinch + Rotate simultaneous",e.pinchRotateSimultaneous,n=>a({pinchRotateSimultaneous:n})),Z("Unified transform",e.enableTransform,n=>a({enableTransform:n})),Z("QuickScale",e.enableQuickScale,n=>a({enableQuickScale:n})),Z("Edge Swipe",e.enableEdge,n=>a({enableEdge:n}))),Ze(Ge("Edge Side",e.edgeSide,[["left","left"],["right","right"],["top","top"],["bottom","bottom"]],n=>a({edgeSide:n}))))]);o.append(t,i)}var pn={duration:.5,bounce:0},mn={duration:.4,bounce:.15};var we=class{#o;#n;#e;#t;#r;#a;#i;#s;constructor(e){let a=Math.max(1e-4,e.duration??pn.duration),t=Math.min(.99,Math.max(-.99,e.bounce??pn.bounce));this.#o=2*Math.PI/a,this.#n=t>=0?1-t:1/(1+t),this.#e=e.from,this.#t=e.to,this.#r=e.velocity??0,this.#a=e.precision??.01,this.#i=e.velocityPrecision??.1,this.#s=e.reducedMotion??!1}evaluate(e){if(this.#s)return{value:this.#t,velocity:0,done:!0};let a=this.#e-this.#t,t=this.#r;if(e<=0)return Math.abs(a)<=this.#a&&Math.abs(t)<=this.#i?{value:this.#t,velocity:0,done:!0}:{value:this.#e,velocity:t,done:!1};let i=this.#o,n=this.#n,d,r;if(n<1-1e-6){let s=i*Math.sqrt(1-n*n),p=(t+n*i*a)/s,y=Math.exp(-n*i*e),P=Math.cos(s*e),c=Math.sin(s*e);d=y*(a*P+p*c),r=y*((p*s-a*n*i)*P-(a*s+p*n*i)*c)}else if(n<=1+1e-6){let s=t+i*a,p=Math.exp(-i*e);d=p*(a+s*e),r=p*(s-i*(a+s*e))}else{let s=i*Math.sqrt(n*n-1),p=-i*n+s,y=-i*n-s,P=(t-y*a)/(2*s),c=(p*a-t)/(2*s),u=Math.exp(p*e),S=Math.exp(y*e);d=P*u+c*S,r=P*p*u+c*y*S}return Math.abs(d)<=this.#a&&Math.abs(r)<=this.#i?{value:this.#t,velocity:0,done:!0}:{value:this.#t+d,velocity:r,done:!1}}retarget(e,a){let t=this.evaluate(a);this.#e=t.value,this.#r=t.velocity,this.#t=e}};var lo="http://www.w3.org/2000/svg",yn=["#0ea5e9","#f97316","#10b981","#a855f7","#ec4899"];function Ye(o,e){let a=document.createElementNS(lo,o);for(let[t,i]of Object.entries(e))a.setAttribute(t,String(i));return a}function hn(o,e,a,t){if(o.replaceChildren(),t.length===0||e<=0||a<=0)return;o.setAttribute("viewBox",`0 0 ${Math.max(1,e)} ${Math.max(1,a)}`);let i=0,n=0;for(let s of t)i+=s.x,n+=s.y;let d=i/t.length,r=n/t.length;if(t.length>=2){let s=0;for(let y of t){let P=y.x-d,c=y.y-r;s+=P*P+c*c,o.appendChild(Ye("line",{x1:d,y1:r,x2:y.x,y2:y.y,stroke:"currentColor","stroke-opacity":.35,"stroke-dasharray":"4 4"}))}let p=Math.sqrt(s/t.length);o.appendChild(Ye("circle",{cx:d,cy:r,r:Math.max(6,p),fill:"none",stroke:"currentColor","stroke-opacity":.28}))}o.appendChild(Ye("circle",{cx:d,cy:r,r:4.5,fill:"currentColor","fill-opacity":.65}));for(let s of t){let p=yn[Math.abs(s.pointerId)%yn.length]??"#0ea5e9",y=16+Math.min(1,Math.max(0,s.pressure))*12;o.appendChild(Ye("circle",{cx:s.x,cy:s.y,r:y,fill:p,"fill-opacity":.2,stroke:p,"stroke-width":2}));let P=Ye("text",{x:s.x+y+6,y:s.y-6,fill:p,"font-size":11,"font-family":"ui-monospace, monospace","font-weight":600});P.textContent=`#${s.pointerId} ${s.deviceKind}`,o.appendChild(P)}}var Je=class{#o;#n;#e={tx:0,ty:0,scale:1,rotDeg:0};#t=null;#r=!1;constructor(e,a){this.#o=e,this.#n=a,this.#a()}get current(){return this.#e}setReducedMotion(e){this.#r=e}stopSpring(){this.#t!==null&&(cancelAnimationFrame(this.#t),this.#t=null)}apply(e){this.stopSpring(),e.tx!==void 0&&(this.#e.tx=Math.max(-360,Math.min(360,e.tx))),e.ty!==void 0&&(this.#e.ty=Math.max(-240,Math.min(240,e.ty))),e.scale!==void 0&&(this.#e.scale=Math.max(.35,Math.min(4,e.scale))),e.rotDeg!==void 0&&(this.#e.rotDeg=e.rotDeg),this.#a()}springTo(e,a=0,t=0){this.stopSpring();let i={...mn,reducedMotion:this.#r},n=new we({...i,from:this.#e.tx,to:e.tx,velocity:a}),d=new we({...i,from:this.#e.ty,to:e.ty,velocity:t}),r=new we({...i,from:this.#e.scale,to:e.scale,precision:.001,velocityPrecision:.01}),s=new we({...i,from:this.#e.rotDeg,to:e.rotDeg}),p=performance.now(),y=P=>{let c=Math.max(0,(P-p)*.001),u=n.evaluate(c),S=d.evaluate(c),m=r.evaluate(c),g=s.evaluate(c);if(this.#e={tx:u.value,ty:S.value,scale:m.value,rotDeg:g.value},this.#a(),u.done&&S.done&&m.done&&g.done){this.#t=null;return}this.#t=requestAnimationFrame(y)};this.#t=requestAnimationFrame(y)}reset(e=!0){e?this.springTo({tx:0,ty:0,scale:1,rotDeg:0}):this.apply({tx:0,ty:0,scale:1,rotDeg:0})}#a(){let{tx:e,ty:a,scale:t,rotDeg:i}=this.#e;this.#o.style.transform=`translate3d(${e.toFixed(1)}px, ${a.toFixed(1)}px, 0) scale(${t.toFixed(3)}) rotate(${i.toFixed(1)}deg)`,this.#n.textContent=`(${Math.round(e)}, ${Math.round(a)}) px \xB7 ${t.toFixed(2)}\xD7 \xB7 ${i.toFixed(1)}\xB0`}};var gt={preset:"all",pointerTouch:!0,pointerPen:!0,pointerMouse:!0,enableTrackpad:!0,enableWebKitGesture:!0,enableForceTouch:!0,enableA11y:!0,enablePalmGuard:!1,schedule:"sync",touchActionMode:"auto",preservePinchZoom:!1,enableSingleTap:!0,enableDoubleTap:!0,exclusiveDoubleTap:!0,enableTwoFingerTap:!1,enableHold:!0,holdDelayMs:400,holdHighlightMs:100,sequenceHoldToPan:!1,enablePan:!0,panAxis:"both",panPointers:1,panBreakoutPx:36,panSimultaneousMulti:!1,enableSwipe:!0,enablePinch:!0,enableRotate:!0,pinchRotateSimultaneous:!0,enableTransform:!1,enableQuickScale:!0,enableEdge:!1,edgeSide:"left"},et=[{id:"all",label:"All Gestures (Default)",shortLabel:"All Gestures",description:"Pan, Swipe, Pinch+Rotate, Exclusive Double/Single Tap, 2-Stage Hold, QuickScale, Trackpad & Keyboard.",patch:{}},{id:"carousel",label:"Horizontal Carousel (Strict pan-y)",shortLabel:"Carousel (pan-y)",description:"Horizontal pan + left/right swipe with strict touch-action: pan-y preserving iOS vertical scroll (W21).",patch:{panAxis:"x",preservePinchZoom:!1,enablePinch:!1,enableRotate:!1,enableQuickScale:!1,enableHold:!1}},{id:"carousel-wcag",label:"Horizontal Carousel (WCAG Zoom)",shortLabel:"Carousel + Zoom",description:"Horizontal pan with preservePinchZoom: true -> touch-action: pan-y pinch-zoom (WCAG 1.4.4 opt-in).",patch:{panAxis:"x",preservePinchZoom:!0,enablePinch:!1,enableRotate:!1,enableQuickScale:!1,enableHold:!1}},{id:"drawer",label:"Vertical Pull Sheet (pan-x)",shortLabel:"Pull Sheet",description:"Vertical pan + up/down swipe setting touch-action: pan-x so horizontal gestures stay native.",patch:{panAxis:"y",enablePinch:!1,enableRotate:!1,enableQuickScale:!1,enableHold:!1}},{id:"sticky-rail",label:"Sticky-Rail Pan + 36px Breakout",shortLabel:"Sticky-Rail Lock",description:"Locks to dominant X or Y rail on drag start, then unlocks to 2D if pulled 36px orthogonally.",patch:{panAxis:"lock",panBreakoutPx:36,enableSwipe:!1,enablePinch:!1,enableRotate:!1,enableQuickScale:!1,enableHold:!1}},{id:"feed-card",label:"Feed Card (Tap + 2-Stage Hold)",shortLabel:"Feed Card",description:"Zero touch-action override (scrolls freely); tests exclusive(doubleTap, singleTap) and 100ms highlight + 400ms hold.",patch:{enablePan:!1,enableSwipe:!1,enablePinch:!1,enableRotate:!1,enableQuickScale:!1,enableTrackpad:!1}},{id:"canvas-transform",label:"2D Canvas (Unified transform)",shortLabel:"2D Transform",description:"Pre-clamped focal camera transform (T18): pan + pinch + rotate + trackpad + keyboard with zero zoom-limit drift.",patch:{enableTransform:!0,enablePan:!1,enableSwipe:!1,enablePinch:!1,enableRotate:!1,enableQuickScale:!1,enableHold:!1,schedule:"raf"}},{id:"map-simultaneous",label:"2D Map (Simultaneous Pan+Pinch+Rotate)",shortLabel:"2D Map",description:"simultaneous(pan, pinch, rotate) + 2-finger tap with rAF move coalescing.",patch:{panSimultaneousMulti:!0,enableTwoFingerTap:!0,enableSwipe:!1,enableHold:!1,schedule:"raf"}},{id:"hold-drag",label:"Hold-then-Drag (sequence(hold, pan))",shortLabel:"Hold \u2192 Drag",description:"Hold 400ms to activate pan seamlessly mid-contact via onActivate() without lifting finger.",patch:{sequenceHoldToPan:!0,enableDoubleTap:!1,enableSwipe:!1,enablePinch:!1,enableRotate:!1,enableQuickScale:!1}},{id:"edge-drawer",label:"Left Edge Swipe + Tap",shortLabel:"Edge Swipe",description:"Drag inward from the left edge of the stage (safe-area aware) to pull open a drawer.",patch:{enableEdge:!0,edgeSide:"left",enablePan:!1,enableSwipe:!1,enablePinch:!1,enableRotate:!1,enableQuickScale:!1,enableHold:!1,enableDoubleTap:!1}},{id:"zoom-only",label:"Zoom Only (Pinch + QuickScale + Trackpad)",shortLabel:"Zoom Only",description:"2-finger pinch, 1-finger tap-and-a-half QuickScale, and trackpad/Safari smooth pinch.",patch:{enableSingleTap:!1,enableDoubleTap:!1,enableHold:!1,enablePan:!1,enableSwipe:!1,enableRotate:!1}},{id:"stylus-palm",label:"Stylus + PalmGuard Surface",shortLabel:"Stylus + PalmGuard",description:"Wraps pan with PalmGuard: rejects >45px palm touches and touch contacts during pen + 300ms cooldown.",patch:{enablePalmGuard:!0,enableDoubleTap:!1,enableHold:!1,enableSwipe:!1,enablePinch:!1,enableRotate:!1,enableQuickScale:!1}}];function bt(o){let e=et.find(a=>a.id===o);return{...gt,...e?.patch??{},preset:e?e.id:"custom"}}function gn(){let o=n=>typeof window.matchMedia=="function"?window.matchMedia(n).matches:!1,a=["auto","manipulation","pan-x","pan-y","pan-x pinch-zoom","pan-y pinch-zoom","none"].filter(n=>!(typeof CSS<"u"&&typeof CSS.supports=="function"&&CSS.supports("touch-action",n))),t=typeof Element<"u"?Element.prototype:null,i=t!==null&&"currentCSSZoom"in t;return[["Viewport / DPR",`${window.innerWidth} \xD7 ${window.innerHeight} @ ${(window.devicePixelRatio||1).toFixed(2)}x`],["Max Touch Points",String(navigator.maxTouchPoints??0)],["Pointer / Hover",`${o("(pointer: coarse)")?"coarse":o("(pointer: fine)")?"fine":"none"} \xB7 hover=${o("(any-hover: hover)")}`],["Reduced Motion",o("(prefers-reduced-motion: reduce)")?"reduce":"no-preference"],["getCoalescedEvents()",typeof PointerEvent<"u"&&"getCoalescedEvents"in PointerEvent.prototype?"Supported":"Unsupported"],["WebKit GestureEvent","GestureEvent"in window?"Present (Safari/WebKit)":"Not present"],["currentCSSZoom",i?"Native":"Flat-tree fallback"],["CSS touch-action",a.length===0?"All core tokens supported":`Missing: ${a.join(", ")}`]]}var B=o=>{let e=document.getElementById(o);if(!e)throw new Error(`Missing playground element #${o}`);return e},ne=(o,e=1)=>Math.round(o*10**e)/10**e;function co(o){let e=o.getBoundingClientRect(),a=()=>{e=o.getBoundingClientRect()};return typeof ResizeObserver=="function"&&new ResizeObserver(a).observe(o),window.addEventListener("scroll",a,{passive:!0,capture:!0}),window.addEventListener("resize",a,{passive:!0}),{projector:{id:"playground-stage-local",invalidate:a,projectPoint(t,i){return{x:t-e.left,y:i-e.top}},projectDelta(t,i,n,d){return{dx:n-t,dy:d-i}}},getSize:()=>({width:e.width,height:e.height})}}function uo(){let o=B("presetSelect"),e=B("presetChips"),a=B("resetAllBtn"),t=B("persistToggle"),i=B("centerBtn"),n=B("stage"),d=B("pointerOverlay"),r=B("transformCard"),s=B("cardGestureLabel"),p=B("cardTransformMeta"),y=B("childButton"),P=B("childClickCount"),c=B("appliedTouchAction"),u=B("presetDescription"),S=B("activeEngineMeta"),m=B("activePresetTag"),g=B("detectedHud"),l=B("hudGestureName"),b=B("hudStatePill"),w=B("telGesture"),f=B("telModality"),h=B("telPointers"),C=B("telDelta"),R=B("telVelocity"),x=B("telScaleRot"),M=B("payloadMeta"),O=B("payloadCode"),N=B("copyPayloadBtn"),q=B("logCount"),W=B("anomalyBadge"),J=B("filterLifecycle"),ee=B("filterMove"),T=B("filterFrame"),z=B("filterAnomaly"),G=B("copyTraceBtn"),Y=B("clearLogBtn"),v=B("eventLogCode"),D=B("configPanelBody"),k=B("envTableBody"),H=B("auditWarnings"),A=new Je(r,p);Ve(window,I=>A.setReducedMotion(I));let{projector:X,getSize:_}=co(n),U=new Be;U.start(n);let $=bt("all"),ae=null,oe=!1,le=0,ce=null,de=performance.now(),re=0,ue=[],be=[],Se="",ve=0,ft=0,St=0,Ne=1,vt=0,Ae=[],ke=()=>{q.textContent=String(ue.length);let I=ue.filter(F=>F.category==="lifecycle"?J.checked:F.category==="move"?ee.checked:F.category==="frame"?T.checked:z.checked).slice(-150).reverse().map(F=>`#${String(F.seq).padStart(3,"0")} +${F.relMs.toFixed(0).padStart(5," ")}ms  ${F.name.padEnd(18," ")} ${F.summary}`);v.textContent=I.length>0?I.join(`
+`):"Waiting for gestures\u2026 Touch, drag, swipe, pinch, rotate, hold, or use trackpad/keyboard above."},V=(I,F,K)=>{re++,ue.push({seq:re,relMs:performance.now()-de,category:I,name:F,summary:K}),ue.length>400&&ue.shift(),ke()},tt=()=>{n.dataset.flash="true",ce!==null&&clearTimeout(ce),ce=setTimeout(()=>{delete n.dataset.flash,ce=null},220)},Q=(I,F,K,he,te)=>{g.dataset.state=F,l.textContent=I,b.textContent=F,s.textContent=I,w.textContent=I,f.textContent=`${K} \xB7 ${F}`,te?.pointers&&(h.textContent=te.pointers),te?.delta&&(C.textContent=te.delta),te?.velocity&&(R.textContent=te.velocity),te?.scaleRot&&(x.textContent=te.scaleRot),Se=JSON.stringify({gesture:I,state:F,modality:K,payload:he},(j,fe)=>typeof fe=="number"?ne(fe,3):fe,2),O.textContent=Se,M.textContent=`${I} (${F}) @ +${Math.round(performance.now()-de)}ms`},xe=(I=0,F=0)=>{oe||A.springTo({tx:0,ty:0,scale:1,rotDeg:0},I*.25,F*.25)},nt=()=>{let I=U.analyze();if(W.textContent=`${I.length} ${I.length===1?"anomaly":"anomalies"}`,W.dataset.warn=I.length>0?"true":"false",I.length>ve){for(let F=ve;F<I.length;F++){let K=I[F];K&&V("anomaly",K.code,K.message)}ve=I.length}},bn=()=>{k.replaceChildren();for(let[F,K]of gn()){let he=document.createElement("tr"),te=document.createElement("th");te.scope="row",te.textContent=F;let j=document.createElement("td");j.textContent=K,he.append(te,j),k.appendChild(he)}let I=kt(n);if(H.replaceChildren(),I.length===0){let F=document.createElement("div");F.className="audit-ok",F.textContent="auditSurface(): 0 WCAG / touch-action warnings.",H.appendChild(F)}else for(let F of I){let K=document.createElement("div");K.className="audit-item",K.textContent=`${F.code}: ${F.message}`,H.appendChild(K)}},fn=I=>{let F=[],K=E=>I.enablePalmGuard?cn(E):E,he=(E,L=!1)=>ge=>{if(tt(),L){let Tn=A.current.scale>1.25?1:1.6;A.springTo({...A.current,scale:Tn})}Q(E,"ended",ge.deviceKind,ge,{delta:`(${Math.round(ge.x)}, ${Math.round(ge.y)}) px`,pointers:`${ge.pointers} ptr \xB7 ${ge.taps} tap${ge.taps>1?"s":""}`}),V("lifecycle",E,`pos=(${Math.round(ge.x)},${Math.round(ge.y)}) via=${ge.deviceKind}`)},te=I.enableDoubleTap?K(Qe({id:"double-tap",taps:2,onRecognize:he("Double Tap",!0)})):null,j=I.enableSingleTap?K(Qe({id:"single-tap",taps:1,onRecognize:he(te&&I.exclusiveDoubleTap?"Single Tap (Confirmed)":"Single Tap")})):null;te&&j?F.push(I.exclusiveDoubleTap?Mt(te,j):qe(te,j)):(te&&F.push(te),j&&F.push(j)),I.enableTwoFingerTap&&F.push(K(Qe({id:"two-finger-tap",taps:1,pointers:2,onRecognize:he("2-Finger Tap")})));let fe=E=>K(en({id:E,axis:I.panAxis,pointers:I.panPointers,preservePinchZoom:I.preservePinchZoom,...I.panAxis==="lock"?{breakoutDistancePx:I.panBreakoutPx}:{},onStart:L=>{ft=A.current.tx,St=A.current.ty,Q(`Pan (${L.lockedAxis??I.panAxis})`,"began",L.modality,L,{delta:`dx=${ne(L.totalX)} dy=${ne(L.totalY)} px`,velocity:`${Math.round(L.speed)} px/s`,pointers:`${L.pointers} active`}),V("lifecycle","Pan:start",`axis=${L.lockedAxis??I.panAxis} modality=${L.modality}`)},onMove:L=>{L.modality==="wheel"||L.modality==="semantic"||L.modality==="delta"?A.apply({tx:A.current.tx+L.deltaX,ty:A.current.ty+L.deltaY}):A.apply({tx:ft+L.totalX,ty:St+L.totalY}),Q(`Pan (${L.lockedAxis??I.panAxis})`,"changed",L.modality,L,{delta:`dx=${ne(L.totalX)} dy=${ne(L.totalY)} px`,velocity:`${Math.round(L.speed)} px/s`,pointers:`${L.pointers} active`}),V("move","Pan:move",`dx=${ne(L.deltaX)} dy=${ne(L.deltaY)} v=${Math.round(L.speed)}`)},onEnd:L=>{Q(`Pan (${L.lockedAxis??I.panAxis})`,"ended",L.modality,L,{delta:`dx=${ne(L.totalX)} dy=${ne(L.totalY)} px`,velocity:`${Math.round(L.speed)} px/s`}),V("lifecycle","Pan:end",`total=(${ne(L.totalX)},${ne(L.totalY)}) v=${Math.round(L.speed)}`),xe(L.vx,L.vy)},onCancel:({reason:L})=>{Q("Pan","cancelled","direct",{reason:L}),V("lifecycle","Pan:cancel",`reason=${L}`),xe()}}));if(I.enableHold){let E=K(Zt({id:"hold",highlightDelayMs:I.holdHighlightMs,delayMs:I.holdDelayMs,onHighlight:L=>{Q("Hold (Highlight)","highlight",L.deviceKind,L,{delta:`(${Math.round(L.x)}, ${Math.round(L.y)}) px`}),V("lifecycle","Hold:highlight",`${Math.round(L.durationMs)}ms`)},onStart:L=>{tt(),Q("Hold (Held)","began",L.deviceKind,L,{delta:`(${Math.round(L.x)}, ${Math.round(L.y)}) px`}),V("lifecycle","Hold:start",`held ${Math.round(L.durationMs)}ms`)},onEnd:L=>{Q("Hold","ended",L.deviceKind,L),V("lifecycle","Hold:end",`duration=${Math.round(L.durationMs)}ms`)},onCancel:({reason:L})=>{V("lifecycle","Hold:cancel",`reason=${L}`)}}));I.sequenceHoldToPan?F.push(Ct(E,fe("seq-pan"))):F.push(E)}if(I.enableSwipe){let E=I.panAxis==="x"?["left","right"]:I.panAxis==="y"?["up","down"]:["left","right","up","down"];F.push(K(tn({id:"swipe",directions:E,onRecognize:L=>{tt(),Q(`Swipe (${L.direction})`,"ended","direct",L,{delta:`dx=${ne(L.deltaX)} dy=${ne(L.deltaY)} px`,velocity:`${Math.round(L.speed)} px/s`}),V("lifecycle",`Swipe:${L.direction}`,`dist=(${ne(L.deltaX)},${ne(L.deltaY)}) v=${Math.round(L.speed)}`),xe(L.vx*.6,L.vy*.6)}})))}let Te=I.enablePinch?K(nn({id:"pinch",onStart:E=>{Ne=A.current.scale,Q("Pinch","began",E.modality,E,{scaleRot:`${E.scale.toFixed(2)}\xD7 \xB7 ${A.current.rotDeg.toFixed(1)}\xB0`}),V("lifecycle","Pinch:start",`modality=${E.modality} span=${ne(E.span)}px`)},onMove:E=>{let L=E.modality==="direct"?Ne*E.scale:A.current.scale*E.deltaScale;A.apply({scale:L}),Q("Pinch","changed",E.modality,E,{scaleRot:`${A.current.scale.toFixed(2)}\xD7 \xB7 ${A.current.rotDeg.toFixed(1)}\xB0`}),V("move","Pinch:move",`scale=${E.scale.toFixed(2)}\xD7 \u0394=${E.deltaScale.toFixed(3)}`)},onEnd:E=>{Q("Pinch","ended",E.modality,E),V("lifecycle","Pinch:end",`scale=${E.scale.toFixed(2)}\xD7`),xe()}})):null,Pe=I.enableRotate?K(an({id:"rotate",onStart:E=>{vt=A.current.rotDeg,Q("Rotate","began",E.modality,E,{scaleRot:`${A.current.scale.toFixed(2)}\xD7 \xB7 ${E.rotationDeg.toFixed(1)}\xB0`}),V("lifecycle","Rotate:start",`deg=${E.rotationDeg.toFixed(1)}\xB0`)},onMove:E=>{let L=E.modality==="direct"?vt+E.rotationDeg:A.current.rotDeg+E.deltaRotationRad*180/Math.PI;A.apply({rotDeg:L}),Q("Rotate","changed",E.modality,E,{scaleRot:`${A.current.scale.toFixed(2)}\xD7 \xB7 ${A.current.rotDeg.toFixed(1)}\xB0`}),V("move","Rotate:move",`rot=${E.rotationDeg.toFixed(1)}\xB0`)},onEnd:E=>{Q("Rotate","ended",E.modality,E),V("lifecycle","Rotate:end",`rot=${E.rotationDeg.toFixed(1)}\xB0`),xe()}})):null,Xe=I.enablePan&&!I.sequenceHoldToPan?fe("pan"):null;if(I.panSimultaneousMulti&&Xe&&(Te||Pe)){let E=[Xe];Te&&E.push(Te),Pe&&E.push(Pe),F.push(rt(...E))}else Xe&&F.push(Xe),Te&&Pe?F.push(I.pinchRotateSimultaneous?rt(Te,Pe):qe(Te,Pe)):(Te&&F.push(Te),Pe&&F.push(Pe));return I.enableTransform&&F.push(K(rn({id:"transform",minScale:.35,maxScale:4,onStart:E=>{Q("Transform (2D Camera)","began",E.modality,E),V("lifecycle","Transform:start",`modality=${E.modality}`)},onMove:E=>{A.apply({tx:A.current.tx+E.deltaX,ty:A.current.ty+E.deltaY,scale:A.current.scale*E.deltaScale,rotDeg:A.current.rotDeg+E.deltaRotationRad*180/Math.PI}),Q("Transform (2D Camera)","changed",E.modality,E,{delta:`dx=${ne(E.deltaX)} dy=${ne(E.deltaY)} px`,scaleRot:`${E.scale.toFixed(2)}\xD7 \xB7 ${(E.rotationRad*180/Math.PI).toFixed(1)}\xB0`}),V("move","Transform:move",`s=${E.scale.toFixed(2)}\xD7 r=${(E.rotationRad*180/Math.PI).toFixed(1)}\xB0`)},onEnd:E=>{Q("Transform (2D Camera)","ended",E.modality,E),V("lifecycle","Transform:end",`s=${E.scale.toFixed(2)}\xD7`),xe()}}))),I.enableQuickScale&&F.push(K(sn({id:"quick-scale",onStart:E=>{Ne=A.current.scale,Q("QuickScale","began","direct",E,{scaleRot:`${E.scale.toFixed(2)}\xD7 \xB7 ${A.current.rotDeg.toFixed(1)}\xB0`}),V("lifecycle","QuickScale:start",`focal=(${Math.round(E.focalX)},${Math.round(E.focalY)})`)},onMove:E=>{A.apply({scale:Ne*E.scale}),Q("QuickScale","changed","direct",E,{scaleRot:`${A.current.scale.toFixed(2)}\xD7 \xB7 ${A.current.rotDeg.toFixed(1)}\xB0`}),V("move","QuickScale:move",`scale=${E.scale.toFixed(2)}\xD7 dy=${ne(E.deltaY)}`)},onEnd:E=>{Q("QuickScale","ended","direct",E),V("lifecycle","QuickScale:end",`scale=${E.scale.toFixed(2)}\xD7`),xe()}}))),I.enableEdge&&F.push(K(ln({id:"edge",edge:I.edgeSide,thresholdPx:36,onStart:E=>{Q(`Edge (${E.edge})`,"began","direct",E,{delta:`progress=${Math.round(E.progress*100)}%`}),V("lifecycle",`Edge:${E.edge}:start`,`x=${ne(E.x)} y=${ne(E.y)}`)},onMove:E=>{A.apply({tx:E.totalX,ty:E.totalY}),Q(`Edge (${E.edge})`,"changed","direct",E,{delta:`progress=${Math.round(E.progress*100)}%`}),V("move",`Edge:${E.edge}:move`,`progress=${Math.round(E.progress*100)}%`)},onEnd:E=>{Q(`Edge (${E.edge})`,"ended","direct",E),V("lifecycle",`Edge:${E.edge}:end`,`progress=${Math.round(E.progress*100)}%`),xe(E.vx,E.vy)}}))),F},Sn=I=>{let F=[];I.pointerTouch&&F.push("touch"),I.pointerPen&&F.push("pen"),I.pointerMouse&&F.push("mouse");let K=[qt({allowedDeviceKinds:F})];return I.enablePalmGuard&&K.push(Xt({allowedDeviceKinds:F})),I.enableTrackpad&&K.push(Wt()),I.enableWebKitGesture&&K.push(Bt()),I.enableForceTouch&&K.push(Ut()),I.enableA11y&&K.push(Qt()),K},_e=()=>{ae?.dispose();let I=Sn($),F=fn($),K=[..._t(),...$.schedule==="raf"?[Nt()]:[]];ae=Dt(n,{sensors:I,plugins:K,gestures:F,projector:X,touchActionMode:$.touchActionMode,onFrame:j=>{if(be.push(j),be.length>500&&be.shift(),j.kind==="direct"){Ae=j.active;let fe=_();hn(d,fe.width,fe.height,Ae),h.textContent=`${Ae.length} active${Ae[0]?` (${Ae[0].deviceKind})`:""}`,j.phase!=="hover"&&V("frame",`direct:${j.phase}`,`active=${j.active.length} trusted=${j.isTrusted}`)}else j.kind==="indirect"?(V("frame",`indirect:${j.modality}`,`phase=${j.phase}`),j.modality==="force"&&Q(`Force Touch (Stage ${j.stage})`,j.phase==="end"?"ended":"changed","force",j,{delta:`stage=${j.stage} (${Math.round(j.stageProgress*100)}%)`})):j.kind==="semantic"&&V("frame",`semantic:${j.action}`,`trusted=${j.isTrusted}`);Ae.length===0&&nt()}});let he=n.style.getPropertyValue("touch-action")||"(unset)";c.textContent=he,S.textContent=`sensors: ${I.map(j=>j.id).join(", ")} \xB7 schedule: ${$.schedule}`,m.textContent=$.preset;let te=et.find(j=>j.id===$.preset);u.textContent=te?te.description:"Custom setup \u2014 live configuration active.",vn(),un(D,$,xn),bn()},vn=()=>{let I=Array.from(o.options).some(F=>F.value==="custom");if($.preset==="custom"&&!I){let F=document.createElement("option");F.value="custom",F.textContent="Preset: Custom",o.appendChild(F)}else $.preset!=="custom"&&I&&o.querySelector('option[value="custom"]')?.remove();o.value=$.preset;for(let F of e.querySelectorAll(".preset-chip"))F.setAttribute("aria-pressed",String(F.dataset.preset===$.preset))},xt=I=>{$=bt(I),A.reset(!0),V("lifecycle","Preset",I),_e()},xn=I=>{$={...$,...I,preset:"custom"},_e()};for(let I of et){let F=document.createElement("option");F.value=I.id,F.textContent=I.label,o.appendChild(F);let K=document.createElement("button");K.type="button",K.className="preset-chip",K.dataset.preset=I.id,K.textContent=I.shortLabel,K.setAttribute("aria-pressed",String(I.id===$.preset)),K.addEventListener("click",()=>xt(I.id)),e.appendChild(K)}o.addEventListener("change",()=>{o.value!=="custom"&&xt(o.value)}),a.addEventListener("click",()=>{$={...gt},le=0,P.textContent="0",oe=!1,t.checked=!1,A.reset(!0),U.clear(),ve=0,nt(),_e()}),t.addEventListener("change",()=>{oe=t.checked,oe||A.reset(!0)}),i.addEventListener("click",()=>A.reset(!0)),y.addEventListener("click",()=>{le++,P.textContent=String(le),Q("Child Button Click","click","dom",{clicks:le,preservedByDeferredCapture:!0}),V("lifecycle","ChildButtonClick",`native click #${le}`)}),J.addEventListener("change",ke),ee.addEventListener("change",ke),T.addEventListener("change",ke),z.addEventListener("change",ke),Y.addEventListener("click",()=>{ue.length=0,be.length=0,U.clear(),ve=0,nt(),ke()}),N.addEventListener("click",()=>{Se&&navigator.clipboard?.writeText(Se).then(()=>{N.textContent="Copied!",setTimeout(()=>{N.textContent="Copy JSON"},1200)})}),G.addEventListener("click",()=>{let I=At(be);I&&navigator.clipboard?.writeText(I).then(()=>{G.textContent="Copied JSONL!",setTimeout(()=>{G.textContent="Copy JSONL"},1200)})}),_e()}uo();})();
+
+</script>
+  </body>
+</html>
