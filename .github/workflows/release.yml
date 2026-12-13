@@ -78,11 +78,11 @@ jobs:
           DIST_TAG: ${{ inputs.dist_tag || 'auto' }}
         run: node scripts/release-check.mjs
 
-      - name: Publish @gestures/* packages to npm
+      - name: Publish @gestures/* packages to npm (OIDC Trusted Publishing)
         env:
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
           DIST_TAG: ${{ steps.meta.outputs.dist_tag }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           if [ "$DRY_RUN" = "true" ]; then
@@ -90,20 +90,18 @@ jobs:
             exit 0
           fi
 
-          # Support both initial NPM_TOKEN secret and zero-secret npm Trusted Publishing (OIDC).
-          # Only write an authToken to a temporary .npmrc when NPM_TOKEN is explicitly provided,
-          # so an empty token never prevents npm from using OIDC via id-token: write.
-          EXTRA_ARGS=()
-          if [ -n "$NPM_TOKEN" ]; then
-            TMP_NPMRC="$(mktemp)"
-            trap 'rm -f "$TMP_NPMRC"' EXIT
-            chmod 600 "$TMP_NPMRC"
-            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$TMP_NPMRC"
-            export NPM_CONFIG_USERCONFIG="$TMP_NPMRC"
-            EXTRA_ARGS+=(--npmrc-auth-file "$TMP_NPMRC")
-          fi
+          # Guard live OIDC publishing so only main or version tags (v*) can publish
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/tags/v*) ;;
+            *)
+              echo "Refusing to publish from non-release ref: $GITHUB_REF" >&2
+              exit 1
+              ;;
+          esac
 
-          pnpm -r publish --access public --provenance --no-git-checks --report-summary --tag "$DIST_TAG" "${EXTRA_ARGS[@]}"
+          # Pure tokenless npm Trusted Publishing via GitHub Actions OIDC (id-token: write).
+          # Zero stored NPM_TOKEN secrets; provenance attestations are attached automatically.
+          pnpm -r publish --access public --provenance --no-git-checks --report-summary --tag "$DIST_TAG"
 
       - name: Write publish summary
         if: always() && (inputs.dry_run != true)
