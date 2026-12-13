@@ -1,0 +1,219 @@
+import type { VelocityEstimate, VelocityStrategy } from './types.js';
+
+const RING_CAPACITY = 32;
+const RING_MASK = RING_CAPACITY - 1;
+const SINGULAR_EPS = 1e-10;
+const ZERO_VELOCITY: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
+
+/**
+ * Solves centered least-squares velocity at the newest sample (tRef = times[count - 1]).
+ * Downgrades cleanly to linear OLS for count <= 4 and accepts an optional sample-weight callback.
+ */
+function solveLsq(
+  times: Float64Array,
+  values: Float64Array,
+  count: number,
+  weightForAge?: (ageMs: number) => number,
+): number {
+  if (count < 2) return 0;
+  const latestTime = times[count - 1] as number;
+  const useQuadratic = count > 4;
+  let sumW = 0;
+  let sumX = 0;
+  let sumX2 = 0;
+  let sumX3 = 0;
+  let sumX4 = 0;
+  let sumY = 0;
+  let sumXY = 0;
+  let sumX2Y = 0;
+
+  for (let i = 0; i < count; i++) {
+    const ageMs = latestTime - (times[i] as number);
+    const weight = useQuadratic && weightForAge ? weightForAge(ageMs) : 1;
+    const dtSec = -ageMs * 0.001;
+    const value = values[i] as number;
+    const wx = weight * dtSec;
+    const wx2 = wx * dtSec;
+    sumW += weight;
+    sumX += wx;
+    sumX2 += wx2;
+    sumY += weight * value;
+    sumXY += wx * value;
+    if (useQuadratic) {
+      sumX3 += wx2 * dtSec;
+      sumX4 += wx2 * dtSec * dtSec;
+      sumX2Y += wx2 * value;
+    }
+  }
+
+  const invW = 1 / sumW;
+  const sxx = sumX2 - sumX * sumX * invW;
+  const sxy = sumXY - sumX * sumY * invW;
+  const linearSlope = Math.abs(sxx) < SINGULAR_EPS ? 0 : sxy / sxx;
+  if (!useQuadratic) return linearSlope;
+
+  const sxx2 = sumX3 - sumX * sumX2 * invW;
+  const sx2y = sumX2Y - sumX2 * sumY * invW;
+  const sx2x2 = sumX4 - sumX2 * sumX2 * invW;
+  const det = sxx * sx2x2 - sxx2 * sxx2;
+  const velocity = Math.abs(det) < SINGULAR_EPS ? linearSlope : (sxy * sx2x2 - sx2y * sxx2) / det;
+  return Number.isFinite(velocity) ? velocity : 0;
+}
+
+/** Centered 7-sum quadratic OLS with M <= 4 linear downgrade and anti-whiplash sign guard. */
+export function lsq2Restricted(): VelocityStrategy {
+  return {
+    name: 'lsq2-restricted',
+    compute(times, values, count) {
+      const velocity = solveLsq(times, values, count);
+      const netDelta = (values[count - 1] as number) - (values[0] as number);
+      return netDelta !== 0 && velocity * netDelta < 0 ? 0 : velocity;
+    },
+  };
+}
+
+/** AOSP unit-mass signed kinetic energy impulse estimator (ideal for differential/wheel streams). */
+export function impulse(): VelocityStrategy {
+  return {
+    name: 'impulse',
+    compute(times, values, count) {
+      let work = 0;
+      let isFirstStep = true;
+      for (let i = 0; i < count - 1; i++) {
+        const dtSec = ((times[i + 1] as number) - (times[i] as number)) * 0.001;
+        if (dtSec <= 0) continue;
+        const segmentVelocity = ((values[i + 1] as number) - (values[i] as number)) / dtSec;
+        work += (segmentVelocity - Math.sign(work) * Math.sqrt(2 * Math.abs(work))) * Math.abs(segmentVelocity);
+        if (isFirstStep) {
+          work *= 0.5;
+          isFirstStep = false;
+        }
+      }
+      const velocity = Math.sign(work) * Math.sqrt(2 * Math.abs(work));
+      return Number.isFinite(velocity) ? velocity : 0;
+    },
+  };
+}
+
+/** Trapezoidal central-weighted quadratic OLS (AOSP WLSQ2_CENTRAL). */
+export function wlsq2Central(): VelocityStrategy {
+  return {
+    name: 'wlsq2-central',
+    compute: (times, values, count) =>
+      solveLsq(times, values, count, (ageMs) =>
+        ageMs < 10 ? 0.5 + 0.05 * ageMs : ageMs <= 50 ? 1 : ageMs < 60 ? 1 - 0.05 * (ageMs - 50) : 0.5,
+      ),
+  };
+}
+
+export interface VelocityEngineOptions {
+  readonly strategy?: VelocityStrategy;
+  readonly horizonMs?: number;
+  readonly assumeStoppedMs?: number;
+  readonly mouseLiftGapToleranceMs?: number;
+  readonly minSampleGapMs?: number;
+  readonly minSpeed?: number;
+  readonly maxSpeed?: number;
+}
+
+/** Zero-alloc steady-state 2D velocity tracker backed by Float64Array ring buffers (CSS px/s). */
+export class VelocityEngine {
+  declare readonly addSample: (timeMs: number, x: number, y: number) => void;
+  declare readonly endSample: (timeMs: number, isMouse?: boolean) => void;
+  declare readonly compute: (nowMs?: number, isMouse?: boolean) => VelocityEstimate;
+  declare readonly reset: () => void;
+
+  constructor(options: VelocityEngineOptions = {}) {
+    const strategy = options.strategy ?? lsq2Restricted();
+    const horizonMs = options.horizonMs ?? 100;
+    const stopMs = options.assumeStoppedMs ?? 40;
+    const mouseStopMs = options.mouseLiftGapToleranceMs ?? stopMs;
+    const minGapMs = options.minSampleGapMs ?? 1;
+    const minSpeed = options.minSpeed ?? 50;
+    const maxSpeed = options.maxSpeed ?? 8000;
+
+    // Pre-allocated ring buffers + linear scratch slices keep steady-state addSample/compute allocation-free
+    const ringT = new Float64Array(RING_CAPACITY);
+    const ringX = new Float64Array(RING_CAPACITY);
+    const ringY = new Float64Array(RING_CAPACITY);
+    const workT = new Float64Array(RING_CAPACITY);
+    const workX = new Float64Array(RING_CAPACITY);
+    const workY = new Float64Array(RING_CAPACITY);
+    let head = 0;
+    let size = 0;
+    let lastTime = -Infinity;
+
+    const reset = () => {
+      head = 0;
+      size = 0;
+      lastTime = -Infinity;
+    };
+
+    const isStale = (timeMs: number, isMouse: boolean) => timeMs - lastTime > (isMouse ? mouseStopMs : stopMs);
+
+    return Object.setPrototypeOf(
+      {
+        addSample(timeMs: number, x: number, y: number) {
+          if (!Number.isFinite(timeMs + x + y)) return;
+          let slot = head;
+          if (size > 0) {
+            const dt = timeMs - lastTime;
+            if (dt < 0) return;
+            if (dt > stopMs) {
+              reset();
+              slot = 0;
+            } else if (dt < minGapMs) {
+              // Overwrite newest sample in place on sub-millisecond duplicate timestamps
+              slot = (head - 1) & RING_MASK;
+              ringT[slot] = timeMs;
+              ringX[slot] = x;
+              ringY[slot] = y;
+              lastTime = timeMs;
+              return;
+            }
+          }
+          ringT[slot] = timeMs;
+          ringX[slot] = x;
+          ringY[slot] = y;
+          head = (slot + 1) & RING_MASK;
+          if (size < RING_CAPACITY) size++;
+          lastTime = timeMs;
+        },
+        endSample(timeMs: number, isMouse = false) {
+          if (size > 0 && isStale(timeMs, isMouse)) reset();
+        },
+        compute(nowMs?: number, isMouse = false): VelocityEstimate {
+          if (size < 2 || (nowMs !== undefined && isStale(nowMs, isMouse))) return ZERO_VELOCITY;
+          const cutoff = lastTime - horizonMs;
+          const start = (head - size) & RING_MASK;
+          let count = 0;
+          for (let i = 0; i < size; i++) {
+            const idx = (start + i) & RING_MASK;
+            const sampleTime = ringT[idx] as number;
+            if (sampleTime >= cutoff) {
+              workT[count] = sampleTime;
+              workX[count] = ringX[idx] as number;
+              workY[count] = ringY[idx] as number;
+              count++;
+            }
+          }
+          if (count < 2) return ZERO_VELOCITY;
+          const refTime = nowMs ?? lastTime;
+          let vx = strategy.compute(workT, workX, count, refTime);
+          let vy = strategy.compute(workT, workY, count, refTime);
+          let speed = Math.hypot(vx, vy);
+          if (!Number.isFinite(speed) || speed < minSpeed) return ZERO_VELOCITY;
+          if (speed > maxSpeed) {
+            const scale = maxSpeed / speed;
+            vx *= scale;
+            vy *= scale;
+            speed = maxSpeed;
+          }
+          return { vx, vy, speed };
+        },
+        reset,
+      },
+      new.target.prototype,
+    ) as VelocityEngine;
+  }
+}

@@ -1,0 +1,325 @@
+import { execFile } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import fc from 'fast-check';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  arbChaoticTrace,
+  arbPanIntent,
+  arbPinchIntent,
+  arbRotateIntent,
+  arbSwipeIntent,
+  arbTapIntent,
+} from '../fuzz/generators.js';
+import type { ElementBox, TraceAction } from '../harness/trace-ir.js';
+import { HarnessServer } from './harness-server.js';
+import {
+  compileToW3cSegments,
+  computeViewportTransform,
+  type CompileW3cOptions,
+  type ViewportTransform,
+} from './w3c-actions.js';
+import { WebDriverClient } from './webdriver-client.js';
+
+const execFileAsync = promisify(execFile);
+const WEBDRIVER_URL = process.env['IOS_WEBDRIVER_URL'] ?? 'http://127.0.0.1:4723';
+const HARNESS_HOST = process.env['IOS_HARNESS_HOST'] ?? '127.0.0.1';
+const HARNESS_PORT = Number.parseInt(process.env['IOS_HARNESS_PORT'] ?? '0', 10) || 0;
+const FUZZ_RUNS = Number.parseInt(process.env['IOS_FUZZ_RUNS'] ?? '12', 10) || 12;
+const CHAOTIC_RUNS = Number.parseInt(process.env['IOS_CHAOTIC_RUNS'] ?? '6', 10) || 6;
+const IOS_INTER_SEGMENT_INTERVAL = 1800;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
+  let harness: HarnessServer;
+  let wd: WebDriverClient;
+  let vpTransform: ViewportTransform;
+
+  async function dispatchTrace(
+    rect: ElementBox,
+    actions: readonly TraceAction[],
+    opts?: CompileW3cOptions & { readonly settleMs?: number },
+  ): Promise<void> {
+    const segments = compileToW3cSegments(rect, vpTransform, actions, opts);
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (!seg) continue;
+      if (seg.delayBeforeMs > 0) await sleep(seg.delayBeforeMs);
+      await wd.performActions(seg.sequences);
+    }
+    if (opts?.settleMs) await sleep(opts.settleMs);
+  }
+
+  beforeAll(async () => {
+    harness = await HarnessServer.start(HARNESS_HOST, HARNESS_PORT);
+
+    const capabilities: Record<string, unknown> = {
+      platformName: 'iOS',
+      'appium:automationName': 'XCUITest',
+      'appium:bundleId': 'com.apple.mobilesafari',
+      'appium:newCommandTimeout': 300,
+      'appium:useNewWDA': false,
+    };
+    if (process.env['IOS_UDID']) capabilities['appium:udid'] = process.env['IOS_UDID'];
+    if (process.env['IOS_DEVICE_NAME']) capabilities['appium:deviceName'] = process.env['IOS_DEVICE_NAME'];
+    if (process.env['IOS_PLATFORM_VERSION']) capabilities['appium:platformVersion'] = process.env['IOS_PLATFORM_VERSION'];
+    if (process.env['IOS_PREBUILT_WDA_PATH']) {
+      capabilities['appium:prebuiltWDAPath'] = process.env['IOS_PREBUILT_WDA_PATH'];
+      capabilities['appium:usePrebuiltWDA'] = true;
+    } else if (process.env['IOS_WDA_DERIVED_DATA']) {
+      capabilities['appium:derivedDataPath'] = process.env['IOS_WDA_DERIVED_DATA'];
+      if (process.env['IOS_USE_PREBUILT_WDA'] === 'true') capabilities['appium:usePrebuiltWDA'] = true;
+    }
+
+    wd = await WebDriverClient.create(WEBDRIVER_URL, capabilities, 480_000);
+
+    const openUrl = process.env['IOS_HARNESS_PUBLIC_URL'] ?? harness.url;
+    if (process.env['IOS_UDID']) {
+      await execFileAsync('xcrun', ['simctl', 'openurl', process.env['IOS_UDID'], openUrl]);
+    } else {
+      await wd.navigate(openUrl);
+    }
+    await harness.waitForClient(45_000);
+
+    // 2-tap affine calibration solving native screen points <-> Safari CSS viewport
+    await harness.call('startCalibration', { label: 'point-A' });
+    await wd.performActions([
+      {
+        type: 'pointer',
+        id: 'cal-a',
+        parameters: { pointerType: 'touch' },
+        actions: [
+          { type: 'pointerMove', duration: 0, x: 110, y: 240, origin: 'viewport' },
+          { type: 'pointerDown', button: 0 },
+          { type: 'pause', duration: 30 },
+          { type: 'pointerUp', button: 0 },
+        ],
+      },
+    ]);
+    const hitA = await harness.call('readCalibration', { timeoutMs: 10_000 });
+
+    await harness.call('startCalibration', { label: 'point-B' });
+    await wd.performActions([
+      {
+        type: 'pointer',
+        id: 'cal-b',
+        parameters: { pointerType: 'touch' },
+        actions: [
+          { type: 'pointerMove', duration: 0, x: 270, y: 440, origin: 'viewport' },
+          { type: 'pointerDown', button: 0 },
+          { type: 'pause', duration: 30 },
+          { type: 'pointerUp', button: 0 },
+        ],
+      },
+    ]);
+    const hitB = await harness.call('readCalibration', { timeoutMs: 10_000 });
+
+    vpTransform = computeViewportTransform(
+      { screenX: 110, screenY: 240, clientX: hitA.clientX, clientY: hitA.clientY },
+      { screenX: 270, screenY: 440, clientX: hitB.clientX, clientY: hitB.clientY },
+    );
+  }, 540_000);
+
+  afterAll(async () => {
+    if (wd) {
+      if (process.env['IOS_ARTIFACT_DIR']) {
+        try {
+          mkdirSync(process.env['IOS_ARTIFACT_DIR'], { recursive: true });
+          const png = await wd.takeScreenshot();
+          writeFileSync(path.join(process.env['IOS_ARTIFACT_DIR'], 'ios-final.png'), png);
+        } catch {
+          // Best-effort artifact capture
+        }
+      }
+      await wd.deleteSession();
+    }
+    if (harness) await harness.close();
+  });
+
+  it('recognizes real iOS Safari touch tap, double-tap, pan, pinch, rotate, and Shadow/SVG targets', async () => {
+    const setup = await harness.call('setupStage', {
+      label: 'core-suite',
+      stageKind: 'box',
+      preset: 'full',
+      opts: { maxIntervalMs: IOS_INTER_SEGMENT_INTERVAL },
+    });
+    const cx = Math.round(setup.rect.width / 2);
+    const cy = Math.round(setup.rect.height / 2);
+
+    // 1. Horizontal Pan
+    await dispatchTrace(setup.rect, [
+      { kind: 'down', id: 1, x: cx - 70, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'move', id: 1, x: cx, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'move', id: 1, x: cx + 70, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 50 },
+      { kind: 'up', id: 1, x: cx + 70, y: cy, pointerType: 'touch' },
+    ], { settleMs: 60 });
+    let res = await harness.call('collect', { waitQuiescentMs: 500 });
+    expect(res.violations).toEqual([]);
+    expect(res.events.some((e) => e.kind === 'pan' && e.state === 'began')).toBe(true);
+    expect(res.events.some((e) => e.kind === 'pan' && e.state === 'ended')).toBe(true);
+
+    // 2. 2-finger Pinch spread
+    await harness.call('clearEvents', {});
+    await dispatchTrace(setup.rect, [
+      { kind: 'down', id: 1, x: cx - 35, y: cy, pointerType: 'touch' },
+      { kind: 'down', id: 2, x: cx + 35, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'move', id: 1, x: cx - 95, y: cy, pointerType: 'touch' },
+      { kind: 'move', id: 2, x: cx + 95, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 30 },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+    ], { settleMs: 80 });
+    res = await harness.call('collect', { waitQuiescentMs: 500 });
+    expect(res.violations).toEqual([]);
+    expect(res.events.some((e) => e.kind === 'pinch' && e.state === 'ended')).toBe(true);
+
+    // 3. Shadow DOM (open/closed) & SVG
+    for (const variant of ['shadow-open', 'shadow-closed', 'svg', 'transformed'] as const) {
+      const domSetup = await harness.call('setupStage', {
+        label: `dom-${variant}`,
+        stageKind: 'box',
+        domVariant: variant,
+        preset: 'pan',
+        opts: { axis: 'x', slopPx: 8 },
+      });
+      await dispatchTrace(domSetup.rect, [
+        { kind: 'down', id: 1, x: 50, y: 120, pointerType: 'touch' },
+        { kind: 'wait', ms: 20 },
+        { kind: 'move', id: 1, x: 180, y: 120, pointerType: 'touch' },
+        { kind: 'wait', ms: 40 },
+        { kind: 'up', id: 1, x: 180, y: 120, pointerType: 'touch' },
+      ], { settleMs: 50 });
+      res = await harness.call('collect', { waitQuiescentMs: 400 });
+      expect(res.violations).toEqual([]);
+      expect(res.events.some((e) => e.kind === 'pan' && e.state === 'ended')).toBe(true);
+    }
+  }, 180_000);
+
+  it('preserves native UIScrollView vertical scroll and native 2-finger Safari pinch-zoom when opted in', async () => {
+    const scrollSetup = await harness.call('setupStage', {
+      label: 'scroll-y-handoff',
+      stageKind: 'scroll-y',
+      preset: 'pan',
+      opts: { axis: 'x', slopPx: 8 },
+    });
+    expect(scrollSetup.touchAction).toContain('pan-y');
+    await harness.call('resetScroll', { scrollTop: 300 });
+
+    await dispatchTrace(scrollSetup.rect, [
+      { kind: 'down', id: 1, x: 140, y: 210, pointerType: 'touch' },
+      { kind: 'wait', ms: 24 },
+      { kind: 'move', id: 1, x: 140, y: 70, pointerType: 'touch' },
+      { kind: 'wait', ms: 240 },
+      { kind: 'up', id: 1, x: 140, y: 70, pointerType: 'touch' },
+    ]);
+    const settled = await harness.call('waitScrollIdle', { timeoutMs: 3000 });
+    expect(settled.scrollTop).toBeGreaterThan(315);
+
+    const env = await harness.call('ping', {});
+    const zoomSetup = await harness.call('setupStage', {
+      label: 'native-pinch-zoom',
+      stageKind: 'box',
+      allowPinchZoom: true,
+      preset: env.supportsPanYPinchZoom ? 'pan' : 'tap',
+      opts: env.supportsPanYPinchZoom ? { axis: 'x', preservePinchZoom: true } : {},
+    });
+    const cx = Math.round(zoomSetup.rect.width / 2);
+    const cy = Math.round(zoomSetup.rect.height / 2);
+    await dispatchTrace(zoomSetup.rect, [
+      { kind: 'down', id: 1, x: cx - 30, y: cy, pointerType: 'touch' },
+      { kind: 'down', id: 2, x: cx + 30, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 25 },
+      { kind: 'move', id: 1, x: cx - 120, y: cy, pointerType: 'touch' },
+      { kind: 'move', id: 2, x: cx + 120, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 30 },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+    ], { settleMs: 250 });
+    const res = await harness.call('collect', { waitQuiescentMs: 400 });
+    expect(res.violations).toEqual([]);
+    expect(res.viewportScale).toBeGreaterThan(1.05);
+  }, 180_000);
+
+  it('fuzzes randomized real iOS Safari touch intents and chaotic multi-touch traces with sentinel recovery', async () => {
+    const arbScenario = fc.oneof(
+      arbTapIntent({ pointerTypes: ['touch'], maxPointers: 2, maxTaps: 2, maxDurationMs: 240, maxIntervalMs: IOS_INTER_SEGMENT_INTERVAL })
+        .map((intent) => ({ kind: 'tap' as const, intent })),
+      arbPanIntent({ pointerTypes: ['touch'], slopPx: 10, stepMsRange: [18, 24], pauseBeforeUpMs: 0 })
+        .map((intent) => ({ kind: 'pan' as const, intent })),
+      arbSwipeIntent({ pointerTypes: ['touch'], stepMsRange: [20, 26] })
+        .map((intent) => ({ kind: 'swipe' as const, intent })),
+      arbPinchIntent({ stepMs: 20 }).map((intent) => ({ kind: 'pinch' as const, intent })),
+      arbRotateIntent({ stepMs: 20, maxSweep: 160 }).map((intent) => ({ kind: 'rotate' as const, intent })),
+    );
+
+    await fc.assert(
+      fc.asyncProperty(arbScenario, async (scenario) => {
+        const stage = await harness.call('setupStage', {
+          label: `fuzz-${scenario.kind}`,
+          stageKind: 'box',
+          preset: scenario.kind,
+          opts:
+            scenario.kind === 'tap'
+              ? { taps: scenario.intent.taps, pointers: scenario.intent.pointers, maxIntervalMs: IOS_INTER_SEGMENT_INTERVAL }
+              : scenario.kind === 'pan'
+                ? { axis: scenario.intent.axis, slopPx: 10 }
+                : scenario.kind === 'swipe'
+                  ? { directions: scenario.intent.allowedDirections }
+                  : {},
+        });
+        await dispatchTrace(stage.rect, scenario.intent.actions, { minMoveDurationMs: 12, settleMs: 40 });
+        const res = await harness.call('collect', { waitQuiescentMs: 450 });
+        expect(res.violations).toEqual([]);
+      }),
+      { numRuns: FUZZ_RUNS, endOnFailure: true },
+    );
+
+    const chaosStage = await harness.call('setupStage', {
+      label: 'fuzz-chaos-ios',
+      stageKind: 'box',
+      preset: 'full',
+    });
+
+    await fc.assert(
+      fc.asyncProperty(
+        arbChaoticTrace({
+          maxPointers: 3,
+          minSteps: 5,
+          maxSteps: 14,
+          pointerTypes: ['touch'],
+          allowMalformed: false,
+          maxWaitMs: 25,
+          width: Math.floor(chaosStage.rect.width - 20),
+          height: Math.floor(chaosStage.rect.height - 20),
+        }),
+        async (actions) => {
+          await harness.call('clearEvents', {});
+          await dispatchTrace(chaosStage.rect, actions, { minMoveDurationMs: 12, settleMs: 30 });
+          const res = await harness.call('collect', { waitQuiescentMs: 350 });
+          expect(res.violations).toEqual([]);
+        },
+      ),
+      { numRuns: CHAOTIC_RUNS, endOnFailure: true },
+    );
+
+    // Sentinel recovery probe
+    await harness.call('clearEvents', {});
+    await dispatchTrace(chaosStage.rect, [
+      { kind: 'down', id: 1, x: 55, y: 140, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'move', id: 1, x: 220, y: 140, pointerType: 'touch' },
+      { kind: 'wait', ms: 40 },
+      { kind: 'up', id: 1, x: 220, y: 140, pointerType: 'touch' },
+    ], { settleMs: 60 });
+    const sentinel = await harness.call('collect', { waitQuiescentMs: 350 });
+    expect(sentinel.violations).toEqual([]);
+    expect(sentinel.events.some((e) => e.kind === 'pan' && e.state === 'ended')).toBe(true);
+    expect(harness.browserErrors).toEqual([]);
+  }, 300_000);
+});

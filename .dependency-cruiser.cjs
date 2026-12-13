@@ -1,0 +1,45 @@
+/** @type {import('dependency-cruiser').IConfiguration} */
+module.exports = {
+  forbidden: [
+    {
+      name: 'no-circular',
+      severity: 'error',
+      comment: 'Acyclic capability graph required by spec/capability-map.md.',
+      from: {},
+      to: { circular: true },
+    },
+    {
+      name: 'pure-core-no-upward-deps',
+      severity: 'error',
+      comment: '@gestures/core must not depend on any other workspace package.',
+      from: { path: '^packages/core/src/' },
+      to: { path: '^packages/(?!core/)' },
+    },
+    {
+      name: 'pure-physics-standalone',
+      severity: 'error',
+      comment: '@gestures/physics must remain standalone with zero internal dependencies.',
+      from: { path: '^packages/physics/src/' },
+      to: { path: '^packages/(?!physics/)' },
+    },
+    {
+      name: 'pure-recognizers-core-only',
+      severity: 'error',
+      comment: '@gestures/recognizers may only depend on @gestures/core.',
+      from: { path: '^packages/recognizers/src/' },
+      to: { path: '^packages/(?!recognizers/|core/)' },
+    },
+    {
+      name: 'dom-no-adapters-or-devtools',
+      severity: 'error',
+      comment: '@gestures/dom may depend only on @gestures/core.',
+      from: { path: '^packages/dom/src/' },
+      to: { path: '^packages/(?!dom/|core/)' },
+    },
+  ],
+  options: {
+    doNotFollow: { path: 'node_modules' },
+    tsPreCompilationDeps: true,
+    exclude: { path: '(test|\\.test\\.ts$|dist/)' },
+  },
+};

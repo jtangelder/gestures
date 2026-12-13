@@ -1,0 +1,444 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import type { CoordinateProjector, InputFrame } from '@gestures/core';
+import { pan, pinch, tap } from '@gestures/recognizers';
+import {
+  attach,
+  coordinatorPlugin,
+  hoverSensor,
+  inputGuardsPlugin,
+  pointerSensor,
+  reducedMotionPlugin,
+  standardPlugins,
+  surfacePolicyPlugin,
+  viewportMetricsPlugin,
+} from '../src/index.js';
+
+function pe(
+  type: string,
+  x: number,
+  y: number,
+  t: number,
+  extra: Partial<PointerEventInit> = {},
+): PointerEvent {
+  const ev = new PointerEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    pointerId: extra.pointerId ?? 1,
+    pointerType: extra.pointerType ?? 'touch',
+    isPrimary: extra.isPrimary ?? true,
+    clientX: x,
+    clientY: y,
+    buttons: extra.buttons ?? (type === 'pointerup' ? 0 : 1),
+    ...extra,
+  });
+  Object.defineProperty(ev, 'timeStamp', { value: t });
+  return ev;
+}
+
+describe('AttachPlugins and hoverSensor', () => {
+  it('coordinatorPlugin arbitrates nested surfaces without stopPropagation and supports yieldBoundary handoff', () => {
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    const log: string[] = [];
+    let childYield: ((dx: number, dy: number) => boolean) | null = null;
+    const yieldHelper = {
+      id: 'yield-helper' as never,
+      kind: 'yield-helper',
+      policy: {},
+      reset() {},
+      onCancel() {},
+      onFrame(_frame: InputFrame, ctx: { yieldBoundary(dx: number, dy: number): boolean }) {
+        childYield = (dx, dy) => ctx.yieldBoundary(dx, dy);
+        return { state: 'possible' as const };
+      },
+    };
+    const parentHandle = attach(parent, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      gestures: [
+        pan({
+          axis: 'x',
+          slopPx: 5,
+          catchUpDistancePx: 0,
+          onStart: () => log.push('parent:start'),
+          onMove: (p) => log.push(`parent:move:${p.modality}`),
+          onCancel: () => log.push('parent:cancel'),
+        }),
+      ],
+    });
+    const childHandle = attach(child, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      gestures: [
+        pan({
+          axis: 'x',
+          slopPx: 5,
+          catchUpDistancePx: 0,
+          onStart: () => log.push('child:start'),
+          onMove: () => log.push('child:move'),
+          onCancel: () => log.push('child:cancel'),
+        }),
+        yieldHelper,
+      ],
+    });
+
+    // Drag inside child: child claims epoch first, parent is denied cleanly
+    child.dispatchEvent(pe('pointerdown', 0, 0, 0));
+    document.dispatchEvent(pe('pointermove', 20, 0, 16));
+    expect(log).toContain('child:start');
+    expect(log).not.toContain('parent:start');
+
+    // End epoch cleanly
+    document.dispatchEvent(pe('pointerup', 20, 0, 32));
+
+    // Verify yieldBoundary routes semantic nudge to parent when invoked during active epoch
+    child.dispatchEvent(pe('pointerdown', 0, 0, 100));
+    document.dispatchEvent(pe('pointermove', 20, 0, 116));
+    const yielded = childYield?.(12, 0);
+    expect(yielded).toBe(true);
+    expect(log).toContain('parent:move:semantic');
+
+    document.dispatchEvent(pe('pointerup', 20, 0, 132));
+    childHandle.dispose();
+    parentHandle.dispose();
+    parent.remove();
+  });
+
+  it('coordinatorPlugin arbitrates nested discrete tap and uses winning recognizer minContacts (not merged surface max)', () => {
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    const log: string[] = [];
+    const parentHandle = attach(parent, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      gestures: [
+        // Surface also has 2-finger pinch (merged policy.minContacts = 2), but 1F pan must still claim with minContacts = 1
+        pan({ axis: 'x', slopPx: 12, catchUpDistancePx: 0, onStart: () => log.push('parent:pan') }),
+        pinch(),
+        tap({ onRecognize: () => log.push('parent:tap') }),
+      ],
+    });
+    const childHandle = attach(child, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      gestures: [
+        pan({
+          axis: 'x',
+          slopPx: 5,
+          catchUpDistancePx: 0,
+          onStart: () => log.push('child:pan'),
+          onCancel: () => log.push('child:cancel'),
+        }),
+        tap({ onRecognize: () => log.push('child:tap') }),
+      ],
+    });
+
+    // Nested discrete tap: child wins on 'ended', denying parent tap
+    child.dispatchEvent(pe('pointerdown', 10, 10, 0));
+    document.dispatchEvent(pe('pointerup', 10, 10, 20));
+    expect(log).toEqual(['child:tap']);
+
+    // Child 1F pan wins at 8px; parent's 1F pan (on a surface that also has 2F pinch) must NOT preempt child!
+    log.length = 0;
+    child.dispatchEvent(pe('pointerdown', 0, 0, 100));
+    document.dispatchEvent(pe('pointermove', 8, 0, 116));
+    document.dispatchEvent(pe('pointermove', 30, 0, 132));
+    document.dispatchEvent(pe('pointerup', 30, 0, 148));
+    expect(log).toEqual(['child:pan']);
+
+    childHandle.dispose();
+    parentHandle.dispose();
+    parent.remove();
+  });
+
+  it('surfacePolicyPlugin owns ref-counted styles, suppresses dragstart, respects update(), and restores inline styles', () => {
+    const el = document.createElement('div');
+    el.style.touchAction = 'manipulation';
+    document.body.appendChild(el);
+
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [surfacePolicyPlugin()],
+      gestures: [pan({ axis: 'x', slopPx: 5, catchUpDistancePx: 0 })],
+    });
+
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    // Active drag locks user-select via SurfacePolicy lease
+    el.dispatchEvent(pe('pointerdown', 0, 0, 0));
+    document.dispatchEvent(pe('pointermove', 20, 0, 16));
+    expect(el.style.getPropertyValue('user-select')).toBe('none');
+
+    // Native dragstart inside active surface is suppressed by SurfacePolicy
+    const drag = new Event('dragstart', { bubbles: true, cancelable: true });
+    el.dispatchEvent(drag);
+    expect(drag.defaultPrevented).toBe(true);
+
+    document.dispatchEvent(pe('pointerup', 20, 0, 32));
+    expect(el.style.getPropertyValue('user-select')).toBe('');
+
+    // Updating gestures updates touch-action via surfacePolicyPlugin
+    handle.update({ gestures: [pan({ axis: 'y', slopPx: 5 })] });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-x');
+
+    // Respects touchActionMode: 'manual' on update
+    handle.update({ touchActionMode: 'manual' });
+    handle.dispose();
+    expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+    el.remove();
+  });
+
+  it('reducedMotionPlugin observes prefers-reduced-motion changes and cleans up on dispose', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    let listener: ((ev: MediaQueryListEvent) => void) | null = null;
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: (_type: string, fn: (ev: MediaQueryListEvent) => void) => {
+        listener = fn;
+      },
+      removeEventListener: vi.fn(),
+    });
+
+    const seenReduced: boolean[] = [];
+    const probe = {
+      id: 'probe' as never,
+      kind: 'probe',
+      policy: {},
+      reset() {},
+      onCancel() {},
+      onFrame(_frame: InputFrame, ctx: { readonly metrics: { readonly reducedMotion: boolean } }) {
+        seenReduced.push(ctx.metrics.reducedMotion);
+        return { state: 'possible' as const };
+      },
+    };
+
+    const handle = attach(el, {
+      plugins: [reducedMotionPlugin()],
+      gestures: [probe],
+    });
+    handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: false });
+    expect(seenReduced).toEqual([true]);
+
+    listener?.({ matches: false } as MediaQueryListEvent);
+    handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 2, isTrusted: false });
+    expect(seenReduced).toEqual([true, false]);
+
+    handle.dispose();
+    window.matchMedia = origMatchMedia;
+    el.remove();
+  });
+
+  it('viewportMetricsPlugin tracks ResizeObserver, visualViewport, and vertical-rl writing-mode projection', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const origGcs = window.getComputedStyle;
+    window.getComputedStyle = vi.fn().mockReturnValue({
+      writingMode: 'vertical-rl',
+      direction: 'ltr',
+    });
+
+    let roCb: ResizeObserverCallback | null = null;
+    const disconnectSpy = vi.fn();
+    const origRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class MockRO {
+      constructor(cb: ResizeObserverCallback) {
+        roCb = cb;
+      }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {
+        disconnectSpy();
+      }
+    } as unknown as typeof ResizeObserver;
+
+    const invalidateSpy = vi.fn();
+    const projector: CoordinateProjector = {
+      projectPoint: (x, y) => ({ x, y }),
+      projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
+      invalidate: invalidateSpy,
+    };
+
+    const seenSizes: Array<[number, number]> = [];
+    const inlineDeltas: number[] = [];
+    const sizeProbe = {
+      id: 'size-probe' as never,
+      kind: 'probe',
+      policy: {},
+      reset() {},
+      onCancel() {},
+      onFrame(_frame: InputFrame, ctx: { readonly metrics: { readonly width: number; readonly height: number } }) {
+        seenSizes.push([ctx.metrics.width, ctx.metrics.height]);
+        return { state: 'possible' as const };
+      },
+    };
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [viewportMetricsPlugin()],
+      projector,
+      gestures: [
+        sizeProbe,
+        pan({
+          axis: 'both',
+          slopPx: 5,
+          catchUpDistancePx: 0,
+          onMove: (p) => inlineDeltas.push(p.logical.inlineHandle),
+        }),
+      ],
+    });
+
+    // ResizeObserver updates session dimensions and invalidates projector
+    roCb?.(
+      [{ contentRect: { width: 320, height: 180 } } as ResizeObserverEntry],
+      {} as ResizeObserver,
+    );
+    handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: false });
+    expect(seenSizes.at(-1)).toEqual([320, 180]);
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+
+    // Under vertical-rl, downward physical Y maps to positive logical inline delta
+    el.dispatchEvent(pe('pointerdown', 0, 0, 0));
+    document.dispatchEvent(pe('pointermove', 0, 20, 16));
+    document.dispatchEvent(pe('pointermove', 0, 45, 32));
+    document.dispatchEvent(pe('pointerup', 0, 45, 48));
+    expect(inlineDeltas.some((d) => d > 0)).toBe(true);
+
+    handle.dispose();
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    globalThis.ResizeObserver = origRO;
+    window.getComputedStyle = origGcs;
+    el.remove();
+  });
+
+  it('inputGuardsPlugin blocks IME composition and cancels active gestures on environment changes and unprevented dragstart', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const events: string[] = [];
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [inputGuardsPlugin()],
+      gestures: [
+        pan({
+          axis: 'x',
+          slopPx: 5,
+          catchUpDistancePx: 0,
+          onStart: () => events.push('start'),
+          onCancel: (ev) => events.push(`cancel:${ev.reason}`),
+        }),
+        tap({ onRecognize: () => events.push('tap') }),
+      ],
+    });
+
+    // Unprevented dragstart cancels active pan
+    el.dispatchEvent(pe('pointerdown', 0, 0, 100));
+    document.dispatchEvent(pe('pointermove', 20, 0, 116));
+    expect(events).toEqual(['start']);
+    window.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    expect(events).toEqual(['start', 'cancel:platform-cancel']);
+
+    // Environment change (fullscreenchange) cancels active pan
+    events.length = 0;
+    el.dispatchEvent(pe('pointerdown', 0, 0, 200));
+    document.dispatchEvent(pe('pointermove', 20, 0, 216));
+    document.dispatchEvent(new Event('fullscreenchange'));
+    expect(events).toEqual(['start', 'cancel:platform-cancel']);
+
+    // IME composition blocks tap during composition and 100ms post-guard
+    events.length = 0;
+    document.dispatchEvent(new Event('compositionstart'));
+    el.dispatchEvent(pe('pointerdown', 10, 10, 300));
+    document.dispatchEvent(pe('pointerup', 10, 10, 310));
+    const compEnd = new Event('compositionend');
+    Object.defineProperty(compEnd, 'timeStamp', { value: 320 });
+    document.dispatchEvent(compEnd);
+    el.dispatchEvent(pe('pointerdown', 10, 10, 350)); // within 100ms post-guard -> blocked
+    document.dispatchEvent(pe('pointerup', 10, 10, 360));
+    expect(events).toEqual([]);
+
+    // After 100ms post-guard, tap works again
+    el.dispatchEvent(pe('pointerdown', 10, 10, 500));
+    document.dispatchEvent(pe('pointerup', 10, 10, 520));
+    expect(events).toEqual(['tap']);
+
+    handle.dispose();
+    el.remove();
+  });
+
+  it('standardPlugins() composes all 5 browser plugins cleanly on attach()', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const log: string[] = [];
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: standardPlugins(),
+      gestures: [pan({ axis: 'x', slopPx: 5, onStart: () => log.push('pan') })],
+    });
+
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+    el.dispatchEvent(pe('pointerdown', 0, 0, 0));
+    document.dispatchEvent(pe('pointermove', 30, 0, 16));
+    document.dispatchEvent(pe('pointerup', 30, 0, 32));
+    expect(log).toEqual(['pan']);
+
+    handle.dispose();
+    el.remove();
+  });
+
+  it('hoverSensor emits hover frames only when buttons === 0, respects allowedDeviceKinds & projector, and cleans up', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const frames: InputFrame[] = [];
+    const projector: CoordinateProjector = {
+      projectPoint: (x, y) => ({ x: x * 0.5, y: y * 0.5 }),
+      projectDelta: (x0, y0, x1, y1) => ({ dx: (x1 - x0) * 0.5, dy: (y1 - y0) * 0.5 }),
+      invalidate: () => {},
+    };
+
+    const handle = attach(el, {
+      sensors: [hoverSensor({ allowedDeviceKinds: ['pen'] })],
+      projector,
+      gestures: [],
+      onFrame: (f) => frames.push(f),
+    });
+
+    // Disallowed device kind ('mouse') is ignored
+    el.dispatchEvent(pe('pointermove', 20, 40, 10, { pointerType: 'mouse', buttons: 0 }));
+    expect(frames).toHaveLength(0);
+
+    // Pressed pen (buttons !== 0) is ignored by hoverSensor
+    el.dispatchEvent(pe('pointermove', 20, 40, 20, { pointerType: 'pen', buttons: 1 }));
+    expect(frames).toHaveLength(0);
+
+    // Unpressed pen hover is projected and emitted with phase: 'hover'
+    el.dispatchEvent(pe('pointermove', 20, 40, 30, { pointerType: 'pen', buttons: 0 }));
+    expect(frames).toHaveLength(1);
+    const f = frames[0];
+    expect(f?.kind).toBe('direct');
+    if (f?.kind === 'direct') {
+      expect(f.phase).toBe('hover');
+      expect(f.active).toHaveLength(0);
+      expect(f.changed[0]?.deviceKind).toBe('pen');
+      expect(f.changed[0]?.x).toBe(10);
+      expect(f.changed[0]?.y).toBe(20);
+    }
+
+    // Disposing removes hover listener
+    handle.dispose();
+    el.dispatchEvent(pe('pointermove', 30, 50, 40, { pointerType: 'pen', buttons: 0 }));
+    expect(frames).toHaveLength(1);
+    el.remove();
+  });
+});

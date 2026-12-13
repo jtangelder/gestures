@@ -1,0 +1,189 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { describe, expect, it } from 'vitest';
+import { HarnessServer } from '../ios/harness-server.js';
+import {
+  compileToW3cSegments,
+  computeViewportTransform,
+  toScreenPoint,
+} from '../ios/w3c-actions.js';
+import { WebDriverClient } from '../ios/webdriver-client.js';
+
+describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
+  it('solves 2-tap affine viewport calibration accurately and rejects degenerate calibration taps', () => {
+    const tf = computeViewportTransform(
+      { screenX: 110, screenY: 240, clientX: 110, clientY: 142 },
+      { screenX: 270, screenY: 440, clientX: 270, clientY: 342 },
+      { screenMaxX: 390, screenMaxY: 844 },
+    );
+    expect(tf.scaleX).toBeCloseTo(1, 6);
+    expect(tf.scaleY).toBeCloseTo(1, 6);
+    expect(tf.offsetX).toBeCloseTo(0, 6);
+    expect(tf.offsetY).toBeCloseTo(98, 6);
+
+    // Maps CSS viewport point (150, 200) -> iOS screen point (150, 298) & clamps bounds
+    expect(toScreenPoint(150, 200, tf)).toEqual({ x: 150, y: 298 });
+    expect(toScreenPoint(900, 900, tf)).toEqual({ x: 386, y: 840 });
+
+    expect(() =>
+      computeViewportTransform(
+        { screenX: 110, screenY: 240, clientX: 100, clientY: 100 },
+        { screenX: 270, screenY: 440, clientX: 103, clientY: 300 },
+      ),
+    ).toThrow(/Degenerate calibration/);
+  });
+
+  it('compiles unified TraceAction[] into offset=0 W3C multi-touch segments with hold pinning and stagger coalescing', () => {
+    const rect = { left: 30, top: 80, width: 300, height: 300 };
+    const tf = computeViewportTransform(
+      { screenX: 100, screenY: 200, clientX: 100, clientY: 100 },
+      { screenX: 260, screenY: 400, clientX: 260, clientY: 300 },
+    );
+
+    // 1. Double-tap splits into 2 independent offset=0 segments with delayBeforeMs preserved
+    const dblSegments = compileToW3cSegments(rect, tf, [
+      { kind: 'down', id: 1, x: 100, y: 100, pointerType: 'touch' },
+      { kind: 'wait', ms: 30 },
+      { kind: 'up', id: 1, x: 100, y: 100, pointerType: 'touch' },
+      { kind: 'wait', ms: 85 },
+      { kind: 'down', id: 2, x: 100, y: 100, pointerType: 'touch' },
+      { kind: 'wait', ms: 30 },
+      { kind: 'up', id: 2, x: 100, y: 100, pointerType: 'touch' },
+    ]);
+    expect(dblSegments).toHaveLength(2);
+    expect(dblSegments[0]?.delayBeforeMs).toBe(0);
+    expect(dblSegments[1]?.delayBeforeMs).toBe(85);
+    expect(dblSegments[0]?.sequences[0]?.actions[0]).toEqual({
+      type: 'pointerMove',
+      duration: 0,
+      x: 130,
+      y: 280,
+      origin: 'viewport',
+    });
+
+    // 2. 2-finger pinch coalesces <=20ms down stagger into parallel finger tracks and pins long holds before moves
+    const pinchSegments = compileToW3cSegments(rect, tf, [
+      { kind: 'down', id: 1, x: 120, y: 150, pointerType: 'touch' },
+      { kind: 'wait', ms: 10 },
+      { kind: 'down', id: 2, x: 180, y: 150, pointerType: 'touch' },
+      { kind: 'wait', ms: 90 },
+      { kind: 'move', id: 1, x: 80, y: 150, pointerType: 'touch' },
+      { kind: 'move', id: 2, x: 220, y: 150, pointerType: 'touch' },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+    ]);
+    expect(pinchSegments).toHaveLength(1);
+    expect(pinchSegments[0]?.sequences).toHaveLength(2);
+    // Both fingers start at offset=0 (no leading pause before pointerMove)
+    expect(pinchSegments[0]?.sequences[0]?.actions[0]?.type).toBe('pointerMove');
+    expect(pinchSegments[0]?.sequences[1]?.actions[0]?.type).toBe('pointerMove');
+    // Long 90ms pause before move was pinned with an explicit pause before short move
+    expect(pinchSegments[0]?.sequences[0]?.actions.some((a) => a.type === 'pause' && a.duration >= 60)).toBe(true);
+  });
+
+  it('drives W3C WebDriver session lifecycle (including Basic Auth headers and error reporting) over node:http', async () => {
+    const requests: Array<{ method: string; url: string; auth?: string | undefined; body?: unknown }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        const body = text ? (JSON.parse(text) as unknown) : undefined;
+        requests.push({ method: req.method ?? '', url: req.url ?? '', auth: req.headers.authorization, body });
+
+        if (req.method === 'POST' && req.url === '/wd/hub/session') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ value: { sessionId: 'sess-42', capabilities: { browserName: 'Safari' } } }));
+          return;
+        }
+        if (req.method === 'GET' && req.url === '/wd/hub/session/sess-42/screenshot') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ value: Buffer.from('PNGDATA').toString('base64') }));
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ value: null }));
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      const client = await WebDriverClient.create(`http://demo:secret@127.0.0.1:${port}/wd/hub`, {
+        platformName: 'iOS',
+      });
+      expect(client.sessionId).toBe('sess-42');
+      expect(requests[0]?.auth).toBe(`Basic ${Buffer.from('demo:secret').toString('base64')}`);
+
+      await client.navigate('http://127.0.0.1:4173/');
+      await client.performActions([]);
+      await client.releaseActions();
+      const png = await client.takeScreenshot();
+      expect(png.toString('utf8')).toBe('PNGDATA');
+      await client.deleteSession();
+
+      expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+        'POST /wd/hub/session',
+        'POST /wd/hub/session/sess-42/url',
+        'POST /wd/hub/session/sess-42/actions',
+        'DELETE /wd/hub/session/sess-42/actions',
+        'GET /wd/hub/session/sess-42/screenshot',
+        'DELETE /wd/hub/session/sess-42',
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('serves esbuild-bundled harness_client.ts and bridges queued HTTP long-poll RPCs & browser errors cleanly', async () => {
+    const srv = await HarnessServer.start('127.0.0.1', 0);
+    try {
+      // 1. HTML and bundled ESM client serve cleanly
+      const htmlRes = await fetch(srv.url);
+      expect(htmlRes.status).toBe(200);
+      expect(await htmlRes.text()).toContain('/bundle.js');
+
+      const bundleRes = await fetch(`${srv.url}bundle.js`);
+      expect(bundleRes.status).toBe(200);
+      const bundleText = await bundleRes.text();
+      expect(bundleText.length).toBeGreaterThan(2000);
+
+      // 2. Long-poll RPC roundtrip (/next -> /reply)
+      const pendingCall = srv.call('ping', {});
+      const pollRes = await fetch(`${srv.url}next`);
+      expect(srv.isConnected).toBe(true);
+      const env = (await pollRes.json()) as { id: number; op: string };
+      expect(env.op).toBe('ping');
+
+      await fetch(`${srv.url}reply`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          id: env.id,
+          ok: true,
+          value: {
+            userAgent: 'SafariTest',
+            maxTouchPoints: 5,
+            innerWidth: 390,
+            innerHeight: 844,
+            devicePixelRatio: 3,
+            supportsPanYPinchZoom: true,
+          },
+        }),
+      });
+      const pingVal = await pendingCall;
+      expect(pingVal.userAgent).toBe('SafariTest');
+
+      // 3. Browser error reporting
+      await fetch(`${srv.url}error`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'window.error: sample' }),
+      });
+      expect(srv.browserErrors).toEqual(['window.error: sample']);
+    } finally {
+      await srv.close();
+    }
+  });
+});

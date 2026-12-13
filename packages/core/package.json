@@ -1,0 +1,28 @@
+{
+  "name": "@gestures/core",
+  "version": "0.1.0",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.mjs"
+    },
+    "./geometry": {
+      "types": "./dist/geometry.d.ts",
+      "import": "./dist/geometry.mjs"
+    },
+    "./velocity": {
+      "types": "./dist/velocity.d.ts",
+      "import": "./dist/velocity.mjs"
+    }
+  },
+  "files": [
+    "dist"
+  ]
+}

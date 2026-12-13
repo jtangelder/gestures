@@ -1,0 +1,211 @@
+import type {
+  CancelReason,
+  ContactEpoch,
+  DeviceKind,
+  GestureHandlers,
+  InputFrame,
+  Recognizer,
+  RecognizerContext,
+  RecognizerResult,
+  RecognizerState,
+  TimerId,
+} from '@gestures/core';
+import { centroidOf, defaultSlop, makeRecognizerId } from './shared.js';
+
+export interface HoldPayload {
+  readonly x: number;
+  readonly y: number;
+  readonly durationMs: number;
+  readonly stage: 'highlight' | 'held';
+  readonly deviceKind: DeviceKind;
+  readonly timeStamp: number;
+  readonly isTrusted: boolean;
+}
+
+export interface HoldOptions {
+  readonly id?: string;
+  readonly delayMs?: number;
+  readonly highlightDelayMs?: number;
+  readonly slopPx?: number;
+  readonly allowableMovementPx?: number;
+  readonly pointers?: number;
+  readonly suppressTouchContextMenu?: boolean;
+  readonly onHighlight?: (payload: HoldPayload) => void;
+  readonly onStart?: (payload: HoldPayload) => void;
+  readonly onMove?: (payload: HoldPayload) => void;
+  readonly onEnd?: (payload: HoldPayload) => void;
+  readonly onCancel?: (payload: { readonly reason: CancelReason }) => void;
+  readonly onRecognize?: (payload: HoldPayload) => void;
+  readonly onSync?: (payload: HoldPayload, state: RecognizerState) => void;
+}
+
+/** Two-stage hold recognizer: 100ms non-claiming highlight followed by 400ms active hold. */
+export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
+  const { id, explicitId } = makeRecognizerId('hold', options.id);
+  let cfg: HoldOptions = { ...options };
+  let active = false;
+  let held = false;
+  let startTime = 0;
+  let startX = 0;
+  let startY = 0;
+  let curX = 0;
+  let curY = 0;
+  let primaryEpoch: ContactEpoch | undefined;
+  let deviceKind: DeviceKind = 'touch';
+  let trusted = true;
+  let hlTimer: TimerId | undefined;
+  let holdTimer: TimerId | undefined;
+
+  const clearTimers = (ctx?: RecognizerContext) => {
+    if (ctx) {
+      if (hlTimer !== undefined) ctx.cancelTimer(hlTimer);
+      if (holdTimer !== undefined) ctx.cancelTimer(holdTimer);
+    }
+    hlTimer = undefined;
+    holdTimer = undefined;
+  };
+
+  const reset = () => {
+    active = false;
+    held = false;
+    startTime = startX = startY = curX = curY = 0;
+    primaryEpoch = undefined;
+    hlTimer = undefined;
+    holdTimer = undefined;
+  };
+
+  const makePayload = (stage: 'highlight' | 'held', now: number): HoldPayload => ({
+    x: curX,
+    y: curY,
+    durationMs: Math.max(0, now - startTime),
+    stage,
+    deviceKind,
+    timeStamp: now,
+    isTrusted: trusted,
+  });
+
+  const handlers: GestureHandlers<HoldPayload> = {
+    onStart: (p) => cfg.onStart?.(p),
+    onMove: (p) => cfg.onMove?.(p),
+    onEnd: (p) => cfg.onEnd?.(p),
+    onCancel: (p) => cfg.onCancel?.(p),
+    onRecognize: (p) => cfg.onRecognize?.(p),
+    onSync: (p, s) => cfg.onSync?.(p, s),
+  };
+
+  return {
+    id,
+    explicitId,
+    kind: 'hold',
+    get policy() {
+      return {
+        minContacts: cfg.pointers ?? 1,
+        suppressCallout: true,
+        suppressSelection: 'while-active' as const,
+        suppressTouchContextMenu: cfg.suppressTouchContextMenu ?? true,
+      };
+    },
+    handlers,
+    get config() {
+      return cfg as Readonly<Record<string, unknown>>;
+    },
+    updateOptions(next) {
+      cfg = { ...cfg, ...(next as HoldOptions) };
+    },
+    onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
+      if (frame.kind !== 'direct') return { state: held ? 'changed' : active ? 'possible' : 'idle' };
+      const targetPtrs = cfg.pointers ?? 1;
+      const delay = cfg.delayMs ?? 400;
+      const hlDelay = cfg.highlightDelayMs ?? 100;
+
+      if (frame.phase === 'down') {
+        if (frame.active.length > targetPtrs) {
+          clearTimers(ctx);
+          const wasHeld = held;
+          reset();
+          return { state: wasHeld ? 'cancelled' : 'failed' };
+        }
+        if (frame.active.length === targetPtrs) {
+          const pos = centroidOf(frame.active);
+          const first = frame.active[0];
+          active = true;
+          held = false;
+          startTime = frame.timeStamp;
+          startX = curX = pos.x;
+          startY = curY = pos.y;
+          primaryEpoch = first?.epoch;
+          deviceKind = first?.deviceKind ?? 'touch';
+          trusted = frame.isTrusted;
+          clearTimers(ctx);
+          if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
+          holdTimer = ctx.scheduleTimer(delay);
+        }
+        return { state: 'possible' };
+      }
+
+      if (frame.phase === 'move') {
+        if (!active) return { state: 'idle' };
+        const pos = centroidOf(frame.active);
+        curX = pos.x;
+        curY = pos.y;
+        trusted = frame.isTrusted;
+        if (!held) {
+          const slop = defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
+          if (Math.hypot(curX - startX, curY - startY) > slop) {
+            clearTimers(ctx);
+            reset();
+            return { state: 'failed' };
+          }
+          return { state: 'possible' };
+        }
+        if (cfg.allowableMovementPx !== undefined && Math.hypot(curX - startX, curY - startY) > cfg.allowableMovementPx) {
+          clearTimers(ctx);
+          reset();
+          return { state: 'cancelled' };
+        }
+        return { state: 'changed', payload: makePayload('held', frame.timeStamp) };
+      }
+
+      if (frame.phase === 'up') {
+        if (!active) return { state: 'idle' };
+        if (frame.active.length > 0 && !held) return { state: 'possible' };
+        clearTimers(ctx);
+        if (held) {
+          const payload = makePayload('held', frame.timeStamp);
+          reset();
+          return { state: 'ended', payload };
+        }
+        reset();
+        return { state: 'failed' };
+      }
+
+      if (frame.phase === 'cancel') {
+        const wasHeld = held;
+        clearTimers(ctx);
+        reset();
+        return { state: wasHeld ? 'cancelled' : 'failed' };
+      }
+
+      return { state: held ? 'changed' : active ? 'possible' : 'idle' };
+    },
+    onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
+      if (tid === hlTimer && active && !held) {
+        hlTimer = undefined;
+        cfg.onHighlight?.(makePayload('highlight', now));
+        return { state: 'possible' };
+      }
+      if (tid === holdTimer && active && !held) {
+        holdTimer = undefined;
+        held = true;
+        if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
+        return { state: 'began', payload: makePayload('held', now) };
+      }
+      return { state: held ? 'changed' : active ? 'possible' : 'idle' };
+    },
+    onCancel(_reason, ctx) {
+      clearTimers(ctx);
+      reset();
+    },
+    reset,
+  };
+}

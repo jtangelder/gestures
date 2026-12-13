@@ -1,0 +1,43 @@
+import { build } from 'esbuild';
+import { resolve } from 'node:path';
+
+const ENTRIES = [
+  { pkg: 'packages/core', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/core', entry: 'src/testing.ts', out: 'dist/testing.mjs' },
+  { pkg: 'packages/core', entry: 'src/geometry.ts', out: 'dist/geometry.mjs' },
+  { pkg: 'packages/core', entry: 'src/velocity.ts', out: 'dist/velocity.mjs' },
+  { pkg: 'packages/physics', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/recognizers', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/dom', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/devtools', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/adapters/react', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/adapters/vue', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/adapters/svelte', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/adapters/solid', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/adapters/angular', entry: 'src/index.ts', out: 'dist/index.mjs' },
+  { pkg: 'packages/adapters/lit', entry: 'src/index.ts', out: 'dist/index.mjs' },
+];
+
+const EXTERNAL = [
+  '@gestures/*',
+  'react',
+  'vue',
+  'svelte',
+  'solid-js',
+  '@angular/core',
+  'lit',
+];
+
+for (const { pkg, entry, out } of ENTRIES) {
+  await build({
+    entryPoints: [resolve(pkg, entry)],
+    outfile: resolve(pkg, out),
+    format: 'esm',
+    target: 'es2022',
+    bundle: true,
+    sourcemap: true,
+    external: EXTERNAL,
+    treeShaking: true,
+  });
+}
+console.log(`Built ${ENTRIES.length} ESM bundles cleanly.`);

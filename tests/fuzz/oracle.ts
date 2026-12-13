@@ -1,0 +1,307 @@
+import {
+  compileGestureTree,
+  type CompiledGesturePlan,
+  type GestureEmitEvent,
+  type GestureNode,
+  type GestureSession,
+  type RecognizerId,
+} from '@gestures/core';
+import type { ManualClock } from '@gestures/core/testing';
+import { expect } from 'vitest';
+import { runCoreTrace } from '../harness/trace.js';
+
+export interface RecordedEmit {
+  readonly event: GestureEmitEvent;
+  readonly snapshot: Record<string, unknown>;
+}
+
+const CONTINUOUS_KINDS = new Set(['pan', 'pinch', 'rotate', 'quick-scale', 'transform', 'hold']);
+const DISCRETE_KINDS = new Set(['tap', 'swipe']);
+
+function cloneFlatSnapshot(payload: unknown): Record<string, unknown> {
+  if (!payload || typeof payload !== 'object') return { __primitive: payload };
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(payload as Record<string, unknown>)) {
+    if (v && typeof v === 'object') {
+      out[k] = { ...(v as Record<string, unknown>) };
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function shallowDeepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const ra = a as Record<string, unknown>;
+  const rb = b as Record<string, unknown>;
+  const ka = Object.keys(ra);
+  const kb = Object.keys(rb);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (!shallowDeepEqual(ra[k], rb[k])) return false;
+  }
+  return true;
+}
+
+function checkFiniteNumbers(label: string, obj: unknown, violations: string[]): void {
+  if (!obj || typeof obj !== 'object') return;
+  for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+    if (typeof v === 'number') {
+      if (!Number.isFinite(v)) violations.push(`${label}: non-finite ${k}=${String(v)}`);
+    } else if (v && typeof v === 'object') {
+      checkFiniteNumbers(`${label}.${k}`, v, violations);
+    }
+  }
+}
+
+export interface OracleOptions {
+  readonly allowMidEmitInterrupt?: boolean;
+}
+
+/**
+ * Multi-layer continuous invariant oracle for `@gestures/core` `GestureSession`:
+ * 1. Finite numeric bounds & velocity hypot consistency
+ * 2. Scoped payload field isolation (no leaked fields across recognizer kinds)
+ * 3. Strict FSM lifecycle grammar (`began -> changed* -> ended|cancelled`, zero unclosed lifecycles)
+ * 4. Pairwise combinator exclusivity & sequence validation
+ * 5. Post-emit payload immutability verification
+ */
+export class GestureOracle {
+  readonly records: RecordedEmit[] = [];
+  readonly violations: string[] = [];
+  readonly #activeContinuous = new Map<RecognizerId, string>();
+  readonly #plan: CompiledGesturePlan;
+  readonly #indexById = new Map<RecognizerId, number>();
+  readonly #allowMidEmitInterrupt: boolean;
+
+  constructor(gestures: GestureNode | readonly GestureNode[], opts?: OracleOptions) {
+    this.#plan = compileGestureTree(gestures);
+    this.#plan.leaves.forEach((leaf, idx) => {
+      this.#indexById.set(leaf.id, idx);
+    });
+    this.#allowMidEmitInterrupt = Boolean(opts?.allowMidEmitInterrupt);
+  }
+
+  /** Pass as `onEmit` (or invoke from `onEmit`) on `GestureSession`. */
+  readonly onEmit = (ev: GestureEmitEvent): void => {
+    const label = `${ev.kind}[${ev.recognizerId}]:${ev.state}`;
+    const snap = cloneFlatSnapshot(ev.payload);
+    this.records.push({ event: ev, snapshot: snap });
+
+    // Layer 1: Finiteness & domain invariants
+    if (!Number.isFinite(ev.timeStamp)) {
+      this.violations.push(`${label}: non-finite timeStamp=${String(ev.timeStamp)}`);
+    }
+    checkFiniteNumbers(label, ev.payload, this.violations);
+
+    const p = ev.payload && typeof ev.payload === 'object' ? (ev.payload as Record<string, unknown>) : null;
+    if (p && ev.state !== 'cancelled') {
+      if (typeof p['speed'] === 'number') {
+        if (p['speed'] < 0) this.violations.push(`${label}: negative speed=${p['speed']}`);
+        if (typeof p['vx'] === 'number' && typeof p['vy'] === 'number') {
+          const expected = Math.hypot(p['vx'], p['vy']);
+          if (Math.abs(p['speed'] - expected) > 1e-4) {
+            this.violations.push(`${label}: speed=${p['speed']} != hypot(${p['vx']}, ${p['vy']})=${expected}`);
+          }
+        }
+      }
+      if (typeof p['scale'] === 'number' && p['scale'] <= 0) {
+        this.violations.push(`${label}: non-positive scale=${p['scale']}`);
+      }
+      if (typeof p['durationMs'] === 'number' && p['durationMs'] < 0) {
+        this.violations.push(`${label}: negative durationMs=${p['durationMs']}`);
+      }
+      if (typeof p['pointers'] === 'number' && p['pointers'] < 0) {
+        this.violations.push(`${label}: negative pointers=${p['pointers']}`);
+      }
+
+      // Layer 2: Scoped payload isolation across recognizer kinds
+      if (ev.kind === 'tap') {
+        if (typeof p['taps'] !== 'number' || p['taps'] < 1) this.violations.push(`${label}: invalid taps`);
+        if ('scale' in p || 'rotationRad' in p || 'direction' in p) {
+          this.violations.push(`${label}: leaked non-tap fields`);
+        }
+      } else if (ev.kind === 'pan') {
+        if (typeof p['deltaX'] !== 'number' || typeof p['deltaY'] !== 'number') {
+          this.violations.push(`${label}: missing pan deltas`);
+        }
+        if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
+          this.violations.push(`${label}: leaked non-pan fields`);
+        }
+      } else if (ev.kind === 'swipe') {
+        if (!['left', 'right', 'up', 'down'].includes(String(p['direction']))) {
+          this.violations.push(`${label}: invalid swipe direction=${String(p['direction'])}`);
+        }
+        if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
+          this.violations.push(`${label}: leaked non-swipe fields`);
+        }
+      } else if (ev.kind === 'pinch') {
+        if (typeof p['scale'] !== 'number' || typeof p['deltaScale'] !== 'number') {
+          this.violations.push(`${label}: missing pinch scale`);
+        }
+        if ('rotationRad' in p || 'taps' in p || 'direction' in p) {
+          this.violations.push(`${label}: leaked non-pinch fields`);
+        }
+      } else if (ev.kind === 'rotate') {
+        if (typeof p['rotationRad'] !== 'number' || typeof p['rotationDeg'] !== 'number') {
+          this.violations.push(`${label}: missing rotate angles`);
+        }
+        if ('scale' in p || 'taps' in p || 'direction' in p) {
+          this.violations.push(`${label}: leaked non-rotate fields`);
+        }
+      } else if (ev.kind === 'quick-scale') {
+        if (typeof p['scale'] !== 'number' || typeof p['deltaY'] !== 'number') {
+          this.violations.push(`${label}: missing quick-scale fields`);
+        }
+        if ('rotationRad' in p || 'taps' in p) {
+          this.violations.push(`${label}: leaked non-quick-scale fields`);
+        }
+      } else if (ev.kind === 'hold') {
+        if (p['stage'] !== 'held' && p['stage'] !== 'highlight') {
+          this.violations.push(`${label}: invalid hold stage=${String(p['stage'])}`);
+        }
+        if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
+          this.violations.push(`${label}: leaked non-hold fields`);
+        }
+      }
+    }
+
+    if (ev.state === 'cancelled') {
+      if (!p || typeof p['reason'] !== 'string') {
+        this.violations.push(`${label}: cancel payload missing string reason`);
+      }
+    }
+
+    // Layer 3: Strict FSM lifecycle grammar
+    const isSemanticOneShot = p?.['modality'] === 'semantic';
+    if (CONTINUOUS_KINDS.has(ev.kind) && !isSemanticOneShot) {
+      if (ev.state === 'began') {
+        if (this.#activeContinuous.has(ev.recognizerId)) {
+          this.violations.push(`${label}: duplicate began while already active`);
+        }
+        // Layer 4: Pairwise combinator exclusivity check against currently active peers
+        const myIdx = this.#indexById.get(ev.recognizerId);
+        if (myIdx !== undefined && !this.#allowMidEmitInterrupt) {
+          const simSet = this.#plan.simultaneousWith[myIdx];
+          const myPred = this.#plan.sequencePredecessor[myIdx];
+          for (const [peerId, peerKind] of this.#activeContinuous) {
+            if (peerId === ev.recognizerId) continue;
+            const peerIdx = this.#indexById.get(peerId);
+            if (peerIdx === undefined) continue;
+            const peerPred = this.#plan.sequencePredecessor[peerIdx];
+            if (!simSet?.has(peerIdx) && myPred !== peerIdx && peerPred !== myIdx) {
+              this.violations.push(
+                `${label}: active concurrently with non-simultaneous peer ${peerKind}[${peerId}]`,
+              );
+            }
+          }
+        }
+        this.#activeContinuous.set(ev.recognizerId, ev.kind);
+      } else if (ev.state === 'changed') {
+        if (!this.#activeContinuous.has(ev.recognizerId)) {
+          this.violations.push(`${label}: changed without prior began`);
+        }
+      } else if (ev.state === 'ended' || ev.state === 'cancelled') {
+        if (!this.#activeContinuous.has(ev.recognizerId)) {
+          this.violations.push(`${label}: ${ev.state} without prior began`);
+        }
+        this.#activeContinuous.delete(ev.recognizerId);
+      }
+    } else if (DISCRETE_KINDS.has(ev.kind)) {
+      if (ev.state !== 'ended') {
+        this.violations.push(`${label}: discrete recognizer emitted unexpected state ${ev.state}`);
+      }
+    }
+  };
+
+  notifyExternalReset(): void {
+    this.#activeContinuous.clear();
+  }
+
+  ofKind(kind: string, state?: GestureEmitEvent['state']): RecordedEmit[] {
+    return this.records.filter((r) => r.event.kind === kind && (state === undefined || r.event.state === state));
+  }
+
+  clear(): void {
+    this.records.length = 0;
+    this.violations.length = 0;
+  }
+
+  /** Asserts all continuous invariants, post-emit payload immutability, and optional quiescence. */
+  assertAll(opts?: { readonly checkQuiescence?: boolean; readonly session?: GestureSession }): void {
+    // Layer 5: Post-emit immutability check
+    for (let i = 0; i < this.records.length; i++) {
+      const rec = this.records[i];
+      if (!rec) continue;
+      const current = cloneFlatSnapshot(rec.event.payload);
+      if (!shallowDeepEqual(rec.snapshot, current)) {
+        this.violations.push(
+          `Emit #${i} (${rec.event.kind}:${rec.event.state}) payload mutated after emit`,
+        );
+      }
+    }
+
+    if (opts?.checkQuiescence) {
+      if (this.#activeContinuous.size > 0 && !this.#allowMidEmitInterrupt) {
+        this.violations.push(
+          `Unclosed continuous lifecycles at quiescence: ${Array.from(this.#activeContinuous.values()).join(', ')}`,
+        );
+      }
+      if (opts.session && !opts.session.isDisposed) {
+        expect(opts.session.isActive).toBe(false);
+      }
+    }
+
+    expect(this.violations).toEqual([]);
+  }
+}
+
+/**
+ * Post-chaos Sentinel Recovery Probe:
+ * After arbitrary chaotic / malformed traces, executes a clean tap + horizontal pan
+ * and proves the session never deadlocks, leaks contacts, or leaves stuck timers.
+ */
+export function verifyCoreSentinelRecovery(
+  session: GestureSession,
+  clock: ManualClock,
+  oracle: GestureOracle,
+): void {
+  const beforeCount = oracle.records.length;
+
+  // 1. Clean single tap
+  runCoreTrace(
+    session,
+    clock,
+    [
+      { kind: 'down', id: 901, x: 120, y: 120, pointerType: 'touch' },
+      { kind: 'wait', ms: 30 },
+      { kind: 'up', id: 901, x: 120, y: 120, pointerType: 'touch' },
+    ],
+    { autoFinish: true, settleMs: 380 },
+  );
+
+  // 2. Clean horizontal pan
+  runCoreTrace(
+    session,
+    clock,
+    [
+      { kind: 'down', id: 902, x: 60, y: 140, pointerType: 'touch' },
+      { kind: 'wait', ms: 16 },
+      { kind: 'move', id: 902, x: 110, y: 140, pointerType: 'touch' },
+      { kind: 'wait', ms: 16 },
+      { kind: 'move', id: 902, x: 170, y: 140, pointerType: 'touch' },
+      { kind: 'wait', ms: 16 },
+      { kind: 'move', id: 902, x: 220, y: 140, pointerType: 'touch' },
+      { kind: 'wait', ms: 60 },
+      { kind: 'up', id: 902, x: 220, y: 140, pointerType: 'touch' },
+    ],
+    { autoFinish: true, settleMs: 120 },
+  );
+
+  const after = oracle.records.slice(beforeCount);
+  expect(after.some((r) => r.event.kind === 'tap' && r.event.state === 'ended')).toBe(true);
+  expect(after.some((r) => r.event.kind === 'pan' && r.event.state === 'began')).toBe(true);
+  expect(after.some((r) => r.event.kind === 'pan' && r.event.state === 'ended')).toBe(true);
+}

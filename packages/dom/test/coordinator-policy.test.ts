@@ -1,0 +1,157 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from 'vitest';
+import { asContactEpoch, asSurfaceId } from '@gestures/core';
+import { getDocumentCoordinator } from '../src/coordinator.js';
+import { applySurfacePolicy, computeTouchAction } from '../src/policy.js';
+import { getElementState } from '../src/sensor-state.js';
+
+describe('Document Coordinator (Task 12: T51)', () => {
+  it('shares singleton per ownerDocument, caps epochs at 64, yields boundary to ancestor, and releases barriers on dispose', () => {
+    const coord = getDocumentCoordinator(document);
+    expect(getDocumentCoordinator(document)).toBe(coord);
+
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    const log: string[] = [];
+    const unregParent = coord.registerSurface(parent, asSurfaceId(1), {
+      onDeny: () => log.push('parent:deny'),
+      onPreempt: () => log.push('parent:preempt'),
+      onYieldReceive: (dx, dy) => log.push(`parent:yield:${dx},${dy}`),
+    });
+    const unregChild = coord.registerSurface(child, asSurfaceId(2), {
+      onDeny: () => log.push('child:deny'),
+      onPreempt: () => log.push('child:preempt'),
+      onYieldReceive: () => log.push('child:yield'),
+    });
+
+    const ep1 = asContactEpoch(1);
+    coord.observe(ep1, asSurfaceId(1));
+    coord.observe(ep1, asSurfaceId(2));
+
+    // Child claims 1F drag, then yields unconsumed delta at boundary to observing parent
+    expect(coord.claim(ep1, asSurfaceId(2), { minContacts: 1 })).toBe('claimed');
+    expect(coord.yieldBoundary(ep1, child, 25, 0)).toBe(true);
+    expect(log).toContain('parent:yield:25,0');
+
+    // 1F -> 2F escalation: child holds 1F claim, parent escalates with minContacts=2 -> preempts child!
+    const ep2 = asContactEpoch(2);
+    coord.observe(ep2, asSurfaceId(1));
+    coord.observe(ep2, asSurfaceId(2));
+    expect(coord.claim(ep2, asSurfaceId(2), { minContacts: 1 })).toBe('claimed');
+    expect(coord.claim(ep2, asSurfaceId(1), { minContacts: 2 })).toBe('claimed');
+    expect(log).toContain('child:preempt');
+
+    // T51: Barrier auto-releases when peer disposes mid-gesture
+    const ep3 = asContactEpoch(3);
+    coord.registerBarrier(ep3, asSurfaceId(1));
+    expect(coord.claim(ep3, asSurfaceId(2))).toBe('waiting-barrier');
+    unregParent(); // peer disposes -> barrier released!
+    expect(coord.claim(ep3, asSurfaceId(2))).toBe('claimed');
+
+    // Bounded 64-epoch LRU eviction
+    for (let i = 10; i < 90; i++) {
+      coord.observe(asContactEpoch(i), asSurfaceId(2));
+    }
+    expect(coord.activeEpochCount).toBeLessThanOrEqual(64);
+
+    unregChild();
+    parent.remove();
+  });
+});
+
+describe('Ref-Counted SurfacePolicy (Task 13: T36, T37, T47, T53)', () => {
+  it('computes strict minimal touch-action lattice without W20/W23 traps', () => {
+    expect(computeTouchAction({ claimPanX: true })).toBe('pan-y');
+    expect(computeTouchAction({ claimPanX: true, preservePinchZoom: true })).toBe('pan-y pinch-zoom');
+    expect(computeTouchAction({ claimPanY: true })).toBe('pan-x');
+    expect(computeTouchAction({ claimPanY: true, preservePinchZoom: true })).toBe('pan-x pinch-zoom');
+    expect(computeTouchAction({ claimPanX: true, claimPanY: true })).toBe('none');
+    expect(computeTouchAction({ claimPinchZoom: true })).toBe('none');
+    expect(computeTouchAction({})).toBe('');
+  });
+
+  it('T53: ref-counts overlapping leases and restores exact original inline style + !important priority at 1->0', () => {
+    const el = document.createElement('div');
+    el.style.setProperty('touch-action', 'manipulation', 'important');
+    document.body.appendChild(el);
+
+    const lease1 = applySurfacePolicy(el, { claimPanX: true, suppressSelection: 'surface' });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+    expect(el.style.getPropertyValue('user-select')).toBe('none');
+
+    // Second overlapping lease claims panY too -> intersection escalates to 'none'
+    const lease2 = applySurfacePolicy(el, { claimPanY: true });
+    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+
+    // Releasing lease2 falls back cleanly to lease1's 'pan-y'
+    lease2.release();
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    // Releasing final lease1 restores exact prior value AND !important priority!
+    lease1.release();
+    expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+    expect(el.style.getPropertyPriority('touch-action')).toBe('important');
+    expect(el.style.getPropertyValue('user-select')).toBe('');
+
+    el.remove();
+  });
+
+  it('respects touchActionMode: manual, excludes editable inputs from user-select, and only suppresses touch contextmenu', () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+
+    const lease = applySurfacePolicy(
+      input,
+      { claimPanX: true, suppressSelection: 'surface', suppressTouchContextMenu: true },
+      { touchActionMode: 'manual' },
+    );
+    expect(input.style.getPropertyValue('touch-action')).toBe(''); // manual mode untouched!
+    expect(input.style.getPropertyValue('user-select')).toBe(''); // editable input untouched!
+
+    // Mouse right-click MUST NOT be suppressed
+    getElementState(input).lastPointerType = 'mouse';
+    const mouseCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    input.dispatchEvent(mouseCtx);
+    expect(mouseCtx.defaultPrevented).toBe(false);
+
+    // Touch long-press contextmenu IS suppressed
+    getElementState(input).lastPointerType = 'touch';
+    const touchCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    input.dispatchEvent(touchCtx);
+    expect(touchCtx.defaultPrevented).toBe(true);
+
+    lease.release();
+    input.remove();
+  });
+
+  it('suppresses native HTML5 dragstart when policy requests suppressNativeDrag and cleans up on release', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const lease = applySurfacePolicy(el, { claimPanX: true, suppressNativeDrag: 'surface' });
+
+    const d1 = new Event('dragstart', { bubbles: true, cancelable: true });
+    el.dispatchEvent(d1);
+    expect(d1.defaultPrevented).toBe(true);
+
+    lease.release();
+    const d2 = new Event('dragstart', { bubbles: true, cancelable: true });
+    el.dispatchEvent(d2);
+    expect(d2.defaultPrevented).toBe(false);
+    el.remove();
+  });
+
+  it('applies and restores SurfacePolicy on SVGElement surfaces', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    document.body.appendChild(svg);
+    const lease = applySurfacePolicy(svg, { claimPanX: true, suppressSelection: 'surface' });
+    expect(svg.style.getPropertyValue('touch-action')).toBe('pan-y');
+    expect(svg.style.getPropertyValue('user-select')).toBe('none');
+    lease.release();
+    expect(svg.style.getPropertyValue('touch-action')).toBe('');
+    expect(svg.style.getPropertyValue('user-select')).toBe('');
+    svg.remove();
+  });
+});

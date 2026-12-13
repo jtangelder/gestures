@@ -1,0 +1,65 @@
+# Spec: @gestures — Modern Web Gesture Engine — V1
+
+Status: approved (2026-12-12, single-model adversarial review reconciled; cross-model review skipped by user)
+
+## Objective
+
+Build a greenfield, zero-legacy, modular TypeScript web gesture library providing unified, 120–240 Hz, compositor-friendly, WCAG 2.2 AA-ready gesture recognition across modern touchscreens, laptop/tablet trackpads, active styluses, mice, and assistive inputs — architected around a pure ES2022 zero-DOM microkernel (`@gestures/core`) with pluggable sensors, projectors, recognizers, analytical physics, diagnostics, and thin framework adapters.
+
+## Tech Stack
+
+- TypeScript 5.8+ (`strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: true`, pure `ES2022` check for DOM-free packages)
+- Pure ESM (`"type": "module"`, `"sideEffects": false`) in a pnpm workspace monorepo
+- Zero runtime dependencies across all packages
+- Build: `tsdown` (ESM + `.d.ts`)
+- Testing: `Vitest` + `@vitest/coverage-v8` + `fast-check` + `happy-dom` + `Playwright` (Chromium + CDP multi-touch)
+- Quality: ESLint flat config, `dependency-cruiser`, custom `scripts/check-size.mjs` (brotli budgets), `scripts/floor-guard.mjs`
+
+## Commands
+
+```bash
+pnpm run check:fast      # floor-guard && typecheck && lint && depcruise
+pnpm run test:unit       # vitest run
+pnpm run test:coverage   # vitest run --coverage
+pnpm run test:fuzz       # vitest run tests/fuzz
+pnpm run build           # build all workspace packages
+pnpm run check:size      # enforce per-package brotli budgets
+pnpm run test:e2e        # playwright test (Chromium + CDP + LoAF)
+pnpm run check:full      # check:fast && test:coverage && test:fuzz && build && check:size && test:e2e
+```
+
+## Project Structure
+
+- `packages/core` — `@gestures/core` (pure ES2022, zero DOM)
+- `packages/recognizers` — `@gestures/recognizers` (pure ES2022, zero DOM)
+- `packages/physics` — `@gestures/physics` (pure ES2022, zero DOM)
+- `packages/dom` — `@gestures/dom` (browser ingestion, coordinator, policy, sensors, projectors, `attach`, motion)
+- `packages/devtools` — `@gestures/devtools` (JSONL `TraceLog` + passive `DomTraceRecorder` & anomaly/a11y warnings)
+- `packages/adapters/{react,vue,svelte,solid,angular,lit}` — thin lifecycle wrappers
+- `tests/{fuzz,e2e,traces}` — property fuzzers, Playwright/CDP E2E, golden traces
+- `docs/{GLOSSARY.md,adr/,real-device-matrix.md}` — domain language, ADRs, Tier-4 device protocol
+
+## Confirmed V1 Design Decisions
+
+- Horizontal `pan` defaults to strict `touch-action: pan-y` (preserving iOS WebKit Layer 2 `== PanY` diagonal isolation `W21`), with opt-in `preservePinchZoom: true` (`pan-y pinch-zoom`).
+- All 6 V1 package groups (`core`, `recognizers`, `physics`, `dom`, `devtools`, `adapters`) are included in V1.
+- Canonical units: CSS px, monotonic ms (`DOMHighResTimeStamp`), velocity in `px/s`, angles in CW radians from `+X`.
+
+## Boundaries
+
+- **Always:** Enforce zero DOM imports in `core`/`recognizers`/`physics`; run `check:fast` + tests before committing; restore exact prior inline styles + `!important` on `dispose()`; propagate `isTrusted`.
+- **Ask first:** Adding any runtime dependency; breaking public `core` contracts; relaxing `CONSTRAINTS.md` budgets.
+- **Never:** Suppress checks (`@ts-ignore`, `eslint-disable`), call `stopPropagation()`, attach global `{ passive: false }` listeners, emit unguarded `pan-left/right/up/down` or standalone `pinch-zoom`, or force layout inside `pointermove`/`wheel`.
+
+## Success Criteria
+
+1. `core`, `recognizers`, and `physics` pass `tsconfig.pure.json` (`lib: ["ES2022"]`, zero DOM globals) and have zero runtime dependencies.
+2. Bundle budgets pass: `core ≤ 2.8 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 2.2 KB`, `dom (+trackpad+webkit) ≤ 3.6 KB`, minimal app (`core + pointer + pan + tap`) `≤ 8.2 KB` brotli.
+3. 1,000-move hot-path benchmark `< 0.2 ms/move` mean and LoAF `forcedStyleAndLayoutDuration === 0`.
+4. All Tier-1 unit + replay + 10,000-run `fast-check` property fuzz tests + Tier-2 Playwright/CDP E2E tests pass with zero skipped tests.
+5. Same built-in recognizers work across direct touch/stylus/mouse, trackpad wheel/Safari GestureEvent, and WCAG 2.2 `A11ySensor` / `handle.trigger()`.
+6. All 6 thin framework adapters (`react`, `vue`, `svelte`, `solid`, `angular`, `lit`) compile, pass lifecycle/StrictMode/SSR tests, and build cleanly.
+
+## Out of Scope (Deferred to V2)
+
+- `@gestures/template` (`$Q`/Protractor), `@gestures/ml` (quantized Int8 MLP + Worker bridge), `@gestures/xr`, `@gestures/tuio`, native Kotlin/Swift WebView SDKs, `<gesture-surface>` Custom Element, docs playground site.

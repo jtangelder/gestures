@@ -1,0 +1,163 @@
+name: iOS Safari E2E & Fuzz
+
+on:
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'tests/ios/**'
+      - 'tests/harness/**'
+      - 'tests/fuzz/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'vitest.ios.config.ts'
+      - '.github/workflows/ios.yml'
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+    inputs:
+      ios_fuzz_runs:
+        description: 'Randomized iOS Safari intent runs'
+        default: '16'
+      ios_chaotic_runs:
+        description: 'Randomized iOS Safari chaotic multi-touch runs'
+        default: '8'
+      ios_webdriver_url:
+        description: 'Optional remote WebDriver URL (leave empty for macOS Simulator Appium)'
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-changes:
+    name: Check for testable changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      should_run: ${{ steps.detect.outputs.should_run }}
+
+    steps:
+      - name: Determine whether to run
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          HEAD_SHA: ${{ github.sha }}
+          WORKFLOW_FILE: ios.yml
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const fs = require("node:fs");
+            const out = (val, reason) => {
+              console.log(`should_run=${val} (${reason})`);
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_run=${val}\n`);
+            };
+            if (process.env.EVENT_NAME !== "schedule") {
+              out("true", `event=${process.env.EVENT_NAME}`);
+              process.exit(0);
+            }
+            const relevant = (file) =>
+              file.startsWith("packages/") ||
+              file.startsWith("tests/ios/") ||
+              file.startsWith("tests/harness/") ||
+              file.startsWith("tests/fuzz/") ||
+              file === "package.json" ||
+              file === "pnpm-lock.yaml" ||
+              file === "vitest.ios.config.ts" ||
+              file === `.github/workflows/${process.env.WORKFLOW_FILE}`;
+            try {
+              const runsRaw = execFileSync("gh", [
+                "api",
+                `repos/${process.env.REPO}/actions/workflows/${process.env.WORKFLOW_FILE}/runs?branch=${encodeURIComponent(process.env.BRANCH)}&status=success&per_page=1`,
+              ], { encoding: "utf8" });
+              const lastSha = JSON.parse(runsRaw).workflow_runs?.[0]?.head_sha;
+              if (!lastSha) { out("true", "no prior successful run"); process.exit(0); }
+              if (lastSha === process.env.HEAD_SHA) { out("false", "HEAD unchanged since last green run"); process.exit(0); }
+              const cmpRaw = execFileSync("gh", [
+                "api",
+                `repos/${process.env.REPO}/compare/${lastSha}...${process.env.HEAD_SHA}`,
+              ], { encoding: "utf8" });
+              const cmp = JSON.parse(cmpRaw);
+              if (cmp.status !== "ahead") { out("true", `compare status=${cmp.status}`); process.exit(0); }
+              const files = cmp.files ?? [];
+              if (files.length >= 300) { out("true", "compare file list truncated (>=300)"); process.exit(0); }
+              const hit = files.find((f) => relevant(f.filename));
+              out(hit ? "true" : "false", hit ? `changed: ${hit.filename}` : "only non-testable files changed");
+            } catch (err) {
+              out("true", `fail-open: ${err.message}`);
+            }
+          '
+
+  ios-safari:
+    name: Mobile Safari (iOS Simulator / Remote WebDriver)
+    needs: check-changes
+    if: needs.check-changes.outputs.should_run == 'true'
+    runs-on: macos-15
+    timeout-minutes: 35
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Boot iOS Simulator & install Appium XCUITest
+        if: ${{ inputs.ios_webdriver_url == '' }}
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | node -e '
+            const d = JSON.parse(require("node:fs").readFileSync(0, "utf8")).devices;
+            for (const [rt, list] of Object.entries(d).sort().reverse()) {
+              if (!rt.includes("iOS")) continue;
+              const phone = list.find((x) => x.isAvailable && x.name.includes("iPhone"));
+              if (phone) { console.log(phone.udid); process.exit(0); }
+            }
+            process.exit(1);
+          ')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          npm install -g appium
+          appium driver install xcuitest
+          appium driver run xcuitest download-wda || true
+
+      - name: Start Appium server
+        if: ${{ inputs.ios_webdriver_url == '' }}
+        run: |
+          nohup appium --port 4723 --log /tmp/appium.log >/dev/null 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:4723/status && break
+            sleep 1
+          done
+
+      - name: Run real iOS Safari E2E & Fuzz suite
+        env:
+          IOS_UDID: ${{ steps.sim.outputs.udid }}
+          IOS_WEBDRIVER_URL: ${{ inputs.ios_webdriver_url || 'http://127.0.0.1:4723' }}
+          IOS_FUZZ_RUNS: ${{ inputs.ios_fuzz_runs || '16' }}
+          IOS_CHAOTIC_RUNS: ${{ inputs.ios_chaotic_runs || '8' }}
+          IOS_ARTIFACT_DIR: /tmp/ios-artifacts
+        run: pnpm run test:ios
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-safari-diagnostics
+          path: |
+            /tmp/appium.log
+            /tmp/ios-artifacts
+          if-no-files-found: ignore

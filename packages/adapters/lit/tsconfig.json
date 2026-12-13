@@ -1,0 +1,19 @@
+{
+  "extends": "../../../tsconfig.dom.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "emitDeclarationOnly": true
+  },
+  "include": [
+    "src/**/*.ts"
+  ],
+  "references": [
+    {
+      "path": "../../dom"
+    },
+    {
+      "path": "../../core"
+    }
+  ]
+}

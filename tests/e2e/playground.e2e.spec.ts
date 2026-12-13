@@ -1,0 +1,110 @@
+import { expect, test } from '@playwright/test';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+
+const PLAYGROUND_URL = pathToFileURL(resolve(process.cwd(), 'playground/dist/index.html')).href;
+
+test('playground loads with zero errors, switches presets, shows detected gestures, event payload JSON, and supports CDP multi-touch + keyboard', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+
+  await page.goto(PLAYGROUND_URL);
+  await expect(page.locator('h1')).toContainText('@gestures');
+  await expect(page.locator('#appliedTouchAction')).toHaveText('none');
+
+  // 1. Switch between different setup presets and verify touch-action + UI updates
+  await page.locator('#presetSelect').selectOption('carousel');
+  await expect(page.locator('#appliedTouchAction')).toHaveText('pan-y');
+  await expect(page.locator('#activePresetTag')).toHaveText('carousel');
+
+  await page.locator('#presetSelect').selectOption('carousel-wcag');
+  await expect(page.locator('#appliedTouchAction')).toHaveText('pan-y pinch-zoom');
+
+  await page.locator('#presetSelect').selectOption('drawer');
+  await expect(page.locator('#appliedTouchAction')).toHaveText('pan-x');
+
+  await page.locator('#presetSelect').selectOption('feed-card');
+  await expect(page.locator('#appliedTouchAction')).toHaveText('(unset)');
+
+  await page.locator('.preset-chip[data-preset="all"]').click();
+  await expect(page.locator('#appliedTouchAction')).toHaveText('none');
+
+  // 2. Drag on stage -> detected gesture banner & JSON event payload clearly update!
+  const box = await page.locator('#stage').boundingBox();
+  expect(box).not.toBeNull();
+  const cx = (box?.x ?? 0) + (box?.width ?? 300) * 0.35;
+  const cy = (box?.y ?? 0) + (box?.height ?? 300) * 0.65;
+
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx + 80, cy + 20, { steps: 6 });
+  await expect(page.locator('#hudGestureName')).toContainText('Pan');
+  await expect(page.locator('#payloadCode')).toContainText('"totalX"');
+  await page.mouse.up();
+
+  // 3. Child Button click & Popover light-dismiss preserved by deferred setPointerCapture (W72)
+  await page.locator('#childButton').click();
+  await expect(page.locator('#childClickCount')).toHaveText('1');
+
+  await page.locator('#popoverTrigger').click();
+  await expect(page.locator('#testPopover')).toBeVisible();
+  await page.mouse.click(cx, cy);
+  await expect(page.locator('#testPopover')).not.toBeVisible();
+
+  // 4. WCAG 2.2 keyboard operation via A11ySensor
+  await page.locator('#stage').focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('#hudGestureName')).toContainText('Pan');
+  await expect(page.locator('#payloadCode')).toContainText('"modality": "semantic"');
+
+  await page.keyboard.press('+');
+  await expect(page.locator('#hudGestureName')).toContainText('Pinch');
+
+  // 5. CDP real multi-touch drag & 2-finger pinch starting directly on the center card (#cardGestureLabel)
+  const cardBox = await page.locator('#cardGestureLabel').boundingBox();
+  expect(cardBox).not.toBeNull();
+  const cdp = await page.context().newCDPSession(page);
+  const cxCard = Math.round((cardBox?.x ?? 0) + (cardBox?.width ?? 100) * 0.5);
+  const cyCard = Math.round((cardBox?.y ?? 0) + (cardBox?.height ?? 20) * 0.5);
+
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
+  });
+  for (let i = 1; i <= 6; i++) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: cxCard + i * 12, y: cyCard }],
+    });
+  }
+  await expect(page.locator('#hudGestureName')).toContainText('Pan');
+  await expect(page.locator('#hudStatePill')).toHaveText('changed');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('#hudStatePill')).toHaveText('ended');
+
+  // 2-finger pinch starting on center card
+  await page.locator('.preset-chip[data-preset="zoom-only"]').click();
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [
+      { id: 1, x: cxCard - 30, y: cyCard },
+      { id: 2, x: cxCard + 30, y: cyCard },
+    ],
+  });
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    touchPoints: [
+      { id: 1, x: cxCard - 90, y: cyCard },
+      { id: 2, x: cxCard + 90, y: cyCard },
+    ],
+  });
+  await expect(page.locator('#hudGestureName')).toHaveText('Pinch');
+  await expect(page.locator('#pointerOverlay circle').first()).toBeVisible();
+  await expect(page.locator('#payloadCode')).toContainText('"scale"');
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+  expect(errors).toEqual([]);
+});

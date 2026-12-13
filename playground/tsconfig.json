@@ -1,0 +1,20 @@
+{
+  "extends": "../tsconfig.dom.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "paths": {
+      "@gestures/core/testing": ["../packages/core/dist/testing.d.ts"],
+      "@gestures/core/geometry": ["../packages/core/dist/geometry.d.ts"],
+      "@gestures/core/velocity": ["../packages/core/dist/velocity.d.ts"],
+      "@gestures/core": ["../packages/core/dist/index.d.ts"],
+      "@gestures/physics": ["../packages/physics/dist/index.d.ts"],
+      "@gestures/recognizers": ["../packages/recognizers/dist/index.d.ts"],
+      "@gestures/dom": ["../packages/dom/dist/index.d.ts"],
+      "@gestures/devtools": ["../packages/devtools/dist/index.d.ts"]
+    }
+  },
+  "include": [
+    "./*.ts"
+  ]
+}

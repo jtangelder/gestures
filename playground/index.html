@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>@gestures V1 — Manual Testing Playground</title>
+    <!-- PLAYGROUND_STYLES -->
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <a href="./" class="brand-home" aria-label="Back to @gestures overview">← Home</a>
+          <h1>@gestures <span class="version-pill">V1 Playground</span></h1>
+        </div>
+        <div class="toolbar-controls">
+          <label class="sr-only" for="presetSelect">Setup preset</label>
+          <select id="presetSelect" aria-label="Setup preset"></select>
+          <button id="resetAllBtn" type="button" class="btn btn-secondary">Reset</button>
+          <a
+            href="https://github.com/jtangelder/gestures"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-secondary"
+          >
+            GitHub ↗
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="page">
+      <nav class="preset-bar" aria-label="Quick setup presets" id="presetChips"></nav>
+
+      <div class="playground-grid">
+        <section class="stage-column" aria-label="Gesture test surface and live event data">
+          <article class="panel stage-panel">
+            <header class="panel-header">
+              <div class="panel-title-group">
+                <h2>Gesture Stage</h2>
+                <span class="meta-chip" id="touchActionBadge" title="Applied inline style.touchAction">
+                  touch-action: <code id="appliedTouchAction">(auto)</code>
+                </span>
+              </div>
+              <div class="inline-row">
+                <label class="switch-label" for="persistToggle">
+                  <input id="persistToggle" type="checkbox" role="switch" />
+                  <span>Persist</span>
+                </label>
+                <button id="centerBtn" type="button" class="btn btn-secondary">Center</button>
+              </div>
+            </header>
+
+            <div class="stage-host">
+              <div id="stage" class="stage" tabindex="0" aria-label="Interactive gesture test area. Touch, drag, pinch, rotate, scroll, or use keyboard arrows, plus, minus, and brackets.">
+                <div class="detected-hud" id="detectedHud" data-state="idle" aria-live="polite" aria-atomic="true">
+                  <span class="hud-state-dot" aria-hidden="true"></span>
+                  <div class="hud-copy">
+                    <span class="hud-kicker">Detected Gesture</span>
+                    <strong class="hud-name" id="hudGestureName">Ready — interact on stage</strong>
+                  </div>
+                  <span class="hud-pill" id="hudStatePill">idle</span>
+                </div>
+
+                <svg id="pointerOverlay" class="pointer-overlay" aria-hidden="true"></svg>
+
+                <div id="transformCard" class="transform-card">
+                  <strong class="card-gesture" id="cardGestureLabel">Touch · Drag · Pinch · Scroll</strong>
+                  <span class="card-coords" id="cardTransformMeta">(0, 0) px · 1.00× · 0.0°</span>
+                  <div class="card-actions">
+                    <button id="childButton" type="button" class="btn btn-primary">
+                      Child Button (<span id="childClickCount">0</span>)
+                    </button>
+                    <button
+                      id="popoverTrigger"
+                      type="button"
+                      class="btn btn-secondary"
+                      popovertarget="testPopover"
+                    >
+                      Popover
+                    </button>
+                  </div>
+                </div>
+
+                <div id="testPopover" popover="auto" class="stage-popover">
+                  <strong>Light-Dismiss Popover</strong>
+                  <p>Tap or click outside to test deferred <code>setPointerCapture()</code> preservation (W72).</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="surface-footer">
+              <span id="presetDescription" class="preset-desc"></span>
+              <span class="meta-muted" id="activeEngineMeta"></span>
+            </div>
+
+            <dl class="telemetry-grid" aria-label="Live gesture telemetry">
+              <div class="metric-cell">
+                <dt>Last Gesture</dt>
+                <dd id="telGesture">—</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Modality / State</dt>
+                <dd id="telModality">—</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Pointers</dt>
+                <dd id="telPointers">0 active</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Delta / Pos</dt>
+                <dd id="telDelta">0, 0 px</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Velocity</dt>
+                <dd id="telVelocity">0 px/s</dd>
+              </div>
+              <div class="metric-cell">
+                <dt>Scale / Rotation</dt>
+                <dd id="telScaleRot">1.00× · 0.0°</dd>
+              </div>
+            </dl>
+          </article>
+
+          <article class="panel">
+            <header class="panel-header">
+              <h2>Last Event Payload</h2>
+              <div class="inline-row">
+                <span class="meta-chip" id="payloadMeta">No events yet</span>
+                <button id="copyPayloadBtn" type="button" class="btn btn-secondary">Copy JSON</button>
+              </div>
+            </header>
+            <pre id="payloadInspector" class="code-viewer" tabindex="0"><code id="payloadCode">{
+  "hint": "Perform any gesture on the stage (or press Arrow / + / - / [ / ] keys when focused) to inspect canonical event data."
+}</code></pre>
+          </article>
+
+          <article class="panel">
+            <header class="panel-header">
+              <div class="panel-title-group">
+                <h2>Event Log (<span id="logCount">0</span>)</h2>
+                <span class="meta-chip" id="anomalyBadge">0 anomalies</span>
+              </div>
+              <div class="inline-row">
+                <label class="check-label"><input id="filterLifecycle" type="checkbox" checked />Lifecycle</label>
+                <label class="check-label"><input id="filterMove" type="checkbox" />Move</label>
+                <label class="check-label"><input id="filterFrame" type="checkbox" />InputFrame</label>
+                <label class="check-label"><input id="filterAnomaly" type="checkbox" checked />Anomalies</label>
+                <button id="copyTraceBtn" type="button" class="btn btn-secondary">Copy JSONL</button>
+                <button id="clearLogBtn" type="button" class="btn btn-secondary">Clear</button>
+              </div>
+            </header>
+            <pre id="eventLog" class="code-viewer log-viewer" tabindex="0"><code id="eventLogCode">Waiting for gestures… Touch, drag, swipe, pinch, rotate, hold, or use trackpad/keyboard above.</code></pre>
+          </article>
+        </section>
+
+        <aside class="config-column" aria-label="Setup configuration and diagnostics">
+          <article class="panel">
+            <header class="panel-header">
+              <h2>Setup &amp; Configuration</h2>
+              <span class="meta-chip" id="activePresetTag">all</span>
+            </header>
+
+            <div id="configPanelBody" class="config-stack"></div>
+
+            <details class="config-section">
+              <summary>Device Capabilities &amp; Surface Audit</summary>
+              <div class="section-body">
+                <table class="env-table">
+                  <tbody id="envTableBody"></tbody>
+                </table>
+                <div id="auditWarnings" class="audit-list"></div>
+              </div>
+            </details>
+          </article>
+        </aside>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <p>
+        <strong>Keyboard &amp; WCAG 2.2:</strong> Focus the stage and press <kbd>Arrow</kbd> keys (<kbd>Shift</kbd> = 4×) to pan, <kbd>+</kbd>/<kbd>-</kbd> to zoom, <kbd>[</kbd>/<kbd>]</kbd> to rotate, or <kbd>Enter</kbd>/<kbd>Space</kbd> for semantic tap.
+        Switch to <em>Horizontal Carousel</em> or <em>Vertical Pull Sheet</em> to verify native scroll coexistence.
+      </p>
+    </footer>
+
+    <!-- PLAYGROUND_SCRIPT -->
+  </body>
+</html>

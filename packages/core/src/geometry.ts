@@ -1,0 +1,225 @@
+import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode } from './types.js';
+
+const TWO_PI = Math.PI * 2;
+const CROSS_EPS = 1e-6;
+
+/** Projects physical CSS-px deltas into all 10 CSS direction x writing-mode logical axes. */
+export function projectLogicalAxes(
+  dx: number,
+  dy: number,
+  writingMode: WritingMode,
+  direction: TextDirection,
+): LogicalDeltas {
+  const v = writingMode[0] !== 'h';
+  const inlineHandle = (v ? (writingMode === 'sideways-lr' ? -dy : dy) : dx) * (direction === 'rtl' ? -1 : 1);
+  const blockHandle = v ? (writingMode.endsWith('rl') ? -dx : dx) : dy;
+  return {
+    inlineHandle,
+    blockHandle,
+    inlineAdvance: -inlineHandle,
+    blockAdvance: -blockHandle,
+    writingMode,
+    direction,
+  };
+}
+
+/** Branch-free shortest signed angular delta mapped into (-pi, pi]. */
+export function shortestAngleDelta(deltaRad: number): number {
+  const r = (((deltaRad + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI - Math.PI;
+  return r === -Math.PI ? Math.PI : r;
+}
+
+export interface GeometrySnapshot {
+  readonly contactCount: number;
+  readonly centroidX: number;
+  readonly centroidY: number;
+  readonly deltaX: number;
+  readonly deltaY: number;
+  readonly totalX: number;
+  readonly totalY: number;
+  readonly span: number;
+  readonly scale: number;
+  readonly deltaScale: number;
+  readonly rmsScale: number;
+  readonly deltaRmsScale: number;
+  readonly rotationRad: number;
+  readonly deltaRotationRad: number;
+}
+
+export interface MultiTouchGeometryOptions {
+  readonly minSpanPx?: number;
+}
+
+interface Anchor {
+  readonly epoch: ContactEpoch;
+  readonly x: number;
+  readonly y: number;
+}
+
+function stats(pts: readonly { readonly x: number; readonly y: number }[]) {
+  const n = pts.length;
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i] as { readonly x: number; readonly y: number };
+    sx += p.x;
+    sy += p.y;
+  }
+  const cx = n ? sx / n : 0;
+  const cy = n ? sy / n : 0;
+  let spp = 0;
+  for (let i = 0; i < n; i++) {
+    const p = pts[i] as { readonly x: number; readonly y: number };
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    spp += dx * dx + dy * dy;
+  }
+  return { cx, cy, span: n >= 2 ? 2 * Math.sqrt(spp / n) : 0, spp };
+}
+
+/** Anchor-rebased multi-touch kinematics using O(N) 2D Procrustes + isotropic RMS span. */
+export class MultiTouchGeometry {
+  #minSpan: number;
+  #anchors: Anchor[] = [];
+  #acx = 0;
+  #acy = 0;
+  #aSpan = 0;
+  #aSpp = 0;
+  #bx = 0;
+  #by = 0;
+  #bs = 1;
+  #brms = 1;
+  #br = 0;
+  #lx = 0;
+  #ly = 0;
+  #ls = 1;
+  #lrms = 1;
+  #lr = 0;
+  #la = 0;
+  #ua = 0;
+
+  constructor(options: MultiTouchGeometryOptions = {}) {
+    this.#minSpan = options.minSpanPx ?? 16;
+  }
+
+  update(contacts: readonly DirectContact[]): GeometrySnapshot {
+    const n = contacts.length;
+    if (n === 0) return this.#snap(0, this.#acx, this.#acy, 0, 0, 0, 1, 1, 0);
+
+    const sorted = n === 1
+      ? [contacts[0] as DirectContact]
+      : [...contacts].sort((a, b) => (a.epoch as number) - (b.epoch as number));
+
+    let same = sorted.length === this.#anchors.length;
+    for (let i = 0; same && i < n; i++) {
+      if (sorted[i]?.epoch !== this.#anchors[i]?.epoch) same = false;
+    }
+
+    const c = stats(sorted);
+    if (!same) {
+      // Contact set changed (finger added/lifted): commit accumulated transform and re-anchor cleanly (zero jump)
+      this.#bx = this.#lx;
+      this.#by = this.#ly;
+      this.#bs = this.#ls;
+      this.#brms = this.#lrms;
+      this.#br = this.#lr;
+      this.#anchors = sorted.map((p) => ({ epoch: p.epoch, x: p.x, y: p.y }));
+      this.#acx = c.cx;
+      this.#acy = c.cy;
+      this.#aSpan = c.span;
+      this.#aSpp = c.spp;
+      this.#la = 0;
+      this.#ua = 0;
+      return this.#snap(n, c.cx, c.cy, 0, 0, c.span, 1, 1, 0);
+    }
+
+    const tx = this.#bx + (c.cx - this.#acx);
+    const ty = this.#by + (c.cy - this.#acy);
+    const dx = tx - this.#lx;
+    const dy = ty - this.#ly;
+    let ds = 1;
+    let drms = 1;
+    let dr = 0;
+
+    // Closed-form O(N) 2D Procrustes similarity fit against the current contact anchor set:
+    // dotSum = sum(p · q) and crossSum = sum(p × q) directly give scale = hypot(dotSum, crossSum) / sum(|p|^2)
+    // and rotation = atan2(crossSum, dotSum) without iterative SVD or frame-to-frame drift.
+    const minSpp = n * (this.#minSpan * 0.5) ** 2;
+    if (n >= 2 && this.#aSpp >= minSpp && c.spp >= minSpp) {
+      let dotSum = 0;
+      let crossSum = 0;
+      for (let i = 0; i < n; i++) {
+        const an = this.#anchors[i] as Anchor;
+        const pt = sorted[i] as DirectContact;
+        const px = an.x - this.#acx;
+        const py = an.y - this.#acy;
+        const qx = pt.x - c.cx;
+        const qy = pt.y - c.cy;
+        dotSum += px * qx + py * qy;
+        crossSum += px * qy - py * qx;
+      }
+      const norm = Math.hypot(dotSum, crossSum);
+      if (norm > CROSS_EPS * this.#aSpp) {
+        const sStep = norm / this.#aSpp;
+        const rStep = c.span / this.#aSpan;
+        if (Number.isFinite(sStep) && sStep > 0) {
+          const next = this.#bs * sStep;
+          ds = this.#ls > 0 ? next / this.#ls : 1;
+          this.#ls = next;
+        }
+        if (Number.isFinite(rStep) && rStep > 0) {
+          const next = this.#brms * rStep;
+          drms = this.#lrms > 0 ? next / this.#lrms : 1;
+          this.#lrms = next;
+        }
+        // Unwrap angle smoothly across the +/-pi branch cut
+        const ang = Math.atan2(crossSum, dotSum);
+        this.#ua += shortestAngleDelta(ang - this.#la);
+        this.#la = ang;
+        const nextR = this.#br + this.#ua;
+        dr = nextR - this.#lr;
+        this.#lr = nextR;
+      }
+    }
+
+    this.#lx = tx;
+    this.#ly = ty;
+    return this.#snap(n, c.cx, c.cy, dx, dy, c.span, ds, drms, dr);
+  }
+
+  reset(): void {
+    this.#anchors = [];
+    this.#acx = this.#acy = this.#aSpan = this.#aSpp = 0;
+    this.#bx = this.#by = this.#br = this.#lx = this.#ly = this.#lr = this.#la = this.#ua = 0;
+    this.#bs = this.#brms = this.#ls = this.#lrms = 1;
+  }
+
+  #snap(
+    contactCount: number,
+    centroidX: number,
+    centroidY: number,
+    deltaX: number,
+    deltaY: number,
+    span: number,
+    deltaScale: number,
+    deltaRmsScale: number,
+    deltaRotationRad: number,
+  ): GeometrySnapshot {
+    return {
+      contactCount,
+      centroidX,
+      centroidY,
+      deltaX,
+      deltaY,
+      totalX: this.#lx,
+      totalY: this.#ly,
+      span,
+      scale: this.#ls,
+      deltaScale,
+      rmsScale: this.#lrms,
+      deltaRmsScale,
+      rotationRad: this.#lr,
+      deltaRotationRad,
+    };
+  }
+}

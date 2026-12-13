@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import {
+  applyFocalTransform,
+  decayHitBoundary,
+  IOS_DECEL_FAST,
+  IOS_DECEL_NORMAL,
+  OneEuroFilter2D,
+  projectAndroidSpline,
+  projectDecay,
+  rubberBand,
+  rubberBandInverse,
+  sampleDecay,
+  Spring,
+  SPRING_BOUNCY,
+  SPRING_SMOOTH,
+  SPRING_SNAPPY,
+} from '../src/index.js';
+
+describe('Decay, Android Spline, Rubber-Band & Focal Camera (Task 9)', () => {
+  it('projects iOS exponential decay and computes exact boundary collision', () => {
+    const landing = projectDecay(0, 1000, IOS_DECEL_NORMAL);
+    expect(landing).toBeCloseTo(499.5, 0);
+
+    const fastLanding = projectDecay(0, 1000, IOS_DECEL_FAST);
+    expect(fastLanding).toBeCloseTo(99.5, 0);
+
+    const hit = decayHitBoundary(0, 1000, 200, IOS_DECEL_NORMAL);
+    expect(hit.hit).toBe(true);
+    expect(hit.timeSec).toBeGreaterThan(0);
+    const atHit = sampleDecay(0, 1000, hit.timeSec, IOS_DECEL_NORMAL);
+    expect(atHit.value).toBeCloseTo(200, 4);
+    expect(atHit.velocity).toBeCloseTo(hit.velocity, 4);
+
+    const miss = decayHitBoundary(0, 100, 500, IOS_DECEL_NORMAL);
+    expect(miss.hit).toBe(false);
+  });
+
+  it('computes Android OverScroller super-linear power-law spline', () => {
+    const slow = projectAndroidSpline(1000);
+    const fast = projectAndroidSpline(2000);
+    // Distance scales as |v|^1.7363 (~3.33x for 2x velocity)
+    expect(fast.distance / slow.distance).toBeCloseTo(Math.pow(2, 1.7363), 1);
+    expect(fast.durationMs).toBeGreaterThan(slow.durationMs);
+  });
+
+  it('T34: rubberBandInverse inverts rubberBand within 1e-9 and clamps safely at |y| >= d', () => {
+    for (const x of [-400, -50, 0, 25, 180, 900]) {
+      const b = rubberBand(x, 500, 0.55);
+      const inv = rubberBandInverse(b, 500, 0.55);
+      expect(inv).toBeCloseTo(x, 9);
+    }
+    // Singularity guard when |y| >= d
+    expect(Number.isFinite(rubberBandInverse(500, 500, 0.55))).toBe(true);
+    expect(Number.isFinite(rubberBandInverse(999, 500, 0.55))).toBe(true);
+    expect(Number.isFinite(rubberBandInverse(-999, 500, 0.55))).toBe(true);
+    expect(rubberBandInverse(500, 500, 0.55)).toBeGreaterThan(0);
+    expect(rubberBandInverse(-500, 500, 0.55)).toBeLessThan(0);
+  });
+
+  it('T18: applyFocalTransform clamps scale BEFORE solving translation (zero zoom-limit drift)', () => {
+    const start = { x: 0, y: 0, scale: 4, rotationRad: 0 };
+    // Already at maxScale=4, user keeps pinching outward at focal (150, 150) without panning
+    const next = applyFocalTransform(
+      start,
+      { prevFocalX: 150, prevFocalY: 150, focalX: 150, focalY: 150, deltaScale: 1.5, deltaRotationRad: 0 },
+      { minScale: 0.5, maxScale: 4 },
+    );
+    expect(next.scale).toBe(4);
+    expect(next.x).toBeCloseTo(0, 10);
+    expect(next.y).toBeCloseTo(0, 10);
+
+    // Zooming 2x around world point (100, 50) keeps focal pinned on screen
+    const zoomed = applyFocalTransform(
+      { x: 0, y: 0, scale: 1, rotationRad: 0 },
+      { prevFocalX: 100, prevFocalY: 50, focalX: 100, focalY: 50, deltaScale: 2, deltaRotationRad: 0 },
+      { minScale: 0.5, maxScale: 4 },
+    );
+    expect(zoomed.scale).toBe(2);
+    expect(zoomed.x).toBeCloseTo(-100, 10);
+    expect(zoomed.y).toBeCloseTo(-50, 10);
+  });
+});
+
+describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter (Task 10)', () => {
+  it('evaluates underdamped, critical, and overdamped springs stably across large dt stalls', () => {
+    const smooth = new Spring({ ...SPRING_SMOOTH, from: 0, to: 100, velocity: 0 });
+    const snappy = new Spring({ ...SPRING_SNAPPY, from: 0, to: 100, velocity: 200 });
+    const bouncy = new Spring({ ...SPRING_BOUNCY, from: 0, to: 100, velocity: 0 });
+    const over = new Spring({ duration: 0.5, bounce: -0.5, from: 0, to: 100, velocity: 0 });
+
+    // Large 2.0s stall never explodes (closed-form analytical)
+    for (const s of [smooth, snappy, bouncy, over]) {
+      const end = s.evaluate(3.0);
+      expect(end.value).toBeCloseTo(100, 2);
+      expect(end.done).toBe(true);
+    }
+
+    // Clamp extreme bounce >= 1 or <= -1 cleanly
+    const clampedHigh = new Spring({ duration: 0.4, bounce: 2.0, from: 0, to: 100 });
+    const clampedLow = new Spring({ duration: 0.4, bounce: -2.0, from: 0, to: 100 });
+    expect(Number.isFinite(clampedHigh.evaluate(0.2).value)).toBe(true);
+    expect(Number.isFinite(clampedLow.evaluate(0.2).value)).toBe(true);
+
+    // C1 continuous retargeting preserves position and velocity
+    const mid = snappy.evaluate(0.12);
+    snappy.retarget(250, 0.12);
+    const after = snappy.evaluate(0);
+    expect(after.value).toBeCloseTo(mid.value, 6);
+    expect(after.velocity).toBeCloseTo(mid.velocity, 6);
+
+    // Reduced motion snaps immediately
+    const rm = new Spring({ ...SPRING_BOUNCY, from: 0, to: 100, reducedMotion: true });
+    expect(rm.evaluate(0.001)).toEqual({ value: 100, velocity: 0, done: true });
+  });
+
+  it('guards dt <= 0 without poisoning 2D 1-Euro filter state and couples X/Y isotropically', () => {
+    const f = new OneEuroFilter2D({ minCutoff: 1.0, beta: 0.005 });
+    expect(f.filter(0, 10, 10)).toEqual({ x: 10, y: 10 });
+    // Duplicate / negative timestamps return prior state cleanly (zero NaN!)
+    expect(f.filter(0, 50, 50)).toEqual({ x: 10, y: 10 });
+    expect(f.filter(-5, 80, 80)).toEqual({ x: 10, y: 10 });
+
+    // 45 deg diagonal movement yields identical X and Y filtered coordinates (isotropic!)
+    let out = { x: 10, y: 10 };
+    for (let i = 1; i <= 10; i++) {
+      out = f.filter(i * 16, 10 + i * 20, 10 + i * 20);
+      expect(out.x).toBeCloseTo(out.y, 10);
+      expect(Number.isFinite(out.x)).toBe(true);
+    }
+
+    // NaN guard and reset()
+    expect(f.filter(Number.NaN, 100, 100)).toEqual(out);
+    f.reset();
+    expect(f.filter(0, 42, 43)).toEqual({ x: 42, y: 43 });
+  });
+
+  it('covers boundary/degenerate inputs across decay, rubber-band, camera, and spring', () => {
+    expect(sampleDecay(5, 100, -1)).toEqual({ value: 5, velocity: 100 });
+    expect(decayHitBoundary(10, 50, 10)).toEqual({ hit: true, timeSec: 0, velocity: 50 });
+    expect(decayHitBoundary(10, 0, 20).hit).toBe(false);
+    expect(decayHitBoundary(10, -50, 20).hit).toBe(false);
+    expect(projectAndroidSpline(0)).toEqual({ distance: 0, durationMs: 0 });
+    expect(projectAndroidSpline(Number.NaN)).toEqual({ distance: 0, durationMs: 0 });
+
+    expect(rubberBand(0, 100)).toBe(0);
+    expect(rubberBand(50, 0)).toBe(0);
+    expect(rubberBandInverse(0, 100)).toBe(0);
+    expect(rubberBandInverse(50, -10)).toBe(0);
+
+    const rot = applyFocalTransform(
+      { x: 0, y: 0, scale: 0, rotationRad: 0 },
+      { prevFocalX: 10, prevFocalY: 0, focalX: 10, focalY: 0, deltaScale: 1, deltaRotationRad: Math.PI / 2 },
+    );
+    expect(rot.rotationRad).toBeCloseTo(Math.PI / 2, 10);
+
+    const settled = new Spring({ from: 10, to: 10 });
+    expect(settled.evaluate(0)).toEqual({ value: 10, velocity: 0, done: true });
+    const mid = new Spring({ from: 0, to: 100 }).evaluate(0.05);
+    expect(mid.done).toBe(false);
+    expect(new OneEuroFilter2D().filter(10, 1, 2)).toEqual({ x: 1, y: 2 });
+  });
+});

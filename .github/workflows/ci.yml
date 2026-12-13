@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check:fast
+      - run: pnpm run check:deps
+      - run: pnpm run test:coverage
+      - run: pnpm run test:fuzz
+      - run: pnpm run build
+      - run: pnpm run build:site
+      - run: pnpm run check:size
+      - run: pnpm run test:package
+      - run: pnpm exec playwright install chromium
+      - run: pnpm run test:e2e

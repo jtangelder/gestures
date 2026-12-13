@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { asContactEpoch, type DirectContact } from '../src/index.js';
+import { MultiTouchGeometry, shortestAngleDelta } from '../src/geometry.js';
+
+function makeContact(epoch: number, x: number, y: number, t = 0): DirectContact {
+  return {
+    epoch: asContactEpoch(epoch),
+    pointerId: epoch,
+    deviceKind: 'touch',
+    isPrimary: epoch === 1,
+    x,
+    y,
+    width: 10,
+    height: 10,
+    pressure: 0.5,
+    hasPressure: false,
+    altitudeAngle: Math.PI / 2,
+    azimuthAngle: 0,
+    tiltX: 0,
+    tiltY: 0,
+    twist: 0,
+    tangentialPressure: 0,
+    button: 0,
+    buttons: 1,
+    isEraser: false,
+    timeStamp: t,
+    isTrusted: true,
+  };
+}
+
+describe('MultiTouchGeometry (T13–T17, T19)', () => {
+  it('wraps shortest angle deltas cleanly across ±pi in both directions', () => {
+    expect(shortestAngleDelta(Math.PI * 1.9)).toBeCloseTo(-Math.PI * 0.1, 10);
+    expect(shortestAngleDelta(-Math.PI * 1.9)).toBeCloseTo(Math.PI * 0.1, 10);
+    expect(shortestAngleDelta(-Math.PI)).toBeCloseTo(Math.PI, 10);
+  });
+
+  it('T13 & T14: produces zero centroid, scale, or rotation jump when adding or removing fingers', () => {
+    const geom = new MultiTouchGeometry();
+    geom.update([makeContact(1, 100, 100, 0)]);
+    const moved1 = geom.update([makeContact(1, 140, 120, 16)]);
+    expect(moved1.totalX).toBeCloseTo(40, 10);
+    expect(moved1.totalY).toBeCloseTo(20, 10);
+
+    // Add 2nd finger far away (300, 300): zero jump on add frame
+    const added2 = geom.update([makeContact(1, 140, 120, 32), makeContact(2, 300, 300, 32)]);
+    expect(added2.deltaX).toBeCloseTo(0, 10);
+    expect(added2.deltaY).toBeCloseTo(0, 10);
+    expect(added2.totalX).toBeCloseTo(40, 10);
+    expect(added2.totalY).toBeCloseTo(20, 10);
+    expect(added2.scale).toBeCloseTo(1, 10);
+
+    // Zoom 2x around midpoint (220, 210)
+    const zoomed = geom.update([makeContact(1, 60, 30, 48), makeContact(2, 380, 390, 48)]);
+    expect(zoomed.scale).toBeCloseTo(2, 6);
+
+    // Lift finger 2: zero jump in translation, scale, or rotation
+    const lifted2 = geom.update([makeContact(1, 60, 30, 64)]);
+    expect(lifted2.deltaX).toBeCloseTo(0, 10);
+    expect(lifted2.deltaY).toBeCloseTo(0, 10);
+    expect(lifted2.scale).toBeCloseTo(2, 6);
+    expect(lifted2.deltaScale).toBeCloseTo(1, 10);
+  });
+
+  it('T15: unwraps continuous rotation across ±180 deg branch cut in CW and CCW directions', () => {
+    const geom = new MultiTouchGeometry();
+    const r = 100;
+    const steps = 72; // 5 deg per step -> full 360 deg + extra
+    for (let i = 0; i <= steps + 10; i++) {
+      const a = (i * 5 * Math.PI) / 180;
+      const snap = geom.update([
+        makeContact(1, Math.cos(a) * r, Math.sin(a) * r, i * 16),
+        makeContact(2, -Math.cos(a) * r, -Math.sin(a) * r, i * 16),
+      ]);
+      expect(snap.rotationRad).toBeCloseTo(a, 5);
+    }
+
+    geom.reset();
+    for (let i = 0; i <= steps + 10; i++) {
+      const a = -(i * 5 * Math.PI) / 180;
+      const snap = geom.update([
+        makeContact(1, Math.cos(a) * r, Math.sin(a) * r, i * 16),
+        makeContact(2, -Math.cos(a) * r, -Math.sin(a) * r, i * 16),
+      ]);
+      expect(snap.rotationRad).toBeCloseTo(a, 5);
+    }
+  });
+
+  it('T16: guards overlapping / coincident fingers (span === 0) without NaN or Infinity', () => {
+    const geom = new MultiTouchGeometry();
+    geom.update([makeContact(1, 50, 50, 0), makeContact(2, 150, 50, 0)]);
+    const collapsed = geom.update([makeContact(1, 100, 50, 16), makeContact(2, 100, 50, 16)]);
+    expect(Number.isFinite(collapsed.scale)).toBe(true);
+    expect(Number.isFinite(collapsed.deltaScale)).toBe(true);
+    expect(Number.isFinite(collapsed.rotationRad)).toBe(true);
+    expect(collapsed.deltaScale).toBe(1);
+    expect(collapsed.deltaRotationRad).toBe(0);
+  });
+
+  it('T17: rotating equilateral triangle (N=3) or square (N=4) yields scale === 1.000 (immune to MAD error)', () => {
+    for (const n of [3, 4]) {
+      const geom = new MultiTouchGeometry();
+      const radius = 100;
+      const build = (angle: number, t: number): DirectContact[] =>
+        Array.from({ length: n }, (_, i) => {
+          const theta = angle + (i * 2 * Math.PI) / n;
+          return makeContact(i + 1, 200 + Math.cos(theta) * radius, 200 + Math.sin(theta) * radius, t);
+        });
+      geom.update(build(0, 0));
+      const rot = geom.update(build(Math.PI / 4, 16)); // 45 deg maximizes Android MAD +41.42% error
+      expect(rot.rmsScale).toBeCloseTo(1.0, 10);
+      expect(rot.scale).toBeCloseTo(1.0, 10);
+      expect(rot.rotationRad).toBeCloseTo(Math.PI / 4, 6);
+    }
+  });
+
+  it('T19: maintains zero cumulative IEEE-754 drift over 1,000 fixed-topology frames', () => {
+    const geom = new MultiTouchGeometry();
+    geom.update([makeContact(1, 0, 0, 0), makeContact(2, 100, 0, 0)]);
+    let snap = geom.update([makeContact(1, 0, 0, 1), makeContact(2, 100, 0, 1)]);
+    for (let i = 1; i <= 1000; i++) {
+      const offset = (i % 2 === 0 ? 0 : 0.3);
+      snap = geom.update([makeContact(1, offset, 0, i * 8), makeContact(2, 100 + offset, 0, i * 8)]);
+    }
+    expect(snap.totalX).toBeCloseTo(0, 12);
+    expect(snap.scale).toBeCloseTo(1, 12);
+    expect(snap.rotationRad).toBeCloseTo(0, 12);
+  });
+});

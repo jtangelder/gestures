@@ -1,0 +1,756 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  exclusive,
+  GestureSession,
+  mergePolicies,
+  race,
+  sequence,
+  simultaneous,
+  type GestureNode,
+  type SurfacePolicyRequirements,
+  type TextDirection,
+  type WritingMode,
+} from '@gestures/core';
+import { projectLogicalAxes } from '@gestures/core/geometry';
+import { createManualClock } from '@gestures/core/testing';
+import { computeTouchAction } from '@gestures/dom';
+import {
+  hold,
+  pan,
+  pinch,
+  quickScale,
+  rotate,
+  swipe,
+  tap,
+  transform,
+  type PanPayload,
+  type PinchPayload,
+  type QuickScalePayload,
+  type RotatePayload,
+  type SwipePayload,
+  type TapPayload,
+} from '@gestures/recognizers';
+import { runCoreTrace, type ActiveCorePointer } from '../harness/trace.js';
+import { fuzzOptions } from './config.js';
+import {
+  arbChaoticTrace,
+  arbHoldIntent,
+  arbMultiPointerRebaseIntent,
+  arbPanIntent,
+  arbPinchIntent,
+  arbQuickScaleIntent,
+  arbRotateIntent,
+  arbSwipeIntent,
+  arbTapIntent,
+} from './generators.js';
+import { GestureOracle, verifyCoreSentinelRecovery } from './oracle.js';
+
+function createFullGestureTree(): GestureNode {
+  return race(
+    exclusive(tap({ id: 'dbl', taps: 2 }), tap({ id: 'single', taps: 1 })),
+    simultaneous(
+      pan({ id: 'pan', axis: 'both', slopPx: 10 }),
+      pinch({ id: 'pinch', scaleThreshold: 0.05 }),
+      rotate({ id: 'rotate', minAngleDeg: 6 }),
+    ),
+    swipe({ id: 'swipe' }),
+    hold({ id: 'hold', delayMs: 220 }),
+    quickScale({ id: 'qs' }),
+    transform({ id: 'xform', minScale: 0.25, maxScale: 4 }),
+  );
+}
+
+describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic Invariance & Re-Entrancy', () => {
+  it('chaotic 1–5 finger, mixed-modality (touch/pen/mouse/wheel/semantic), malformed traces preserve all invariants and recover cleanly', () => {
+    fc.assert(
+      fc.property(
+        arbChaoticTrace({
+          maxPointers: 5,
+          minSteps: 6,
+          maxSteps: 36,
+          pointerTypes: ['touch', 'pen', 'mouse'],
+          allowMalformed: true,
+          includeWheel: true,
+          includeSemantic: true,
+        }),
+        (actions) => {
+          const clock = createManualClock(0);
+          const gestures = createFullGestureTree();
+          const oracle = new GestureOracle(gestures);
+          const session = new GestureSession({
+            clock,
+            metrics: { width: 400, height: 400 },
+            gestures,
+            onEmit: oracle.onEmit,
+          });
+
+          try {
+            runCoreTrace(session, clock, actions, {
+              allowMalformed: true,
+              autoFinish: true,
+              settleMs: 500,
+            });
+            oracle.assertAll({ checkQuiescence: true, session });
+            verifyCoreSentinelRecovery(session, clock, oracle);
+            oracle.assertAll({ checkQuiescence: true, session });
+          } finally {
+            session.dispose();
+          }
+          expect(session.isDisposed).toBe(true);
+        },
+      ),
+      fuzzOptions(100, { seedOffset: 10 }),
+    );
+  });
+
+  it('validates positive and negative Tap & multi-tap detection (duration, slop, ITI, touch bounce, pointer count)', () => {
+    fc.assert(
+      fc.property(arbTapIntent({ maxPointers: 3, maxTaps: 3 }), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = tap({ taps: intent.taps, pointers: intent.pointers, slopPx: 10 });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 400 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const taps = oracle.ofKind('tap', 'ended');
+          if (intent.positive) {
+            expect(taps).toHaveLength(1);
+            const payload = taps[0]?.event.payload as TapPayload;
+            expect(payload.taps).toBe(intent.taps);
+            expect(payload.pointers).toBe(intent.pointers);
+          } else {
+            expect(taps).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 11 }),
+    );
+  });
+
+  it('validates Hold lifecycle (began -> ended, began -> cancelled on drag/2F/cancel/blur, negative short/moved)', () => {
+    fc.assert(
+      fc.property(arbHoldIntent({ delayMs: 200, allowBlur: true }), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = hold({
+          delayMs: intent.delayMs,
+          allowableMovementPx: intent.allowableMovementPx,
+          slopPx: 10,
+        });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 100 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const starts = oracle.ofKind('hold', 'began');
+          const ends = oracle.ofKind('hold', 'ended');
+          const cancels = oracle.ofKind('hold', 'cancelled');
+
+          if (intent.outcome === 'ended') {
+            expect(starts).toHaveLength(1);
+            expect(ends).toHaveLength(1);
+            expect(cancels).toHaveLength(0);
+          } else if (intent.outcome === 'cancelled') {
+            expect(starts).toHaveLength(1);
+            expect(cancels).toHaveLength(1);
+            expect(ends).toHaveLength(0);
+          } else {
+            expect(starts).toHaveLength(0);
+            expect(ends).toHaveLength(0);
+            expect(cancels).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 12 }),
+    );
+  });
+
+  it('validates Pan axis clamping (x, y, both, lock), slop rejection, and displacement accuracy', () => {
+    fc.assert(
+      fc.property(arbPanIntent({ slopPx: 10 }), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = pan({ axis: intent.axis, slopPx: 10, catchUpDistancePx: 20 });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 100 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const starts = oracle.ofKind('pan', 'began');
+          const ends = oracle.ofKind('pan', 'ended');
+          if (intent.positive) {
+            expect(starts).toHaveLength(1);
+            expect(ends).toHaveLength(1);
+            const endPayload = ends[0]?.event.payload as PanPayload;
+            expect(Math.abs(endPayload.totalX - intent.expectedTotalX)).toBeLessThanOrEqual(4);
+            expect(Math.abs(endPayload.totalY - intent.expectedTotalY)).toBeLessThanOrEqual(4);
+            if (intent.axis === 'x') expect(endPayload.totalY).toBe(0);
+            if (intent.axis === 'y') expect(endPayload.totalX).toBe(0);
+          } else {
+            expect(starts).toHaveLength(0);
+            expect(ends).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 13 }),
+    );
+  });
+
+  it('validates Swipe 4-gate detection and negative zones (slow, short, paused, wrong-axis, reverse-flick, too-long)', () => {
+    fc.assert(
+      fc.property(arbSwipeIntent(), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = swipe({ directions: intent.allowedDirections });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 100 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const swipes = oracle.ofKind('swipe', 'ended');
+          if (intent.positive) {
+            expect(swipes).toHaveLength(1);
+            const payload = swipes[0]?.event.payload as SwipePayload;
+            expect(payload.direction).toBe(intent.direction);
+            expect(payload.speed).toBeGreaterThanOrEqual(300);
+          } else {
+            expect(swipes).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 14 }),
+    );
+  });
+
+  it('validates Pinch RMS scale, Rotate ±180° unwrapping, and 2->3->2 multi-finger rebasing continuity', () => {
+    fc.assert(
+      fc.property(arbPinchIntent(), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = pinch({ scaleThreshold: 0.08, slopPx: 8 });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 80 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const starts = oracle.ofKind('pinch', 'began');
+          const ends = oracle.ofKind('pinch', 'ended');
+          if (intent.positive) {
+            expect(starts).toHaveLength(1);
+            expect(ends).toHaveLength(1);
+            const endPayload = ends[0]?.event.payload as PinchPayload;
+            expect(Math.abs(endPayload.scale - intent.expectedScale)).toBeLessThan(0.2);
+          } else {
+            expect(starts).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(60, { seedOffset: 15 }),
+    );
+
+    fc.assert(
+      fc.property(arbRotateIntent(), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = rotate({ minAngleDeg: 6, arcSlopPx: 10 });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 80 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const starts = oracle.ofKind('rotate', 'began');
+          const ends = oracle.ofKind('rotate', 'ended');
+          if (intent.positive) {
+            expect(starts).toHaveLength(1);
+            expect(ends).toHaveLength(1);
+            const endPayload = ends[0]?.event.payload as RotatePayload;
+            expect(Math.abs(endPayload.rotationDeg - intent.expectedDegrees)).toBeLessThan(12);
+          } else {
+            expect(starts).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(60, { seedOffset: 16 }),
+    );
+
+    // 2 -> 3 -> 2 finger join/drop anchor-rebasing with simultaneous pinch + rotate + pan
+    fc.assert(
+      fc.property(arbMultiPointerRebaseIntent(), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = simultaneous(
+          pinch({ scaleThreshold: 0.05, slopPx: 4 }),
+          rotate({ minAngleDeg: 5, arcSlopPx: 6 }),
+          pan({ axis: 'both', slopPx: 6 }),
+        );
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 80 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const pinchEnds = oracle.ofKind('pinch', 'ended');
+          const rotateEnds = oracle.ofKind('rotate', 'ended');
+          expect(oracle.ofKind('pinch', 'began')).toHaveLength(1);
+          expect(pinchEnds).toHaveLength(1);
+          expect(oracle.ofKind('rotate', 'began')).toHaveLength(1);
+          expect(rotateEnds).toHaveLength(1);
+
+          const expectedScale = intent.firstScale * intent.secondScale;
+          const expectedRot = intent.firstRotDeg + intent.secondRotDeg;
+          const pEnd = pinchEnds[0]?.event.payload as PinchPayload;
+          const rEnd = rotateEnds[0]?.event.payload as RotatePayload;
+          expect(Math.abs(pEnd.scale - expectedScale)).toBeLessThan(0.25);
+          expect(Math.abs(rEnd.rotationDeg - expectedRot)).toBeLessThan(14);
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(50, { seedOffset: 17 }),
+    );
+  });
+
+  it('validates QuickScale focal anchor locking, exponential scale, tap-only abort, and 2F cancel', () => {
+    fc.assert(
+      fc.property(arbQuickScaleIntent(), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = quickScale({ sensitivity: intent.sensitivity });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 360 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const starts = oracle.ofKind('quick-scale', 'began');
+          const ends = oracle.ofKind('quick-scale', 'ended');
+          const cancels = oracle.ofKind('quick-scale', 'cancelled');
+
+          if (intent.positive) {
+            expect(starts).toHaveLength(1);
+            expect(ends).toHaveLength(1);
+            expect(cancels).toHaveLength(0);
+            const p = ends[0]?.event.payload as QuickScalePayload;
+            expect(Math.abs(p.focalX - intent.anchorX)).toBeLessThanOrEqual(2);
+            expect(Math.abs(p.focalY - intent.anchorY)).toBeLessThanOrEqual(2);
+            const relErr = Math.abs(p.scale - intent.expectedScale) / intent.expectedScale;
+            expect(relErr).toBeLessThan(0.15);
+          } else if (intent.reason === 'second_finger_cancel') {
+            if (starts.length > 0) {
+              expect(cancels).toHaveLength(1);
+              expect(ends).toHaveLength(0);
+            }
+          } else {
+            expect(starts).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(70, { seedOffset: 18 }),
+    );
+  });
+
+  it('enforces arbitrary combinator graphs (race, exclusive, simultaneous, sequence) under random traces', () => {
+    const arbCombKind = fc.constantFrom<'race' | 'exclusive' | 'simultaneous' | 'sequence'>(
+      'race',
+      'exclusive',
+      'simultaneous',
+      'sequence',
+    );
+    fc.assert(
+      fc.property(
+        arbCombKind,
+        arbCombKind,
+        fc.shuffledSubarray([0, 1, 2, 3], { minLength: 4, maxLength: 4 }),
+        fc.oneof(
+          arbMultiPointerRebaseIntent().map((i) => [...i.actions]),
+          arbChaoticTrace({
+            maxPointers: 4,
+            minSteps: 6,
+            maxSteps: 24,
+            pointerTypes: ['touch'],
+            allowMalformed: false,
+          }),
+        ),
+        (outerKind, innerKind, perm, actions) => {
+          const clock = createManualClock(0);
+          const pool: GestureNode[] = [
+            pan({ id: 'p', axis: 'both', slopPx: 8 }),
+            pinch({ id: 'z', scaleThreshold: 0.05 }),
+            rotate({ id: 'r', minAngleDeg: 5 }),
+            hold({ id: 'h', delayMs: 80 }),
+          ];
+          const ordered = perm.map((i) => pool[i] as GestureNode);
+          const wrap = (k: typeof outerKind, nodes: GestureNode[]): GestureNode => {
+            if (k === 'simultaneous') return simultaneous(...nodes);
+            if (k === 'exclusive') return exclusive(...nodes);
+            if (k === 'sequence') return sequence(...nodes);
+            return race(...nodes);
+          };
+          const tree = wrap(outerKind, [
+            wrap(innerKind, [ordered[0] as GestureNode, ordered[1] as GestureNode]),
+            ordered[2] as GestureNode,
+            ordered[3] as GestureNode,
+          ]);
+
+          const oracle = new GestureOracle(tree);
+          const session = new GestureSession({ clock, gestures: tree, onEmit: oracle.onEmit });
+          try {
+            runCoreTrace(session, clock, actions, { autoFinish: true, settleMs: 360 });
+            oracle.assertAll({ checkQuiescence: true, session });
+          } finally {
+            session.dispose();
+          }
+        },
+      ),
+      fuzzOptions(70, { seedOffset: 19 }),
+    );
+  });
+
+  it('metamorphic invariance: translation & time-shift, radial-scale, SurfacePolicy lattice, and logical axes', () => {
+    // 1. Translation & time-shift invariance
+    fc.assert(
+      fc.property(
+        arbChaoticTrace({
+          maxPointers: 3,
+          minSteps: 5,
+          maxSteps: 18,
+          pointerTypes: ['touch'],
+          allowMalformed: false,
+        }),
+        fc.integer({ min: -250, max: 250 }),
+        fc.integer({ min: -250, max: 250 }),
+        fc.integer({ min: 500, max: 50_000 }),
+        (actions, ox, oy, tShift) => {
+          const runWith = (opts: { offsetX?: number; offsetY?: number; timeOffsetMs?: number }) => {
+            const clock = createManualClock(0);
+            const tree = simultaneous(
+              pan({ id: 'p', axis: 'both', slopPx: 10 }),
+              pinch({ id: 'z', scaleThreshold: 0.06 }),
+              rotate({ id: 'r', minAngleDeg: 6 }),
+            );
+            const oracle = new GestureOracle(tree);
+            const session = new GestureSession({ clock, gestures: tree, onEmit: oracle.onEmit });
+            try {
+              runCoreTrace(session, clock, actions, { ...opts, autoFinish: true, settleMs: 360 });
+              oracle.assertAll({ checkQuiescence: true, session });
+              return oracle.records.map((r) => ({
+                kind: r.event.kind,
+                state: r.event.state,
+                payload: r.snapshot,
+              }));
+            } finally {
+              session.dispose();
+            }
+          };
+
+          const base = runWith({ timeOffsetMs: 100 });
+          const shifted = runWith({ offsetX: ox, offsetY: oy, timeOffsetMs: 100 + tShift });
+          expect(shifted).toHaveLength(base.length);
+          for (let i = 0; i < base.length; i++) {
+            const b = base[i];
+            const s = shifted[i];
+            expect(s?.kind).toBe(b?.kind);
+            expect(s?.state).toBe(b?.state);
+            if (b?.kind === 'pan' && b.state !== 'cancelled') {
+              const bp = b.payload as unknown as PanPayload;
+              const sp = s?.payload as unknown as PanPayload;
+              expect(Math.abs(sp.totalX - bp.totalX)).toBeLessThan(1e-6);
+              expect(Math.abs(sp.totalY - bp.totalY)).toBeLessThan(1e-6);
+              expect(Math.abs(sp.vx - bp.vx)).toBeLessThan(1e-5);
+              expect(Math.abs(sp.vy - bp.vy)).toBeLessThan(1e-5);
+            }
+            if (b?.kind === 'pinch' && b.state !== 'cancelled') {
+              const bp = b.payload as unknown as PinchPayload;
+              const sp = s?.payload as unknown as PinchPayload;
+              expect(Math.abs(sp.scale - bp.scale)).toBeLessThan(1e-6);
+            }
+            if (b?.kind === 'rotate' && b.state !== 'cancelled') {
+              const bp = b.payload as unknown as RotatePayload;
+              const sp = s?.payload as unknown as RotatePayload;
+              expect(Math.abs(sp.rotationRad - bp.rotationRad)).toBeLessThan(1e-6);
+            }
+          }
+        },
+      ),
+      fuzzOptions(60, { seedOffset: 20 }),
+    );
+
+    // 2. Radial-scale invariance for Pinch & Rotate
+    fc.assert(
+      fc.property(
+        fc.oneof(arbPinchIntent(), arbRotateIntent()),
+        fc.double({ min: 0.75, max: 1.75, noNaN: true, noDefaultInfinity: true }),
+        (intent, k) => {
+          const measure = (scaleFactor: number) => {
+            const clock = createManualClock(0);
+            const tree = simultaneous(
+              pinch({ scaleThreshold: 0.08, slopPx: 0 }),
+              rotate({ minAngleDeg: 6, arcSlopPx: 0 }),
+            );
+            const oracle = new GestureOracle(tree);
+            const session = new GestureSession({ clock, gestures: tree, onEmit: oracle.onEmit });
+            try {
+              runCoreTrace(session, clock, intent.actions, {
+                scaleFactor,
+                scaleOriginX: 160,
+                scaleOriginY: 160,
+                autoFinish: true,
+                settleMs: 80,
+              });
+              oracle.assertAll({ checkQuiescence: true, session });
+              const pEnd = (oracle.ofKind('pinch', 'ended')[0]?.event.payload as PinchPayload | undefined)?.scale;
+              const rEnd = (oracle.ofKind('rotate', 'ended')[0]?.event.payload as RotatePayload | undefined)?.rotationDeg;
+              return { pEnd, rEnd };
+            } finally {
+              session.dispose();
+            }
+          };
+
+          const base = measure(1);
+          const scaled = measure(k);
+          expect(scaled.pEnd !== undefined).toBe(base.pEnd !== undefined);
+          expect(scaled.rEnd !== undefined).toBe(base.rEnd !== undefined);
+          if (base.pEnd !== undefined && scaled.pEnd !== undefined) {
+            expect(Math.abs(base.pEnd - scaled.pEnd)).toBeLessThan(0.08);
+          }
+          if (base.rEnd !== undefined && scaled.rEnd !== undefined) {
+            expect(Math.abs(base.rEnd - scaled.rEnd)).toBeLessThan(2);
+          }
+        },
+      ),
+      fuzzOptions(50, { seedOffset: 21 }),
+    );
+
+    // 3. SurfacePolicy lattice algebra: commutativity, idempotence, dominance
+    const arbPolicy = fc.record<SurfacePolicyRequirements>({
+      claimPanX: fc.boolean(),
+      claimPanY: fc.boolean(),
+      claimPinchZoom: fc.boolean(),
+      preservePinchZoom: fc.boolean(),
+      suppressSelection: fc.constantFrom('never', 'while-active', 'surface'),
+      suppressCallout: fc.boolean(),
+      suppressNativeDrag: fc.constantFrom('none', 'surface', 'all'),
+      suppressTouchContextMenu: fc.boolean(),
+      minContacts: fc.integer({ min: 1, max: 3 }),
+    });
+
+    fc.assert(
+      fc.property(fc.array(arbPolicy, { minLength: 0, maxLength: 8 }), (policies) => {
+        const merged = mergePolicies(policies);
+        const reversed = mergePolicies([...policies].reverse());
+        const doubled = mergePolicies([...policies, ...policies]);
+
+        expect(merged).toEqual(reversed);
+        expect(merged).toEqual(doubled);
+        expect(computeTouchAction(merged)).toBe(computeTouchAction(reversed));
+
+        if (policies.some((p) => p.claimPinchZoom) || (policies.some((p) => p.claimPanX) && policies.some((p) => p.claimPanY))) {
+          expect(computeTouchAction(merged)).toBe('none');
+        }
+        if (policies.every((p) => !p.claimPanX && !p.claimPanY && !p.claimPinchZoom)) {
+          expect(computeTouchAction(merged)).toBe('');
+        }
+      }),
+      fuzzOptions(100, { seedOffset: 22 }),
+    );
+
+    // 4. projectLogicalAxes norm preservation & handle/advance negation across all 10 writingMode x direction combos
+    const arbMode = fc.constantFrom<WritingMode>(
+      'horizontal-tb',
+      'vertical-rl',
+      'vertical-lr',
+      'sideways-rl',
+      'sideways-lr',
+    );
+    const arbDir = fc.constantFrom<TextDirection>('ltr', 'rtl');
+    fc.assert(
+      fc.property(
+        fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }),
+        fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }),
+        arbMode,
+        arbDir,
+        (dx, dy, mode, dir) => {
+          const l = projectLogicalAxes(dx, dy, mode, dir);
+          expect(l.inlineAdvance).toBeCloseTo(-l.inlineHandle, 9);
+          expect(l.blockAdvance).toBeCloseTo(-l.blockHandle, 9);
+          expect(Math.hypot(l.inlineHandle, l.blockHandle)).toBeCloseTo(Math.hypot(dx, dy), 7);
+        },
+      ),
+      fuzzOptions(100, { seedOffset: 23 }),
+    );
+  });
+
+  it('stateful API interleaving & re-entrant handler chaos (updateOptions, cancelAll, dispose inside onStart) stay leak-free', () => {
+    type ApiStep =
+      | { readonly kind: 'trace'; readonly actions: readonly ReturnType<typeof arbChaoticTrace> extends fc.Arbitrary<infer T> ? T[number] : never[] }
+      | { readonly kind: 'cancelAll' }
+      | { readonly kind: 'updateMetrics'; readonly visualScale: number; readonly reducedMotion: boolean }
+      | { readonly kind: 'updateOptions'; readonly axis: 'x' | 'y' | 'both' | 'lock' }
+      | { readonly kind: 'reentrant_next'; readonly action: 'cancelAll' | 'dispose' | 'updateOptions' };
+
+    const arbStep: fc.Arbitrary<ApiStep> = fc.oneof(
+      {
+        weight: 5,
+        arbitrary: fc.record({
+          kind: fc.constant('trace' as const),
+          actions: arbChaoticTrace({
+            maxPointers: 3,
+            minSteps: 3,
+            maxSteps: 10,
+            pointerTypes: ['touch', 'pen', 'mouse'],
+            allowMalformed: true,
+            includeWheel: true,
+          }),
+        }),
+      },
+      { weight: 1, arbitrary: fc.constant<ApiStep>({ kind: 'cancelAll' }) },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          kind: fc.constant('updateMetrics' as const),
+          visualScale: fc.constantFrom(1, 1.5, 2),
+          reducedMotion: fc.boolean(),
+        }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          kind: fc.constant('updateOptions' as const),
+          axis: fc.constantFrom<'x' | 'y' | 'both' | 'lock'>('x', 'y', 'both', 'lock'),
+        }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          kind: fc.constant('reentrant_next' as const),
+          action: fc.constantFrom<'cancelAll' | 'dispose' | 'updateOptions'>('cancelAll', 'dispose', 'updateOptions'),
+        }),
+      },
+    );
+
+    fc.assert(
+      fc.property(fc.array(arbStep, { minLength: 4, maxLength: 12 }), (steps) => {
+        const clock = createManualClock(0);
+        let pendingReentrant: 'cancelAll' | 'dispose' | 'updateOptions' | null = null;
+        let sessionRef: GestureSession | null = null;
+
+        const buildTree = (axis: 'x' | 'y' | 'both' | 'lock' = 'both'): GestureNode =>
+          race(
+            pan({
+              id: 'pan',
+              axis,
+              slopPx: 8,
+              onStart: () => {
+                const act = pendingReentrant;
+                pendingReentrant = null;
+                if (!sessionRef || !act) return;
+                if (act === 'cancelAll') {
+                  sessionRef.cancelAll('arbitration-denied');
+                  oracle.notifyExternalReset();
+                } else if (act === 'dispose') {
+                  sessionRef.dispose();
+                  oracle.notifyExternalReset();
+                } else if (act === 'updateOptions') {
+                  sessionRef.updateOptions({ gestures: buildTree(axis === 'x' ? 'y' : 'x') });
+                }
+              },
+            }),
+            tap({ id: 'tap' }),
+            pinch({ id: 'pinch' }),
+          );
+
+        const initTree = buildTree('both');
+        const oracle = new GestureOracle(initTree, { allowMidEmitInterrupt: true });
+        const session = new GestureSession({
+          clock,
+          metrics: { width: 320, height: 320 },
+          gestures: initTree,
+          onEmit: oracle.onEmit,
+        });
+        sessionRef = session;
+
+        const sharedActive = new Map<number, ActiveCorePointer>();
+        const epochCounter = { value: 0 };
+        const sharedWheel: { open: 'scroll' | 'pinch' | null; pinchScale: number; lastX: number; lastY: number } = {
+          open: null,
+          pinchScale: 1,
+          lastX: 0,
+          lastY: 0,
+        };
+
+        try {
+          for (const step of steps) {
+            if (session.isDisposed) break;
+            switch (step.kind) {
+              case 'trace':
+                runCoreTrace(session, clock, step.actions as readonly Parameters<typeof runCoreTrace>[2][number][], {
+                  allowMalformed: true,
+                  autoFinish: false,
+                  active: sharedActive,
+                  epochCounter,
+                  wheelState: sharedWheel,
+                });
+                break;
+              case 'cancelAll':
+                session.cancelAll('window-blur');
+                oracle.notifyExternalReset();
+                break;
+              case 'updateMetrics':
+                session.updateMetrics({
+                  visualScale: step.visualScale,
+                  reducedMotion: step.reducedMotion,
+                });
+                break;
+              case 'updateOptions':
+                session.updateOptions({ gestures: buildTree(step.axis) });
+                break;
+              case 'reentrant_next':
+                pendingReentrant = step.action;
+                break;
+            }
+          }
+
+          if (!session.isDisposed) {
+            runCoreTrace(session, clock, [], {
+              autoFinish: true,
+              settleMs: 400,
+              active: sharedActive,
+              epochCounter,
+              wheelState: sharedWheel,
+            });
+            oracle.assertAll({ checkQuiescence: true, session });
+          } else {
+            oracle.assertAll({ checkQuiescence: false });
+          }
+        } finally {
+          session.dispose();
+        }
+        expect(session.isDisposed).toBe(true);
+      }),
+      fuzzOptions(80, { seedOffset: 24 }),
+    );
+  });
+});

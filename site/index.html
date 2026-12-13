@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="Zero-dependency TypeScript gesture engine unifying touchscreens, trackpads, styluses, mice, Pointer Lock, and WCAG 2.2 AA assistive inputs around a 2.79 KB pure ES2022 microkernel."
+    />
+    <title>@gestures — Modern Gesture Engine for the Web</title>
+    <!-- SITE_STYLES -->
+  </head>
+  <body>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
+
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a href="./" class="brand-link" aria-label="@gestures home">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span class="brand-name">@gestures</span>
+          <span class="version-pill">V1</span>
+        </a>
+        <nav aria-label="Primary" class="primary-nav">
+          <ul>
+            <li><a href="#capabilities">Architecture</a></li>
+            <li><a href="#quick-start">Quick Start</a></li>
+            <li><a href="#packages">Packages</a></li>
+            <li><a href="./playground.html" class="nav-pill">Playground</a></li>
+            <li>
+              <a
+                href="https://github.com/jtangelder/gestures"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                GitHub <span aria-hidden="true">↗</span>
+              </a>
+            </li>
+          </ul>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main-content" tabindex="-1">
+      <section class="hero-section">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">Pure ES2022 · 2.79 KB core brotli · Zero runtime dependencies</p>
+            <h1>Modern gesture recognition for every web input</h1>
+            <p class="hero-lead">
+              A greenfield, zero-legacy TypeScript gesture engine unifying touchscreens, laptop
+              trackpads, active styluses, mice, Pointer Lock, and WCAG 2.2 AA assistive controls
+              around a deterministic DAG microkernel and opt-in DOM plugins.
+            </p>
+            <div class="hero-actions">
+              <a href="./playground.html" class="btn btn-primary">
+                Open Interactive Playground <span aria-hidden="true">→</span>
+              </a>
+              <a
+                href="https://github.com/jtangelder/gestures"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="btn btn-secondary"
+              >
+                View on GitHub <span aria-hidden="true">↗</span>
+              </a>
+            </div>
+            <dl class="hero-stats" aria-label="Verified engineering metrics">
+              <div class="stat-item">
+                <dt>Core kernel</dt>
+                <dd>2.79 KB</dd>
+              </div>
+              <div class="stat-item">
+                <dt>DOM + pointer</dt>
+                <dd>2.20 KB</dd>
+              </div>
+              <div class="stat-item">
+                <dt>120 Hz pan</dt>
+                <dd>12.6 µs</dd>
+              </div>
+              <div class="stat-item">
+                <dt>Runtime deps</dt>
+                <dd>0</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="hero-demo-card">
+            <div class="hero-demo-bar">
+              <div class="mode-switch" role="group" aria-label="Interactive demo mode">
+                <button
+                  type="button"
+                  id="modeCanvasBtn"
+                  class="mode-btn"
+                  aria-pressed="true"
+                >
+                  Multi-Touch Canvas
+                </button>
+                <button
+                  type="button"
+                  id="modeSequenceBtn"
+                  class="mode-btn"
+                  aria-pressed="false"
+                >
+                  Hold → Drag Sequence
+                </button>
+              </div>
+              <button type="button" id="heroResetBtn" class="btn-ghost">Reset</button>
+            </div>
+
+            <div
+              id="heroStage"
+              class="hero-stage"
+              tabindex="0"
+              aria-label="Interactive gesture canvas. Drag, tap, double-tap, pinch, rotate, hold, scroll on a trackpad, or use keyboard arrows, plus, minus, and brackets."
+            >
+              <div
+                id="heroHud"
+                class="hero-hud"
+                data-state="idle"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                <span class="hud-dot" aria-hidden="true"></span>
+                <span id="heroGestureLabel" class="hud-label">Ready — drag, pinch, tap, or scroll</span>
+                <span id="heroStateBadge" class="hud-badge">idle</span>
+              </div>
+
+              <svg id="heroOverlay" class="hero-overlay" aria-hidden="true"></svg>
+
+              <div id="heroCard" class="demo-card">
+                <strong id="heroCardTitle">Try a gesture</strong>
+                <span id="heroCardMeta" class="card-meta">(0, 0) px · 1.00× · 0.0°</span>
+                <small id="heroCardHint">Touch, trackpad pinch/scroll, pen, mouse, or keyboard</small>
+              </div>
+            </div>
+
+            <div class="hero-demo-footer">
+              <span id="heroModeDesc">
+                <code>simultaneous(pan, pinch, rotate)</code> + <code>exclusive(dblTap, tap)</code> +
+                <code>quickScale</code>
+              </span>
+              <span class="kbd-hints">
+                <kbd>←↑↓→</kbd> pan · <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>[</kbd>/<kbd>]</kbd> rotate
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="capabilities" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Built from first principles for modern browsers</h2>
+            <p>
+              Designed around explicit capability boundaries, compositor-first CSS policies, and
+              deterministic verification across real browsers and input modalities.
+            </p>
+          </div>
+          <div class="feature-grid">
+            <article class="card">
+              <h3>Pure Zero-DOM Microkernel</h3>
+              <p>
+                <code>@gestures/core</code>, <code>@gestures/recognizers</code>, and
+                <code>@gestures/physics</code> compile strictly under <code>ES2022</code> with zero
+                DOM globals, SSR safety, and tree-shakeable subpaths (<code>/velocity</code>,
+                <code>/geometry</code>, <code>/testing</code>).
+              </p>
+            </article>
+            <article class="card">
+              <h3>Declarative DAG Algebra</h3>
+              <p>
+                Compose gestures explicitly with <code>simultaneous()</code>,
+                <code>exclusive()</code>, <code>sequence()</code>, and <code>race()</code>.
+                Compile-time cycle detection, deferred priority resolution, and contact seeding for
+                seamless <code>hold → pan</code> chains.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Opt-In Plugins &amp; Zero <code>stopPropagation()</code></h3>
+              <p>
+                Base <code>attach()</code> stays lean at 2.20 KB brotli. Add middleware
+                <code>AttachPlugin</code>s for transferable cross-surface arbitration
+                (<code>DocumentCoordinator</code>), ref-counted <code>SurfacePolicy</code>,
+                <code>rAF</code> coalescing, reduced motion, and IME/modal guards.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Unified Touch, Trackpad, Pen &amp; A11y</h3>
+              <p>
+                Canonical 4-variant <code>InputFrame</code> unifies Pointer Events L3, Firefox
+                <code>deltaMode</code>-first wheel &amp; Chromium <code>WheelEvent.momentum</code>,
+                Safari <code>GestureEvent</code> &amp; Force Touch, Pointer Lock, and WCAG 2.2 AA
+                keyboard/assistive semantics.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Analytical Physics &amp; Kinematics</h3>
+              <p>
+                Closed-form iOS exponential decay, Android <code>OverScroller</code> spline,
+                hyperbolic rubber-band clamping, pre-clamped focal camera transforms, WWDC23
+                <code>(duration, bounce)</code> springs, and vector-coupled 2D 1€ filtering.
+              </p>
+            </article>
+            <article class="card">
+              <h3>Compositor-First &amp; Fuzz-Verified</h3>
+              <p>
+                Zero forced layout reflows in hot-path <code>pointermove</code>/<code>wheel</code>
+                (verified via LoAF), deferred post-slop <code>setPointerCapture()</code> preserving
+                clicks &amp; popovers, and 10,000+ fast-check + Chromium CDP fuzz runs.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="quick-start" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Quick Start</h2>
+            <p>
+              One composable recognizer API across Vanilla TypeScript, <code>sequence()</code>
+              chains, and thin lifecycle adapters for every major UI framework.
+            </p>
+          </div>
+          <div id="codeTabsRoot" class="code-tabs"></div>
+        </div>
+      </section>
+
+      <section id="packages" class="section">
+        <div class="container tables-grid">
+          <article class="card table-card">
+            <h2 id="packages-heading">Packages</h2>
+            <div
+              class="table-wrapper"
+              tabindex="0"
+              role="region"
+              aria-labelledby="packages-heading"
+            >
+              <table class="data-table packages-table">
+                <caption class="sr-only">
+                  @gestures monorepo packages, runtime environment, and responsibilities
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Package</th>
+                    <th scope="col">Runtime</th>
+                    <th scope="col">Summary</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row"><code>@gestures/core</code></th>
+                    <td>Pure ES2022</td>
+                    <td>
+                      <code>InputFrame</code>, DAG algebra, <code>GestureSession</code>, plus
+                      <code>/velocity</code>, <code>/geometry</code>, and <code>/testing</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>@gestures/recognizers</code></th>
+                    <td>Pure ES2022</td>
+                    <td>
+                      <code>pan</code>, <code>tap</code>, <code>hold</code>, <code>swipe</code>,
+                      <code>pinch</code>, <code>rotate</code>, <code>transform</code>,
+                      <code>quickScale</code>, <code>edge</code>, <code>PalmGuard</code>,
+                      <code>asyncRecognizer</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>@gestures/physics</code></th>
+                    <td>Pure ES2022</td>
+                    <td>
+                      Decay &amp; spline fling, <code>rubberBand</code>,
+                      <code>applyFocalTransform</code>, <code>Spring</code>,
+                      <code>OneEuroFilter2D</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>@gestures/dom</code></th>
+                    <td>Browser DOM</td>
+                    <td>
+                      <code>attach()</code>, opt-in <code>AttachPlugin</code>s, hardened sensors,
+                      3×3 homography &amp; writing-mode projectors, WAAPI helpers
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>@gestures/devtools</code></th>
+                    <td>Browser / Node</td>
+                    <td>
+                      Zero-PII JSONL <code>TraceLog</code> replay, passive
+                      <code>DomTraceRecorder</code> with 10 anomaly detectors, WCAG/surface auditor
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row"><code>@gestures/{react,vue,svelte,solid,angular,lit}</code></th>
+                    <td>Thin adapters</td>
+                    <td>
+                      StrictMode-, SSR-, Zoneless-, and <code>moveBefore()</code>-safe adapters
+                      delegating live updates to <code>handle.update()</code>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="card table-card">
+            <h2 id="browsers-heading">Browser Support</h2>
+            <div
+              class="table-wrapper"
+              tabindex="0"
+              role="region"
+              aria-labelledby="browsers-heading"
+            >
+              <table class="data-table browser-table">
+                <caption class="sr-only">
+                  Supported browser baselines and progressive enhancement APIs
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Browser</th>
+                    <th scope="col">Baseline</th>
+                    <th scope="col">Key Capabilities</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Chrome / Edge</th>
+                    <td>≥ 114</td>
+                    <td>
+                      Pointer Events L3, coalesced samples, <code>currentCSSZoom</code>, native
+                      <code>WheelEvent.momentum</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Firefox</th>
+                    <td>≥ 114</td>
+                    <td>
+                      <code>deltaMode</code>-first wheel read, Shadow DOM &amp; SVG targeting,
+                      Pointer Lock fallback
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Safari / iOS</th>
+                    <td>≥ 16.4</td>
+                    <td>
+                      Trackpad <code>GestureEvent</code> double-zoom suppression, Force Touch,
+                      <code>-webkit-touch-callout</code> policy
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Node / SSR / Workers</th>
+                    <td>≥ 22 (ES2022)</td>
+                    <td>
+                      Headless <code>GestureSession</code>, deterministic
+                      <code>ManualClock</code> replay, zero DOM globals
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>MIT License · Built by J. Tangelder</p>
+        <div class="footer-links">
+          <a href="./playground.html">Interactive Playground</a>
+          <a
+            href="https://github.com/jtangelder/gestures"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            github.com/jtangelder/gestures
+          </a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- SITE_SCRIPT -->
+  </body>
+</html>

@@ -1,0 +1,31 @@
+# Constraints
+
+Last reviewed: 2026-12-12
+
+## Floor (always enforced)
+
+- No new suppression comments: `@ts-ignore`, `@ts-expect-error` (outside negative type tests), `eslint-disable`, `v8 ignore`
+- No unimplemented stubs: `throw new Error("Not implemented")`, empty `catch {}` without explicit guard comment
+- No skipped or deleted tests (`.skip`, `.only`) without an explicit reason in the commit message
+- No secrets in source
+- This file does not get weakened to make a change pass
+
+## Enforced with Numbers
+
+| Dimension | Rule | Checked by | Runs at |
+| :--- | :--- | :--- | :--- |
+| Floor | Zero suppressions, stubs, or skipped tests | `node scripts/floor-guard.mjs` | every edit, CI |
+| Types | Zero TypeScript errors (incl. strict ES2022 zero-DOM pure check) | `pnpm run typecheck` | every edit, CI |
+| Lint | Zero ESLint errors or warnings | `pnpm run lint` | every edit, CI |
+| Architecture | Strictly acyclic capability graph; zero DOM imports in `core`/`recognizers`/`physics` | `pnpm run depcruise` | every edit, CI |
+| Coverage | Changed lines ≥ 85%; `core` & `physics` branch coverage ≥ 90% | `pnpm run test:coverage` | task end, CI |
+| Bundle Size | `core ≤ 2.8 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 2.2 KB`, `dom (+trackpad+webkit) ≤ 3.6 KB`, minimal app (`core+pointer+pan+tap`) `≤ 8.2 KB` brotli | `pnpm run check:size` | task end, CI |
+| Performance / INP | Zero forced reflows in LoAF (`forcedStyleAndLayoutDuration === 0`); hot-path `< 0.2 ms/move` mean | `pnpm run test:e2e` | CI |
+| Property Fuzz | 10,000 randomized interleaved input/cancel/blur/dispose streams with zero invariant violations | `pnpm run test:fuzz` | CI |
+| Dependencies | Zero runtime dependencies across all packages; zero high/critical dev vulnerabilities | `node scripts/check-deps.mjs` | CI |
+
+## Exceptions
+
+| ID | Rule | Path | Reason | Owner | Expires |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| *(none)* | — | — | — | — | — |
