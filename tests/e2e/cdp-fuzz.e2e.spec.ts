@@ -181,7 +181,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         arbTapIntent({ pointerTypes: ['touch', 'mouse'], maxPointers: 2, maxTaps: 2, maxDurationMs: 280, maxIntervalMs: 300 })
           .map((intent) => ({ kind: 'tap' as const, intent })),
         arbHoldIntent({ pointerTypes: ['touch', 'mouse'], delayMs: 160, allowBlur: false })
-          .filter((i) => !i.actions.some((a) => a.kind === 'blur'))
+          // Chromium CDP supports touchCancel but has no mouseCancel primitive (mouse cancel compiles to mouseUp)
+          .filter((i) => !i.actions.some((a) => a.kind === 'blur' || (a.kind === 'cancel' && i.pointerType !== 'touch')))
           .map((intent) => ({ kind: 'hold' as const, intent })),
         arbPanIntent({ pointerTypes: ['touch', 'mouse'], slopPx: 10, stepMsRange: [12, 18], pauseBeforeUpMs: 40 })
           .map((intent) => ({ kind: 'pan' as const, intent })),
