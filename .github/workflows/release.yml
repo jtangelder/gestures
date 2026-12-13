@@ -65,6 +65,7 @@ jobs:
           pnpm run test:coverage
           pnpm run test:fuzz
           pnpm run build
+          pnpm run build:site
           pnpm run check:size
           pnpm run test:package
           pnpm exec playwright install chromium
