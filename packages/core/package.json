@@ -1,9 +1,31 @@
 {
   "name": "@gestures/core",
   "version": "0.1.0",
+  "description": "Pure ES2022, zero-DOM gesture microkernel with deterministic FSM, declarative DAG algebra, velocity engine, and Procrustes geometry.",
+  "author": "J. Tangelder",
+  "license": "MIT",
+  "homepage": "https://jorik.dev/gestures/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtangelder/gestures.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/jtangelder/gestures/issues"
+  },
+  "keywords": [
+    "gestures",
+    "touch",
+    "pointer",
+    "trackpad",
+    "fsm",
+    "velocity",
+    "typescript"
+  ],
   "type": "module",
   "sideEffects": false,
-  "license": "MIT",
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -23,6 +45,11 @@
     }
   },
   "files": [
-    "dist"
-  ]
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

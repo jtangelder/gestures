@@ -628,4 +628,59 @@ export function runPure(): number {
       }
     });
   }, 60_000);
+
+  it('packs clean npm tarballs for all 11 packages with LICENSE, README, provenance metadata, and resolved workspace deps', () => {
+    const packDir = mkdtempSync(path.join(os.tmpdir(), 'gestures-pack-check-'));
+    try {
+      for (const pkg of WORKSPACE_PACKAGES) {
+        const pkgDir = path.join(rootDir, pkg.dir);
+        const manifest = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
+          version: string;
+          description?: string;
+          license?: string;
+          main?: string;
+          types?: string;
+          publishConfig?: { access?: string };
+          repository?: { url?: string; directory?: string };
+        };
+        expect(manifest.publishConfig?.access, `${pkg.name} public access`).toBe('public');
+        expect(manifest.license, `${pkg.name} license`).toBe('MIT');
+        expect(manifest.description?.length ?? 0, `${pkg.name} description`).toBeGreaterThan(10);
+        expect(manifest.main, `${pkg.name} main`).toBe('./dist/index.mjs');
+        expect(manifest.types, `${pkg.name} types`).toBe('./dist/index.d.ts');
+        expect(manifest.repository?.url, `${pkg.name} repository.url`).toBe('git+https://github.com/jtangelder/gestures.git');
+        expect(manifest.repository?.directory, `${pkg.name} repository.directory`).toBe(pkg.dir);
+
+        const out = execFileSync(
+          'pnpm',
+          ['pack', '--pack-destination', packDir, '--json'],
+          { cwd: pkgDir, encoding: 'utf8' },
+        );
+        const packed = JSON.parse(out) as { filename: string; files: ReadonlyArray<{ path: string }> };
+        const filePaths = packed.files.map((f) => f.path);
+        expect(filePaths, `${pkg.name} tarball LICENSE`).toContain('LICENSE');
+        expect(filePaths, `${pkg.name} tarball README.md`).toContain('README.md');
+        expect(filePaths, `${pkg.name} tarball dist/index.mjs`).toContain('dist/index.mjs');
+        expect(filePaths, `${pkg.name} tarball dist/index.d.ts`).toContain('dist/index.d.ts');
+        expect(filePaths.some((p) => p.startsWith('src/') || p.startsWith('test/')), `${pkg.name} no src/test leaks`).toBe(false);
+
+        const packedManifestRaw = execFileSync(
+          'tar',
+          ['-xOf', packed.filename, 'package/package.json'],
+          { encoding: 'utf8' },
+        );
+        expect(packedManifestRaw, `${pkg.name} zero workspace:* leaks`).not.toContain('workspace:');
+        const packedManifest = JSON.parse(packedManifestRaw) as {
+          version: string;
+          dependencies?: Record<string, string>;
+        };
+        for (const [dep, ver] of Object.entries(packedManifest.dependencies ?? {})) {
+          expect(dep.startsWith('@gestures/'), `${pkg.name} internal dep ${dep}`).toBe(true);
+          expect(ver, `${pkg.name} resolved dep version for ${dep}`).toBe(manifest.version);
+        }
+      }
+    } finally {
+      rmSync(packDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

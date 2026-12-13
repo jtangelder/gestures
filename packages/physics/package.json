@@ -1,9 +1,32 @@
 {
   "name": "@gestures/physics",
   "version": "0.1.0",
+  "description": "Zero-DOM closed-form gesture physics: iOS decay, Android OverScroller spline, rubber-band clamping, WWDC23 springs, 1-Euro filter, and focal camera.",
+  "author": "J. Tangelder",
+  "license": "MIT",
+  "homepage": "https://jorik.dev/gestures/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtangelder/gestures.git",
+    "directory": "packages/physics"
+  },
+  "bugs": {
+    "url": "https://github.com/jtangelder/gestures/issues"
+  },
+  "keywords": [
+    "gestures",
+    "physics",
+    "spring",
+    "decay",
+    "rubber-band",
+    "one-euro-filter",
+    "animation",
+    "typescript"
+  ],
   "type": "module",
   "sideEffects": false,
-  "license": "MIT",
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -11,6 +34,11 @@
     }
   },
   "files": [
-    "dist"
-  ]
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
 }

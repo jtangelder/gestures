@@ -1,0 +1,26 @@
+# @gestures/core
+
+Pure ES2022, zero-DOM gesture microkernel — canonical `InputFrame` types, deterministic `GestureSession` FSM, declarative DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), zero-allocation `VelocityEngine`, Procrustes `MultiTouchGeometry`, and `createManualClock` testing utilities.
+
+## Install
+
+```bash
+pnpm add @gestures/core
+```
+
+## Subpaths
+
+- `@gestures/core` — `GestureSession`, `simultaneous`, `exclusive`, `sequence`, `race`, `compileGestureTree`, canonical `InputFrame` types
+- `@gestures/core/velocity` — `VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`
+- `@gestures/core/geometry` — `MultiTouchGeometry`, `Procrustes` rigid-body fit
+- `@gestures/core/testing` — `createManualClock`
+
+## Links
+
+- Live Demo & Docs: https://jorik.dev/gestures/
+- Interactive Playground: https://jorik.dev/gestures/playground.html
+- Repository: https://github.com/jtangelder/gestures
+
+## License
+
+MIT

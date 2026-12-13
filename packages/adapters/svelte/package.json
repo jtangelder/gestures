@@ -1,9 +1,30 @@
 {
   "name": "@gestures/svelte",
   "version": "0.1.0",
+  "description": "Svelte 5 use:gestures action adapter for @gestures/dom.",
+  "author": "J. Tangelder",
+  "license": "MIT",
+  "homepage": "https://jorik.dev/gestures/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtangelder/gestures.git",
+    "directory": "packages/adapters/svelte"
+  },
+  "bugs": {
+    "url": "https://github.com/jtangelder/gestures/issues"
+  },
+  "keywords": [
+    "gestures",
+    "svelte",
+    "action",
+    "touch",
+    "pointer",
+    "typescript"
+  ],
   "type": "module",
   "sideEffects": false,
-  "license": "MIT",
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -11,8 +32,13 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "LICENSE",
+    "README.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "dependencies": {
     "@gestures/dom": "workspace:*"
   },

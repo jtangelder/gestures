@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import { copyFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const ENTRIES = [
@@ -40,4 +41,11 @@ for (const { pkg, entry, out } of ENTRIES) {
     treeShaking: true,
   });
 }
+
+// Keep every publishable workspace package self-contained with the root MIT LICENSE
+const rootLicense = resolve('LICENSE');
+for (const pkg of new Set(ENTRIES.map((e) => e.pkg))) {
+  copyFileSync(rootLicense, resolve(pkg, 'LICENSE'));
+}
+
 console.log(`Built ${ENTRIES.length} ESM bundles cleanly.`);
