@@ -7,12 +7,6 @@ const WORKSPACE_DIRS = [
   'packages/recognizers',
   'packages/dom',
   'packages/devtools',
-  'packages/adapters/react',
-  'packages/adapters/vue',
-  'packages/adapters/svelte',
-  'packages/adapters/solid',
-  'packages/adapters/angular',
-  'packages/adapters/lit',
 ];
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;

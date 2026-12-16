@@ -5,12 +5,6 @@
     { "path": "./packages/physics" },
     { "path": "./packages/recognizers" },
     { "path": "./packages/dom" },
-    { "path": "./packages/devtools" },
-    { "path": "./packages/adapters/react" },
-    { "path": "./packages/adapters/vue" },
-    { "path": "./packages/adapters/svelte" },
-    { "path": "./packages/adapters/solid" },
-    { "path": "./packages/adapters/angular" },
-    { "path": "./packages/adapters/lit" }
+    { "path": "./packages/devtools" }
   ]
 }

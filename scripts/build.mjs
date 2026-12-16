@@ -11,24 +11,9 @@ const ENTRIES = [
   { pkg: 'packages/recognizers', entry: 'src/index.ts', out: 'dist/index.mjs' },
   { pkg: 'packages/dom', entry: 'src/index.ts', out: 'dist/index.mjs' },
   { pkg: 'packages/devtools', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/adapters/react', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/adapters/vue', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/adapters/svelte', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/adapters/solid', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/adapters/angular', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/adapters/lit', entry: 'src/index.ts', out: 'dist/index.mjs' },
 ];
 
-const EXTERNAL = [
-  '@gestures/*',
-  'react',
-  'vue',
-  'svelte',
-  'svelte/*',
-  'solid-js',
-  '@angular/core',
-  'lit',
-];
+const EXTERNAL = ['@gestures/*'];
 
 function stripDtsMaps(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

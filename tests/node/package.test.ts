@@ -32,12 +32,6 @@ const WORKSPACE_PACKAGES: readonly WorkspacePackage[] = [
   { name: '@gestures/recognizers', dir: 'packages/recognizers', pureZeroDom: true },
   { name: '@gestures/dom', dir: 'packages/dom', pureZeroDom: false },
   { name: '@gestures/devtools', dir: 'packages/devtools', pureZeroDom: false },
-  { name: '@gestures/react', dir: 'packages/adapters/react', pureZeroDom: false },
-  { name: '@gestures/vue', dir: 'packages/adapters/vue', pureZeroDom: false },
-  { name: '@gestures/svelte', dir: 'packages/adapters/svelte', pureZeroDom: false },
-  { name: '@gestures/solid', dir: 'packages/adapters/solid', pureZeroDom: false },
-  { name: '@gestures/angular', dir: 'packages/adapters/angular', pureZeroDom: false },
-  { name: '@gestures/lit', dir: 'packages/adapters/lit', pureZeroDom: false },
 ];
 
 function newestMtimeMs(dir: string): number {
@@ -64,19 +58,6 @@ function withExternalConsumer<T>(fn: (consumerDir: string) => T | Promise<T>): P
     const shortName = pkg.name.replace('@gestures/', '');
     symlinkSync(path.join(rootDir, pkg.dir), path.join(scopeDir, shortName), 'dir');
   }
-  // Link peer framework types so external consumer tsc checks cover all 6 framework adapters too
-  for (const peer of ['react', 'vue', 'svelte', 'solid-js', 'lit']) {
-    const src = path.join(rootDir, 'node_modules', peer);
-    if (existsSync(src)) symlinkSync(src, path.join(consumerDir, 'node_modules', peer), 'dir');
-  }
-  const typesScope = path.join(consumerDir, 'node_modules', '@types');
-  mkdirSync(typesScope, { recursive: true });
-  const reactTypes = path.join(rootDir, 'node_modules', '@types', 'react');
-  if (existsSync(reactTypes)) symlinkSync(reactTypes, path.join(typesScope, 'react'), 'dir');
-  const angularScope = path.join(consumerDir, 'node_modules', '@angular');
-  mkdirSync(angularScope, { recursive: true });
-  const angularCore = path.join(rootDir, 'node_modules', '@angular', 'core');
-  if (existsSync(angularCore)) symlinkSync(angularCore, path.join(angularScope, 'core'), 'dir');
 
   return Promise.resolve()
     .then(() => fn(consumerDir))
@@ -86,7 +67,7 @@ function withExternalConsumer<T>(fn: (consumerDir: string) => T | Promise<T>): P
 }
 
 describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts', () => {
-  it('verifies manifest contract, ESM dist artifacts, source maps, and .d.ts freshness for all 11 packages', () => {
+  it('verifies manifest contract, ESM dist artifacts, source maps, and .d.ts freshness for all 5 packages', () => {
     for (const pkg of WORKSPACE_PACKAGES) {
       const pkgDir = path.join(rootDir, pkg.dir);
       const manifest = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
@@ -137,7 +118,7 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
     }
   });
 
-  it('imports all 11 built ESM packages (incl. all 6 adapters) cleanly in plain Node 22+ SSR without DOM globals or global pollution (T79 / W120)', async () => {
+  it('imports all 5 built ESM packages cleanly in plain Node 22+ SSR without DOM globals or global pollution (T79)', async () => {
     await withExternalConsumer((consumerDir) => {
       const probeScript = path.join(consumerDir, 'ssr-probe.mjs');
       writeFileSync(
@@ -159,21 +140,13 @@ const physics = await import('@gestures/physics');
 const recognizers = await import('@gestures/recognizers');
 const dom = await import('@gestures/dom');
 const devtools = await import('@gestures/devtools');
-const reactAdapter = await import('@gestures/react');
-const svelteAdapter = await import('@gestures/svelte');
-const solidAdapter = await import('@gestures/solid');
-const litAdapter = await import('@gestures/lit');
 
 const globalsAfter = Object.keys(globalThis).filter((k) => !globalsBefore.has(k));
 if (globalsAfter.length > 0) {
   throw new Error('Unexpected global pollution on import: ' + globalsAfter.join(', '));
 }
 
-// Vue and Angular peer frameworks intentionally define their own dev-mode globals (__VUE_*, ngDevMode)
-const vueAdapter = await import('@gestures/vue');
-const angularAdapter = await import('@gestures/angular');
-
-// Verify key exports exist across all 11 packages and core subpaths (incl. Round 2 opt-in modules)
+// Verify key exports exist across all 5 packages and core subpaths (incl. Round 2 opt-in modules)
 const checks = [
   ['core.GestureSession', typeof core.GestureSession === 'function'],
   ['core.simultaneous', typeof core.simultaneous === 'function'],
@@ -218,28 +191,11 @@ const checks = [
   ['devtools.serializeTrace', typeof devtools.serializeTrace === 'function'],
   ['devtools.DomTraceRecorder', typeof devtools.DomTraceRecorder === 'function'],
   ['devtools.auditSurface', typeof devtools.auditSurface === 'function'],
-  ['react.useGestures', typeof reactAdapter.useGestures === 'function'],
-  ['react.useGestureRef', typeof reactAdapter.useGestureRef === 'function'],
-  ['vue.useGestures', typeof vueAdapter.useGestures === 'function'],
-  ['vue.vGesture', typeof vueAdapter.vGesture === 'object'],
-  ['svelte.gestures', typeof svelteAdapter.gestures === 'function'],
-  ['svelte.createGestureAttachment', typeof svelteAdapter.createGestureAttachment === 'function'],
-  ['solid.createGestures', typeof solidAdapter.createGestures === 'function'],
-  ['solid.gestureDirective', typeof solidAdapter.gestureDirective === 'function'],
-  ['angular.injectGestures', typeof angularAdapter.injectGestures === 'function'],
-  ['lit.GestureController', typeof litAdapter.GestureController === 'function'],
 ];
 const missing = checks.filter(([, ok]) => !ok).map(([name]) => name);
 if (missing.length > 0) {
   throw new Error('Missing expected exports: ' + missing.join(', '));
 }
-
-// Lit SSR guard: constructing & calling hostConnected/hostMoved/hostAdopted without window/document is a safe no-op (W120)
-const litCtrl = new litAdapter.GestureController({ addController() {}, removeController() {} }, { gestures: [recognizers.tap()] });
-litCtrl.hostConnected();
-litCtrl.hostMoved();
-litCtrl.hostAdopted();
-litCtrl.hostDisconnected();
 
 // Execute a live headless sequence(hold -> pan) inside plain Node SSR
 const clock = coreTesting.createManualClock(0);
@@ -664,65 +620,6 @@ export function runPure(): number {
       const resPure = runTsc(pureCfg);
       expect(resPure.status, `Pure ES2022 zero-DOM consumer tsc failed:\n${resPure.stdout}\n${resPure.stderr}`).toBe(0);
 
-      // 3. Valid external consumer exercising published .d.ts of ALL 6 framework adapters
-      writeFileSync(
-        path.join(consumerDir, 'valid-adapters.ts'),
-        `
-import type { RefObject } from 'react';
-import type { Ref as VueRef } from 'vue';
-import type { ElementRef } from '@angular/core';
-import { useGestures as useReactGestures, useGestureRef, type AttachOptions } from '@gestures/react';
-import { useGestures as useVueGestures, vGesture, type VueGestureReturn } from '@gestures/vue';
-import { gestures as svelteGestures, createGestureAttachment } from '@gestures/svelte';
-import { createGestures, gestureDirective } from '@gestures/solid';
-import { injectGestures, type AngularGestureRef } from '@gestures/angular';
-import { GestureController, type GestureLitHost, type LitSemanticAction } from '@gestures/lit';
-import { tap } from '@gestures/recognizers';
-
-export function checkAdapters(
-  reactRef: RefObject<HTMLDivElement | null>,
-  vueRef: VueRef<Element | null>,
-  el: HTMLElement,
-  ngRef: ElementRef<Element>,
-  litHost: GestureLitHost,
-): void {
-  const opts: AttachOptions = { gestures: [tap()] };
-  void useReactGestures(reactRef, opts);
-  void useGestureRef(opts);
-  const v: VueGestureReturn = useVueGestures(vueRef, () => opts);
-  void v;
-  void vGesture;
-  void svelteGestures(el, opts);
-  void createGestureAttachment(() => opts);
-  void createGestures(() => el, () => opts);
-  gestureDirective(el, () => opts);
-  const ng: AngularGestureRef = injectGestures(ngRef, opts);
-  void ng;
-  const ctrl = new GestureController(litHost, opts);
-  const act: LitSemanticAction = { kind: 'semantic', action: 'tap', timeStamp: 0, isTrusted: true };
-  ctrl.trigger(act);
-}
-`,
-      );
-      const adaptersCfg = path.join(consumerDir, 'tsconfig.adapters.json');
-      writeFileSync(
-        adaptersCfg,
-        JSON.stringify({
-          compilerOptions: {
-            target: 'ES2022',
-            module: 'ESNext',
-            moduleResolution: 'Bundler',
-            lib: ['ES2022', 'DOM'],
-            strict: true,
-            exactOptionalPropertyTypes: true,
-            skipLibCheck: true,
-          },
-          files: ['valid-adapters.ts'],
-        }),
-      );
-      const resAdapters = runTsc(adaptersCfg);
-      expect(resAdapters.status, `Adapters .d.ts tsc failed:\n${resAdapters.stdout}\n${resAdapters.stderr}`).toBe(0);
-
       // Negative type checks (verify published .d.ts catches all 4 invalid consumer patterns in one tsc run)
       const negativeCases: ReadonlyArray<{ name: string; code: string; expectedCode: string }> = [
         {
@@ -776,7 +673,7 @@ export function checkAdapters(
     });
   }, 60_000);
 
-  it('packs clean npm tarballs for all 11 packages with LICENSE, README, provenance metadata, and resolved workspace deps', () => {
+  it('packs clean npm tarballs for all 5 packages with LICENSE, README, provenance metadata, and resolved workspace deps', () => {
     const packDir = mkdtempSync(path.join(os.tmpdir(), 'gestures-pack-check-'));
     try {
       for (const pkg of WORKSPACE_PACKAGES) {

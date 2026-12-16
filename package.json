@@ -30,24 +30,17 @@
     "check:full": "pnpm run check:fast && pnpm run check:deps && pnpm run test:coverage && pnpm run test:fuzz && pnpm run build && pnpm run check:size && pnpm run test:package && pnpm run test:e2e"
   },
   "devDependencies": {
-    "@angular/core": "^19.2.0",
     "@eslint/js": "^9.25.0",
     "@playwright/test": "^1.52.0",
     "@types/node": "^22.15.0",
-    "@types/react": "^19.1.0",
     "@vitest/coverage-v8": "^3.1.2",
     "dependency-cruiser": "^16.10.0",
     "esbuild": "^0.25.3",
     "eslint": "^9.25.0",
     "fast-check": "^4.1.1",
     "happy-dom": "^17.4.4",
-    "lit": "^3.3.0",
-    "react": "^19.1.0",
-    "solid-js": "^1.9.5",
-    "svelte": "^5.28.0",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.31.0",
-    "vitest": "^3.1.2",
-    "vue": "^3.5.13"
+    "vitest": "^3.1.2"
   }
 }

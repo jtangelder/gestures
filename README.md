@@ -11,9 +11,10 @@ A greenfield, zero-legacy, modular TypeScript gesture engine for modern web devi
 | [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(duration, bounce)` `Spring`, and vector-coupled 2D 1€ filter |
 | [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` with cross-realm `adopt()` and opt-in middleware `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`, `selectionArbiterPlugin()`, `viewportStabilizerPlugin()`), hardened Pointer/Hover/Trackpad/WebKit-Gesture/Force-Touch/Pointer-Lock/A11y sensors, `planarHomographyProjector()` (`currentCSSZoom`), `contentRectProjector()` (letterboxed media), `createDelegatedInkBridge()`, and WAAPI/dismiss helpers |
 | [`@gestures/devtools`](packages/devtools) | Browser / Node | Zero-PII JSONL `TraceLog` & deterministic replay, passive `DomTraceRecorder` with 13 cross-browser anomaly detectors & `exportJsonl()`, and 20-check WCAG 2.2 / `touch-action` / viewport / selection / stylus surface auditor |
-| `@gestures/{react,vue,svelte,solid,angular,lit}` | Thin wrappers | StrictMode-, SSR-, Zoneless-, `moveBefore()`-, and cross-realm `adopt()`-safe adapters delegating in-place updates to `handle.update()` |
 
 ## Quick Start
+
+`attach()` returns a tiny handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that plugs directly into Vanilla TypeScript, React `useEffect`, Vue `watchEffect`, Svelte actions, Solid `onMount`, Angular `afterNextRender`, or Web Component lifecycles with no framework adapter package required.
 
 ```ts
 import { exclusive, simultaneous } from '@gestures/core';
@@ -102,7 +103,7 @@ pnpm run check:fast      # floor-guard, tsc -b, eslint, dependency-cruiser
 pnpm run check:deps      # zero external runtime dependencies check
 pnpm run test:coverage   # Vitest unit, DOM, Node harness & 120 Hz perf suite with v8 coverage
 pnpm run test:fuzz       # fast-check property fuzzing (multi-modal TraceAction IR + oracle)
-pnpm run build           # build all 11 ESM + .d.ts packages
+pnpm run build           # build all 5 ESM + .d.ts packages
 pnpm run check:size      # brotli bundle budget verification
 pnpm run test:package    # published ESM/SSR, tree-shaking & external NodeNext/Bundler .d.ts suite
 pnpm run test:e2e        # Playwright + Chromium CDP fuzz, browser quirks & LoAF zero-reflow suite

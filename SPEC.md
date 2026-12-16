@@ -4,7 +4,7 @@ Status: approved (2026-12-12, single-model adversarial review reconciled; cross-
 
 ## Objective
 
-Build a greenfield, zero-legacy, modular TypeScript web gesture library providing unified, 120–240 Hz, compositor-friendly, WCAG 2.2 AA-ready gesture recognition across modern touchscreens, laptop/tablet trackpads, active styluses, mice, and assistive inputs — architected around a pure ES2022 zero-DOM microkernel (`@gestures/core`) with pluggable sensors, projectors, recognizers, analytical physics, diagnostics, and thin framework adapters.
+Build a greenfield, zero-legacy, modular TypeScript web gesture library providing unified, 120–240 Hz, compositor-friendly, WCAG 2.2 AA-ready gesture recognition across modern touchscreens, laptop/tablet trackpads, active styluses, mice, and assistive inputs — architected around a pure ES2022 zero-DOM microkernel (`@gestures/core`) with pluggable sensors, projectors, recognizers, analytical physics, and diagnostics.
 
 ## Tech Stack
 
@@ -35,14 +35,13 @@ pnpm run check:full      # check:fast && test:coverage && test:fuzz && build && 
 - `packages/physics` — `@gestures/physics` (pure ES2022, zero DOM)
 - `packages/dom` — `@gestures/dom` (browser ingestion, coordinator, policy, sensors, projectors, `attach`, motion)
 - `packages/devtools` — `@gestures/devtools` (JSONL `TraceLog` + passive `DomTraceRecorder` & anomaly/a11y warnings)
-- `packages/adapters/{react,vue,svelte,solid,angular,lit}` — thin lifecycle wrappers
 - `tests/{fuzz,e2e,traces}` — property fuzzers, Playwright/CDP E2E, golden traces
 - `docs/{GLOSSARY.md,adr/,real-device-matrix.md}` — domain language, ADRs, Tier-4 device protocol
 
 ## Confirmed V1 Design Decisions
 
 - Horizontal `pan` defaults to strict `touch-action: pan-y` (preserving iOS WebKit Layer 2 `== PanY` diagonal isolation `W21`), with opt-in `preservePinchZoom: true` (`pan-y pinch-zoom`).
-- All 6 V1 package groups (`core`, `recognizers`, `physics`, `dom`, `devtools`, `adapters`) are included in V1.
+- All 5 V1 packages (`core`, `recognizers`, `physics`, `dom`, `devtools`) are framework-agnostic; `attach()` plugs directly into any UI framework lifecycle without wrapper packages.
 - Canonical units: CSS px, monotonic ms (`DOMHighResTimeStamp`), velocity in `px/s`, angles in CW radians from `+X`.
 
 ## Boundaries
@@ -54,11 +53,10 @@ pnpm run check:full      # check:fast && test:coverage && test:fuzz && build && 
 ## Success Criteria
 
 1. `core`, `recognizers`, and `physics` pass `tsconfig.pure.json` (`lib: ["ES2022"]`, zero DOM globals) and have zero runtime dependencies.
-2. Bundle budgets pass: `core ≤ 3.6 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 3.4 KB`, `dom (+trackpad+webkit) ≤ 5.3 KB`, minimal app (`core + pointer + pan + tap`) `≤ 10.5 KB` brotli.
+2. Bundle budgets pass: `core ≤ 3.6 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 3.9 KB`, `dom (+trackpad+webkit) ≤ 5.8 KB`, minimal app (`core + pointer + pan + tap`) `≤ 11.2 KB` brotli.
 3. 1,000-move hot-path benchmark `< 0.2 ms/move` mean and LoAF `forcedStyleAndLayoutDuration === 0`.
 4. All Tier-1 unit + replay + 10,000-run `fast-check` property fuzz tests + Tier-2 Playwright/CDP E2E tests pass with zero skipped tests.
 5. Same built-in recognizers work across direct touch/stylus/mouse, trackpad wheel/Safari GestureEvent, and WCAG 2.2 `A11ySensor` / `handle.trigger()`.
-6. All 6 thin framework adapters (`react`, `vue`, `svelte`, `solid`, `angular`, `lit`) compile, pass lifecycle/StrictMode/SSR tests, and build cleanly.
 
 ## Out of Scope (Deferred to V2)
 

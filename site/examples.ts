@@ -79,25 +79,28 @@ attach(cardEl, {
   {
     id: 'react',
     label: 'React',
-    install: 'pnpm add @gestures/react @gestures/core @gestures/dom @gestures/recognizers',
-    code: `import { useRef } from 'react';
+    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
+    code: `import { useEffect, useRef } from 'react';
 import { simultaneous } from '@gestures/core';
-import { standardPlugins, standardSensors } from '@gestures/dom';
-import { useGestures } from '@gestures/react';
+import { attach, standardPlugins, standardSensors } from '@gestures/dom';
 import { pan, pinch } from '@gestures/recognizers';
 
-export function Canvas({ onTransform }: { onTransform: (dx: number, dy: number) => void }) {
+export function Canvas() {
   const ref = useRef<HTMLDivElement>(null);
 
-  // StrictMode- & SSR-safe: updates handlers in place via handle.update()
-  useGestures(ref, {
-    sensors: standardSensors(),
-    plugins: standardPlugins(),
-    gestures: simultaneous(
-      pan({ axis: 'both', onMove: (e) => onTransform(e.deltaX, e.deltaY) }),
-      pinch({ onMove: (e) => console.log('scale', e.scale) }),
-    ),
-  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const handle = attach(el, {
+      sensors: standardSensors(),
+      plugins: standardPlugins(),
+      gestures: simultaneous(
+        pan({ axis: 'both', onMove: (e) => console.log('pan', e.deltaX, e.deltaY) }),
+        pinch({ onMove: (e) => console.log('scale', e.scale) }),
+      ),
+    });
+    return () => handle.dispose();
+  }, []);
 
   return <div ref={ref} tabIndex={0} role="region" aria-label="Interactive gesture canvas" className="canvas" />;
 }`,
@@ -105,23 +108,26 @@ export function Canvas({ onTransform }: { onTransform: (dx: number, dy: number) 
   {
     id: 'vue',
     label: 'Vue',
-    install: 'pnpm add @gestures/vue @gestures/core @gestures/dom @gestures/recognizers',
+    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
     code: `<script setup lang="ts">
-import { ref } from 'vue';
-import { standardPlugins, standardSensors } from '@gestures/dom';
+import { ref, watchEffect } from 'vue';
+import { attach, standardPlugins, standardSensors } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
-import { useGestures } from '@gestures/vue';
 
 const target = ref<HTMLElement | null>(null);
 
-useGestures(target, () => ({
-  sensors: standardSensors(),
-  plugins: standardPlugins(),
-  gestures: [
-    pan({ axis: 'x', onMove: (e) => console.log('dx', e.deltaX) }),
-    tap({ onRecognize: () => console.log('tap') }),
-  ],
-}));
+watchEffect((onCleanup) => {
+  if (!target.value) return;
+  const handle = attach(target.value, {
+    sensors: standardSensors(),
+    plugins: standardPlugins(),
+    gestures: [
+      pan({ axis: 'x', onMove: (e) => console.log('dx', e.deltaX) }),
+      tap({ onRecognize: () => console.log('tap') }),
+    ],
+  });
+  onCleanup(() => handle.dispose());
+});
 </script>
 
 <template>
@@ -131,46 +137,46 @@ useGestures(target, () => ({
   {
     id: 'svelte',
     label: 'Svelte',
-    install: 'pnpm add @gestures/svelte @gestures/core @gestures/dom @gestures/recognizers',
+    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
     code: `<script lang="ts">
-  import { standardPlugins, standardSensors } from '@gestures/dom';
+  import { attach, standardPlugins, standardSensors } from '@gestures/dom';
   import { pan } from '@gestures/recognizers';
-  import { gestures } from '@gestures/svelte';
 
   let x = $state(0);
+
+  function gestures(node: HTMLElement) {
+    const handle = attach(node, {
+      sensors: standardSensors(),
+      plugins: standardPlugins(),
+      gestures: [pan({ axis: 'x', onMove: (e) => (x += e.deltaX) })],
+    });
+    return { destroy: () => handle.dispose() };
+  }
 </script>
 
-<div
-  use:gestures={{
-    sensors: standardSensors(),
-    plugins: standardPlugins(),
-    gestures: [pan({ axis: 'x', onMove: (e) => (x += e.deltaX) })],
-  }}
->
-  Offset: {Math.round(x)}px
-</div>`,
+<div use:gestures>Offset: {Math.round(x)}px</div>`,
   },
   {
     id: 'solid',
     label: 'Solid',
-    install: 'pnpm add @gestures/solid @gestures/core @gestures/dom @gestures/recognizers',
-    code: `import { createSignal } from 'solid-js';
-import { standardPlugins, standardSensors } from '@gestures/dom';
+    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
+    code: `import { createSignal, onCleanup, onMount } from 'solid-js';
+import { attach, standardPlugins, standardSensors } from '@gestures/dom';
 import { pan } from '@gestures/recognizers';
-import { createGestures } from '@gestures/solid';
 
 export function Draggable() {
   let el: HTMLDivElement | undefined;
   const [pos, setPos] = createSignal({ x: 0, y: 0 });
 
-  createGestures(
-    () => el,
-    () => ({
+  onMount(() => {
+    if (!el) return;
+    const handle = attach(el, {
       sensors: standardSensors(),
       plugins: standardPlugins(),
       gestures: [pan({ axis: 'both', onMove: (e) => setPos({ x: e.totalX, y: e.totalY }) })],
-    }),
-  );
+    });
+    onCleanup(() => handle.dispose());
+  });
 
   return <div ref={el}>({Math.round(pos().x)}, {Math.round(pos().y)})</div>;
 }`,
@@ -178,10 +184,9 @@ export function Draggable() {
   {
     id: 'angular',
     label: 'Angular',
-    install: 'pnpm add @gestures/angular @gestures/core @gestures/dom @gestures/recognizers',
-    code: `import { Component, ElementRef, viewChild } from '@angular/core';
-import { injectGestures } from '@gestures/angular';
-import { standardPlugins, standardSensors } from '@gestures/dom';
+    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
+    code: `import { afterNextRender, Component, DestroyRef, ElementRef, inject, viewChild } from '@angular/core';
+import { attach, standardPlugins, standardSensors } from '@gestures/dom';
 import { pan } from '@gestures/recognizers';
 
 @Component({
@@ -191,37 +196,48 @@ import { pan } from '@gestures/recognizers';
 export class CanvasComponent {
   readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
 
-  // Zoneless- & SSR-safe via afterNextRender + DestroyRef
-  readonly gestures = injectGestures(() => this.stage()?.nativeElement, {
-    sensors: standardSensors(),
-    plugins: standardPlugins(),
-    gestures: [pan({ axis: 'both', onMove: (e) => console.log(e.totalX, e.totalY) })],
-  });
+  constructor() {
+    const destroyRef = inject(DestroyRef);
+    afterNextRender(() => {
+      const el = this.stage()?.nativeElement;
+      if (!el) return;
+      const handle = attach(el, {
+        sensors: standardSensors(),
+        plugins: standardPlugins(),
+        gestures: [pan({ axis: 'both', onMove: (e) => console.log(e.totalX, e.totalY) })],
+      });
+      destroyRef.onDestroy(() => handle.dispose());
+    });
+  }
 }`,
   },
   {
     id: 'lit',
     label: 'Lit',
-    install: 'pnpm add @gestures/lit @gestures/core @gestures/dom @gestures/recognizers',
+    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
     code: `import { LitElement, html } from 'lit';
-import { standardPlugins, standardSensors } from '@gestures/dom';
-import { GestureController } from '@gestures/lit';
+import { attach, standardPlugins, standardSensors, type GestureHandle } from '@gestures/dom';
 import { pinch } from '@gestures/recognizers';
 
 export class ZoomBox extends LitElement {
-  // Shadow DOM, moveBefore(), & cross-realm adopt()-safe ReactiveController
-  readonly gestures = new GestureController(this, {
-    sensors: standardSensors(),
-    plugins: standardPlugins(),
-    gestures: [pinch({ onMove: (e) => console.log('scale', e.scale) })],
-  });
+  #handle?: GestureHandle;
 
-  connectedMoveCallback() {
-    this.gestures.hostMoved();
+  override connectedCallback() {
+    super.connectedCallback();
+    this.#handle = attach(this, {
+      sensors: standardSensors(),
+      plugins: standardPlugins(),
+      gestures: [pinch({ onMove: (e) => console.log('scale', e.scale) })],
+    });
   }
 
-  adoptedCallback() {
-    this.gestures.hostAdopted();
+  connectedMoveCallback() { this.#handle?.adopt(); }
+  adoptedCallback() { this.#handle?.adopt(); }
+
+  override disconnectedCallback() {
+    this.#handle?.dispose();
+    this.#handle = undefined;
+    super.disconnectedCallback();
   }
 
   override render() {

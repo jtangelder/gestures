@@ -30,7 +30,7 @@ module.exports = {
       to: { path: '^packages/(?!recognizers/|core/)' },
     },
     {
-      name: 'dom-no-adapters-or-devtools',
+      name: 'dom-no-devtools',
       severity: 'error',
       comment: '@gestures/dom may depend only on @gestures/core.',
       from: { path: '^packages/dom/src/' },

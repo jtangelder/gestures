@@ -14,22 +14,16 @@ export default defineConfig({
       '@gestures/recognizers': resolve(root, 'packages/recognizers/src/index.ts'),
       '@gestures/dom': resolve(root, 'packages/dom/src/index.ts'),
       '@gestures/devtools': resolve(root, 'packages/devtools/src/index.ts'),
-      '@gestures/react': resolve(root, 'packages/adapters/react/src/index.ts'),
-      '@gestures/vue': resolve(root, 'packages/adapters/vue/src/index.ts'),
-      '@gestures/svelte': resolve(root, 'packages/adapters/svelte/src/index.ts'),
-      '@gestures/solid': resolve(root, 'packages/adapters/solid/src/index.ts'),
-      '@gestures/angular': resolve(root, 'packages/adapters/angular/src/index.ts'),
-      '@gestures/lit': resolve(root, 'packages/adapters/lit/src/index.ts'),
     },
   },
   test: {
     include: ['packages/**/test/**/*.test.ts', 'tests/fuzz/**/*.test.ts', 'tests/node/**/*.test.ts'],
     coverage: {
       provider: 'v8',
-      include: ['packages/*/src/**/*.ts', 'packages/adapters/*/src/**/*.ts'],
+      include: ['packages/*/src/**/*.ts'],
       exclude: [
         '**/*.test.ts',
-        // Exclude pure re-export barrels only; keep packages/dom/src/index.ts and all 6 adapter index.ts files measured!
+        // Exclude pure re-export barrels only; keep packages/dom/src/index.ts measured
         'packages/core/src/index.ts',
         'packages/physics/src/index.ts',
         'packages/recognizers/src/index.ts',
