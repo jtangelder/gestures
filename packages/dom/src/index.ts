@@ -14,6 +14,10 @@ export * from './sensors/a11y.js';
 export * from './projectors/viewport.js';
 export * from './projectors/homography.js';
 export * from './projectors/writing-mode.js';
+export * from './projectors/content-rect.js';
+export * from './selection.js';
+export * from './viewport-stabilizer.js';
+export * from './ink.js';
 
 import type { Sensor } from '@gestures/core';
 import { a11ySensor } from './sensors/a11y.js';
