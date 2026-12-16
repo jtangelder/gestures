@@ -159,7 +159,7 @@ const TOKEN_RE =
   /(\/\/[^\n]*|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)\b|\b[A-Za-z_$][\w$]*\b(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_$][\w$]*\b)/g;
 
 /** Safely renders syntax-highlighted code using DOM text nodes (zero innerHTML). */
-function renderHighlightedCode(target: HTMLElement, code: string): void {
+export function renderHighlightedCode(target: HTMLElement, code: string): void {
   target.replaceChildren();
   let lastIndex = 0;
   for (const match of code.matchAll(TOKEN_RE)) {

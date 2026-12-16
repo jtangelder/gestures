@@ -23,6 +23,7 @@
         </a>
         <nav aria-label="Primary" class="primary-nav">
           <ul>
+            <li><a href="#gestures">Gestures</a></li>
             <li><a href="#capabilities">Architecture</a></li>
             <li><a href="#physics-demo">Physics</a></li>
             <li><a href="#headless-demo">DOM-less</a></li>
@@ -158,6 +159,236 @@
               <span class="kbd-hints">
                 <kbd>←↑↓→</kbd> pan · <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>[</kbd>/<kbd>]</kbd> rotate
               </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="gestures" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Gestures &amp; Composition</h2>
+            <p>
+              Every gesture is a pure, tree-shakeable recognizer factory from
+              <code>@gestures/recognizers</code> with unified <code>onStart</code> /
+              <code>onChange</code> / <code>onEnd</code> / <code>onCancel</code> (or discrete
+              <code>onRecognize</code>) callbacks — then composed declaratively into an acyclic
+              graph with <code>simultaneous()</code>, <code>exclusive()</code>,
+              <code>sequence()</code>, and <code>race()</code>.
+            </p>
+          </div>
+
+          <h3 class="subhead">Built-in Recognizers</h3>
+          <div class="recognizer-grid">
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>tap()</code></h4>
+                <span class="rec-tag">Discrete · 1F–NF · A11y</span>
+              </div>
+              <p>
+                Single, double, or multi-finger taps with touch-bounce filtering, SC 2.5.2 bounds
+                abort, and keyboard <code>Enter</code>/<code>Space</code> support.
+              </p>
+              <code class="rec-snippet">tap({ taps: 2, onRecognize: (e) =&gt; reset() })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>hold()</code></h4>
+                <span class="rec-tag">2-Stage · 1F–NF</span>
+              </div>
+              <p>
+                Two-stage press &amp; hold with early <code>onHighlight</code> feedback, per-device
+                <code>delayMs</code> overrides, and automatic iOS callout/contextmenu policy.
+              </p>
+              <code class="rec-snippet">hold({ delayMs: 300, onStart: () =&gt; lift() })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>pan()</code></h4>
+                <span class="rec-tag">Continuous · Wheel · A11y</span>
+              </div>
+              <p>
+                2D, single-axis, or sticky-rail <code>axis: 'lock'</code> dragging with smoothstep
+                slop catch-up, trackpad wheel, and logical RTL/writing-mode axes.
+              </p>
+              <code class="rec-snippet">pan({ axis: 'x', onChange: (e) =&gt; slide(e.deltaX) })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>swipe()</code></h4>
+                <span class="rec-tag">Discrete · Strict / Fling</span>
+              </div>
+              <p>
+                4-gate ballistic flick detector (distance, speed, cone, reversal guard) with
+                <code>mode: 'fling'</code> designed to pair seamlessly beside <code>pan()</code>.
+              </p>
+              <code class="rec-snippet">swipe({ mode: 'fling', onRecognize: (e) =&gt; next(e.direction) })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>pinch()</code></h4>
+                <span class="rec-tag">Continuous · 2F+ · Trackpad</span>
+              </div>
+              <p>
+                RMS Procrustes scale across 2+ fingers with zero-jump anchor rebasing, Safari
+                <code>GestureEvent</code>, <code>ctrl+wheel</code> trackpad pinch, and <code>+</code>/<code>-</code> keys.
+              </p>
+              <code class="rec-snippet">pinch({ onChange: (e) =&gt; zoomAt(e.deltaScale, e.focalX, e.focalY) })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>rotate()</code></h4>
+                <span class="rec-tag">Continuous · 2F+ · Trackpad</span>
+              </div>
+              <p>
+                Unwrapped CW radian/degree rotation across ±180° with arc slop, multi-finger
+                rebasing, Safari trackpad rotation, and <code>[</code>/<code>]</code> keyboard support.
+              </p>
+              <code class="rec-snippet">rotate({ minAngleDeg: 5, onChange: (e) =&gt; turn(e.deltaRotationRad) })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>transform()</code></h4>
+                <span class="rec-tag">Unified 2D Camera</span>
+              </div>
+              <p>
+                Single stateful 2D camera recognizer combining pan, focal-pinned scale (with
+                <code>minScale</code>/<code>maxScale</code>), and rotation into one pose.
+              </p>
+              <code class="rec-snippet">transform({ minScale: 0.5, maxScale: 4, onChange: (e) =&gt; setPose(e) })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>quickScale()</code></h4>
+                <span class="rec-tag">One-Handed Zoom</span>
+              </div>
+              <p>
+                Maps-style tap-and-a-half zoom: double-tap and hold, then drag up or down with a
+                single thumb to zoom exponentially around the locked focal anchor.
+              </p>
+              <code class="rec-snippet">quickScale({ onChange: (e) =&gt; zoom(e.deltaScale) })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>edge()</code></h4>
+                <span class="rec-tag">Bezel · Safe-Area · RTL</span>
+              </div>
+              <p>
+                Physical or logical (<code>inline-start</code>/<code>inline-end</code>) edge-swipe
+                recognizer with configurable <code>edgeWidthPx</code> and safe-area exclusion.
+              </p>
+              <code class="rec-snippet">edge({ edge: 'inline-start', edgeWidthPx: 28 })</code>
+            </article>
+          </div>
+
+          <div class="recognizer-extras">
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>withPalmGuard()</code></h4>
+                <span class="rec-tag">Stylus · Palm Deferral</span>
+              </div>
+              <p>
+                Wraps any recognizer with active-pen palm rejection, contact-size filtering, and
+                <code>touchDeferralMs</code> buffering so resting palms never trigger stray strokes.
+              </p>
+              <code class="rec-snippet">withPalmGuard(pan({ onChange }), { touchDeferralMs: 40 })</code>
+            </article>
+
+            <article class="rec-card">
+              <div class="rec-head">
+                <h4><code>asyncRecognizer()</code></h4>
+                <span class="rec-tag">Custom · $Q / ML Classifiers</span>
+              </div>
+              <p>
+                Captures normalized stroke trajectories and hands them to any async template or
+                Worker/ML classifier while participating in the same composition graph.
+              </p>
+              <code class="rec-snippet">asyncRecognizer({ classify: (pts) =&gt; detectShape(pts), onRecognize })</code>
+            </article>
+          </div>
+
+          <h3 class="subhead comp-subhead">Interactive Composition Algebra</h3>
+          <div class="demo-panel">
+            <div class="hero-demo-bar">
+              <div class="preset-row" role="group" aria-label="Gesture combinator">
+                <button type="button" class="chip-btn" data-comp-mode="simultaneous" aria-pressed="true">
+                  simultaneous()
+                </button>
+                <button type="button" class="chip-btn" data-comp-mode="exclusive" aria-pressed="false">
+                  exclusive()
+                </button>
+                <button type="button" class="chip-btn" data-comp-mode="sequence" aria-pressed="false">
+                  sequence()
+                </button>
+                <button type="button" class="chip-btn" data-comp-mode="race" aria-pressed="false">
+                  race()
+                </button>
+              </div>
+              <span class="proof-pill">Acyclic DAG · Zero stopPropagation()</span>
+            </div>
+
+            <div class="comp-grid">
+              <div class="comp-stage-col">
+                <p id="compSummary" class="headless-summary"></p>
+
+                <div class="phys-status-bar">
+                  <span id="compStatus" class="phys-status" role="status" aria-live="polite">
+                    Try the surface or click a simulation button
+                  </span>
+                </div>
+
+                <div id="compNodes" class="comp-nodes" aria-label="Live recognizer states"></div>
+
+                <div
+                  id="compStage"
+                  class="comp-stage"
+                  role="region"
+                  aria-label="Interactive gesture composition demo surface. Drag, tap, double-tap, hold, pinch, or use the simulation buttons below."
+                >
+                  <div id="compCard" class="demo-card comp-card">
+                    <strong id="compCardTitle">simultaneous(a, b, …)</strong>
+                    <small id="compCardHint">Drag + flick, pinch/rotate, or use the buttons below</small>
+                  </div>
+                </div>
+
+                <div id="compActions" class="phys-actions" role="toolbar" aria-label="Composition simulation controls"></div>
+              </div>
+
+              <div class="comp-code-col">
+                <div class="console-header">
+                  <span class="console-title">Composition Code</span>
+                  <span class="comp-import-hint"><code>@gestures/dom</code> + <code>@gestures/recognizers</code></span>
+                </div>
+                <pre class="code-pre comp-pre" tabindex="0"><code id="compCode"></code></pre>
+                <div class="comp-notes">
+                  <dl class="comp-cheat">
+                    <div>
+                      <dt><code>simultaneous(a, b)</code></dt>
+                      <dd>Non-transitive concurrent execution (e.g. pan + pinch + fling swipe).</dd>
+                    </div>
+                    <div>
+                      <dt><code>exclusive(a, b)</code></dt>
+                      <dd>Priority queue: <code>b</code> waits until <code>a</code> fails (e.g. double-tap before single-tap).</dd>
+                    </div>
+                    <div>
+                      <dt><code>sequence(a, b)</code></dt>
+                      <dd>Unlocks &amp; seeds <code>b</code> with live contacts once <code>a</code> activates (e.g. hold → pan).</dd>
+                    </div>
+                    <div>
+                      <dt><code>race(a, b)</code></dt>
+                      <dd>First recognizer to commit cancels all competing siblings.</dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
             </div>
           </div>
         </div>

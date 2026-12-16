@@ -119,6 +119,23 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await expect(page.locator('#heroGestureLabel')).toContainText(/Hold → Swipe right/i);
   await cdp.detach();
 
+  // Gestures & Composition section: 9 recognizer cards + 2 adapters + all 4 live combinators
+  expect(await page.locator('#gestures .rec-card').count()).toBe(11);
+  await page.locator('[data-comp-action="sim-pan-flick"]').click();
+  await expect(page.locator('#compStatus')).toContainText('swipe(right)');
+
+  await page.locator('[data-comp-mode="exclusive"]').click();
+  await page.locator('[data-comp-action="sim-double-tap"]').click();
+  await expect(page.locator('#compStatus')).toContainText('Double Tap won');
+
+  await page.locator('[data-comp-mode="sequence"]').click();
+  await page.locator('[data-comp-action="sim-hold-drag"]').click();
+  await expect(page.locator('#compStatus')).toContainText('Sequence completed');
+
+  await page.locator('[data-comp-mode="race"]').click();
+  await page.locator('[data-comp-action="sim-race-x"]').click();
+  await expect(page.locator('#compStatus')).toContainText('pan(x) committed first');
+
   // Interactive Physics Lab: Spring curve, fling projection, presets, and OneEuroFilter2D jitter filter
   await expect(page.locator('#physCurvePath')).toHaveAttribute('d', /^M/);
   await page.locator('[data-phys-action="fling-right"]').click();

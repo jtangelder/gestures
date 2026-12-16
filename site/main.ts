@@ -14,6 +14,7 @@ import { Spring } from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
 import { renderPointerOverlay } from '../playground/overlay.js';
 import { mountCodeTabs } from './examples.js';
+import { mountCompositionDemo } from './gestures-demo.js';
 import { mountHeadlessDemo } from './headless-demo.js';
 import { mountPhysicsDemo } from './physics-demo.js';
 
@@ -486,6 +487,7 @@ function mountHeroDemo(): () => void {
 
 function boot(): void {
   mountHeroDemo();
+  mountCompositionDemo();
   mountPhysicsDemo();
   mountHeadlessDemo();
   const codeTabsRoot = document.getElementById('codeTabsRoot');
