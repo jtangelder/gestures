@@ -513,13 +513,19 @@ export function arbSwipeIntent(opts?: {
         const actions: TraceAction[] = [{ kind: 'down', id: 1, x: x0, y: y0, pointerType: cfg.pointerType }];
 
         if (cfg.reason === 'reverse_flick') {
-          actions.push({ kind: 'wait', ms: 16 });
+          // Two realistic forward steps + three reverse steps keep net displacement >= minDist
+          // while ensuring impulse() kinetic energy flips strongly negative even under CI timer jitter.
+          actions.push({ kind: 'wait', ms: 24 });
+          actions.push({ kind: 'move', id: 1, x: Math.round(x0 + 65 * cos), y: Math.round(y0 + 65 * sin), pointerType: cfg.pointerType });
+          actions.push({ kind: 'wait', ms: 24 });
           actions.push({ kind: 'move', id: 1, x: Math.round(x0 + 135 * cos), y: Math.round(y0 + 135 * sin), pointerType: cfg.pointerType });
           actions.push({ kind: 'wait', ms: 16 });
-          actions.push({ kind: 'move', id: 1, x: Math.round(x0 + 100 * cos), y: Math.round(y0 + 100 * sin), pointerType: cfg.pointerType });
+          actions.push({ kind: 'move', id: 1, x: Math.round(x0 + 105 * cos), y: Math.round(y0 + 105 * sin), pointerType: cfg.pointerType });
           actions.push({ kind: 'wait', ms: 16 });
-          actions.push({ kind: 'move', id: 1, x: Math.round(x0 + 60 * cos), y: Math.round(y0 + 60 * sin), pointerType: cfg.pointerType });
-          actions.push({ kind: 'up', id: 1, x: Math.round(x0 + 60 * cos), y: Math.round(y0 + 60 * sin), pointerType: cfg.pointerType });
+          actions.push({ kind: 'move', id: 1, x: Math.round(x0 + 75 * cos), y: Math.round(y0 + 75 * sin), pointerType: cfg.pointerType });
+          actions.push({ kind: 'wait', ms: 16 });
+          actions.push({ kind: 'move', id: 1, x: Math.round(x0 + 45 * cos), y: Math.round(y0 + 45 * sin), pointerType: cfg.pointerType });
+          actions.push({ kind: 'up', id: 1, x: Math.round(x0 + 45 * cos), y: Math.round(y0 + 45 * sin), pointerType: cfg.pointerType });
         } else {
           const dist =
             cfg.reason === 'short'

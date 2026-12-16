@@ -62,12 +62,22 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
       'appium:newCommandTimeout': 300,
       'appium:useNewWDA': false,
     };
-    if (process.env['IOS_UDID']) capabilities['appium:udid'] = process.env['IOS_UDID'];
+    if (process.env['IOS_UDID']) {
+      capabilities['appium:udid'] = process.env['IOS_UDID'];
+      capabilities['appium:noReset'] = true;
+      capabilities['appium:simulatorStartupTimeout'] = 240_000;
+      capabilities['appium:wdaLaunchTimeout'] = 240_000;
+      capabilities['appium:wdaStartupRetries'] = 4;
+      capabilities['appium:showXcodeLog'] = true;
+    }
+    if (process.env['IOS_IS_HEADLESS'] === 'true') {
+      capabilities['appium:isHeadless'] = true;
+    }
     if (process.env['IOS_DEVICE_NAME']) capabilities['appium:deviceName'] = process.env['IOS_DEVICE_NAME'];
     if (process.env['IOS_PLATFORM_VERSION']) capabilities['appium:platformVersion'] = process.env['IOS_PLATFORM_VERSION'];
     if (process.env['IOS_PREBUILT_WDA_PATH']) {
       capabilities['appium:prebuiltWDAPath'] = process.env['IOS_PREBUILT_WDA_PATH'];
-      capabilities['appium:usePrebuiltWDA'] = true;
+      capabilities['appium:usePreinstalledWDA'] = true;
     } else if (process.env['IOS_WDA_DERIVED_DATA']) {
       capabilities['appium:derivedDataPath'] = process.env['IOS_WDA_DERIVED_DATA'];
       if (process.env['IOS_USE_PREBUILT_WDA'] === 'true') capabilities['appium:usePrebuiltWDA'] = true;

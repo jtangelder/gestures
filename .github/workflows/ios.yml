@@ -118,34 +118,91 @@ jobs:
         if: ${{ inputs.ios_webdriver_url == '' }}
         id: sim
         run: |
-          UDID=$(xcrun simctl list devices available -j | node -e '
+          xcode-select -p
+          xcodebuild -version
+          SDK_VER=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          echo "Active iphonesimulator SDK: $SDK_VER"
+          SIM_JSON=$(SDK_VER="$SDK_VER" xcrun simctl list devices available -j | node -e '
+            const sdkVer = process.env.SDK_VER || "";
+            const sdkParts = sdkVer.split(".").map((n) => Number.parseInt(n, 10) || 0);
             const d = JSON.parse(require("node:fs").readFileSync(0, "utf8")).devices;
-            for (const [rt, list] of Object.entries(d).sort().reverse()) {
-              if (!rt.includes("iOS")) continue;
-              const phone = list.find((x) => x.isAvailable && x.name.includes("iPhone"));
-              if (phone) { console.log(phone.udid); process.exit(0); }
+            const candidates = [];
+            for (const [rt, list] of Object.entries(d)) {
+              const m = rt.match(/SimRuntime\.iOS-(\d+)-(\d+)(?:-(\d+))?$/);
+              if (!m) continue;
+              const major = Number.parseInt(m[1], 10);
+              const minor = Number.parseInt(m[2], 10);
+              const patch = m[3] ? Number.parseInt(m[3], 10) : 0;
+              const version = m[3] ? `${major}.${minor}.${patch}` : `${major}.${minor}`;
+              const phone =
+                list.find((x) => x.isAvailable && /^iPhone \d+$/.test(x.name)) ||
+                list.find((x) => x.isAvailable && /^iPhone \d+/.test(x.name)) ||
+                list.find((x) => x.isAvailable && x.name.includes("iPhone"));
+              if (!phone) continue;
+              const rank =
+                version === sdkVer ? 0 :
+                major === sdkParts[0] && minor <= (sdkParts[1] ?? 99) ? 1 :
+                major === sdkParts[0] ? 2 :
+                major < sdkParts[0] ? 3 : 4;
+              candidates.push({ rank, major, minor, patch, version, udid: phone.udid, name: phone.name });
             }
-            process.exit(1);
+            candidates.sort((a, b) =>
+              a.rank - b.rank || b.major - a.major || b.minor - a.minor || b.patch - a.patch
+            );
+            const pick = candidates[0];
+            if (!pick) {
+              console.error("No available iOS iPhone simulator found");
+              process.exit(1);
+            }
+            console.log(JSON.stringify(pick));
           ')
+          echo "Selected simulator: $SIM_JSON"
+          UDID=$(node -e 'console.log(JSON.parse(process.argv[1]).udid)' "$SIM_JSON")
+          PLATFORM_VERSION=$(node -e 'console.log(JSON.parse(process.argv[1]).version)' "$SIM_JSON")
+          DEVICE_NAME=$(node -e 'console.log(JSON.parse(process.argv[1]).name)' "$SIM_JSON")
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "platform_version=$PLATFORM_VERSION" >> "$GITHUB_OUTPUT"
+          echo "device_name=$DEVICE_NAME" >> "$GITHUB_OUTPUT"
           npm install -g appium
           appium driver install xcuitest
-          appium driver run xcuitest download-wda || true
+          rm -rf /tmp/wda
+          if appium driver run xcuitest download-wda -- --outdir=/tmp/wda --kind=sim --platform=ios; then
+            WDA_APP=$(find /tmp/wda -maxdepth 3 -name 'WebDriverAgentRunner-Runner.app' -type d | head -n 1 || true)
+            if [ -n "$WDA_APP" ]; then
+              echo "Prebuilt WDA downloaded: $WDA_APP"
+              echo "wda_path=$WDA_APP" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "Prebuilt WDA download unavailable; Appium will build WDA with Xcode"
+          fi
 
       - name: Start Appium server
         if: ${{ inputs.ios_webdriver_url == '' }}
         run: |
           nohup appium --port 4723 --log /tmp/appium.log >/dev/null 2>&1 &
+          READY=0
           for i in $(seq 1 30); do
-            curl -sf http://127.0.0.1:4723/status && break
+            if curl -sf http://127.0.0.1:4723/status; then
+              READY=1
+              break
+            fi
             sleep 1
           done
+          if [ "$READY" -ne 1 ]; then
+            echo "Appium server failed to start within 30s" >&2
+            cat /tmp/appium.log >&2 || true
+            exit 1
+          fi
 
       - name: Run real iOS Safari E2E & Fuzz suite
         env:
           IOS_UDID: ${{ steps.sim.outputs.udid }}
+          IOS_DEVICE_NAME: ${{ steps.sim.outputs.device_name }}
+          IOS_PLATFORM_VERSION: ${{ steps.sim.outputs.platform_version }}
+          IOS_IS_HEADLESS: ${{ inputs.ios_webdriver_url == '' && 'true' || '' }}
+          IOS_PREBUILT_WDA_PATH: ${{ steps.sim.outputs.wda_path }}
           IOS_WEBDRIVER_URL: ${{ inputs.ios_webdriver_url || 'http://127.0.0.1:4723' }}
           IOS_FUZZ_RUNS: ${{ inputs.ios_fuzz_runs || '16' }}
           IOS_CHAOTIC_RUNS: ${{ inputs.ios_chaotic_runs || '8' }}
