@@ -11,11 +11,11 @@ pnpm add @gestures/physics
 ## Example
 
 ```ts
-import { Spring, iosDecayProject, rubberBand } from '@gestures/physics';
+import { Spring, projectDecay, rubberBand } from '@gestures/physics';
 
 const spring = new Spring({ from: 120, to: 0, velocity: 420, duration: 0.36, bounce: 0.14 });
 const sample = spring.evaluate(0.016);
-const target = iosDecayProject(0, 900);
+const target = projectDecay(0, 900);
 const clamped = rubberBand(140, 100);
 ```
 

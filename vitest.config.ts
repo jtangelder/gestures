@@ -27,8 +27,24 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['packages/*/src/**/*.ts', 'packages/adapters/*/src/**/*.ts'],
-      exclude: ['**/*.test.ts', '**/index.ts'],
+      exclude: [
+        '**/*.test.ts',
+        // Exclude pure re-export barrels only; keep packages/dom/src/index.ts and all 6 adapter index.ts files measured!
+        'packages/core/src/index.ts',
+        'packages/physics/src/index.ts',
+        'packages/recognizers/src/index.ts',
+        'packages/devtools/src/index.ts',
+      ],
       reporter: ['text', 'json-summary'],
+      thresholds: {
+        lines: 85,
+        'packages/core/src/**/*.ts': {
+          branches: 90,
+        },
+        'packages/physics/src/**/*.ts': {
+          branches: 90,
+        },
+      },
     },
   },
 });

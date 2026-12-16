@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
-import { copyFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { copyFileSync, readdirSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 const ENTRIES = [
   { pkg: 'packages/core', entry: 'src/index.ts', out: 'dist/index.mjs' },
@@ -30,6 +30,14 @@ const EXTERNAL = [
   'lit',
 ];
 
+function stripDtsMaps(dir) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) stripDtsMaps(full);
+    else if (entry.name.endsWith('.d.ts.map')) rmSync(full, { force: true });
+  }
+}
+
 for (const { pkg, entry, out } of ENTRIES) {
   await build({
     entryPoints: [resolve(pkg, entry)],
@@ -43,10 +51,11 @@ for (const { pkg, entry, out } of ENTRIES) {
   });
 }
 
-// Keep every publishable workspace package self-contained with the root MIT LICENSE
+// Keep every publishable workspace package self-contained with root MIT LICENSE and no dangling .d.ts.map files
 const rootLicense = resolve('LICENSE');
 for (const pkg of new Set(ENTRIES.map((e) => e.pkg))) {
   copyFileSync(rootLicense, resolve(pkg, 'LICENSE'));
+  stripDtsMaps(resolve(pkg, 'dist'));
 }
 
 console.log(`Built ${ENTRIES.length} ESM bundles cleanly.`);

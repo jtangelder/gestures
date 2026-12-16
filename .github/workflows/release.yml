@@ -23,19 +23,26 @@ on:
         type: boolean
         default: true
 
+permissions: {}
+
 concurrency:
   group: release-npm
   cancel-in-progress: false
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
-      contents: write
-      id-token: write
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      dist_tag: ${{ steps.meta.outputs.dist_tag }}
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: pnpm/action-setup@v4
 
@@ -43,17 +50,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
-        run: |
-          node -e '
-            const { execFileSync } = require("node:child_process");
-            const ver = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
-            const [maj, min, pat] = ver.split(".").map(Number);
-            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
-            console.log(`Detected npm ${ver} (OIDC ready: ${ok})`);
-            if (!ok) execFileSync("npm", ["install", "-g", "npm@latest"], { stdio: "inherit" });
-          '
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -78,10 +74,52 @@ jobs:
           DIST_TAG: ${{ inputs.dist_tag || 'auto' }}
         run: node scripts/release-check.mjs
 
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const ver = execFileSync("npm", ["--version"], { encoding: "utf8" }).trim();
+            const [maj, min, pat] = ver.split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            console.log(`Detected npm ${ver} (OIDC ready: ${ok})`);
+            if (!ok) execFileSync("npm", ["install", "-g", "npm@latest"], { stdio: "inherit" });
+          '
+
+      - name: Install dependencies and build packages
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Re-verify release manifests before publish
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          DIST_TAG: ${{ inputs.dist_tag || 'auto' }}
+        run: node scripts/release-check.mjs
+
       - name: Publish @gestures/* packages to npm (OIDC Trusted Publishing)
         env:
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
-          DIST_TAG: ${{ steps.meta.outputs.dist_tag }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
           GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
@@ -106,7 +144,7 @@ jobs:
       - name: Write publish summary
         if: always() && (inputs.dry_run != true)
         env:
-          DIST_TAG: ${{ steps.meta.outputs.dist_tag }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         run: |
           if [ -f pnpm-publish-summary.json ]; then
             node -e '
@@ -128,7 +166,7 @@ jobs:
         if: (inputs.dry_run != true) && (inputs.create_github_release != false)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION: ${{ needs.verify.outputs.version }}
           IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
           TARGET_SHA: ${{ github.sha }}
         run: |

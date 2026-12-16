@@ -15,10 +15,18 @@ function findPackageJsons(dir, out = []) {
 const errors = [];
 for (const pkgPath of findPackageJsons('packages')) {
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-  const deps = pkg.dependencies ?? {};
-  for (const [dep, version] of Object.entries(deps)) {
-    if (!dep.startsWith('@gestures/') || version !== 'workspace:*') {
-      errors.push(`${pkgPath}: disallowed runtime dependency "${dep}": "${version}"`);
+  for (const field of ['dependencies', 'optionalDependencies']) {
+    const deps = pkg[field] ?? {};
+    for (const [dep, version] of Object.entries(deps)) {
+      if (!dep.startsWith('@gestures/') || version !== 'workspace:*') {
+        errors.push(`${pkgPath}: disallowed ${field} entry "${dep}": "${version}"`);
+      }
+    }
+  }
+  for (const field of ['bundledDependencies', 'bundleDependencies']) {
+    const bundled = pkg[field];
+    if (Array.isArray(bundled) && bundled.length > 0) {
+      errors.push(`${pkgPath}: disallowed ${field}: [${bundled.join(', ')}]`);
     }
   }
 }

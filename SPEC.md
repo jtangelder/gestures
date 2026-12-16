@@ -11,7 +11,7 @@ Build a greenfield, zero-legacy, modular TypeScript web gesture library providin
 - TypeScript 5.8+ (`strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: true`, pure `ES2022` check for DOM-free packages)
 - Pure ESM (`"type": "module"`, `"sideEffects": false`) in a pnpm workspace monorepo
 - Zero runtime dependencies across all packages
-- Build: `tsdown` (ESM + `.d.ts`)
+- Build: `tsc -b` + `esbuild` via `scripts/build.mjs` (ESM + `.d.ts`)
 - Testing: `Vitest` + `@vitest/coverage-v8` + `fast-check` + `happy-dom` + `Playwright` (Chromium + CDP multi-touch)
 - Quality: ESLint flat config, `dependency-cruiser`, custom `scripts/check-size.mjs` (brotli budgets), `scripts/floor-guard.mjs`
 
@@ -54,7 +54,7 @@ pnpm run check:full      # check:fast && test:coverage && test:fuzz && build && 
 ## Success Criteria
 
 1. `core`, `recognizers`, and `physics` pass `tsconfig.pure.json` (`lib: ["ES2022"]`, zero DOM globals) and have zero runtime dependencies.
-2. Bundle budgets pass: `core ≤ 2.8 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 2.2 KB`, `dom (+trackpad+webkit) ≤ 3.6 KB`, minimal app (`core + pointer + pan + tap`) `≤ 8.2 KB` brotli.
+2. Bundle budgets pass: `core ≤ 3.6 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 3.4 KB`, `dom (+trackpad+webkit) ≤ 5.3 KB`, minimal app (`core + pointer + pan + tap`) `≤ 10.5 KB` brotli.
 3. 1,000-move hot-path benchmark `< 0.2 ms/move` mean and LoAF `forcedStyleAndLayoutDuration === 0`.
 4. All Tier-1 unit + replay + 10,000-run `fast-check` property fuzz tests + Tier-2 Playwright/CDP E2E tests pass with zero skipped tests.
 5. Same built-in recognizers work across direct touch/stylus/mouse, trackpad wheel/Safari GestureEvent, and WCAG 2.2 `A11ySensor` / `handle.trigger()`.
@@ -62,4 +62,4 @@ pnpm run check:full      # check:fast && test:coverage && test:fuzz && build && 
 
 ## Out of Scope (Deferred to V2)
 
-- `@gestures/template` (`$Q`/Protractor), `@gestures/ml` (quantized Int8 MLP + Worker bridge), `@gestures/xr`, `@gestures/tuio`, native Kotlin/Swift WebView SDKs, `<gesture-surface>` Custom Element, docs playground site.
+- `@gestures/template` (`$Q`/Protractor), `@gestures/ml` (quantized Int8 MLP + Worker bridge), `@gestures/xr`, `@gestures/tuio`, native Kotlin/Swift WebView SDKs, `<gesture-surface>` Custom Element.

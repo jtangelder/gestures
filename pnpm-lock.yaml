@@ -275,7 +275,7 @@ importers:
         specifier: workspace:*
         version: link:../../dom
       svelte:
-        specifier: '>=5.0.0'
+        specifier: '>=5.32.0'
         version: 5.60.2(@typescript-eslint/types@8.75.0)
 
   packages/adapters/vue:

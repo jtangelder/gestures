@@ -1,14 +1,17 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const ROOTS = ['packages', 'tests'];
+const ROOTS = ['packages', 'tests', 'site', 'playground', 'scripts'];
+const SELF_PATH = join('scripts', 'floor-guard.mjs');
 const FORBIDDEN_PATTERNS = [
   { name: 'ts-ignore', regex: /@ts-ignore\b/ },
   { name: 'ts-expect-error', regex: /@ts-expect-error\b/ },
+  { name: 'ts-nocheck', regex: /@ts-nocheck\b/ },
   { name: 'eslint-disable', regex: /eslint-disable/ },
   { name: 'coverage-ignore', regex: /(?:v8|c8|istanbul)\s+ignore/ },
   { name: 'not-implemented-stub', regex: /throw\s+new\s+Error\s*\(\s*['"`]Not implemented/i },
-  { name: 'skipped-or-focused-test', regex: /\b(?:it|test|describe)\.(?:skip|only)\s*\(/ },
+  { name: 'skipped-or-focused-test', regex: /\b(?:it|test|describe)\.(?:skip|only|todo|fixme)\s*\(/ },
+  { name: 'empty-catch', regex: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/ },
 ];
 
 function walk(dir, out = []) {
@@ -16,6 +19,7 @@ function walk(dir, out = []) {
   try {
     entries = readdirSync(dir);
   } catch {
+    // Directory may not exist in sparse checkouts
     return out;
   }
   for (const name of entries) {
@@ -23,7 +27,12 @@ function walk(dir, out = []) {
     const full = join(dir, name);
     const st = statSync(full);
     if (st.isDirectory()) walk(full, out);
-    else if (full.endsWith('.ts') || full.endsWith('.tsx')) out.push(full);
+    else if (
+      (full.endsWith('.ts') || full.endsWith('.tsx') || full.endsWith('.mjs') || full.endsWith('.js')) &&
+      relative(process.cwd(), full) !== SELF_PATH
+    ) {
+      out.push(full);
+    }
   }
   return out;
 }

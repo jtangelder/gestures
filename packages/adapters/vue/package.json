@@ -23,6 +23,9 @@
     "typescript"
   ],
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "sideEffects": false,
   "main": "./dist/index.mjs",
   "types": "./dist/index.d.ts",

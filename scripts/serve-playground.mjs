@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 
 const root = process.cwd();
 const port = Number(process.env['PORT'] ?? 4173);
-const host = process.env['HOST'] ?? '0.0.0.0';
+const host = process.env['HOST'] ?? '127.0.0.1';
 
 function rebuild() {
   try {
@@ -40,9 +40,15 @@ for (const dir of ['playground', 'packages']) {
 const server = createServer((req, res) => {
   const url = req.url?.split('?')[0] ?? '/';
   if (url === '/' || url === '/index.html') {
-    const html = readFileSync(resolve(root, 'playground/dist/index.html'), 'utf8');
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(html);
+    try {
+      const html = readFileSync(resolve(root, 'playground/dist/index.html'), 'utf8');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(html);
+    } catch {
+      // Handle transient missing dist/index.html during rebuild cleanly instead of crashing the dev server
+      res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' });
+      res.end('Playground bundle is building — retry shortly.');
+    }
     return;
   }
   if (url === '/favicon.ico') {
@@ -55,5 +61,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`@gestures V1 Playground dev server listening on http://localhost:${port}`);
+  console.log(`@gestures V1 Playground dev server listening on http://${host}:${port}`);
 });

@@ -93,7 +93,7 @@ _Avoid_: Pinch steal, touch hijack
 ### Compositor & Diagnostics
 
 **Surface Policy**:
-The minimal, ref-counted CSS and DOM behavior contract (`touch-action`, `overscroll-behavior`, selection/callout/drag guards) synthesized from all active **Recognizers** attached to a **Surface**.
+The minimal, ref-counted CSS and DOM behavior contract (`touch-action`, `user-select`, `-webkit-touch-callout`, `-webkit-user-drag`, native `dragstart`, and touch `contextmenu` guards) synthesized from all active **Recognizers** attached to a **Surface**.
 _Avoid_: CSS reset, inline style patch
 
 **Trace Log**:

@@ -9,8 +9,8 @@ A greenfield, zero-legacy, modular TypeScript gesture engine for modern web devi
 | [`@gestures/core`](packages/core) | Pure ES2022 (zero DOM) | Canonical 4-variant `InputFrame`, DAG composition algebra (`simultaneous`, `exclusive`, `sequence`, `race`), `GestureSession`, plus tree-shakeable subpaths `@gestures/core/velocity` (`VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`), `@gestures/core/geometry` (`MultiTouchGeometry`, `projectLogicalAxes`), and `@gestures/core/testing` (`createManualClock`) |
 | [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (zero DOM) | Built-in `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard`, and `asyncRecognizer` |
 | [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(duration, bounce)` `Spring`, and vector-coupled 2D 1€ filter |
-| [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` with opt-in middleware `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`), hardened Pointer/Hover/Trackpad/WebKit-Gesture/Force-Touch/Pointer-Lock/A11y sensors, 3×3 `PlanarHomographyProjector` (`currentCSSZoom`), and WAAPI helpers |
-| [`@gestures/devtools`](packages/devtools) | Browser / Node | Zero-PII JSONL `TraceLog` & deterministic replay, strictly `{ passive: true, capture: true }` `DomTraceRecorder` with 10 cross-browser anomaly detectors, and WCAG 2.2 / `touch-action` surface auditor |
+| [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` with opt-in middleware `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`), hardened Pointer/Hover/Trackpad/WebKit-Gesture/Force-Touch/Pointer-Lock/A11y sensors, 3×3 `planarHomographyProjector()` (`currentCSSZoom`), and WAAPI helpers |
+| [`@gestures/devtools`](packages/devtools) | Browser / Node | Zero-PII JSONL `TraceLog` & deterministic replay, passive `DomTraceRecorder` with 10 cross-browser anomaly detectors, and WCAG 2.2 / `touch-action` surface auditor |
 | `@gestures/{react,vue,svelte,solid,angular,lit}` | Thin wrappers | StrictMode-, SSR-, Zoneless-, and `moveBefore()`-safe adapters delegating in-place updates to `handle.update()` |
 
 ## Quick Start
@@ -50,7 +50,7 @@ handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp:
 
 ### Sequencing Gestures (`sequence`)
 
-Use `sequence(...)` to chain gestures seamlessly within a single contact — for example, **long-press-to-drag**, where holding lifts a card and immediately hands the active finger over to `pan()` without lifting it (and without triggering a drag during normal scrolling):
+Use `sequence(...)` to chain gestures seamlessly within a single contact — for example, **long-press-to-drag**, where holding lifts a card and immediately hands the active finger over to `pan()` without lifting it (preventing accidental drags from quick taps or brushes; use `axis: 'x'` or `touchActionMode: 'manual'` if the card also needs native vertical touch scrolling):
 
 ```ts
 import { sequence } from '@gestures/core';

@@ -12,7 +12,7 @@ pnpm add @gestures/core
 
 - `@gestures/core` — `GestureSession`, `simultaneous`, `exclusive`, `sequence`, `race`, `compileGestureTree`, canonical `InputFrame` types
 - `@gestures/core/velocity` — `VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`
-- `@gestures/core/geometry` — `MultiTouchGeometry`, `Procrustes` rigid-body fit
+- `@gestures/core/geometry` — `MultiTouchGeometry`, `projectLogicalAxes`, `shortestAngleDelta`
 - `@gestures/core/testing` — `createManualClock`
 
 ## Links

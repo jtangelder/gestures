@@ -14,7 +14,8 @@ pnpm add -D @gestures/devtools
 import { auditSurface, DomTraceRecorder, serializeTrace } from '@gestures/devtools';
 
 const warnings = auditSurface(stageEl);
-const recorder = new DomTraceRecorder(stageEl);
+const recorder = new DomTraceRecorder();
+recorder.start(stageEl);
 ```
 
 ## Links

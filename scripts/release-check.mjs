@@ -17,6 +17,7 @@ const WORKSPACE_DIRS = [
 
 const REPO_URL = 'git+https://github.com/jtangelder/gestures.git';
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const DIST_TAG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
 const args = process.argv.slice(2);
 const tagFlagIdx = args.indexOf('--tag');
@@ -45,6 +46,9 @@ for (const dir of WORKSPACE_DIRS) {
   if (pkg.license !== 'MIT') {
     errors.push(`${dir}: expected license "MIT", got "${pkg.license}"`);
   }
+  if (!pkg.engines?.node) {
+    errors.push(`${dir}: missing engines.node constraint`);
+  }
   if (pkg.publishConfig?.access !== 'public') {
     errors.push(`${dir}: publishConfig.access must be "public"`);
   }
@@ -57,8 +61,21 @@ for (const dir of WORKSPACE_DIRS) {
   if (!existsSync(resolve(dir, 'README.md'))) {
     errors.push(`${dir}: missing README.md`);
   }
-  if (!existsSync(resolve(dir, 'dist/index.mjs')) || !existsSync(resolve(dir, 'dist/index.d.ts'))) {
-    errors.push(`${dir}: missing dist/index.mjs or dist/index.d.ts (run pnpm run build)`);
+  const exportsMap = pkg.exports ?? {};
+  if (!exportsMap['.']) {
+    errors.push(`${dir}: missing root "." export entry`);
+  }
+  for (const [subpath, target] of Object.entries(exportsMap)) {
+    if (!target || typeof target !== 'object') {
+      errors.push(`${dir}: export "${subpath}" must specify { types, import }`);
+      continue;
+    }
+    if (!target.import || !existsSync(resolve(dir, target.import))) {
+      errors.push(`${dir}: export "${subpath}" missing import artifact "${target.import}" (run pnpm run build)`);
+    }
+    if (!target.types || !existsSync(resolve(dir, target.types))) {
+      errors.push(`${dir}: export "${subpath}" missing types artifact "${target.types}" (run pnpm run build)`);
+    }
   }
 }
 
@@ -74,6 +91,11 @@ if (gitTag) {
   }
 }
 
+const distTag = requestedDistTag === 'auto' ? (version.includes('-') ? 'next' : 'latest') : requestedDistTag;
+if (!DIST_TAG_RE.test(distTag) || SEMVER_RE.test(distTag)) {
+  errors.push(`Invalid npm dist-tag "${distTag}"`);
+}
+
 const changelogPath = resolve('CHANGELOG.md');
 if (!existsSync(changelogPath) || !readFileSync(changelogPath, 'utf8').includes(`## [${version}]`)) {
   errors.push(`CHANGELOG.md is missing a "## [${version}]" entry`);
@@ -84,7 +106,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-const distTag = requestedDistTag === 'auto' ? (version.includes('-') ? 'next' : 'latest') : requestedDistTag;
 if (process.env.GITHUB_OUTPUT) {
   appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\ndist_tag=${distTag}\n`);
 }

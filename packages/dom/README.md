@@ -1,6 +1,6 @@
 # @gestures/dom
 
-Browser ingestion, `attach()` host, opt-in `AttachPlugin` middleware (`coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `globalGuardsPlugin`, `rafSchedulePlugin`), unified sensors (`pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `forceTouchSensor`, `hoverSensor`, `pointerLockSensor`, `a11ySensor`), and CSS transform/zoom/writing-mode projectors.
+Browser ingestion, `attach()` host, opt-in `AttachPlugin` middleware (`coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `inputGuardsPlugin`, `rafSchedulePlugin`), unified sensors (`pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `forceTouchSensor`, `hoverSensor`, `pointerLockSensor`, `a11ySensor`), and CSS transform/zoom/writing-mode projectors.
 
 ## Install
 
