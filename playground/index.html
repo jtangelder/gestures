@@ -72,6 +72,7 @@
                   <span class="hud-pill" id="hudStatePill">idle</span>
                 </div>
                 <div id="stageAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+                <div id="stageAnnouncerB" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
                 <svg id="pointerOverlay" class="pointer-overlay" aria-hidden="true"></svg>
 
@@ -96,6 +97,14 @@
                 <div id="testPopover" popover="auto" class="stage-popover">
                   <strong>Light-Dismiss Popover</strong>
                   <p>Tap or click outside to test deferred <code>setPointerCapture()</code> preservation (W72).</p>
+                  <button
+                    type="button"
+                    class="btn btn-secondary"
+                    popovertarget="testPopover"
+                    popovertargetaction="hide"
+                  >
+                    Close
+                  </button>
                 </div>
               </div>
             </div>

@@ -1,4 +1,4 @@
-import { attach, pointerSensor } from '@gestures/dom';
+import { attach, pointerSensor, selectionArbiterPlugin } from '@gestures/dom';
 import { swipe } from '@gestures/recognizers';
 
 export interface ExampleTab {
@@ -99,7 +99,7 @@ export function Canvas({ onTransform }: { onTransform: (dx: number, dy: number) 
     ),
   });
 
-  return <div ref={ref} className="canvas" />;
+  return <div ref={ref} tabIndex={0} role="region" aria-label="Interactive gesture canvas" className="canvas" />;
 }`,
   },
   {
@@ -186,7 +186,7 @@ import { pan } from '@gestures/recognizers';
 
 @Component({
   selector: 'app-canvas',
-  template: '<div #stage class="stage"></div>',
+  template: '<div #stage tabindex="0" role="region" aria-label="Interactive gesture canvas" class="stage"></div>',
 })
 export class CanvasComponent {
   readonly stage = viewChild<ElementRef<HTMLElement>>('stage');
@@ -209,12 +209,20 @@ import { GestureController } from '@gestures/lit';
 import { pinch } from '@gestures/recognizers';
 
 export class ZoomBox extends LitElement {
-  // Shadow DOM & moveBefore()-safe ReactiveController
+  // Shadow DOM, moveBefore(), & cross-realm adopt()-safe ReactiveController
   readonly gestures = new GestureController(this, {
     sensors: standardSensors(),
     plugins: standardPlugins(),
     gestures: [pinch({ onMove: (e) => console.log('scale', e.scale) })],
   });
+
+  connectedMoveCallback() {
+    this.gestures.hostMoved();
+  }
+
+  adoptedCallback() {
+    this.gestures.hostAdopted();
+  }
 
   override render() {
     return html\`<slot></slot>\`;
@@ -412,9 +420,10 @@ export function mountCodeTabs(root: HTMLElement): () => void {
 
   root.append(tablist, panelsHost, statusLive);
 
-  // Touch/pen swipe between example tabs when the active code block is not horizontally scrollable in that direction
+  // Touch/pen swipe between example tabs while preserving active text selection (W108)
   const swipeHandle = attach(panelsHost, {
     sensors: [pointerSensor({ allowedDeviceKinds: ['touch', 'pen'] })],
+    plugins: [selectionArbiterPlugin({ allowTouchSwipeOnText: true })],
     touchActionMode: 'manual',
     gestures: [
       swipe({

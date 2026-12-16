@@ -66,19 +66,19 @@ const byId = <T extends HTMLElement | SVGSVGElement>(id: string): T => {
 
 const round = (n: number, d = 1): number => Math.round(n * 10 ** d) / 10 ** d;
 
-function createStageProjector(stage: HTMLElement): {
+function createStageProjector(
+  stage: HTMLElement,
+  isBusy: () => boolean,
+): {
   readonly projector: CoordinateProjector;
   readonly getSize: () => { readonly width: number; readonly height: number };
 } {
   let rect = stage.getBoundingClientRect();
+  // viewportMetricsPlugin triggers invalidate() on scroll/resize/DPR; never force layout reflow mid-drag (W113)
   const refresh = () => {
+    if (isBusy()) return;
     rect = stage.getBoundingClientRect();
   };
-  if (typeof ResizeObserver === 'function') {
-    new ResizeObserver(refresh).observe(stage);
-  }
-  window.addEventListener('scroll', refresh, { passive: true, capture: true });
-  window.addEventListener('resize', refresh, { passive: true });
 
   return {
     projector: {
@@ -96,6 +96,7 @@ function createStageProjector(stage: HTMLElement): {
 }
 
 function boot(): void {
+  const pageAc = new AbortController();
   const presetSelect = byId<HTMLSelectElement>('presetSelect');
   const presetChips = byId<HTMLElement>('presetChips');
   const resetAllBtn = byId<HTMLButtonElement>('resetAllBtn');
@@ -117,6 +118,7 @@ function boot(): void {
   const hudGestureName = byId<HTMLElement>('hudGestureName');
   const hudStatePill = byId<HTMLElement>('hudStatePill');
   const stageAnnouncer = document.getElementById('stageAnnouncer');
+  const stageAnnouncerB = document.getElementById('stageAnnouncerB');
 
   const telGesture = byId<HTMLElement>('telGesture');
   const telModality = byId<HTMLElement>('telModality');
@@ -144,9 +146,10 @@ function boot(): void {
   const auditWarnings = byId<HTMLElement>('auditWarnings');
 
   const stageCtrl = new TransformStageController(transformCard, cardTransformMeta);
-  observeReducedMotion(window, (reduced) => stageCtrl.setReducedMotion(reduced));
+  const unsubMotion = observeReducedMotion(window, (reduced) => stageCtrl.setReducedMotion(reduced));
 
-  const { projector, getSize } = createStageProjector(stage);
+  let activeContacts: readonly DirectContact[] = [];
+  const { projector, getSize } = createStageProjector(stage, () => activeContacts.length > 0);
   const recorder = new DomTraceRecorder();
   recorder.start(stage);
 
@@ -155,6 +158,7 @@ function boot(): void {
   let persist = false;
   let childClicks = 0;
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
+  let announcerSlot = 0;
 
   const startEpochMs = performance.now();
   let logSeq = 0;
@@ -168,7 +172,26 @@ function boot(): void {
   let originTy = 0;
   let originScale = 1;
   let originRot = 0;
-  let activeContacts: readonly DirectContact[] = [];
+
+  // TAT08: Progressive ariaNotify with dual-slot polite live regions so repeated announcements always fire
+  const announcePolite = (message: string) => {
+    const docNotify = document as Document & { ariaNotify?: (msg: string, opts?: { priority?: string }) => void };
+    if (typeof docNotify.ariaNotify === 'function') {
+      try {
+        docNotify.ariaNotify(message, { priority: 'normal' });
+        return;
+      } catch {
+        // Fall through to dual-slot live region
+      }
+    }
+    const slots = [stageAnnouncer, stageAnnouncerB].filter((el): el is HTMLElement => el !== null);
+    if (slots.length === 0) return;
+    const slot = slots[announcerSlot % slots.length] as HTMLElement;
+    const other = slots[(announcerSlot + 1) % slots.length];
+    announcerSlot++;
+    if (other && other !== slot) other.textContent = '';
+    slot.textContent = message;
+  };
 
   const renderLogs = () => {
     logCount.textContent = String(logs.length);
@@ -223,9 +246,7 @@ function boot(): void {
     hudGestureName.textContent = name;
     hudStatePill.textContent = state;
     cardGestureLabel.textContent = name;
-    if (stageAnnouncer && state !== 'changed') {
-      stageAnnouncer.textContent = `${name} (${state})`;
-    }
+    if (state !== 'changed') announcePolite(`${name} (${state})`);
 
     telGesture.textContent = name;
     telModality.textContent = `${modality} · ${state}`;
@@ -806,71 +827,130 @@ function boot(): void {
 
   centerBtn.addEventListener('click', () => stageCtrl.reset(true));
 
-  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed through handle.trigger()
+  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed through handle.trigger() + polite announcement (WAT01 / TAT08)
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-stage-action]')) {
-    btn.addEventListener('click', () => {
-      if (!handle) return;
-      const action = btn.dataset['stageAction'];
-      const t = performance.now();
-      if (action === 'pan-left') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: t, isTrusted: true });
-      else if (action === 'pan-right') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 24, deltaY: 0, timeStamp: t, isTrusted: true });
-      else if (action === 'pan-up') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -24, timeStamp: t, isTrusted: true });
-      else if (action === 'pan-down') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: t, isTrusted: true });
-      else if (action === 'zoom-in') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: t, isTrusted: true });
-      else if (action === 'zoom-out') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1 / 1.2, timeStamp: t, isTrusted: true });
-      else if (action === 'rot-cw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: Math.PI / 12, timeStamp: t, isTrusted: true });
-      else if (action === 'rot-ccw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: -Math.PI / 12, timeStamp: t, isTrusted: true });
-    });
+    btn.addEventListener(
+      'click',
+      () => {
+        if (!handle) return;
+        const action = btn.dataset['stageAction'];
+        const t = performance.now();
+        const before = { ...stageCtrl.current };
+        if (action === 'pan-left') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: t, isTrusted: true });
+        else if (action === 'pan-right') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 24, deltaY: 0, timeStamp: t, isTrusted: true });
+        else if (action === 'pan-up') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -24, timeStamp: t, isTrusted: true });
+        else if (action === 'pan-down') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: t, isTrusted: true });
+        else if (action === 'zoom-in') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: t, isTrusted: true });
+        else if (action === 'zoom-out') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1 / 1.2, timeStamp: t, isTrusted: true });
+        else if (action === 'rot-cw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: Math.PI / 12, timeStamp: t, isTrusted: true });
+        else if (action === 'rot-ccw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: -Math.PI / 12, timeStamp: t, isTrusted: true });
+
+        // Fallback when preset gates pan behind sequence(hold, pan) so toolbar controls never silently no-op (WAT01)
+        const unchanged =
+          stageCtrl.current.tx === before.tx &&
+          stageCtrl.current.ty === before.ty &&
+          stageCtrl.current.scale === before.scale &&
+          stageCtrl.current.rotDeg === before.rotDeg;
+        if (unchanged && config.sequenceHoldToPan) {
+          if (action === 'pan-left') stageCtrl.apply({ tx: before.tx - 24 });
+          else if (action === 'pan-right') stageCtrl.apply({ tx: before.tx + 24 });
+          else if (action === 'pan-up') stageCtrl.apply({ ty: before.ty - 24 });
+          else if (action === 'pan-down') stageCtrl.apply({ ty: before.ty + 24 });
+          else if (action === 'zoom-in') stageCtrl.apply({ scale: before.scale * 1.2 });
+          else if (action === 'zoom-out') stageCtrl.apply({ scale: before.scale / 1.2 });
+          else if (action === 'rot-cw') stageCtrl.apply({ rotDeg: before.rotDeg + 15 });
+          else if (action === 'rot-ccw') stageCtrl.apply({ rotDeg: before.rotDeg - 15 });
+          showDetected(`Semantic ${btn.getAttribute('aria-label') ?? action ?? 'action'}`, 'ended', 'semantic', {
+            action,
+            transform: stageCtrl.current,
+          });
+          return;
+        }
+        const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
+        const cur = stageCtrl.current;
+        announcePolite(`${label}: (${Math.round(cur.tx)}, ${Math.round(cur.ty)}) px, ${cur.scale.toFixed(2)}x, ${Math.round(cur.rotDeg)} degrees`);
+      },
+      { signal: pageAc.signal },
+    );
   }
 
-  childButton.addEventListener('click', () => {
-    childClicks++;
-    childClickCount.textContent = String(childClicks);
-    showDetected('Child Button Click', 'click', 'dom', { clicks: childClicks, preservedByDeferredCapture: true });
-    pushLog('lifecycle', 'ChildButtonClick', `native click #${childClicks}`);
-  });
+  childButton.addEventListener(
+    'click',
+    () => {
+      childClicks++;
+      childClickCount.textContent = String(childClicks);
+      showDetected('Child Button Click', 'click', 'dom', { clicks: childClicks, preservedByDeferredCapture: true });
+      pushLog('lifecycle', 'ChildButtonClick', `native click #${childClicks}`);
+    },
+    { signal: pageAc.signal },
+  );
 
-  filterLifecycle.addEventListener('change', renderLogs);
-  filterMove.addEventListener('change', renderLogs);
-  filterFrame.addEventListener('change', renderLogs);
-  filterAnomaly.addEventListener('change', renderLogs);
-  clearLogBtn.addEventListener('click', () => {
-    logs.length = 0;
-    recordedFrames.length = 0;
-    recorder.clear();
-    lastAnomalyCount = 0;
-    syncAnomalies();
-    renderLogs();
-  });
+  filterLifecycle.addEventListener('change', renderLogs, { signal: pageAc.signal });
+  filterMove.addEventListener('change', renderLogs, { signal: pageAc.signal });
+  filterFrame.addEventListener('change', renderLogs, { signal: pageAc.signal });
+  filterAnomaly.addEventListener('change', renderLogs, { signal: pageAc.signal });
+  clearLogBtn.addEventListener(
+    'click',
+    () => {
+      logs.length = 0;
+      recordedFrames.length = 0;
+      recorder.clear();
+      lastAnomalyCount = 0;
+      syncAnomalies();
+      renderLogs();
+    },
+    { signal: pageAc.signal },
+  );
 
-  copyPayloadBtn.addEventListener('click', () => {
-    if (!lastPayloadJson) return;
-    void navigator.clipboard
-      ?.writeText(lastPayloadJson)
-      .then(() => {
-        copyPayloadBtn.textContent = 'Copied!';
-        setTimeout(() => { copyPayloadBtn.textContent = 'Copy JSON'; }, 1200);
-      })
-      .catch(() => {
-        copyPayloadBtn.textContent = 'Copy failed';
-        setTimeout(() => { copyPayloadBtn.textContent = 'Copy JSON'; }, 1200);
-      });
-  });
+  copyPayloadBtn.addEventListener(
+    'click',
+    () => {
+      if (!lastPayloadJson) return;
+      void navigator.clipboard
+        ?.writeText(lastPayloadJson)
+        .then(() => {
+          copyPayloadBtn.textContent = 'Copied!';
+          setTimeout(() => { copyPayloadBtn.textContent = 'Copy JSON'; }, 1200);
+        })
+        .catch(() => {
+          copyPayloadBtn.textContent = 'Copy failed';
+          setTimeout(() => { copyPayloadBtn.textContent = 'Copy JSON'; }, 1200);
+        });
+    },
+    { signal: pageAc.signal },
+  );
 
-  copyTraceBtn.addEventListener('click', () => {
-    const jsonl = serializeTrace(recordedFrames);
-    if (!jsonl) return;
-    void navigator.clipboard
-      ?.writeText(jsonl)
-      .then(() => {
-        copyTraceBtn.textContent = 'Copied JSONL!';
-        setTimeout(() => { copyTraceBtn.textContent = 'Copy JSONL'; }, 1200);
-      })
-      .catch(() => {
-        copyTraceBtn.textContent = 'Copy failed';
-        setTimeout(() => { copyTraceBtn.textContent = 'Copy JSONL'; }, 1200);
-      });
-  });
+  copyTraceBtn.addEventListener(
+    'click',
+    () => {
+      const jsonl = serializeTrace(recordedFrames);
+      if (!jsonl) return;
+      void navigator.clipboard
+        ?.writeText(jsonl)
+        .then(() => {
+          copyTraceBtn.textContent = 'Copied JSONL!';
+          setTimeout(() => { copyTraceBtn.textContent = 'Copy JSONL'; }, 1200);
+        })
+        .catch(() => {
+          copyTraceBtn.textContent = 'Copy failed';
+          setTimeout(() => { copyTraceBtn.textContent = 'Copy JSONL'; }, 1200);
+        });
+    },
+    { signal: pageAc.signal },
+  );
+
+  window.addEventListener(
+    'pagehide',
+    () => {
+      if (flashTimer !== null) clearTimeout(flashTimer);
+      stageCtrl.stopSpring();
+      recorder.stop();
+      handle?.dispose();
+      unsubMotion();
+      pageAc.abort();
+    },
+    { once: true },
+  );
 
   mountEngine();
 }

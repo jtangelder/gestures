@@ -258,6 +258,9 @@ export function configForPreset(id: string): PlaygroundConfig {
 }
 
 export function readEnvRows(): readonly (readonly [string, string])[] {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return [['Environment', 'SSR / non-DOM runtime']];
+  }
   const mq = (q: string) =>
     typeof window.matchMedia === 'function' ? window.matchMedia(q).matches : false;
   const tokens = ['auto', 'manipulation', 'pan-x', 'pan-y', 'pan-x pinch-zoom', 'pan-y pinch-zoom', 'none'];
@@ -266,14 +269,27 @@ export function readEnvRows(): readonly (readonly [string, string])[] {
   );
   const elProto = typeof Element !== 'undefined' ? Element.prototype : null;
   const hasZoom = elProto !== null && 'currentCSSZoom' in elProto;
+  const hasMoveBefore = elProto !== null && 'moveBefore' in elProto;
+  const hasOverflow5 =
+    typeof CSS !== 'undefined' &&
+    typeof CSS.supports === 'function' &&
+    CSS.supports('selector(::scroll-button(right))');
+  const vv = window.visualViewport;
+  const hasVK = typeof navigator !== 'undefined' && 'virtualKeyboard' in navigator;
+  const hasDocPiP = 'documentPictureInPicture' in window;
   return [
     ['Viewport / DPR', `${window.innerWidth} × ${window.innerHeight} @ ${(window.devicePixelRatio || 1).toFixed(2)}x`],
+    ['VisualViewport', vv ? `${Math.round(vv.width)} × ${Math.round(vv.height)} @ ${vv.scale.toFixed(2)}x` : 'Unavailable'],
+    ['VirtualKeyboard API', hasVK ? 'Supported' : 'Fallback (VisualViewport)'],
     ['Max Touch Points', String(navigator.maxTouchPoints ?? 0)],
     ['Pointer / Hover', `${mq('(pointer: coarse)') ? 'coarse' : mq('(pointer: fine)') ? 'fine' : 'none'} · hover=${mq('(any-hover: hover)')}`],
     ['Reduced Motion', mq('(prefers-reduced-motion: reduce)') ? 'reduce' : 'no-preference'],
     ['getCoalescedEvents()', typeof PointerEvent !== 'undefined' && 'getCoalescedEvents' in PointerEvent.prototype ? 'Supported' : 'Unsupported'],
     ['WebKit GestureEvent', 'GestureEvent' in window ? 'Present (Safari/WebKit)' : 'Not present'],
     ['currentCSSZoom', hasZoom ? 'Native' : 'Flat-tree fallback'],
+    ['Element.moveBefore()', hasMoveBefore ? 'Supported' : 'Not supported'],
+    ['Document PiP', hasDocPiP ? 'Supported' : 'Not supported'],
+    ['CSS Overflow 5', hasOverflow5 ? '::scroll-button / ::scroll-marker' : 'Not supported'],
     ['CSS touch-action', unsupported.length === 0 ? 'All core tokens supported' : `Missing: ${unsupported.join(', ')}`],
   ];
 }

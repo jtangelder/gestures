@@ -43,6 +43,7 @@ function mountHeroDemo(): () => void {
   const hudLabel = document.getElementById('heroGestureLabel') as HTMLElement | null;
   const hudBadge = document.getElementById('heroStateBadge') as HTMLElement | null;
   const announcer = document.getElementById('heroAnnouncer') as HTMLElement | null;
+  const announcerB = document.getElementById('heroAnnouncerB') as HTMLElement | null;
   const modeDesc = document.getElementById('heroModeDesc') as HTMLElement | null;
   const modeCanvasBtn = document.getElementById('modeCanvasBtn') as HTMLButtonElement | null;
   const modeSequenceBtn = document.getElementById('modeSequenceBtn') as HTMLButtonElement | null;
@@ -73,10 +74,31 @@ function mountHeroDemo(): () => void {
   let springRaf: number | null = null;
   let idleResetTimer: ReturnType<typeof setTimeout> | null = null;
   let handle: GestureHandle | null = null;
+  let announcerSlot = 0;
 
   const unsubMotion = observeReducedMotion(window, (rm) => {
     reducedMotion = rm;
   });
+
+  // TAT08: Progressive ariaNotify with dual-slot polite live regions so identical actions always re-announce
+  const announcePolite = (message: string) => {
+    const docNotify = document as Document & { ariaNotify?: (msg: string, opts?: { priority?: string }) => void };
+    if (typeof docNotify.ariaNotify === 'function') {
+      try {
+        docNotify.ariaNotify(message, { priority: 'normal' });
+        return;
+      } catch {
+        // Fall through to dual-slot live region
+      }
+    }
+    const slots = [announcer, announcerB].filter((el): el is HTMLElement => el !== null);
+    if (slots.length === 0) return;
+    const slot = slots[announcerSlot % slots.length] as HTMLElement;
+    const other = slots[(announcerSlot + 1) % slots.length];
+    announcerSlot++;
+    if (other && other !== slot) other.textContent = '';
+    slot.textContent = message;
+  };
 
   const cancelSpring = () => {
     if (springRaf !== null) {
@@ -94,10 +116,8 @@ function mountHeroDemo(): () => void {
     hud.dataset['state'] = state;
     hudLabel.textContent = label;
     hudBadge.textContent = badge;
-    // Announce discrete milestones via dedicated sr-only live region (never spam 60 Hz active moves)
-    if (announcer && state === 'recognized') {
-      announcer.textContent = label;
-    }
+    // Announce discrete milestones via dual-slot polite announcer (never spam 60 Hz active moves)
+    if (state === 'recognized') announcePolite(label);
   };
 
   const clampSpringVel = (v: number) => Math.max(-900, Math.min(900, v));
@@ -381,16 +401,12 @@ function mountHeroDemo(): () => void {
     ];
   };
 
-  // Cached stage-local projector (never calls getBoundingClientRect inside pointermove)
+  // Cached stage-local projector (viewportMetricsPlugin triggers invalidate() on scroll/resize/DPR; never reflow mid-drag)
   let stageRect = stage.getBoundingClientRect();
   const refreshRect = () => {
+    if (activeContacts.length > 0) return;
     stageRect = stage.getBoundingClientRect();
   };
-  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(refreshRect) : null;
-  ro?.observe(stage);
-  const rectAc = new AbortController();
-  window.addEventListener('scroll', refreshRect, { passive: true, capture: true, signal: rectAc.signal });
-  window.addEventListener('resize', refreshRect, { passive: true, signal: rectAc.signal });
 
   const stageProjector: CoordinateProjector = {
     id: 'hero-stage-local',
@@ -436,7 +452,7 @@ function mountHeroDemo(): () => void {
     );
 
     handle?.dispose();
-    refreshRect();
+    stageRect = stage.getBoundingClientRect();
     handle = attach(stage, {
       sensors: standardSensors(),
       plugins: [...standardPlugins(), rafSchedulePlugin()],
@@ -457,16 +473,32 @@ function mountHeroDemo(): () => void {
     clearHoldStyles();
     cardTitle.textContent = mode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
     setHud('Reset to origin', 'idle', 'idle');
-    if (announcer) announcer.textContent = 'Reset to origin';
+    announcePolite('Reset to origin');
     springToRest();
   });
 
-  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed through handle.trigger()
+  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents work in BOTH canvas and sequence modes (WAT01 / TAT08)
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-hero-action]')) {
     btn.addEventListener('click', () => {
       if (!handle) return;
       const action = btn.dataset['heroAction'];
       const t = performance.now();
+      if (mode === 'sequence') {
+        cancelSpring();
+        if (action === 'pan-left') pose = { ...pose, x: pose.x - 24 };
+        else if (action === 'pan-right') pose = { ...pose, x: pose.x + 24 };
+        else if (action === 'pan-up') pose = { ...pose, y: pose.y - 24 };
+        else if (action === 'pan-down') pose = { ...pose, y: pose.y + 24 };
+        else if (action === 'zoom-in') pose = { ...pose, scale: Math.min(3, pose.scale * 1.2) };
+        else if (action === 'zoom-out') pose = { ...pose, scale: Math.max(0.4, pose.scale / 1.2) };
+        else if (action === 'rot-cw') pose = { ...pose, rotDeg: pose.rotDeg + 15 };
+        else if (action === 'rot-ccw') pose = { ...pose, rotDeg: pose.rotDeg - 15 };
+        renderPose();
+        const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
+        cardTitle.textContent = label;
+        setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)}) px`, 'changed', 'recognized');
+        return;
+      }
       if (action === 'pan-left') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: t, isTrusted: true });
       else if (action === 'pan-right') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 24, deltaY: 0, timeStamp: t, isTrusted: true });
       else if (action === 'pan-up') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -24, timeStamp: t, isTrusted: true });
@@ -475,6 +507,8 @@ function mountHeroDemo(): () => void {
       else if (action === 'zoom-out') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1 / 1.2, timeStamp: t, isTrusted: true });
       else if (action === 'rot-cw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: Math.PI / 12, timeStamp: t, isTrusted: true });
       else if (action === 'rot-ccw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: -Math.PI / 12, timeStamp: t, isTrusted: true });
+      const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
+      announcePolite(`${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}) px, ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`);
     });
   }
 
@@ -483,8 +517,6 @@ function mountHeroDemo(): () => void {
   return () => {
     cancelSpring();
     if (idleResetTimer) clearTimeout(idleResetTimer);
-    rectAc.abort();
-    ro?.disconnect();
     handle?.dispose();
     unsubMotion();
   };

@@ -104,7 +104,7 @@ body {
   line-height: 1.55;
   color: var(--text);
   background: var(--bg);
-  min-block-size: 100dvb;
+  min-block-size: 100svb;
   overflow-x: clip;
 }
 
@@ -439,7 +439,7 @@ a {
 .hero-stage {
   position: relative;
   inline-size: 100%;
-  min-block-size: clamp(270px, 38dvh, 340px);
+  min-block-size: clamp(270px, 38svh, 340px);
   display: grid;
   place-items: center;
   background-color: var(--surface-alt);

@@ -109,7 +109,7 @@ body {
   line-height: 1.45;
   color: var(--text);
   background: var(--bg);
-  min-block-size: 100dvb;
+  min-block-size: 100svb;
 }
 
 /* Keep >= 1rem on form controls so iOS Safari does not auto-zoom on focus */
@@ -439,7 +439,7 @@ summary:focus-visible {
 .stage {
   position: relative;
   inline-size: 100%;
-  min-block-size: clamp(290px, 46dvh, 450px);
+  min-block-size: clamp(290px, 46svh, 450px);
   border: 2px dashed var(--border);
   border-radius: var(--radius-md);
   background-color: var(--surface-alt);
