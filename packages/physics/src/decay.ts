@@ -47,12 +47,20 @@ export function decayHitBoundary(
   boundary: number,
   decelRate = IOS_DECEL_NORMAL,
 ): DecayBoundaryHit {
+  if (
+    !Number.isFinite(position) ||
+    !Number.isFinite(velocity) ||
+    !Number.isFinite(boundary) ||
+    !Number.isFinite(decelRate)
+  ) {
+    return { hit: false, timeSec: Infinity, velocity: 0 };
+  }
   const delta = boundary - position;
   if (delta === 0) return { hit: true, timeSec: 0, velocity };
   if (velocity === 0 || delta * velocity < 0) return { hit: false, timeSec: Infinity, velocity: 0 };
   const k = rateK(decelRate);
   const rem = 1 - (k * delta) / velocity;
-  if (rem <= 0) return { hit: false, timeSec: Infinity, velocity: 0 };
+  if (!(rem > 0)) return { hit: false, timeSec: Infinity, velocity: 0 };
   return { hit: true, timeSec: -Math.log(rem) / k, velocity: velocity * rem };
 }
 
@@ -62,7 +70,16 @@ export function projectAndroidSpline(
   friction = 0.015,
   ppi = 160,
 ): AndroidSplineResult {
-  if (!Number.isFinite(velocity) || velocity === 0) return { distance: 0, durationMs: 0 };
+  if (
+    !Number.isFinite(velocity) ||
+    velocity === 0 ||
+    !Number.isFinite(friction) ||
+    !(friction > 0) ||
+    !Number.isFinite(ppi) ||
+    !(ppi > 0)
+  ) {
+    return { distance: 0, durationMs: 0 };
+  }
   const phys = 9.80665 * 39.37 * ppi * 0.84;
   const fPhys = Math.max(1e-6, friction * phys);
   const l = Math.log((INFLEXION * Math.abs(velocity)) / fPhys);

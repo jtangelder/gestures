@@ -10,11 +10,14 @@ export interface FilteredPoint {
 }
 
 const alpha = (cutoff: number, dt: number): number => {
-  const tau = 2 * Math.PI * cutoff * dt;
-  return tau / (1 + tau);
+  const r = 2 * Math.PI * cutoff * dt;
+  return r > 0 ? 1 / (1 + 1 / r) : 0;
 };
 
-/** Vector-coupled isotropic 2D 1-Euro low-pass filter with dt <= 0 guard. */
+const nonNeg = (v: number | undefined, fallback: number): number =>
+  v !== undefined && Number.isFinite(v) ? Math.max(0, v) : fallback;
+
+/** Vector-coupled isotropic 2D 1-Euro low-pass filter with dt <= 0 and tiny-dt overflow guards. */
 export class OneEuroFilter2D {
   #minC: number;
   #beta: number;
@@ -27,9 +30,9 @@ export class OneEuroFilter2D {
   #dy = 0;
 
   constructor(o: OneEuroFilter2DOptions = {}) {
-    this.#minC = o.minCutoff ?? 1.0;
-    this.#beta = o.beta ?? 0.007;
-    this.#dC = o.dCutoff ?? 1.0;
+    this.#minC = nonNeg(o.minCutoff, 1.0);
+    this.#beta = nonNeg(o.beta, 0.007);
+    this.#dC = nonNeg(o.dCutoff, 1.0);
   }
 
   filter(timeStampMs: number, x: number, y: number): FilteredPoint {
@@ -48,9 +51,11 @@ export class OneEuroFilter2D {
     const dtMs = timeStampMs - this.#t;
     if (dtMs <= 0) return { x: this.#x, y: this.#y };
     const dt = dtMs * 0.001;
-    const ad = alpha(this.#dC, dt);
-    this.#dx += ad * ((x - this.#x) / dt - this.#dx);
-    this.#dy += ad * ((y - this.#y) / dt - this.#dy);
+    // Division-free exact identity for low-pass derivative avoids (dx / dt) overflow on tiny dt
+    const kd = 2 * Math.PI * this.#dC;
+    const inv = 1 / (1 + kd * dt);
+    this.#dx = (this.#dx + kd * (x - this.#x)) * inv;
+    this.#dy = (this.#dy + kd * (y - this.#y)) * inv;
     const a = alpha(this.#minC + this.#beta * Math.hypot(this.#dx, this.#dy), dt);
     this.#x += a * (x - this.#x);
     this.#y += a * (y - this.#y);

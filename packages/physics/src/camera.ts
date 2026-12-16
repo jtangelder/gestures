@@ -25,18 +25,22 @@ export function applyFocalTransform(
   delta: FocalDelta,
   bounds?: FocalBounds,
 ): CameraState {
-  const minS = bounds?.minScale ?? 1e-4;
-  const maxS = bounds?.maxScale ?? Infinity;
-  const scale = Math.min(maxS, Math.max(minS, state.scale * delta.deltaScale));
+  const minS =
+    bounds?.minScale !== undefined && Number.isFinite(bounds.minScale) ? Math.max(1e-4, bounds.minScale) : 1e-4;
+  const maxS =
+    bounds?.maxScale !== undefined && Number.isFinite(bounds.maxScale) ? Math.max(minS, bounds.maxScale) : Infinity;
+  const ds = Number.isFinite(delta.deltaScale) && delta.deltaScale > 0 ? delta.deltaScale : 1;
+  const dr = Number.isFinite(delta.deltaRotationRad) ? delta.deltaRotationRad : 0;
+  const scale = Math.min(maxS, Math.max(minS, state.scale * ds));
   const ratio = state.scale > 0 ? scale / state.scale : 1;
-  const c = Math.cos(delta.deltaRotationRad);
-  const s = Math.sin(delta.deltaRotationRad);
+  const c = Math.cos(dr);
+  const s = Math.sin(dr);
   const vx = state.x - delta.prevFocalX;
   const vy = state.y - delta.prevFocalY;
   return {
     x: delta.focalX + (vx * c - vy * s) * ratio,
     y: delta.focalY + (vx * s + vy * c) * ratio,
     scale,
-    rotationRad: state.rotationRad + delta.deltaRotationRad,
+    rotationRad: state.rotationRad + dr,
   };
 }

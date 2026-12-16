@@ -159,4 +159,67 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter (Task 10)', () => 
     expect(mid.done).toBe(false);
     expect(new OneEuroFilter2D().filter(10, 1, 2)).toEqual({ x: 1, y: 2 });
   });
+
+  it('matches WWDC23 SPRING_SNAPPY preset and guards NaN/Infinity/overflow across all physics primitives', () => {
+    // Apple WWDC23 SwiftUI .snappy default is duration=0.5, bounce=0.15
+    expect(SPRING_SNAPPY).toEqual({ duration: 0.5, bounce: 0.15 });
+
+    // Spring underflow & hostile inputs never produce NaN
+    for (const s of [
+      new Spring({ ...SPRING_SNAPPY, from: 0, to: 100 }),
+      new Spring({ ...SPRING_SMOOTH, from: 0, to: 100 }),
+      new Spring({ duration: 0.5, bounce: -0.5, from: 0, to: 100 }),
+      new Spring({ duration: Number.NaN, bounce: Number.NaN, from: 0, to: 100 }),
+    ]) {
+      expect(s.evaluate(Infinity)).toEqual({ value: 100, velocity: 0, done: true });
+      expect(s.evaluate(1e308)).toEqual({ value: 100, velocity: 0, done: true });
+      const nanRes = s.evaluate(Number.NaN);
+      expect(Number.isFinite(nanRes.value)).toBe(true);
+      expect(Number.isFinite(nanRes.velocity)).toBe(true);
+    }
+
+    // OneEuroFilter2D survives sub-femtosecond dt and negative/NaN options without NaN
+    const euroTiny = new OneEuroFilter2D({ minCutoff: -2, beta: -1, dCutoff: Number.NaN });
+    euroTiny.filter(0, 0, 0);
+    const tinyOut = euroTiny.filter(1e-305, 1e10, 1e10);
+    expect(Number.isFinite(tinyOut.x)).toBe(true);
+    expect(Number.isFinite(tinyOut.y)).toBe(true);
+    const nextOut = euroTiny.filter(16, 100, 100);
+    expect(Number.isFinite(nextOut.x)).toBe(true);
+    expect(Number.isFinite(nextOut.y)).toBe(true);
+
+    // rubberBand & rubberBandInverse never overflow to Infinity/NaN on huge offsets or NaN args
+    expect(rubberBand(1e306, 500, 0.55)).toBeCloseTo(500, 6);
+    expect(rubberBand(Infinity, 500, 0.55)).toBeCloseTo(500, 6);
+    expect(rubberBand(100, Number.NaN, 0.55)).toBe(0);
+    expect(rubberBand(100, 500, Number.NaN)).toBe(0);
+    expect(rubberBandInverse(1e306, 500, 0.55)).toBeGreaterThan(0);
+    expect(Number.isFinite(rubberBandInverse(1e306, 500, 0.55))).toBe(true);
+    expect(rubberBandInverse(50, Number.NaN, 0.55)).toBe(0);
+
+    // decayHitBoundary & projectAndroidSpline reject NaN and non-positive friction/ppi
+    expect(decayHitBoundary(0, Number.NaN, 100)).toEqual({ hit: false, timeSec: Infinity, velocity: 0 });
+    expect(decayHitBoundary(Number.NaN, 100, 100)).toEqual({ hit: false, timeSec: Infinity, velocity: 0 });
+    expect(decayHitBoundary(0, 100, 50, Number.NaN)).toEqual({ hit: false, timeSec: Infinity, velocity: 0 });
+    expect(projectAndroidSpline(1000, -0.01, 160)).toEqual({ distance: 0, durationMs: 0 });
+    expect(projectAndroidSpline(1000, Number.NaN, 160)).toEqual({ distance: 0, durationMs: 0 });
+    expect(projectAndroidSpline(1000, 0.015, 0)).toEqual({ distance: 0, durationMs: 0 });
+    expect(projectAndroidSpline(1000, 0.015, Number.NaN)).toEqual({ distance: 0, durationMs: 0 });
+
+    // applyFocalTransform clamps minScale >= 1e-4 and sanitizes non-finite/non-positive deltaScale & deltaRotationRad
+    const cam = applyFocalTransform(
+      { x: 10, y: 20, scale: 1, rotationRad: 0.5 },
+      { prevFocalX: 0, prevFocalY: 0, focalX: 0, focalY: 0, deltaScale: Number.NaN, deltaRotationRad: Number.NaN },
+      { minScale: -5, maxScale: 4 },
+    );
+    expect(cam.scale).toBe(1);
+    expect(cam.rotationRad).toBe(0.5);
+    expect(Number.isFinite(cam.x)).toBe(true);
+    const camNegScale = applyFocalTransform(
+      { x: 0, y: 0, scale: 1, rotationRad: 0 },
+      { prevFocalX: 0, prevFocalY: 0, focalX: 0, focalY: 0, deltaScale: -2, deltaRotationRad: 0 },
+      { minScale: -5 },
+    );
+    expect(camNegScale.scale).toBe(1);
+  });
 });
