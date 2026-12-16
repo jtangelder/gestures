@@ -3,14 +3,16 @@ import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { HarnessServer } from '../ios/harness-server.js';
 import {
+  clampToSafeTouchRegion,
   compileToW3cSegments,
   computeViewportTransform,
+  MOBILE_SAFE_INSETS,
   toScreenPoint,
 } from '../ios/w3c-actions.js';
 import { WebDriverClient } from '../ios/webdriver-client.js';
 
 describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
-  it('solves 2-tap affine viewport calibration accurately and rejects degenerate calibration taps', () => {
+  it('solves 2-tap affine viewport calibration accurately, enforces MOBILE_SAFE_INSETS, and rejects degenerate calibration taps', () => {
     const tf = computeViewportTransform(
       { screenX: 110, screenY: 240, clientX: 110, clientY: 142 },
       { screenX: 270, screenY: 440, clientX: 270, clientY: 342 },
@@ -24,6 +26,37 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     // Maps CSS viewport point (150, 200) -> iOS screen point (150, 298) & clamps bounds
     expect(toScreenPoint(150, 200, tf)).toEqual({ x: 150, y: 298 });
     expect(toScreenPoint(900, 900, tf)).toEqual({ x: 386, y: 840 });
+
+    // Ch. 37 / W118: MOBILE_SAFE_INSETS protects iOS edge-back (32pt), Dynamic Island (62pt), Home indicator (36pt), Android Predictive Back (44dp)
+    expect(clampToSafeTouchRegion(5, 10, { width: 390, height: 844 }, 'ios')).toEqual({
+      x: MOBILE_SAFE_INSETS.iosHorizontalEdgePt,
+      y: MOBILE_SAFE_INSETS.iosTopDynamicIslandPt,
+    });
+    expect(clampToSafeTouchRegion(385, 840, { width: 390, height: 844 }, 'ios')).toEqual({
+      x: 390 - MOBILE_SAFE_INSETS.iosHorizontalEdgePt,
+      y: 844 - MOBILE_SAFE_INSETS.iosBottomHomeIndicatorPt,
+    });
+    expect(clampToSafeTouchRegion(10, 10, { width: 412, height: 915 }, 'android')).toEqual({
+      x: MOBILE_SAFE_INSETS.androidEdgeBackDp,
+      y: 24,
+    });
+
+    const safeTf = computeViewportTransform(
+      { screenX: 110, screenY: 240, clientX: 110, clientY: 142 },
+      { screenX: 270, screenY: 440, clientX: 270, clientY: 342 },
+      {
+        screenMaxX: 390,
+        screenMaxY: 844,
+        safeInsets: {
+          left: MOBILE_SAFE_INSETS.iosHorizontalEdgePt,
+          right: MOBILE_SAFE_INSETS.iosHorizontalEdgePt,
+          top: MOBILE_SAFE_INSETS.iosTopDynamicIslandPt,
+          bottom: MOBILE_SAFE_INSETS.iosBottomHomeIndicatorPt,
+        },
+      },
+    );
+    expect(toScreenPoint(0, -100, safeTf)).toEqual({ x: 32, y: 62 });
+    expect(toScreenPoint(900, 900, safeTf)).toEqual({ x: 358, y: 808 });
 
     expect(() =>
       computeViewportTransform(
@@ -81,7 +114,7 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     expect(pinchSegments[0]?.sequences[0]?.actions.some((a) => a.type === 'pause' && a.duration >= 60)).toBe(true);
   });
 
-  it('drives W3C WebDriver session lifecycle (including Basic Auth headers and error reporting) over node:http', async () => {
+  it('drives W3C WebDriver session lifecycle (including Basic Auth headers, window rect, and error reporting) over node:http', async () => {
     const requests: Array<{ method: string; url: string; auth?: string | undefined; body?: unknown }> = [];
     const server = http.createServer((req, res) => {
       const chunks: Buffer[] = [];
@@ -94,6 +127,11 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
         if (req.method === 'POST' && req.url === '/wd/hub/session') {
           res.writeHead(200, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ value: { sessionId: 'sess-42', capabilities: { browserName: 'Safari' } } }));
+          return;
+        }
+        if (req.method === 'GET' && req.url === '/wd/hub/session/sess-42/window/rect') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ value: { x: 0, y: 0, width: 393, height: 852 } }));
           return;
         }
         if (req.method === 'GET' && req.url === '/wd/hub/session/sess-42/screenshot') {
@@ -117,6 +155,8 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
       expect(requests[0]?.auth).toBe(`Basic ${Buffer.from('demo:secret').toString('base64')}`);
 
       await client.navigate('http://127.0.0.1:4173/');
+      const rect = await client.getWindowRect();
+      expect(rect).toEqual({ x: 0, y: 0, width: 393, height: 852 });
       await client.performActions([]);
       await client.releaseActions();
       const png = await client.takeScreenshot();
@@ -126,6 +166,7 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
       expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
         'POST /wd/hub/session',
         'POST /wd/hub/session/sess-42/url',
+        'GET /wd/hub/session/sess-42/window/rect',
         'POST /wd/hub/session/sess-42/actions',
         'DELETE /wd/hub/session/sess-42/actions',
         'GET /wd/hub/session/sess-42/screenshot',

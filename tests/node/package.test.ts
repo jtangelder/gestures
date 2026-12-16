@@ -137,7 +137,7 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
     }
   });
 
-  it('imports all 5 core/runtime built ESM packages cleanly in plain Node SSR without DOM globals or global pollution', async () => {
+  it('imports all 11 built ESM packages (incl. all 6 adapters) cleanly in plain Node 22+ SSR without DOM globals or global pollution (T79 / W120)', async () => {
     await withExternalConsumer((consumerDir) => {
       const probeScript = path.join(consumerDir, 'ssr-probe.mjs');
       writeFileSync(
@@ -146,6 +146,9 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
 const globalsBefore = new Set(Object.keys(globalThis));
 if (typeof window !== 'undefined' || typeof document !== 'undefined') {
   throw new Error('Expected pure Node SSR environment without window/document');
+}
+if (typeof navigator !== 'object') {
+  throw new Error('Expected Node 22+ global navigator object in SSR probe');
 }
 
 const core = await import('@gestures/core');
@@ -156,13 +159,21 @@ const physics = await import('@gestures/physics');
 const recognizers = await import('@gestures/recognizers');
 const dom = await import('@gestures/dom');
 const devtools = await import('@gestures/devtools');
+const reactAdapter = await import('@gestures/react');
+const svelteAdapter = await import('@gestures/svelte');
+const solidAdapter = await import('@gestures/solid');
+const litAdapter = await import('@gestures/lit');
 
 const globalsAfter = Object.keys(globalThis).filter((k) => !globalsBefore.has(k));
 if (globalsAfter.length > 0) {
   throw new Error('Unexpected global pollution on import: ' + globalsAfter.join(', '));
 }
 
-// Verify key exports exist across all 5 packages and core subpaths
+// Vue and Angular peer frameworks intentionally define their own dev-mode globals (__VUE_*, ngDevMode)
+const vueAdapter = await import('@gestures/vue');
+const angularAdapter = await import('@gestures/angular');
+
+// Verify key exports exist across all 11 packages and core subpaths (incl. Round 2 opt-in modules)
 const checks = [
   ['core.GestureSession', typeof core.GestureSession === 'function'],
   ['core.simultaneous', typeof core.simultaneous === 'function'],
@@ -172,6 +183,8 @@ const checks = [
   ['core/testing.createManualClock', typeof coreTesting.createManualClock === 'function'],
   ['core/geometry.MultiTouchGeometry', typeof coreGeometry.MultiTouchGeometry === 'function'],
   ['core/geometry.projectLogicalAxes', typeof coreGeometry.projectLogicalAxes === 'function'],
+  ['core/geometry.tiltToSpherical', typeof coreGeometry.tiltToSpherical === 'function'],
+  ['core/geometry.sphericalToTilt', typeof coreGeometry.sphericalToTilt === 'function'],
   ['core/velocity.VelocityEngine', typeof coreVelocity.VelocityEngine === 'function'],
   ['physics.projectDecay', typeof physics.projectDecay === 'function'],
   ['physics.rubberBand', typeof physics.rubberBand === 'function'],
@@ -194,15 +207,39 @@ const checks = [
   ['dom.rafSchedulePlugin', typeof dom.rafSchedulePlugin === 'function'],
   ['dom.hoverSensor', typeof dom.hoverSensor === 'function'],
   ['dom.pointerSensor', typeof dom.pointerSensor === 'function'],
+  ['dom.selectionArbiterPlugin', typeof dom.selectionArbiterPlugin === 'function'],
+  ['dom.viewportStabilizerPlugin', typeof dom.viewportStabilizerPlugin === 'function'],
+  ['dom.contentRectProjector', typeof dom.contentRectProjector === 'function'],
+  ['dom.createDelegatedInkBridge', typeof dom.createDelegatedInkBridge === 'function'],
+  ['dom.normalizeStylusTelemetry', typeof dom.normalizeStylusTelemetry === 'function'],
+  ['dom.bindDismiss', typeof dom.bindDismiss === 'function'],
+  ['dom.observeDevicePixelRatio', typeof dom.observeDevicePixelRatio === 'function'],
   ['dom.DocumentCoordinator', typeof dom.DocumentCoordinator === 'function'],
   ['devtools.serializeTrace', typeof devtools.serializeTrace === 'function'],
   ['devtools.DomTraceRecorder', typeof devtools.DomTraceRecorder === 'function'],
   ['devtools.auditSurface', typeof devtools.auditSurface === 'function'],
+  ['react.useGestures', typeof reactAdapter.useGestures === 'function'],
+  ['react.useGestureRef', typeof reactAdapter.useGestureRef === 'function'],
+  ['vue.useGestures', typeof vueAdapter.useGestures === 'function'],
+  ['vue.vGesture', typeof vueAdapter.vGesture === 'object'],
+  ['svelte.gestures', typeof svelteAdapter.gestures === 'function'],
+  ['svelte.createGestureAttachment', typeof svelteAdapter.createGestureAttachment === 'function'],
+  ['solid.createGestures', typeof solidAdapter.createGestures === 'function'],
+  ['solid.gestureDirective', typeof solidAdapter.gestureDirective === 'function'],
+  ['angular.injectGestures', typeof angularAdapter.injectGestures === 'function'],
+  ['lit.GestureController', typeof litAdapter.GestureController === 'function'],
 ];
 const missing = checks.filter(([, ok]) => !ok).map(([name]) => name);
 if (missing.length > 0) {
   throw new Error('Missing expected exports: ' + missing.join(', '));
 }
+
+// Lit SSR guard: constructing & calling hostConnected/hostMoved/hostAdopted without window/document is a safe no-op (W120)
+const litCtrl = new litAdapter.GestureController({ addController() {}, removeController() {} }, { gestures: [recognizers.tap()] });
+litCtrl.hostConnected();
+litCtrl.hostMoved();
+litCtrl.hostAdopted();
+litCtrl.hostDisconnected();
 
 // Execute a live headless sequence(hold -> pan) inside plain Node SSR
 const clock = coreTesting.createManualClock(0);
@@ -327,6 +364,10 @@ export function mount(el) {
         'planar-homography',
         'PalmGuard',
         'OneEuroFilter2D',
+        'delegatedInk',
+        'selectionchange',
+        'visualViewport',
+        'contentRect',
       ]) {
         expect(panCode, `unused symbol "${excludedMarker}" leaked into pan-only bundle`).not.toContain(excludedMarker);
       }
@@ -366,7 +407,7 @@ export function makeTapSession(cb) {
 
   it('compiles external TypeScript consumers under NodeNext, Bundler, and pure ES2022 zero-DOM modes, and rejects invalid types', async () => {
     await withExternalConsumer((consumerDir) => {
-      // 1. Valid full-stack consumer exercising all 5 core/browser packages + combinators
+      // 1. Valid full-stack consumer exercising all 5 core/browser packages + combinators + Round 2 modules
       writeFileSync(
         path.join(consumerDir, 'valid-full.ts'),
         `
@@ -376,9 +417,15 @@ import {
   race,
   sequence,
   simultaneous,
+  type DirectContact,
   type InputFrame,
 } from '@gestures/core';
-import { MultiTouchGeometry, projectLogicalAxes } from '@gestures/core/geometry';
+import {
+  MultiTouchGeometry,
+  projectLogicalAxes,
+  sphericalToTilt,
+  tiltToSpherical,
+} from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import {
@@ -405,12 +452,19 @@ import {
 } from '@gestures/recognizers';
 import {
   attach,
+  bindDismiss,
+  contentRectProjector,
+  createDelegatedInkBridge,
   getDocumentCoordinator,
   hoverSensor,
+  normalizeStylusTelemetry,
+  observeDevicePixelRatio,
   pointerSensor,
   rafSchedulePlugin,
+  selectionArbiterPlugin,
   standardPlugins,
   standardSensors,
+  viewportStabilizerPlugin,
 } from '@gestures/dom';
 import {
   DomTraceRecorder,
@@ -427,10 +481,26 @@ export function wireConsumer(el: HTMLElement): () => void {
   const guard = new PalmGuard();
   const geometry = new MultiTouchGeometry();
   const velocity = new VelocityEngine();
+  const sph = tiltToSpherical(15, -10);
+  void sphericalToTilt(sph.altitudeAngle, sph.azimuthAngle);
   void projectLogicalAxes(10, 5, 'vertical-rl', 'ltr');
+  const ac = new AbortController();
+  const projector = contentRectProjector(el);
+  const ink = createDelegatedInkBridge(el);
+  const stopDpr = observeDevicePixelRatio(el.ownerDocument.defaultView, () => {});
+  const stopDismiss = bindDismiss(el.ownerDocument.defaultView, () => {}, ac.signal);
+  const normStylus: (c: DirectContact) => DirectContact = normalizeStylusTelemetry;
+  void normStylus;
   const handle = attach(el, {
+    signal: ac.signal,
+    projector,
     sensors: [...standardSensors(), pointerSensor(), hoverSensor()],
-    plugins: [...standardPlugins(), rafSchedulePlugin()],
+    plugins: [
+      ...standardPlugins(),
+      rafSchedulePlugin(),
+      selectionArbiterPlugin({ allowTouchSwipeOnText: true }),
+      viewportStabilizerPlugin(),
+    ],
     gestures: [
       simultaneous(
         pan({
@@ -485,9 +555,14 @@ export function wireConsumer(el: HTMLElement): () => void {
   const recorder = new DomTraceRecorder();
   recorder.start(el);
   void auditSurface(el);
+  handle.adopt();
   return () => {
     recorder.stop();
+    ink.dispose();
+    stopDpr();
+    stopDismiss();
     session.dispose();
+    ac.abort();
     handle.dispose();
   };
 }

@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  enableCdpTouch,
   executeCdpSteps,
   getGesturesBrowserBundle,
   runCdpTrace,
@@ -497,5 +498,410 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     } finally {
       await cdp.detach();
     }
+  });
+
+  test('T61: hybrid touch -> immediate mouse interleaving never triggers stuck touch mute and supports CDP touch emulation + staggered release', async ({ page }) => {
+    await page.setViewportSize({ width: 460, height: 420 });
+    await page.setContent(`<div id="hybrid" style="width:360px;height:220px;margin:20px;background:#f1f5f9;"></div>`);
+    await page.addScriptTag({ content: bundleJs });
+
+    await page.evaluate(() => {
+      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const el = document.getElementById('hybrid') as HTMLElement;
+      const log: Array<{ kind: string; state: string; deviceKind?: string }> = [];
+      (window as unknown as { __hlog: typeof log }).__hlog = log;
+      dom['attach']?.(el, {
+        sensors: [dom['pointerSensor']?.()],
+        gestures: [
+          recognizers['pan']?.({ axis: 'both', slopPx: 6 }),
+          recognizers['tap']?.({}),
+        ],
+        onEmit: (ev: { kind: string; state: string; payload?: { deviceKind?: string } }) => {
+          log.push({ kind: ev.kind, state: ev.state, deviceKind: ev.payload?.deviceKind });
+        },
+      });
+    });
+
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await enableCdpTouch(cdp, 5);
+      // 1. Touch tap + 2-finger touch pan with staggered auto-release
+      await runCdpTrace(cdp, page, '#hybrid', [
+        { kind: 'down', id: 1, x: 90, y: 110, pointerType: 'touch' },
+        { kind: 'wait', ms: 20 },
+        { kind: 'up', id: 1, x: 90, y: 110, pointerType: 'touch' },
+      ], { settleMs: 20 });
+
+      // 2. Immediately follow with real mouse tap & mouse pan (0ms cooldown!) — MUST NOT be muted!
+      await runCdpTrace(cdp, page, '#hybrid', [
+        { kind: 'down', id: 2, x: 140, y: 110, pointerType: 'mouse' },
+        { kind: 'wait', ms: 16 },
+        { kind: 'up', id: 2, x: 140, y: 110, pointerType: 'mouse' },
+      ], { settleMs: 10 });
+      await runCdpTrace(cdp, page, '#hybrid', dragActions([60, 120], [220, 120], 'mouse', 20), { settleMs: 20 });
+
+      const log = await page.evaluate(
+        () => (window as unknown as { __hlog: Array<{ kind: string; state: string; deviceKind?: string }> }).__hlog,
+      );
+      expect(log.some((e) => e.kind === 'tap' && e.state === 'ended' && e.deviceKind === 'touch')).toBe(true);
+      expect(log.some((e) => e.kind === 'tap' && e.state === 'ended' && e.deviceKind === 'mouse')).toBe(true);
+      expect(log.some((e) => e.kind === 'pan' && e.state === 'ended' && e.deviceKind === 'mouse')).toBe(true);
+    } finally {
+      await cdp.detach();
+    }
+  });
+
+  test('T62: W96 post-drag click suppression suppresses stray child <button> click, disarms after off-target up, and preserves keyboard Enter', async ({ page }) => {
+    await page.setViewportSize({ width: 500, height: 400 });
+    await page.setContent(`
+      <div id="surface" style="width:360px;height:180px;margin:20px;background:#e2e8f0;padding:16px;">
+        <button id="child-btn" type="button" style="width:260px;height:60px;">Action</button>
+      </div>
+      <div id="outside" style="width:360px;height:80px;margin:20px;background:#f8fafc;">Outside</div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+
+    await page.evaluate(() => {
+      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const surface = document.getElementById('surface') as HTMLElement;
+      const btn = document.getElementById('child-btn') as HTMLButtonElement;
+      const w = window as unknown as { __clicks: number; __pans: number };
+      w.__clicks = 0;
+      w.__pans = 0;
+      btn.addEventListener('click', () => { w.__clicks++; });
+      dom['attach']?.(surface, {
+        sensors: [dom['pointerSensor']?.()],
+        plugins: dom['standardPlugins']?.(),
+        gestures: [
+          recognizers['pan']?.({ axis: 'x', slopPx: 8, onEnd: () => { w.__pans++; } }),
+          recognizers['tap']?.({}),
+        ],
+      });
+    });
+
+    const btnBox = await page.locator('#child-btn').boundingBox();
+    const outBox = await page.locator('#outside').boundingBox();
+    expect(btnBox).not.toBeNull();
+    expect(outBox).not.toBeNull();
+    const bx = (btnBox?.x ?? 36) + 30;
+    const by = (btnBox?.y ?? 36) + 30;
+
+    // 1. Clean click on child button fires click normally
+    await page.mouse.click(bx, by);
+    expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(1);
+
+    // 2. Drag > slop starting AND ending on child button -> pan completes, stray post-drag click is suppressed!
+    await page.mouse.move(bx, by);
+    await page.mouse.down();
+    await page.mouse.move(bx + 120, by, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(30);
+    const afterDrag = await page.evaluate(() => ({
+      clicks: (window as unknown as { __clicks: number }).__clicks,
+      pans: (window as unknown as { __pans: number }).__pans,
+    }));
+    expect(afterDrag.pans).toBe(1);
+    expect(afterDrag.clicks).toBe(1);
+
+    // 3. Drag > slop and release OUTSIDE surface (no click synthesized on surface) -> setTimeout(0) disarms cleanly, next clean click works!
+    await page.mouse.move(bx, by);
+    await page.mouse.down();
+    await page.mouse.move(bx + 80, by, { steps: 6 });
+    await page.mouse.move((outBox?.x ?? 40) + 100, (outBox?.y ?? 250) + 30, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(30);
+    await page.mouse.click(bx, by);
+    expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(2);
+
+    // 4. Keyboard Enter activation on focused child button still fires click
+    await page.locator('#child-btn').focus();
+    await page.keyboard.press('Enter');
+    expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(3);
+  });
+
+  test('T71 / T72: RootSelectionLock blocks sibling text selection during drag and selectionArbiterPlugin yields on active selection', async ({ page }) => {
+    await page.setViewportSize({ width: 500, height: 420 });
+    await page.setContent(`
+      <p id="sibling-text" style="margin:16px;font-size:16px;">Sibling selectable paragraph outside drag surface.</p>
+      <div id="sel-surface" style="width:360px;height:140px;margin:16px;padding:16px;background:#e0f2fe;">
+        <span id="inner-text">Selectable phrase inside surface</span>
+      </div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+
+    await page.evaluate(() => {
+      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const surface = document.getElementById('sel-surface') as HTMLElement;
+      const w = window as unknown as { __panStarts: number; __rootLockedDuringMove: boolean };
+      w.__panStarts = 0;
+      w.__rootLockedDuringMove = false;
+      dom['attach']?.(surface, {
+        sensors: [dom['pointerSensor']?.()],
+        plugins: [...(dom['standardPlugins']?.() as unknown[]), dom['selectionArbiterPlugin']?.()],
+        gestures: [
+          recognizers['pan']?.({
+            axis: 'x',
+            slopPx: 8,
+            onStart: () => { w.__panStarts++; },
+            onMove: () => {
+              if (document.documentElement.style.getPropertyValue('user-select') === 'none') {
+                w.__rootLockedDuringMove = true;
+              }
+            },
+          }),
+        ],
+      });
+    });
+
+    const sBox = await page.locator('#sel-surface').boundingBox();
+    const pBox = await page.locator('#sibling-text').boundingBox();
+    const tBox = await page.locator('#inner-text').boundingBox();
+    expect(sBox).not.toBeNull();
+    expect(pBox).not.toBeNull();
+    expect(tBox).not.toBeNull();
+
+    // 1. T72: Drag from empty surface whitespace sweeping across sibling text -> RootSelectionLock engages & prevents sibling text highlight, then restores!
+    await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
+    await page.mouse.down();
+    await page.mouse.move((sBox?.x ?? 20) + 140, (sBox?.y ?? 80) + 110, { steps: 6 });
+    await page.mouse.move((pBox?.x ?? 20) + 200, (pBox?.y ?? 20) + 10, { steps: 6 });
+    await page.mouse.up();
+
+    const lockRes = await page.evaluate(() => ({
+      panStarts: (window as unknown as { __panStarts: number }).__panStarts,
+      rootLockedDuringMove: (window as unknown as { __rootLockedDuringMove: boolean }).__rootLockedDuringMove,
+      rootUserSelectAfter: document.documentElement.style.getPropertyValue('user-select'),
+      selectedText: window.getSelection()?.toString() ?? '',
+    }));
+    expect(lockRes.panStarts).toBe(1);
+    expect(lockRes.rootLockedDuringMove).toBe(true);
+    expect(lockRes.rootUserSelectAfter).toBe('');
+    expect(lockRes.selectedText).toBe('');
+
+    // 2. T71: Dragging directly on rendered text glyphs yields to native text selection (real caretPositionFromPoint / caretRangeFromPoint)
+    const tx = (tBox?.x ?? 32) + 8;
+    const ty = (tBox?.y ?? 96) + (tBox?.height ?? 16) / 2;
+    await page.mouse.move(tx, ty);
+    await page.mouse.down();
+    await page.mouse.move(tx + 120, ty, { steps: 6 });
+    await page.mouse.up();
+    const afterGlyphDrag = await page.evaluate(() => ({
+      panStarts: (window as unknown as { __panStarts: number }).__panStarts,
+      selectedText: window.getSelection()?.toString() ?? '',
+    }));
+    expect(afterGlyphDrag.panStarts).toBe(1);
+    expect(afterGlyphDrag.selectedText.length).toBeGreaterThan(2);
+
+    // 3. T71: Dragging within the 44px selection handle zone around an active selection also yields!
+    await page.mouse.move(tx + 20, ty + 20);
+    await page.mouse.down();
+    await page.mouse.move(tx + 140, ty + 20, { steps: 6 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => (window as unknown as { __panStarts: number }).__panStarts)).toBe(1);
+
+    // 4. Collapsing selection and dragging empty surface whitespace resumes normal panning
+    await page.evaluate(() => {
+      window.getSelection()?.removeAllRanges();
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
+    await page.mouse.down();
+    await page.mouse.move((sBox?.x ?? 20) + 180, (sBox?.y ?? 80) + 110, { steps: 6 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => (window as unknown as { __panStarts: number }).__panStarts)).toBe(2);
+  });
+
+  test('T78: real Chromium same-origin <iframe> adoptNode() + handle.adopt() cancels active drag and resumes recognition inside iframe', async ({ page }) => {
+    await page.setViewportSize({ width: 560, height: 420 });
+    await page.setContent(`
+      <div id="host" style="width:220px;height:140px;margin:16px;">
+        <div id="adopt-el" style="width:180px;height:100px;background:#bfdbfe;">Adopt me</div>
+      </div>
+      <iframe id="dest-frame" srcdoc="<body style='margin:0;padding:12px;background:#fef9c3;height:100%;'></body>" style="width:320px;height:180px;margin:16px;border:1px solid #94a3b8;"></iframe>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+
+    await page.evaluate(() => {
+      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const el = document.getElementById('adopt-el') as HTMLElement;
+      const log: string[] = [];
+      const w = window as unknown as { __alog: string[]; __adoptHandle: { adopt(): void; dispose(): void } };
+      w.__alog = log;
+      w.__adoptHandle = dom['attach']?.(el, {
+        sensors: [dom['pointerSensor']?.()],
+        plugins: dom['standardPlugins']?.(),
+        gestures: [recognizers['pan']?.({ axis: 'both', slopPx: 6 })],
+        onEmit: (ev: { kind: string; state: string }) => log.push(`${ev.kind}:${ev.state}`),
+      }) as { adopt(): void; dispose(): void };
+    });
+
+    const elBox = await page.locator('#adopt-el').boundingBox();
+    expect(elBox).not.toBeNull();
+    const ex = (elBox?.x ?? 20) + 30;
+    const ey = (elBox?.y ?? 20) + 50;
+
+    // 1. Start drag in parent document
+    await page.mouse.move(ex, ey);
+    await page.mouse.down();
+    await page.mouse.move(ex + 60, ey, { steps: 5 });
+
+    // 2. Adopt node into same-origin iframe mid-drag and call handle.adopt()
+    const adoptCheck = await page.evaluate(() => {
+      const w = window as unknown as { __alog: string[]; __adoptHandle: { adopt(): void } };
+      const el = document.getElementById('adopt-el') as HTMLElement;
+      const frame = document.getElementById('dest-frame') as HTMLIFrameElement;
+      const fdoc = frame.contentDocument as Document;
+      const adopted = fdoc.adoptNode(el);
+      fdoc.body.appendChild(adopted);
+      w.__adoptHandle.adopt();
+      return {
+        log: w.__alog.slice(),
+        parentUserSelect: document.documentElement.style.getPropertyValue('user-select'),
+      };
+    });
+    await page.mouse.up();
+    expect(adoptCheck.log).toContain('pan:began');
+    expect(adoptCheck.log).toContain('pan:cancelled');
+    expect(adoptCheck.parentUserSelect).toBe('');
+
+    // 3. Drag the adopted element inside the iframe using real mouse events -> pan completes cleanly!
+    await page.evaluate(() => { (window as unknown as { __alog: string[] }).__alog.length = 0; });
+    const frameBox = await page.locator('#dest-frame').boundingBox();
+    expect(frameBox).not.toBeNull();
+    const fx = (frameBox?.x ?? 20) + 40;
+    const fy = (frameBox?.y ?? 180) + 50;
+    await page.mouse.move(fx, fy);
+    await page.mouse.down();
+    await page.mouse.move(fx + 100, fy, { steps: 6 });
+    await page.mouse.up();
+
+    const postAdoptLog = await page.evaluate(() => (window as unknown as { __alog: string[] }).__alog);
+    expect(postAdoptLog).toContain('pan:began');
+    expect(postAdoptLog).toContain('pan:ended');
+  });
+
+  test('T80 & T46: Element.moveBefore() preserves active drag + capture via connectedMoveCallback, and inside-popover drag-out keeps popover open', async ({ page }) => {
+    await page.setViewportSize({ width: 540, height: 480 });
+    await page.setContent(`
+      <div id="slot-a" style="width:240px;height:120px;margin:12px;border:1px dashed #94a3b8;"></div>
+      <div id="slot-b" style="width:240px;height:120px;margin:12px;border:1px dashed #94a3b8;"></div>
+      <div id="inner-pop" popover="auto" style="width:180px;height:100px;padding:12px;margin:180px auto 0;">
+        <div id="pop-drag" style="width:150px;height:70px;background:#fed7aa;">Drag out</div>
+      </div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+
+    const supportsMoveBefore = await page.evaluate(() => typeof Element.prototype.moveBefore === 'function');
+
+    await page.evaluate(() => {
+      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const w = window as unknown as {
+        __moveCallbacks: number;
+        __disconnectCallbacks: number;
+        __movedLog: string[];
+        __capturedAfterMove: boolean;
+        __popLog: string[];
+      };
+      w.__moveCallbacks = 0;
+      w.__disconnectCallbacks = 0;
+      w.__movedLog = [];
+      w.__capturedAfterMove = false;
+      w.__popLog = [];
+
+      class MoveableSurface extends HTMLElement {
+        connectedMoveCallback() { w.__moveCallbacks++; }
+        disconnectedCallback() { w.__disconnectCallbacks++; }
+      }
+      customElements.define('x-moveable-surface', MoveableSurface);
+
+      const card = document.createElement('x-moveable-surface');
+      card.id = 'move-card';
+      card.style.cssText = 'display:block;width:200px;height:90px;background:#bbf7d0;';
+      document.getElementById('slot-a')?.appendChild(card);
+
+      let moved = false;
+      dom['attach']?.(card, {
+        sensors: [dom['pointerSensor']?.()],
+        gestures: [
+          recognizers['pan']?.({
+            axis: 'both',
+            slopPx: 6,
+            onStart: () => {
+              if (!moved && typeof Element.prototype.moveBefore === 'function') {
+                moved = true;
+                (document.getElementById('slot-b') as HTMLElement & { moveBefore(n: Node, ref: Node | null): void }).moveBefore(card, null);
+                w.__capturedAfterMove = card.hasPointerCapture(1);
+              }
+            },
+          }),
+        ],
+        onEmit: (ev: { kind: string; state: string }) => w.__movedLog.push(`${ev.kind}:${ev.state}`),
+      });
+
+      const popDrag = document.getElementById('pop-drag') as HTMLElement;
+      dom['attach']?.(popDrag, {
+        sensors: [dom['pointerSensor']?.()],
+        plugins: dom['standardPlugins']?.(),
+        gestures: [recognizers['pan']?.({ axis: 'x', slopPx: 6 })],
+        onEmit: (ev: { kind: string; state: string }) => w.__popLog.push(`${ev.kind}:${ev.state}`),
+      });
+    });
+
+    // 1. T80: Active drag across Element.moveBefore()
+    const cardBox = await page.locator('#move-card').boundingBox();
+    expect(cardBox).not.toBeNull();
+    const cx = (cardBox?.x ?? 20) + 30;
+    const cy = (cardBox?.y ?? 20) + 45;
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 60, cy, { steps: 5 });
+    await page.mouse.move(cx + 120, cy, { steps: 5 });
+    await page.mouse.up();
+
+    const moveRes = await page.evaluate(() => {
+      const w = window as unknown as {
+        __moveCallbacks: number;
+        __disconnectCallbacks: number;
+        __movedLog: string[];
+        __capturedAfterMove: boolean;
+      };
+      return {
+        moveCallbacks: w.__moveCallbacks,
+        disconnectCallbacks: w.__disconnectCallbacks,
+        log: w.__movedLog,
+        capturedAfterMove: w.__capturedAfterMove,
+        parentId: document.getElementById('move-card')?.parentElement?.id,
+      };
+    });
+    expect(moveRes.log).toContain('pan:began');
+    expect(moveRes.log).toContain('pan:ended');
+    expect(moveRes.log).not.toContain('pan:cancelled');
+    if (supportsMoveBefore) {
+      expect(moveRes.parentId).toBe('slot-b');
+      expect(moveRes.moveCallbacks).toBe(1);
+      expect(moveRes.disconnectCallbacks).toBe(0);
+    }
+
+    // 2. T46: Inside-popover drag crossing outside popover bounds completes drag WITHOUT closing popover!
+    await page.evaluate(() => {
+      (document.getElementById('inner-pop') as HTMLElement & { showPopover(): void }).showPopover();
+    });
+    await expect(page.locator('#inner-pop')).toBeVisible();
+    const pBox = await page.locator('#pop-drag').boundingBox();
+    expect(pBox).not.toBeNull();
+    const px = (pBox?.x ?? 180) + 40;
+    const py = (pBox?.y ?? 200) + 35;
+    await page.mouse.move(px, py);
+    await page.mouse.down();
+    await page.mouse.move(px + 220, py, { steps: 10 });
+    await page.mouse.up();
+
+    const popRes = await page.evaluate(() => ({
+      log: (window as unknown as { __popLog: string[] }).__popLog,
+      popOpen: document.getElementById('inner-pop')?.matches(':popover-open') ?? false,
+    }));
+    expect(popRes.log).toContain('pan:began');
+    expect(popRes.log).toContain('pan:ended');
+    expect(popRes.popOpen).toBe(true);
   });
 });

@@ -52,24 +52,31 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await expect(page.locator('#heroGestureLabel')).toContainText(/Pan ended/i);
 
   // Interactive hero stage: pan around then fast flick triggers Swipe right on release
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const cdp = await page.context().newCDPSession(page);
+  let tSec = Date.now() / 1000;
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
+    timestamp: tSec,
     touchPoints: [{ id: 1, x: cx, y: cy }],
   });
+  tSec += 0.016;
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchMove',
+    timestamp: tSec,
     touchPoints: [{ id: 1, x: cx - 50, y: cy }],
   });
   await expect(page.locator('#heroGestureLabel')).toContainText(/Pan/i);
   for (let i = 1; i <= 4; i++) {
-    await page.waitForTimeout(10);
+    tSec += 0.014;
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
+      timestamp: tSec,
       touchPoints: [{ id: 1, x: cx - 50 + i * 32, y: cy }],
     });
   }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  tSec += 0.008;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
   await expect(page.locator('#heroGestureLabel')).toContainText(/Swipe right/i);
   await expect(page.locator('#heroCardTitle')).toHaveText('Swipe right');
 
@@ -81,21 +88,34 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   // Switch hero mode to Hold -> Drag Sequence and verify sequence pan + flick swipe
   await page.locator('#modeSequenceBtn').click();
   await expect(page.locator('#modeSequenceBtn')).toHaveAttribute('aria-pressed', 'true');
+  tSec = Date.now() / 1000;
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
+    timestamp: tSec,
     touchPoints: [{ id: 1, x: cx, y: cy }],
   });
-  await page.waitForTimeout(360);
+  await sleep(360);
   await expect(page.locator('#heroCard')).toHaveAttribute('data-hold', 'lifted');
-  for (let i = 1; i <= 4; i++) {
-    await page.waitForTimeout(10);
+  tSec = Date.now() / 1000;
+  for (let i = 1; i <= 3; i++) {
+    tSec += 0.014;
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
-      touchPoints: [{ id: 1, x: cx + i * 30, y: cy + 5 }],
+      timestamp: tSec,
+      touchPoints: [{ id: 1, x: cx + i * 24, y: cy + 5 }],
     });
   }
   await expect(page.locator('#heroGestureLabel')).toContainText(/Sequence Pan/i);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  for (let i = 4; i <= 6; i++) {
+    tSec += 0.014;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      timestamp: tSec,
+      touchPoints: [{ id: 1, x: cx + i * 32, y: cy + 5 }],
+    });
+  }
+  tSec += 0.008;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
   await expect(page.locator('#heroGestureLabel')).toContainText(/Hold → Swipe right/i);
   await cdp.detach();
 

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import {
   compileToCdpSteps,
   type CdpBatchStep,
+  type CompileCdpOptions,
   type ElementBox,
   type TraceAction,
 } from './trace-ir.js';
@@ -48,104 +49,149 @@ export async function getGesturesBrowserBundle(): Promise<string> {
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** Enables Chromium CDP multi-touch emulation with up to `maxTouchPoints` simultaneous touches (Ch. 37 §38.2). */
+export async function enableCdpTouch(cdp: CDPSession, maxTouchPoints = 5): Promise<void> {
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints });
+}
+
+export interface ExecuteCdpOptions {
+  /** Pass deterministic Unix-second virtual timestamps to CDP Input calls instead of wall-clock jitter. */
+  readonly useVirtualTimestamps?: boolean;
+  /** Starting Unix-second virtual timestamp (defaults to `Date.now() / 1000`). */
+  readonly initialTimestampSec?: number;
+  /** Dispatch `touchCancel` in `finally` if an error occurs while touch points are active (default true). */
+  readonly releaseOnError?: boolean;
+}
+
 /** Executes compiled `CdpBatchStep[]` on a reused Chromium `CDPSession`. */
-export async function executeCdpSteps(cdp: CDPSession, steps: readonly CdpBatchStep[]): Promise<void> {
-  for (const step of steps) {
-    switch (step.type) {
-      case 'wait':
-        if (step.ms > 0) await sleep(step.ms);
-        break;
-      case 'touchStart':
-      case 'touchMove':
-      case 'touchEnd':
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: step.type,
-          touchPoints: step.points.map((p) => ({
-            id: p.id,
-            x: p.x,
-            y: p.y,
-            radiusX: 8,
-            radiusY: 8,
-            force: p.force ?? 0.5,
-          })),
-        });
-        break;
-      case 'touchCancel':
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
-        break;
-      case 'mouseMove':
-      case 'mouseDown':
-      case 'mouseUp': {
-        const type =
-          step.type === 'mouseMove'
-            ? 'mouseMoved'
-            : step.type === 'mouseDown'
-              ? 'mousePressed'
-              : 'mouseReleased';
-        const button =
-          step.type === 'mouseMove' && step.button === 'none'
-            ? step.buttons & 1
-              ? 'left'
-              : step.buttons & 2
-                ? 'right'
-                : step.buttons & 4
-                  ? 'middle'
-                  : 'none'
-            : step.button;
-        await cdp.send('Input.dispatchMouseEvent', {
-          type,
-          x: step.x,
-          y: step.y,
-          button,
-          buttons: step.buttons,
-          clickCount: step.type === 'mouseMove' ? 0 : 1,
-          pointerType: 'mouse',
-        });
-        break;
+export async function executeCdpSteps(
+  cdp: CDPSession,
+  steps: readonly CdpBatchStep[],
+  opts?: ExecuteCdpOptions,
+): Promise<void> {
+  const useVTime = Boolean(opts?.useVirtualTimestamps);
+  let vTimeSec = opts?.initialTimestampSec ?? Date.now() / 1000;
+  const releaseOnError = opts?.releaseOnError ?? true;
+  let touchActive = false;
+  let failed = false;
+
+  try {
+    for (const step of steps) {
+      const tsField = useVTime ? { timestamp: vTimeSec } : {};
+      switch (step.type) {
+        case 'wait':
+          if (step.ms > 0) {
+            vTimeSec += step.ms / 1000;
+            if (!useVTime) await sleep(step.ms);
+          }
+          break;
+        case 'touchStart':
+        case 'touchMove':
+        case 'touchEnd':
+          touchActive = step.type !== 'touchEnd' || step.points.length > 0;
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: step.type,
+            ...tsField,
+            touchPoints: step.points.map((p) => ({
+              id: p.id,
+              x: p.x,
+              y: p.y,
+              radiusX: 8,
+              radiusY: 8,
+              force: p.force ?? 0.5,
+            })),
+          });
+          break;
+        case 'touchCancel':
+          touchActive = false;
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', ...tsField, touchPoints: [] });
+          break;
+        case 'mouseMove':
+        case 'mouseDown':
+        case 'mouseUp': {
+          const type =
+            step.type === 'mouseMove'
+              ? 'mouseMoved'
+              : step.type === 'mouseDown'
+                ? 'mousePressed'
+                : 'mouseReleased';
+          const button =
+            step.type === 'mouseMove' && step.button === 'none'
+              ? step.buttons & 1
+                ? 'left'
+                : step.buttons & 2
+                  ? 'right'
+                  : step.buttons & 4
+                    ? 'middle'
+                    : 'none'
+              : step.button;
+          await cdp.send('Input.dispatchMouseEvent', {
+            type,
+            ...tsField,
+            x: step.x,
+            y: step.y,
+            button,
+            buttons: step.buttons,
+            clickCount: step.type === 'mouseMove' ? 0 : 1,
+            pointerType: 'mouse',
+          });
+          break;
+        }
+        case 'penMove':
+        case 'penDown':
+        case 'penUp': {
+          const type =
+            step.type === 'penMove'
+              ? 'mouseMoved'
+              : step.type === 'penDown'
+                ? 'mousePressed'
+                : 'mouseReleased';
+          const button =
+            step.type === 'penMove' && step.button === 'none'
+              ? step.buttons & 1
+                ? 'left'
+                : step.buttons & 2
+                  ? 'right'
+                  : step.buttons & 4
+                    ? 'middle'
+                    : 'none'
+              : step.button;
+          await cdp.send('Input.dispatchMouseEvent', {
+            type,
+            ...tsField,
+            x: step.x,
+            y: step.y,
+            button,
+            buttons: step.buttons,
+            clickCount: step.type === 'penMove' ? 0 : 1,
+            pointerType: 'pen',
+            force: step.force ?? 0.5,
+            tiltX: 12,
+            tiltY: -8,
+          });
+          break;
+        }
+        case 'mouseWheel':
+          await cdp.send('Input.dispatchMouseEvent', {
+            type: 'mouseWheel',
+            ...tsField,
+            x: step.x,
+            y: step.y,
+            deltaX: step.deltaX,
+            deltaY: step.deltaY,
+            modifiers: step.modifiers,
+          });
+          break;
       }
-      case 'penMove':
-      case 'penDown':
-      case 'penUp': {
-        const type =
-          step.type === 'penMove'
-            ? 'mouseMoved'
-            : step.type === 'penDown'
-              ? 'mousePressed'
-              : 'mouseReleased';
-        const button =
-          step.type === 'penMove' && step.button === 'none'
-            ? step.buttons & 1
-              ? 'left'
-              : step.buttons & 2
-                ? 'right'
-                : step.buttons & 4
-                  ? 'middle'
-                  : 'none'
-            : step.button;
-        await cdp.send('Input.dispatchMouseEvent', {
-          type,
-          x: step.x,
-          y: step.y,
-          button,
-          buttons: step.buttons,
-          clickCount: step.type === 'penMove' ? 0 : 1,
-          pointerType: 'pen',
-          force: step.force ?? 0.5,
-          tiltX: 12,
-          tiltY: -8,
-        });
-        break;
-      }
-      case 'mouseWheel':
-        await cdp.send('Input.dispatchMouseEvent', {
-          type: 'mouseWheel',
-          x: step.x,
-          y: step.y,
-          deltaX: step.deltaX,
-          deltaY: step.deltaY,
-          modifiers: step.modifiers,
-        });
-        break;
+    }
+  } catch (err) {
+    failed = true;
+    throw err;
+  } finally {
+    if (failed && releaseOnError && touchActive) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }).catch(() => {
+        // Best-effort CDP touch cleanup when session is already closing
+      });
     }
   }
 }
@@ -156,7 +202,7 @@ export async function runCdpTrace(
   page: Page,
   selector: string,
   actions: readonly TraceAction[],
-  opts?: { readonly clampToElement?: boolean; readonly autoRelease?: boolean; readonly settleMs?: number },
+  opts?: CompileCdpOptions & ExecuteCdpOptions,
 ): Promise<void> {
   const box = await page.locator(selector).evaluate((el): ElementBox => {
     const r = el.getBoundingClientRect();
@@ -168,7 +214,7 @@ export async function runCdpTrace(
     };
   });
   const steps = compileToCdpSteps(box, actions, opts);
-  if (steps.length > 0) await executeCdpSteps(cdp, steps);
+  if (steps.length > 0) await executeCdpSteps(cdp, steps, opts);
 }
 
 /** Waits until scroll position stays identical across 6 consecutive rAF frames (~100ms). */

@@ -162,6 +162,15 @@ export class WebDriverClient {
     await wdRequest(this.baseUrl, 'DELETE', `/session/${this.sessionId}/actions`);
   }
 
+  async getWindowRect(): Promise<{ readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+    return (await wdRequest(this.baseUrl, 'GET', `/session/${this.sessionId}/window/rect`)) as {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    };
+  }
+
   async takeScreenshot(): Promise<Buffer> {
     const b64 = (await wdRequest(this.baseUrl, 'GET', `/session/${this.sessionId}/screenshot`)) as string;
     return Buffer.from(b64, 'base64');

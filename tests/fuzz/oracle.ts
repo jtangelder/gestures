@@ -61,20 +61,23 @@ export interface OracleOptions {
 }
 
 /**
- * Multi-layer continuous invariant oracle for `@gestures/core` `GestureSession`:
- * 1. Finite numeric bounds & velocity hypot consistency
+ * Multi-layer continuous invariant oracle for `@gestures/core` `GestureSession` (Ch. 37 `INV-1`–`INV-7`):
+ * 1. Finite numeric bounds & velocity hypot consistency (`INV-6`)
  * 2. Scoped payload field isolation (no leaked fields across recognizer kinds)
- * 3. Strict FSM lifecycle grammar (`began -> changed* -> ended|cancelled`, zero unclosed lifecycles)
+ * 3. Strict FSM lifecycle grammar (`began -> changed* -> ended|cancelled`, zero post-dispose emits — `INV-3`)
  * 4. Pairwise combinator exclusivity & sequence validation
- * 5. Post-emit payload immutability verification
+ * 5. Zero `(0, 0)` teleportation on browser-zeroed `pointercancel` (`INV-4`)
+ * 6. Post-emit payload immutability, active-contact quiescence (`INV-2`), rebase continuity (`INV-5`), and lifecycle teardown (`INV-7`)
  */
 export class GestureOracle {
   readonly records: RecordedEmit[] = [];
   readonly violations: string[] = [];
   readonly #activeContinuous = new Map<RecognizerId, string>();
+  readonly #lastActiveCoords = new Map<RecognizerId, { x: number; y: number }>();
   readonly #plan: CompiledGesturePlan;
   readonly #indexById = new Map<RecognizerId, number>();
   readonly #allowMidEmitInterrupt: boolean;
+  #disposed = false;
 
   constructor(gestures: GestureNode | readonly GestureNode[], opts?: OracleOptions) {
     this.#plan = compileGestureTree(gestures);
@@ -84,13 +87,30 @@ export class GestureOracle {
     this.#allowMidEmitInterrupt = Boolean(opts?.allowMidEmitInterrupt);
   }
 
+  /** Marks the attached session/handle as disposed; any subsequent emit records an `INV-3` violation. */
+  markDisposed(): void {
+    this.#disposed = true;
+  }
+
+  /** Resets the disposed flag when re-mounting a fresh session/handle on the same oracle. */
+  markMounted(): void {
+    this.#disposed = false;
+    this.#activeContinuous.clear();
+    this.#lastActiveCoords.clear();
+  }
+
   /** Pass as `onEmit` (or invoke from `onEmit`) on `GestureSession`. */
   readonly onEmit = (ev: GestureEmitEvent): void => {
     const label = `${ev.kind}[${ev.recognizerId}]:${ev.state}`;
     const snap = cloneFlatSnapshot(ev.payload);
     this.records.push({ event: ev, snapshot: snap });
 
-    // Layer 1: Finiteness & domain invariants
+    // INV-3: Never emit after dispose()
+    if (this.#disposed) {
+      this.violations.push(`INV-3 violation: ${label} emitted after dispose()`);
+    }
+
+    // Layer 1 (INV-6): Finiteness & domain invariants
     if (!Number.isFinite(ev.timeStamp)) {
       this.violations.push(`${label}: non-finite timeStamp=${String(ev.timeStamp)}`);
     }
@@ -98,6 +118,9 @@ export class GestureOracle {
 
     const p = ev.payload && typeof ev.payload === 'object' ? (ev.payload as Record<string, unknown>) : null;
     if (p && ev.state !== 'cancelled') {
+      if (typeof p['x'] === 'number' && typeof p['y'] === 'number') {
+        this.#lastActiveCoords.set(ev.recognizerId, { x: p['x'], y: p['y'] });
+      }
       if (typeof p['speed'] === 'number') {
         if (p['speed'] < 0) this.violations.push(`${label}: negative speed=${p['speed']}`);
         if (typeof p['vx'] === 'number' && typeof p['vy'] === 'number') {
@@ -172,9 +195,23 @@ export class GestureOracle {
       if (!p || typeof p['reason'] !== 'string') {
         this.violations.push(`${label}: cancel payload missing string reason`);
       }
+      // INV-4: Browser-zeroed pointercancel (0, 0) must never teleport active coordinates to origin
+      const prevPt = this.#lastActiveCoords.get(ev.recognizerId);
+      if (
+        p &&
+        prevPt &&
+        Math.hypot(prevPt.x, prevPt.y) > 10 &&
+        p['x'] === 0 &&
+        p['y'] === 0
+      ) {
+        this.violations.push(
+          `INV-4 violation: ${label} teleported to (0, 0) from (${prevPt.x.toFixed(1)}, ${prevPt.y.toFixed(1)})`,
+        );
+      }
+      this.#lastActiveCoords.delete(ev.recognizerId);
     }
 
-    // Layer 3: Strict FSM lifecycle grammar
+    // Layer 3 (INV-3): Strict FSM lifecycle grammar
     const isSemanticOneShot = p?.['modality'] === 'semantic';
     if (CONTINUOUS_KINDS.has(ev.kind) && !isSemanticOneShot) {
       if (ev.state === 'began') {
@@ -208,6 +245,7 @@ export class GestureOracle {
           this.violations.push(`${label}: ${ev.state} without prior began`);
         }
         this.#activeContinuous.delete(ev.recognizerId);
+        this.#lastActiveCoords.delete(ev.recognizerId);
       }
     } else if (DISCRETE_KINDS.has(ev.kind)) {
       if (ev.state !== 'ended') {
@@ -216,8 +254,43 @@ export class GestureOracle {
     }
   };
 
+  /** INV-5: Assert anchor-rebase continuity (adding/removing a finger without motion <= 0.001 px jump). */
+  checkAnchorRebase(
+    label: string,
+    prevX: number,
+    prevY: number,
+    nextX: number,
+    nextY: number,
+    tolerancePx = 0.001,
+  ): void {
+    const dx = Math.abs(nextX - prevX);
+    const dy = Math.abs(nextY - prevY);
+    if (dx > tolerancePx || dy > tolerancePx) {
+      this.violations.push(
+        `INV-5 violation (${label}): anchor-rebase jump dX=${dx.toFixed(4)}, dY=${dy.toFixed(4)} > ${tolerancePx}`,
+      );
+    }
+  }
+
+  /** INV-7: Assert idempotent teardown (restored inline touch-action + zero leaked listeners). */
+  checkTeardown(opts: {
+    readonly expectedTouchAction: string;
+    readonly actualTouchAction: string;
+    readonly leakedListeners: number;
+  }): void {
+    if (opts.actualTouchAction !== opts.expectedTouchAction) {
+      this.violations.push(
+        `INV-7 violation: touch-action not restored ("${opts.actualTouchAction}" !== "${opts.expectedTouchAction}")`,
+      );
+    }
+    if (opts.leakedListeners !== 0) {
+      this.violations.push(`INV-7 violation: ${opts.leakedListeners} leaked listeners remained after dispose()`);
+    }
+  }
+
   notifyExternalReset(): void {
     this.#activeContinuous.clear();
+    this.#lastActiveCoords.clear();
   }
 
   ofKind(kind: string, state?: GestureEmitEvent['state']): RecordedEmit[] {
@@ -229,8 +302,12 @@ export class GestureOracle {
     this.violations.length = 0;
   }
 
-  /** Asserts all continuous invariants, post-emit payload immutability, and optional quiescence. */
-  assertAll(opts?: { readonly checkQuiescence?: boolean; readonly session?: GestureSession }): void {
+  /** Asserts all continuous invariants, post-emit payload immutability, and optional quiescence (`INV-2`). */
+  assertAll(opts?: {
+    readonly checkQuiescence?: boolean;
+    readonly session?: GestureSession;
+    readonly activeContactCount?: number;
+  }): void {
     // Layer 5: Post-emit immutability check
     for (let i = 0; i < this.records.length; i++) {
       const rec = this.records[i];
@@ -248,6 +325,9 @@ export class GestureOracle {
         this.violations.push(
           `Unclosed continuous lifecycles at quiescence: ${Array.from(this.#activeContinuous.values()).join(', ')}`,
         );
+      }
+      if (opts.activeContactCount !== undefined && opts.activeContactCount !== 0) {
+        this.violations.push(`INV-2 violation: ${opts.activeContactCount} active contacts leaked at quiescence`);
       }
       if (opts.session && !opts.session.isDisposed) {
         expect(opts.session.isActive).toBe(false);

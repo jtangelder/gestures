@@ -26,6 +26,44 @@ export interface CalibrationPoint {
   readonly clientY: number;
 }
 
+/** Ch. 37 / W118 OS edge-swipe & chrome exclusion insets preventing system gesture hijacking. */
+export const MOBILE_SAFE_INSETS = {
+  /** Android Predictive Back (`config_backGestureInset * 1.33 ≈ 43 dp`). Use >= 44 dp. */
+  androidEdgeBackDp: 44,
+  /** iOS left/right edge-swipe dead zone (~25–30 pt). Use >= 32 pt. */
+  iosHorizontalEdgePt: 32,
+  /** iOS bottom Home indicator gesture exclusion zone. */
+  iosBottomHomeIndicatorPt: 36,
+  /** iOS top status bar / Dynamic Island exclusion zone. */
+  iosTopDynamicIslandPt: 62,
+} as const;
+
+export interface SafeInsets {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** Clamps a screen point into the safe touch interior away from OS edge-back / Dynamic Island / Home indicator zones. */
+export function clampToSafeTouchRegion(
+  x: number,
+  y: number,
+  viewport: { readonly width: number; readonly height: number },
+  platform: 'android' | 'ios',
+): { readonly x: number; readonly y: number } {
+  const horiz =
+    platform === 'android'
+      ? MOBILE_SAFE_INSETS.androidEdgeBackDp
+      : MOBILE_SAFE_INSETS.iosHorizontalEdgePt;
+  const top = platform === 'ios' ? MOBILE_SAFE_INSETS.iosTopDynamicIslandPt : 24;
+  const bottom = platform === 'ios' ? MOBILE_SAFE_INSETS.iosBottomHomeIndicatorPt : 24;
+  return {
+    x: Math.max(horiz, Math.min(viewport.width - horiz, x)),
+    y: Math.max(top, Math.min(viewport.height - bottom, y)),
+  };
+}
+
 export interface ViewportTransform {
   readonly scaleX: number;
   readonly offsetX: number;
@@ -33,6 +71,7 @@ export interface ViewportTransform {
   readonly offsetY: number;
   readonly screenMaxX?: number;
   readonly screenMaxY?: number;
+  readonly safeInsets?: SafeInsets;
 }
 
 /**
@@ -42,7 +81,7 @@ export interface ViewportTransform {
 export function computeViewportTransform(
   a: CalibrationPoint,
   b: CalibrationPoint,
-  bounds?: { readonly screenMaxX?: number; readonly screenMaxY?: number },
+  bounds?: { readonly screenMaxX?: number; readonly screenMaxY?: number; readonly safeInsets?: SafeInsets },
 ): ViewportTransform {
   const dClientX = b.clientX - a.clientX;
   const dClientY = b.clientY - a.clientY;
@@ -62,6 +101,7 @@ export function computeViewportTransform(
     offsetY,
     ...(bounds?.screenMaxX !== undefined ? { screenMaxX: bounds.screenMaxX } : {}),
     ...(bounds?.screenMaxY !== undefined ? { screenMaxY: bounds.screenMaxY } : {}),
+    ...(bounds?.safeInsets !== undefined ? { safeInsets: bounds.safeInsets } : {}),
   };
 }
 
@@ -73,8 +113,18 @@ export function toScreenPoint(
 ): { readonly x: number; readonly y: number } {
   const rawX = Math.round(transform.scaleX * clientX + transform.offsetX);
   const rawY = Math.round(transform.scaleY * clientY + transform.offsetY);
-  const x = transform.screenMaxX !== undefined ? Math.max(4, Math.min(transform.screenMaxX - 4, rawX)) : Math.max(4, rawX);
-  const y = transform.screenMaxY !== undefined ? Math.max(4, Math.min(transform.screenMaxY - 4, rawY)) : Math.max(4, rawY);
+  const leftInset = transform.safeInsets?.left ?? 4;
+  const rightInset = transform.safeInsets?.right ?? 4;
+  const topInset = transform.safeInsets?.top ?? 4;
+  const bottomInset = transform.safeInsets?.bottom ?? 4;
+  const x =
+    transform.screenMaxX !== undefined
+      ? Math.max(leftInset, Math.min(transform.screenMaxX - rightInset, rawX))
+      : Math.max(leftInset, rawX);
+  const y =
+    transform.screenMaxY !== undefined
+      ? Math.max(topInset, Math.min(transform.screenMaxY - bottomInset, rawY))
+      : Math.max(topInset, rawY);
   return { x, y };
 }
 

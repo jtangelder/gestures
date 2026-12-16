@@ -121,6 +121,18 @@ interface ActiveCdpPointer {
   buttons: number;
 }
 
+export interface CompileCdpOptions {
+  readonly clampToElement?: boolean;
+  readonly autoRelease?: boolean;
+  readonly settleMs?: number;
+  /** Optional viewport offset added after element-local projection (e.g. iframe offset). */
+  readonly viewportOffset?: { readonly x: number; readonly y: number };
+  /** Coalesce consecutive distinct-finger moves into one multi-point touchMove (default true). */
+  readonly coalesceTouchMoves?: boolean;
+  /** Auto-release strategy for leftover touches: simultaneous drop (default) or staggered one-by-one lift. */
+  readonly releaseStrategy?: 'simultaneous' | 'staggered';
+}
+
 /**
  * Pure zero-dependency compiler from element-local `TraceAction[]` into strictly valid
  * Chromium CDP `CdpBatchStep[]` (touch 1–5 fingers, stylus pen, mouse, and wheel/ctrl-pinch).
@@ -128,15 +140,19 @@ interface ActiveCdpPointer {
 export function compileToCdpSteps(
   rect: ElementBox,
   actions: readonly TraceAction[],
-  opts?: { readonly clampToElement?: boolean; readonly autoRelease?: boolean; readonly settleMs?: number },
+  opts?: CompileCdpOptions,
 ): CdpBatchStep[] {
   const clamp = opts?.clampToElement ?? true;
+  const offX = opts?.viewportOffset?.x ?? 0;
+  const offY = opts?.viewportOffset?.y ?? 0;
+  const coalesceMoves = opts?.coalesceTouchMoves ?? true;
+  const releaseStrategy = opts?.releaseStrategy ?? 'simultaneous';
   const toViewport = (x: number, y: number): { x: number; y: number } => {
     const lx = clamp ? Math.max(4, Math.min(rect.width - 4, x)) : x;
     const ly = clamp ? Math.max(4, Math.min(rect.height - 4, y)) : y;
     return {
-      x: Math.round(rect.left + lx),
-      y: Math.round(rect.top + ly),
+      x: Math.round(rect.left + lx + offX),
+      y: Math.round(rect.top + ly + offY),
     };
   };
 
@@ -215,7 +231,7 @@ export function compileToCdpSteps(
           existingTouch.y = pt.y;
           if (action.pressure !== undefined) existingTouch.force = action.pressure;
           const prevStep = steps[steps.length - 1];
-          if (prevStep?.type === 'touchMove' && !coalescedTouchMoveIds.has(action.id)) {
+          if (coalesceMoves && prevStep?.type === 'touchMove' && !coalescedTouchMoveIds.has(action.id)) {
             prevStep.points = snapshotTouches();
             coalescedTouchMoveIds.add(action.id);
           } else {
@@ -312,9 +328,18 @@ export function compileToCdpSteps(
   if (opts?.autoRelease ?? true) {
     if (activeTouches.size > 0) {
       steps.push({ type: 'wait', ms: 10 });
-      activeTouches.clear();
-      touchSlotByActionId.clear();
-      steps.push({ type: 'touchEnd', points: [] });
+      if (releaseStrategy === 'staggered' && activeTouches.size > 1) {
+        for (const id of [...activeTouches.keys()]) {
+          activeTouches.delete(id);
+          touchSlotByActionId.delete(id);
+          steps.push({ type: 'touchEnd', points: snapshotTouches() });
+          if (activeTouches.size > 0) steps.push({ type: 'wait', ms: 12 });
+        }
+      } else {
+        activeTouches.clear();
+        touchSlotByActionId.clear();
+        steps.push({ type: 'touchEnd', points: [] });
+      }
     }
     if (activePen) {
       steps.push({ type: 'penUp', x: activePen.x, y: activePen.y, button: activePen.button, buttons: 0 });

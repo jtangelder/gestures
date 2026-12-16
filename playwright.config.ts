@@ -9,6 +9,7 @@ export default defineConfig({
   retries: 0,
   use: {
     headless: true,
+    trace: 'retain-on-failure',
     launchOptions: systemChrome ? { executablePath: systemChrome } : {},
   },
 });

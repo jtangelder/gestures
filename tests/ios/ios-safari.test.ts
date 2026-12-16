@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import fc from 'fast-check';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   arbChaoticTrace,
   arbPanIntent,
@@ -17,6 +17,7 @@ import { HarnessServer } from './harness-server.js';
 import {
   compileToW3cSegments,
   computeViewportTransform,
+  MOBILE_SAFE_INSETS,
   type CompileW3cOptions,
   type ViewportTransform,
 } from './w3c-actions.js';
@@ -126,11 +127,31 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
     ]);
     const hitB = await harness.call('readCalibration', { timeoutMs: 10_000 });
 
+    const winRect = await wd.getWindowRect().catch(() => null);
     vpTransform = computeViewportTransform(
       { screenX: 110, screenY: 240, clientX: hitA.clientX, clientY: hitA.clientY },
       { screenX: 270, screenY: 440, clientX: hitB.clientX, clientY: hitB.clientY },
+      {
+        ...(winRect && winRect.width > 100 ? { screenMaxX: winRect.width } : {}),
+        ...(winRect && winRect.height > 100 ? { screenMaxY: winRect.height } : {}),
+        safeInsets: {
+          left: MOBILE_SAFE_INSETS.iosHorizontalEdgePt,
+          right: MOBILE_SAFE_INSETS.iosHorizontalEdgePt,
+          top: MOBILE_SAFE_INSETS.iosTopDynamicIslandPt,
+          bottom: MOBILE_SAFE_INSETS.iosBottomHomeIndicatorPt,
+        },
+      },
     );
   }, 540_000);
+
+  afterEach(async () => {
+    // Ch. 37 §38.3.3 mandatory releaseActions teardown preventing leaked WebDriver pointer state across tests
+    if (wd) {
+      await wd.releaseActions().catch(() => {
+        // Best-effort release if simulator session closed
+      });
+    }
+  });
 
   afterAll(async () => {
     if (wd) {

@@ -108,7 +108,13 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
     fc.assert(
       fc.property(arbTapIntent({ maxPointers: 3, maxTaps: 3 }), (intent) => {
         const clock = createManualClock(0);
-        const gestures = tap({ taps: intent.taps, pointers: intent.pointers, slopPx: 10 });
+        const gestures = tap({
+          taps: intent.taps,
+          pointers: intent.pointers,
+          slopPx: 10,
+          maxDurationMs: 280,
+          maxIntervalMs: 300,
+        });
         const oracle = new GestureOracle(gestures);
         const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
 

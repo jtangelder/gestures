@@ -75,20 +75,33 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   const cxCard = Math.round((cardBox?.x ?? 0) + (cardBox?.width ?? 100) * 0.5);
   const cyCard = Math.round((cardBox?.y ?? 0) + (cardBox?.height ?? 20) * 0.5);
 
+  // Use deterministic CDP virtual timestamps so trace snapshots cannot inject >40ms velocity stalls (Ch. 37 §38.1.3)
+  let tSec = Date.now() / 1000;
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
+    timestamp: tSec,
     touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
   });
-  for (let i = 1; i <= 6; i++) {
-    await page.waitForTimeout(10);
+  for (let i = 1; i <= 4; i++) {
+    tSec += 0.014;
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
+      timestamp: tSec,
       touchPoints: [{ id: 1, x: cxCard + i * 24, y: cyCard }],
     });
   }
   await expect(page.locator('#hudGestureName')).toContainText('Pan');
   await expect(page.locator('#hudStatePill')).toHaveText('changed');
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  for (let i = 5; i <= 7; i++) {
+    tSec += 0.014;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      timestamp: tSec,
+      touchPoints: [{ id: 1, x: cxCard + i * 28, y: cyCard }],
+    });
+  }
+  tSec += 0.008;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
   await expect(page.locator('#hudStatePill')).toHaveText('ended');
   await expect(page.locator('#hudGestureName')).toHaveText('Swipe (right)');
   await expect(page.locator('#payloadCode')).toContainText('"direction": "right"');
