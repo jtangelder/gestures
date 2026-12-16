@@ -8,6 +8,16 @@ export interface TraceRecord {
   readonly frame: InputFrame;
 }
 
+const VALID_FRAME_KINDS = new Set(['direct', 'indirect', 'semantic']);
+
+function isValidInputFrame(value: unknown): value is InputFrame {
+  if (!value || typeof value !== 'object') return false;
+  const f = value as Record<string, unknown>;
+  if (typeof f['kind'] !== 'string' || !VALID_FRAME_KINDS.has(f['kind'])) return false;
+  if (typeof f['timeStamp'] !== 'number' || !Number.isFinite(f['timeStamp'])) return false;
+  return true;
+}
+
 function stripPii(frame: InputFrame): InputFrame {
   if ('nativeEvent' in frame) {
     const copy = { ...frame } as Record<string, unknown>;
@@ -28,7 +38,7 @@ export function serializeTrace(frames: readonly InputFrame[]): string {
   return lines.join('\n');
 }
 
-/** Parses JSONL trace text back into canonical InputFrames for deterministic replay. */
+/** Parses JSONL trace text back into canonical InputFrames for deterministic replay, validating schema version, kind, and finite timestamps. */
 export function parseTrace(jsonl: string): InputFrame[] {
   const out: InputFrame[] = [];
   const lines = jsonl.split(/\r?\n/);
@@ -36,7 +46,7 @@ export function parseTrace(jsonl: string): InputFrame[] {
     const line = raw.trim();
     if (!line) continue;
     const parsed = JSON.parse(line) as Partial<TraceRecord>;
-    if (parsed.frame && typeof parsed.frame === 'object' && 'kind' in parsed.frame && 'timeStamp' in parsed.frame) {
+    if (parsed.v === TRACE_SCHEMA_VERSION && isValidInputFrame(parsed.frame)) {
       out.push(parsed.frame);
     }
   }

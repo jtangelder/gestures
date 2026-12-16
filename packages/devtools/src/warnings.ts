@@ -3,6 +3,9 @@ export type SurfaceWarningCode =
   | 'TOUCH_ACTION_DIRECTIONAL_TRAP'
   | 'TOUCH_ACTION_STANDALONE_PINCH'
   | 'TOUCH_ACTION_NONE_ON_SCROLLER'
+  | 'TOUCH_ACTION_IGNORED_DISPLAY'
+  | 'POINTER_EVENTS_NONE_TOUCH_ACTION'
+  | 'TOUCH_ACTION_EDITABLE_STYLUS_TRAP'
   | 'NOT_KEYBOARD_FOCUSABLE';
 
 export interface SurfaceWarning {
@@ -11,9 +14,43 @@ export interface SurfaceWarning {
 }
 
 const DIRECTIONAL_RE = /\bpan-(left|right|up|down)\b/;
-const NATIVELY_FOCUSABLE = new Set(['A', 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY']);
+const NATIVELY_FOCUSABLE_ALWAYS = new Set(['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA', 'SUMMARY']);
+const REPLACED_INLINE_TAGS = new Set(['IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'IFRAME', 'OBJECT', 'EMBED', 'INPUT', 'TEXTAREA', 'SELECT', 'SVG']);
+const IGNORED_TABLE_DISPLAYS = new Set([
+  'table-row',
+  'table-column',
+  'table-row-group',
+  'table-header-group',
+  'table-footer-group',
+  'table-column-group',
+]);
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
-/** Audits a gesture surface element for WCAG 2.2 SC 2.5.8 target size, keyboard focusability, and touch-action traps. */
+function isEditableTarget(el: Element): boolean {
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+  const ce = el.getAttribute('contenteditable');
+  return ce !== null && ce.toLowerCase() !== 'false';
+}
+
+function isKeyboardFocusable(el: Element): boolean {
+  if (el.hasAttribute('disabled')) return false;
+  const tabIndexAttr = el.getAttribute('tabindex');
+  if (tabIndexAttr !== null) {
+    const parsed = Number.parseInt(tabIndexAttr, 10);
+    return Number.isFinite(parsed) && parsed >= 0;
+  }
+  const tag = el.tagName;
+  if (tag === 'A' || tag === 'AREA') return el.hasAttribute('href');
+  if (NATIVELY_FOCUSABLE_ALWAYS.has(tag)) return true;
+  const ce = el.getAttribute('contenteditable');
+  return ce !== null && ce.toLowerCase() !== 'false';
+}
+
+/**
+ * Audits a gesture surface element for WCAG 2.2 SC 2.5.8 target size, keyboard focusability,
+ * and cross-engine CSS touch-action traps (W20, W23, W24, W28, W29).
+ */
 export function auditSurface(el: Element): SurfaceWarning[] {
   const warnings: SurfaceWarning[] = [];
   const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
@@ -26,7 +63,8 @@ export function auditSurface(el: Element): SurfaceWarning[] {
 
   const win = el.ownerDocument.defaultView;
   const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
-  const inlineTa = el instanceof HTMLElement ? el.style.getPropertyValue('touch-action') : '';
+  const style = 'style' in el ? (el as HTMLElement).style : null;
+  const inlineTa = style ? style.getPropertyValue('touch-action') : '';
   const ta = (inlineTa || cs?.touchAction || '').trim();
 
   if (DIRECTIONAL_RE.test(ta)) {
@@ -38,7 +76,7 @@ export function auditSurface(el: Element): SurfaceWarning[] {
   if (ta === 'pinch-zoom') {
     warnings.push({
       code: 'TOUCH_ACTION_STANDALONE_PINCH',
-      message: 'Standalone touch-action: pinch-zoom breaks on iOS Safari (W23); use manipulation or pan-x/pan-y.',
+      message: 'Standalone touch-action: pinch-zoom diverges between compositor and main-thread in Firefox/Gecko (W23); use manipulation or pan-x/pan-y.',
     });
   }
 
@@ -51,10 +89,43 @@ export function auditSurface(el: Element): SurfaceWarning[] {
     });
   }
 
-  if (!NATIVELY_FOCUSABLE.has(el.tagName) && el.getAttribute('tabindex') === null) {
+  // W24: touch-action is silently ignored on non-replaced inline boxes, table rows/cols/groups, and inner SVG shapes
+  const display = (style?.getPropertyValue('display') || cs?.display || '').trim();
+  const isInnerSvg = el.namespaceURI === SVG_NS && el.localName !== 'svg';
+  if (
+    ta &&
+    ta !== 'auto' &&
+    (isInnerSvg ||
+      IGNORED_TABLE_DISPLAYS.has(display) ||
+      (display === 'inline' && !REPLACED_INLINE_TAGS.has(el.tagName)))
+  ) {
+    warnings.push({
+      code: 'TOUCH_ACTION_IGNORED_DISPLAY',
+      message: `W24: touch-action "${ta}" is ignored on ${isInnerSvg ? `inner SVG <${el.localName}>` : `display: ${display}`}; apply to block/inline-block/root <svg>.`,
+    });
+  }
+
+  // W28: pointer-events: none + non-auto touch-action still emits a Chromium compositor TouchActionRect
+  const pe = (style?.getPropertyValue('pointer-events') || cs?.pointerEvents || '').trim();
+  if (pe === 'none' && ta && ta !== 'auto') {
+    warnings.push({
+      code: 'POINTER_EVENTS_NONE_TOUCH_ACTION',
+      message: `W28: pointer-events: none with touch-action: ${ta} still forces Blink compositor hit-test round-trips; reset touch-action to auto or hide the overlay.`,
+    });
+  }
+
+  // W29: Restricting touch-action on editable elements disables Android stylus handwriting
+  if (isEditableTarget(el) && ta && ta !== 'auto' && ta !== 'manipulation') {
+    warnings.push({
+      code: 'TOUCH_ACTION_EDITABLE_STYLUS_TRAP',
+      message: `W29: touch-action "${ta}" on editable <${el.localName}> disables Android stylus handwriting; keep auto or manipulation.`,
+    });
+  }
+
+  if (!isKeyboardFocusable(el)) {
     warnings.push({
       code: 'NOT_KEYBOARD_FOCUSABLE',
-      message: 'Gesture surface lacks tabindex; add tabindex="0" for WCAG 2.2 keyboard operation.',
+      message: 'Gesture surface is not keyboard-focusable; add tabindex="0" (or href on <a>) for WCAG 2.2 keyboard operation.',
     });
   }
 

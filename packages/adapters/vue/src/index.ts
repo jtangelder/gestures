@@ -1,37 +1,69 @@
-import { getCurrentScope, onScopeDispose, toValue, watchEffect, type Directive, type MaybeRefOrGetter, type Ref } from 'vue';
-import { attach, type AttachOptions, type GestureHandle } from '@gestures/dom';
+import {
+  getCurrentScope,
+  onScopeDispose,
+  toValue,
+  watchEffect,
+  type Directive,
+  type MaybeRefOrGetter,
+  type Ref,
+} from 'vue';
+import {
+  attach,
+  type AttachOptions,
+  type GestureHandle,
+  type UpdateAttachOptions,
+} from '@gestures/dom';
+
+export type { AttachOptions, GestureHandle, UpdateAttachOptions } from '@gestures/dom';
+
+export interface VueGestureReturn {
+  readonly getHandle: () => GestureHandle | null;
+  readonly dispose: () => void;
+}
 
 const DIRECTIVE_HANDLES = new WeakMap<Element, GestureHandle>();
 
-/** Vue 3 composable updating gestures in place without tearing down active drags. */
+function toUpdatePatch(opts: AttachOptions): UpdateAttachOptions {
+  return {
+    gestures: opts.gestures,
+    ...(opts.touchActionMode !== undefined ? { touchActionMode: opts.touchActionMode } : {}),
+    projector: opts.projector,
+    onEmit: opts.onEmit,
+    onFrame: opts.onFrame,
+  };
+}
+
+/** Vue 3 composable updating gestures in place after DOM flush (`flush: 'post'`) without tearing down active drags. */
 export function useGestures(
   target: Ref<Element | null | undefined>,
   options: MaybeRefOrGetter<AttachOptions>,
-): { readonly getHandle: () => GestureHandle | null; readonly dispose: () => void } {
+): VueGestureReturn {
   let handle: GestureHandle | null = null;
   let currentEl: Element | null = null;
+  let currentSignal: AbortSignal | undefined;
 
-  const stop = watchEffect(() => {
-    const el = target.value ?? null;
-    const opts = toValue(options);
-    if (el !== currentEl) {
-      handle?.dispose();
-      handle = el ? attach(el, opts) : null;
-      currentEl = el;
-    } else if (handle && !handle.isDisposed) {
-      handle.update({
-        gestures: opts.gestures,
-        ...(opts.touchActionMode !== undefined ? { touchActionMode: opts.touchActionMode } : {}),
-        ...(opts.onEmit !== undefined ? { onEmit: opts.onEmit } : {}),
-      });
-    }
-  });
+  const stop = watchEffect(
+    () => {
+      const el = target.value ?? null;
+      const opts = toValue(options);
+      if (el !== currentEl || opts.signal !== currentSignal) {
+        handle?.dispose();
+        handle = el ? attach(el, opts) : null;
+        currentEl = el;
+        currentSignal = opts.signal;
+      } else if (handle && !handle.isDisposed) {
+        handle.update(toUpdatePatch(opts));
+      }
+    },
+    { flush: 'post' },
+  );
 
   const dispose = () => {
     stop();
     handle?.dispose();
     handle = null;
     currentEl = null;
+    currentSignal = undefined;
   };
 
   if (getCurrentScope()) onScopeDispose(dispose);
@@ -39,24 +71,28 @@ export function useGestures(
   return { getHandle: () => handle, dispose };
 }
 
-/** Vue 3 v-gesture directive storing handles in a WeakMap and cleaning up in beforeUnmount (T53). */
-export const vGesture: Directive<Element, AttachOptions> = {
+/** Vue 3 v-gesture directive supporting nullable options, WeakMap storage, oldValue bailout, and beforeUnmount cleanup (T53). */
+export const vGesture: Directive<Element, AttachOptions | null | undefined> = {
   mounted(el, binding) {
     DIRECTIVE_HANDLES.get(el)?.dispose();
-    DIRECTIVE_HANDLES.set(el, attach(el, binding.value));
+    DIRECTIVE_HANDLES.delete(el);
+    if (binding.value) {
+      DIRECTIVE_HANDLES.set(el, attach(el, binding.value));
+    }
   },
   updated(el, binding) {
+    if (binding.value === binding.oldValue) return;
     const h = DIRECTIVE_HANDLES.get(el);
+    if (!binding.value) {
+      h?.dispose();
+      DIRECTIVE_HANDLES.delete(el);
+      return;
+    }
     if (!h || h.isDisposed) {
       DIRECTIVE_HANDLES.set(el, attach(el, binding.value));
       return;
     }
-    const v = binding.value;
-    h.update({
-      gestures: v.gestures,
-      ...(v.touchActionMode !== undefined ? { touchActionMode: v.touchActionMode } : {}),
-      ...(v.onEmit !== undefined ? { onEmit: v.onEmit } : {}),
-    });
+    h.update(toUpdatePatch(binding.value));
   },
   beforeUnmount(el) {
     DIRECTIVE_HANDLES.get(el)?.dispose();

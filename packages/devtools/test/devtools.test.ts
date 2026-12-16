@@ -118,8 +118,66 @@ describe('@gestures/devtools (Task 18)', () => {
 
     el.style.setProperty('touch-action', 'pinch-zoom');
     el.setAttribute('tabindex', '0');
-    const w2 = auditSurface(el).map((w) => w.code);
-    expect(w2).toContain('TOUCH_ACTION_STANDALONE_PINCH');
-    expect(w2).not.toContain('NOT_KEYBOARD_FOCUSABLE');
+    const w2 = auditSurface(el);
+    expect(w2.map((w) => w.code)).toContain('TOUCH_ACTION_STANDALONE_PINCH');
+    expect(w2.find((w) => w.code === 'TOUCH_ACTION_STANDALONE_PINCH')?.message).toMatch(/Firefox|Gecko/i);
+    expect(w2.map((w) => w.code)).not.toContain('NOT_KEYBOARD_FOCUSABLE');
+  });
+
+  it('audit regressions: W4 composite keys, bubble dragstart defaultPrevented, all-phase UNTRUSTED_MUTATION, W24/W28/W29 warnings, A[href]/tabindex=-1, and strict parseTrace', () => {
+    // 1. W4: Concurrent mouse pointerId=1 and touch pointerId=1 must NOT trigger false UNMATCHED_POINTER_DOWN
+    const w4Anomalies = analyzeAnomalies([
+      { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerdown', timeStamp: 12, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerup', timeStamp: 20, pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerup', timeStamp: 25, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50, isTrusted: false, defaultPrevented: false },
+    ]);
+    expect(w4Anomalies.map((a) => a.code)).not.toContain('UNMATCHED_POINTER_DOWN');
+    // Untrusted pointerup targeting trusted touch pointerId=1 MUST trigger UNTRUSTED_MUTATION!
+    expect(w4Anomalies.map((a) => a.code)).toContain('UNTRUSTED_MUTATION');
+
+    // 2. DomTraceRecorder captures dragstart in bubble phase so target preventDefault() is observed
+    const host = document.createElement('div');
+    const child = document.createElement('div');
+    host.appendChild(child);
+    document.body.appendChild(host);
+    child.addEventListener('dragstart', (e) => e.preventDefault());
+    const rec = new DomTraceRecorder();
+    rec.start(host);
+    child.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    expect(rec.entries().at(-1)?.defaultPrevented).toBe(true);
+    rec.stop();
+    host.remove();
+
+    // 3. Warnings: W24 (non-replaced inline <span>), W28 (pointer-events: none + touch-action: none), W29 (editable pan-y), <a> without href, tabindex=-1
+    const span = document.createElement('span');
+    span.style.display = 'inline';
+    span.style.setProperty('touch-action', 'none');
+    span.style.pointerEvents = 'none';
+    span.setAttribute('tabindex', '-1');
+    const spanCodes = auditSurface(span).map((w) => w.code);
+    expect(spanCodes).toContain('TOUCH_ACTION_IGNORED_DISPLAY');
+    expect(spanCodes).toContain('POINTER_EVENTS_NONE_TOUCH_ACTION');
+    expect(spanCodes).toContain('NOT_KEYBOARD_FOCUSABLE');
+
+    const input = document.createElement('input');
+    input.style.setProperty('touch-action', 'pan-y');
+    expect(auditSurface(input).map((w) => w.code)).toContain('TOUCH_ACTION_EDITABLE_STYLUS_TRAP');
+
+    const anchorNoHref = document.createElement('a');
+    expect(auditSurface(anchorNoHref).map((w) => w.code)).toContain('NOT_KEYBOARD_FOCUSABLE');
+    anchorNoHref.setAttribute('href', '#top');
+    expect(auditSurface(anchorNoHref).map((w) => w.code)).not.toContain('NOT_KEYBOARD_FOCUSABLE');
+
+    // 4. parseTrace rejects unsupported schema versions, invalid kinds, and non-finite timestamps
+    const badJsonl = [
+      JSON.stringify({ v: 99, frame: { kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true } }),
+      JSON.stringify({ v: 1, frame: { kind: 'bogus', timeStamp: 10 } }),
+      JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'tap', timeStamp: 'not-a-number', isTrusted: true } }),
+      JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'tap', timeStamp: 42, isTrusted: true } }),
+    ].join('\n');
+    const parsed = parseTrace(badJsonl);
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.timeStamp).toBe(42);
   });
 });

@@ -24,18 +24,40 @@ vi.mock('react', () => ({
   useCallback: <T>(fn: T) => fn,
 }));
 
-const angularState = {
-  renderCbs: [] as (() => void)[],
-  destroyCbs: [] as (() => void)[],
-};
+const { angularState, NG_ZONE_TOKEN, DESTROY_REF_TOKEN } = vi.hoisted(() => ({
+  angularState: {
+    renderCbs: [] as (() => void)[],
+    renderDestroyed: 0,
+    destroyCbs: [] as (() => void)[],
+    ranOutsideAngular: 0,
+  },
+  NG_ZONE_TOKEN: Symbol('NgZone'),
+  DESTROY_REF_TOKEN: Symbol('DestroyRef'),
+}));
 
 vi.mock('@angular/core', () => ({
-  DestroyRef: Symbol('DestroyRef'),
-  inject: () => ({
-    onDestroy: (cb: () => void) => angularState.destroyCbs.push(cb),
-  }),
+  DestroyRef: DESTROY_REF_TOKEN,
+  NgZone: NG_ZONE_TOKEN,
+  inject: (token: unknown) => {
+    if (token === NG_ZONE_TOKEN) {
+      return {
+        runOutsideAngular: <T>(fn: () => T): T => {
+          angularState.ranOutsideAngular++;
+          return fn();
+        },
+      };
+    }
+    return {
+      onDestroy: (cb: () => void) => angularState.destroyCbs.push(cb),
+    };
+  },
   afterNextRender: (cb: () => void) => {
     angularState.renderCbs.push(cb);
+    return {
+      destroy: () => {
+        angularState.renderDestroyed++;
+      },
+    };
   },
 }));
 
@@ -43,22 +65,34 @@ import { useGestureRef, useGestures } from '../src/index.js';
 import { injectGestures } from '../../angular/src/index.js';
 
 describe('React & Angular adapters (Tasks 19–20: StrictMode, SSR, Zoneless)', () => {
-  it('T53: React useGestures survives StrictMode double-mount and updates in place without teardown', () => {
+  it('T53: React useGestures survives StrictMode double-mount, handles conditional refs, updates projector in place, and useGestureRef is idempotent with cleanup', () => {
     const el = document.createElement('div');
     el.style.touchAction = 'auto';
     document.body.appendChild(el);
-    const elRef = { current: el };
+    const elRef: { current: HTMLDivElement | null } = { current: null };
 
-    // Render 1
+    // Render 1 with conditional null ref -> no DOM attach yet
+    reactState.refs = [];
     reactState.refIdx = 0;
     reactState.effects = [];
     const hRef = useGestures(elRef, { sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })] });
     const cleanups1 = reactState.effects.map((e) => e()).filter((c): c is () => void => typeof c === 'function');
+    expect(hRef.current).toBeNull();
+    expect(el.style.getPropertyValue('touch-action')).toBe('auto');
+
+    // Render 2: conditional element mounts onto the SAME ref object -> MUST attach!
+    elRef.current = el;
+    reactState.refIdx = 0;
+    reactState.effects = [];
+    useGestures(elRef, { sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })] });
+    reactState.effects[0]?.();
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+    expect(hRef.current?.isDisposed).toBe(false);
 
     // React StrictMode simulated unmount -> clean restore!
     for (const c of cleanups1) c();
     expect(el.style.getPropertyValue('touch-action')).toBe('auto');
+    expect(hRef.current).toBeNull();
 
     // React StrictMode simulated re-mount -> re-attaches cleanly!
     const cleanups2 = reactState.effects.map((e) => e()).filter((c): c is () => void => typeof c === 'function');
@@ -66,11 +100,12 @@ describe('React & Angular adapters (Tasks 19–20: StrictMode, SSR, Zoneless)', 
     const activeHandle = hRef.current;
     expect(activeHandle?.isDisposed).toBe(false);
 
-    // Render 2 with updated gestures -> updates same handle in-place!
+    // Render 3 with updated gestures & projector -> updates SAME handle in-place (no teardown!)
+    const proj = { id: 'p', invalidate() {}, projectPoint: (x: number, y: number) => ({ x, y }), projectDelta: (dx: number, dy: number) => ({ dx, dy }) };
     reactState.refIdx = 0;
     reactState.effects = [];
-    useGestures(elRef, { sensors: [pointerSensor()], gestures: [pan({ axis: 'both' })] });
-    reactState.effects[0]?.(); // update effect runs
+    useGestures(elRef, { sensors: [pointerSensor()], gestures: [pan({ axis: 'both' })], projector: proj });
+    reactState.effects[0]?.();
     expect(hRef.current).toBe(activeHandle);
     expect(el.style.getPropertyValue('touch-action')).toBe('none');
 
@@ -78,18 +113,26 @@ describe('React & Angular adapters (Tasks 19–20: StrictMode, SSR, Zoneless)', 
     for (const c of cleanups2) c();
     expect(el.style.getPropertyValue('touch-action')).toBe('auto');
 
-    // Callback ref variant
-    reactState.refIdx = 10;
+    // Callback ref variant: idempotent on repeated same-element invocation + React 19 cleanup function
+    reactState.refs = [];
+    reactState.refIdx = 0;
     reactState.effects = [];
     const cbRef = useGestureRef({ sensors: [pointerSensor()], gestures: [tap()] });
-    cbRef(el);
-    cbRef(null);
+    const cleanupA = cbRef(el);
+    expect(typeof cleanupA).toBe('function');
+    const handleAfterFirst = reactState.refs[0]?.current;
+    const cleanupB = cbRef(el);
+    expect(reactState.refs[0]?.current).toBe(handleAfterFirst);
+    if (typeof cleanupB === 'function') cleanupB();
+    expect((handleAfterFirst as { isDisposed?: boolean } | null)?.isDisposed).toBe(true);
     el.remove();
   });
 
-  it('Angular injectGestures defers DOM attach to afterNextRender (SSR-safe) and cleans up on DestroyRef', () => {
+  it('Angular injectGestures runs attach outside NgZone, merges consecutive pendingPatches, destroys AfterRenderRef on early dispose, and cleans up on DestroyRef', () => {
     angularState.renderCbs = [];
+    angularState.renderDestroyed = 0;
     angularState.destroyCbs = [];
+    angularState.ranOutsideAngular = 0;
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -98,16 +141,25 @@ describe('React & Angular adapters (Tasks 19–20: StrictMode, SSR, Zoneless)', 
     expect(binding.getHandle()).toBeNull();
     expect(el.style.getPropertyValue('touch-action')).toBe('');
 
-    // Queued update before render applies cleanly on mount
+    // Two consecutive queued updates before render MUST MERGE (neither clobbers the other!)
     binding.update({ gestures: [pan({ axis: 'both' })] });
+    binding.update({ touchActionMode: 'manual' });
     for (const cb of angularState.renderCbs) cb();
+    expect(angularState.ranOutsideAngular).toBeGreaterThan(0);
     expect(binding.getHandle()?.isDisposed).toBe(false);
-    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+    expect(binding.getHandle()?.session.policy.claimPanY).toBe(true);
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
 
     // DestroyRef tears down and restores styles
     for (const cb of angularState.destroyCbs) cb();
     expect(binding.getHandle()).toBeNull();
-    expect(el.style.getPropertyValue('touch-action')).toBe('');
+
+    // Early dispose before afterNextRender MUST destroy the AfterRenderRef!
+    angularState.renderCbs = [];
+    angularState.renderDestroyed = 0;
+    const early = injectGestures({ nativeElement: el }, { sensors: [pointerSensor()], gestures: [tap()] });
+    early.dispose();
+    expect(angularState.renderDestroyed).toBe(1);
     el.remove();
   });
 });

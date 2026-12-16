@@ -43,6 +43,6 @@
     "@gestures/dom": "workspace:*"
   },
   "peerDependencies": {
-    "svelte": ">=5.0.0"
+    "svelte": ">=5.32.0"
   }
 }

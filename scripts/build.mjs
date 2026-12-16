@@ -24,6 +24,7 @@ const EXTERNAL = [
   'react',
   'vue',
   'svelte',
+  'svelte/*',
   'solid-js',
   '@angular/core',
   'lit',

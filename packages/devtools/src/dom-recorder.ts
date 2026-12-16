@@ -35,7 +35,23 @@ export interface DomTraceEntry {
   readonly defaultPrevented: boolean;
 }
 
-const RECORDED_EVENTS = [
+interface MutableDomTraceEntry {
+  type: string;
+  timeStamp: number;
+  pointerId?: number;
+  pointerType?: string;
+  isPrimary?: boolean;
+  clientX?: number;
+  clientY?: number;
+  pressure?: number;
+  buttons?: number;
+  coalescedCount?: number;
+  ctrlKey?: boolean;
+  isTrusted: boolean;
+  defaultPrevented: boolean;
+}
+
+const CAPTURE_EVENTS = [
   'pointerdown',
   'pointermove',
   'pointerup',
@@ -45,13 +61,13 @@ const RECORDED_EVENTS = [
   'gesturestart',
   'gesturechange',
   'gestureend',
-  'dragstart',
 ] as const;
 
 /** Analyzes recorded DOM event entries for all 10 known cross-browser gesture anomalies. */
 export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomaly[] {
   const anomalies: TraceAnomaly[] = [];
-  const active = new Map<number, { x: number; y: number; t: number; trusted: boolean; type: string }>();
+  // W04: Key active contacts by `${pointerType}:${pointerId}` so concurrent mouse/touch ID collisions don't false-positive
+  const active = new Map<string, { x: number; y: number; t: number; trusted: boolean; type: string; pid: number }>();
   let lastT = -Infinity;
   let lastTouchUp = -Infinity;
   let safariGestureOpen = false;
@@ -101,7 +117,19 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
 
     const pid = e.pointerId;
     if (pid === undefined) continue;
-    const prev = active.get(pid);
+    const pointerType = e.pointerType ?? 'unknown';
+    const key = `${pointerType}:${pid}`;
+    const prev = active.get(key);
+
+    // Check untrusted interference across ALL active-contact phases (down/move/up/cancel/lostpointercapture)
+    if (prev && prev.trusted && !e.isTrusted) {
+      anomalies.push({
+        code: 'UNTRUSTED_MUTATION',
+        severity: 'error',
+        timeStamp: e.timeStamp,
+        message: `Untrusted ${e.type} targeted active trusted ${key}.`,
+      });
+    }
 
     if (e.type === 'pointerdown') {
       if (prev) {
@@ -109,10 +137,10 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
           code: 'UNMATCHED_POINTER_DOWN',
           severity: 'error',
           timeStamp: e.timeStamp,
-          message: `Duplicate pointerdown for pointerId=${pid} without prior pointerup/cancel.`,
+          message: `Duplicate pointerdown for ${key} without prior pointerup/cancel.`,
         });
       }
-      if (e.pointerType === 'touch' && e.timeStamp - lastTouchUp < 40) {
+      if (pointerType === 'touch' && e.timeStamp - lastTouchUp < 40) {
         anomalies.push({
           code: 'TOUCH_BOUNCE_RAPID_TAP',
           severity: 'warn',
@@ -120,7 +148,7 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
           message: `Touch bounce detected (${(e.timeStamp - lastTouchUp).toFixed(1)}ms < 40ms).`,
         });
       }
-      if (e.pointerType === 'touch' && e.pressure === 0) {
+      if (pointerType === 'touch' && e.pressure === 0) {
         anomalies.push({
           code: 'PRESSURE_ZERO_TOUCH',
           severity: 'warn',
@@ -128,22 +156,15 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
           message: 'Touch pointerdown reported pressure === 0 (Safari W08).',
         });
       }
-      active.set(pid, {
+      active.set(key, {
         x: e.clientX ?? 0,
         y: e.clientY ?? 0,
         t: e.timeStamp,
         trusted: e.isTrusted,
-        type: e.pointerType ?? 'unknown',
+        type: pointerType,
+        pid,
       });
     } else if (e.type === 'pointermove' && prev) {
-      if (prev.trusted && !e.isTrusted) {
-        anomalies.push({
-          code: 'UNTRUSTED_MUTATION',
-          severity: 'error',
-          timeStamp: e.timeStamp,
-          message: `Untrusted pointermove targeted active trusted pointerId=${pid}.`,
-        });
-      }
       const x = e.clientX ?? prev.x;
       const y = e.clientY ?? prev.y;
       const dt = e.timeStamp - prev.t;
@@ -152,7 +173,7 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
           code: 'HIGH_DELTA_JUMP',
           severity: 'warn',
           timeStamp: e.timeStamp,
-          message: `Single-frame pointer teleport > 500px detected on pointerId=${pid}.`,
+          message: `Single-frame pointer teleport > 500px detected on ${key}.`,
         });
       }
       prev.x = x;
@@ -160,7 +181,7 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
       prev.t = e.timeStamp;
     } else if (e.type === 'pointerup') {
       if (prev?.type === 'touch') lastTouchUp = e.timeStamp;
-      active.delete(pid);
+      active.delete(key);
     } else if (e.type === 'pointercancel' || e.type === 'lostpointercapture') {
       if (prev && (e.clientX ?? 0) === 0 && (e.clientY ?? 0) === 0 && Math.hypot(prev.x, prev.y) > 20) {
         anomalies.push({
@@ -170,23 +191,23 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
           message: `${e.type} reported (0,0) while prior sample was (${prev.x},${prev.y}) (W01).`,
         });
       }
-      active.delete(pid);
+      active.delete(key);
     }
   }
 
-  for (const [pid, st] of active) {
+  for (const [key, st] of active) {
     anomalies.push({
       code: 'UNMATCHED_POINTER_DOWN',
       severity: 'error',
       timeStamp: st.t,
-      message: `Leaked pointerId=${pid} never received pointerup or pointercancel.`,
+      message: `Leaked ${key} never received pointerup or pointercancel.`,
     });
   }
 
   return anomalies;
 }
 
-/** Zero-observer-effect passive+capture DOM trace recorder backed by a bounded 4096-entry ring buffer. */
+/** Zero-observer-effect passive DOM trace recorder backed by a bounded 4096-entry ring buffer. */
 export class DomTraceRecorder {
   #buf: (DomTraceEntry | undefined)[] = new Array<DomTraceEntry | undefined>(MAX_TRACE_ENTRIES);
   #head = 0;
@@ -197,32 +218,40 @@ export class DomTraceRecorder {
     this.stop();
     const ac = new AbortController();
     this.#ac = ac;
-    // STRICTLY { passive: true, capture: true } — ZERO observer effect on compositor or gesture arbitration!
-    const opts: AddEventListenerOptions = { passive: true, capture: true, signal: ac.signal };
+    // STRICTLY passive — ZERO observer effect on compositor or gesture arbitration!
+    const captureOpts: AddEventListenerOptions = { passive: true, capture: true, signal: ac.signal };
+    // Bubble phase for dragstart so defaultPrevented accurately reflects whether surface policy suppressed drag
+    const bubbleOpts: AddEventListenerOptions = { passive: true, capture: false, signal: ac.signal };
 
     const onEvent = (raw: Event) => {
       const pe = raw as PointerEvent;
       const we = raw as WheelEvent;
-      const entry: DomTraceEntry = {
+      const entry: MutableDomTraceEntry = {
         type: raw.type,
         timeStamp: raw.timeStamp,
-        ...(typeof pe.pointerId === 'number' ? { pointerId: pe.pointerId } : {}),
-        ...(typeof pe.pointerType === 'string' && pe.pointerType ? { pointerType: pe.pointerType } : {}),
-        ...(typeof pe.isPrimary === 'boolean' ? { isPrimary: pe.isPrimary } : {}),
-        ...(typeof pe.clientX === 'number' ? { clientX: pe.clientX, clientY: pe.clientY } : {}),
-        ...(typeof pe.pressure === 'number' ? { pressure: pe.pressure } : {}),
-        ...(typeof pe.buttons === 'number' ? { buttons: pe.buttons } : {}),
-        ...(typeof pe.getCoalescedEvents === 'function' ? { coalescedCount: pe.getCoalescedEvents().length } : {}),
-        ...(typeof we.ctrlKey === 'boolean' ? { ctrlKey: we.ctrlKey } : {}),
         isTrusted: raw.isTrusted,
         defaultPrevented: raw.defaultPrevented,
       };
+      if (typeof pe.pointerId === 'number') entry.pointerId = pe.pointerId;
+      if (typeof pe.pointerType === 'string' && pe.pointerType) entry.pointerType = pe.pointerType;
+      if (typeof pe.isPrimary === 'boolean') entry.isPrimary = pe.isPrimary;
+      if (typeof pe.clientX === 'number') {
+        entry.clientX = pe.clientX;
+        entry.clientY = pe.clientY;
+      }
+      if (typeof pe.pressure === 'number') entry.pressure = pe.pressure;
+      if (typeof pe.buttons === 'number') entry.buttons = pe.buttons;
+      if (raw.type === 'pointermove' && typeof pe.getCoalescedEvents === 'function') {
+        entry.coalescedCount = pe.getCoalescedEvents().length;
+      }
+      if (typeof we.ctrlKey === 'boolean') entry.ctrlKey = we.ctrlKey;
       this.push(entry);
     };
 
-    for (const type of RECORDED_EVENTS) {
-      target.addEventListener(type, onEvent, opts);
+    for (const type of CAPTURE_EVENTS) {
+      target.addEventListener(type, onEvent, captureOpts);
     }
+    target.addEventListener('dragstart', onEvent, bubbleOpts);
   }
 
   push(entry: DomTraceEntry): void {
@@ -246,6 +275,7 @@ export class DomTraceRecorder {
   }
 
   clear(): void {
+    this.#buf.fill(undefined);
     this.#head = 0;
     this.#size = 0;
   }

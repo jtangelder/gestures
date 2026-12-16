@@ -1,5 +1,19 @@
-import { afterNextRender, DestroyRef, inject, type ElementRef } from '@angular/core';
-import { attach, type AttachOptions, type GestureHandle, type UpdateAttachOptions } from '@gestures/dom';
+import {
+  afterNextRender,
+  DestroyRef,
+  inject,
+  NgZone,
+  type AfterRenderRef,
+  type ElementRef,
+} from '@angular/core';
+import {
+  attach,
+  type AttachOptions,
+  type GestureHandle,
+  type UpdateAttachOptions,
+} from '@gestures/dom';
+
+export type { AttachOptions, GestureHandle, UpdateAttachOptions } from '@gestures/dom';
 
 export interface AngularGestureRef {
   readonly getHandle: () => GestureHandle | null;
@@ -8,7 +22,8 @@ export interface AngularGestureRef {
 }
 
 /**
- * Angular 19+ Zoneless- & SSR-safe injection helper using afterNextRender + DestroyRef.
+ * Angular 19+ Zoneless-, Zone.js-, and SSR-safe injection helper using afterNextRender + DestroyRef.
+ * Automatically runs DOM listener attachment outside NgZone when Zone.js is present.
  * Must be called inside an Angular injection context (constructor / field initializer).
  */
 export function injectGestures(
@@ -16,6 +31,7 @@ export function injectGestures(
   options: AttachOptions,
 ): AngularGestureRef {
   const destroyRef = inject(DestroyRef);
+  const ngZone = inject(NgZone, { optional: true });
   let handle: GestureHandle | null = null;
   let pendingPatch: UpdateAttachOptions | null = null;
   let disposed = false;
@@ -25,11 +41,11 @@ export function injectGestures(
     return target.nativeElement ?? null;
   };
 
-  afterNextRender(() => {
+  const renderRef: AfterRenderRef = afterNextRender(() => {
     if (disposed) return;
     const el = resolveEl();
     if (!el) return;
-    handle = attach(el, options);
+    handle = ngZone ? ngZone.runOutsideAngular(() => attach(el, options)) : attach(el, options);
     if (pendingPatch) {
       handle.update(pendingPatch);
       pendingPatch = null;
@@ -39,8 +55,10 @@ export function injectGestures(
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    renderRef.destroy();
     handle?.dispose();
     handle = null;
+    pendingPatch = null;
   };
 
   destroyRef.onDestroy(dispose);
@@ -50,7 +68,7 @@ export function injectGestures(
     update(patch) {
       if (disposed) return;
       if (handle && !handle.isDisposed) handle.update(patch);
-      else pendingPatch = patch;
+      else pendingPatch = pendingPatch ? { ...pendingPatch, ...patch } : patch;
     },
     dispose,
   };

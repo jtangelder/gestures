@@ -1,11 +1,19 @@
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
-import { attach, type AttachOptions, type GestureHandle, type UpdateAttachOptions } from '@gestures/dom';
+import {
+  attach,
+  type AttachOptions,
+  type GestureHandle,
+  type UpdateAttachOptions,
+} from '@gestures/dom';
+
+export type { AttachOptions, GestureHandle, UpdateAttachOptions } from '@gestures/dom';
 
 export type GestureLitHost = ReactiveControllerHost & Element;
-type LitSemanticAction = Parameters<GestureHandle['trigger']>[0];
+export type LitSemanticAction = Parameters<GestureHandle['trigger']>[0];
 
 /**
- * Lit 3 ReactiveController supporting Shadow DOM hosts and atomic DOM moveBefore() reparenting.
+ * Lit 3 ReactiveController supporting SSR, Shadow DOM lazy targets (`hostUpdated`),
+ * and atomic DOM `moveBefore()` reparenting.
  * Keeps active gestures alive if host remains connected during connectedMoveCallback.
  */
 export class GestureController implements ReactiveController {
@@ -25,12 +33,27 @@ export class GestureController implements ReactiveController {
     return this.#handle;
   }
 
-  hostConnected(): void {
+  #sync(): void {
+    if (typeof document === 'undefined') return;
     const el = this.#getTarget ? this.#getTarget() : this.#host;
-    if (!el) return;
+    if (!el || !el.ownerDocument) {
+      if (this.#handle) {
+        this.#handle.dispose();
+        this.#handle = null;
+      }
+      return;
+    }
     if (this.#handle && !this.#handle.isDisposed && this.#handle.element === el) return;
     this.#handle?.dispose();
     this.#handle = attach(el, this.#options);
+  }
+
+  hostConnected(): void {
+    this.#sync();
+  }
+
+  hostUpdated(): void {
+    this.#sync();
   }
 
   hostDisconnected(): void {

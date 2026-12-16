@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { effectScope, ref as vueRef } from 'vue';
+import { effectScope, nextTick, ref as vueRef } from 'vue';
 import { pointerSensor } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
 import { GestureController, type GestureLitHost } from '../../lit/src/index.js';
@@ -24,57 +24,89 @@ describe('Svelte, Vue & Lit adapters (Tasks 19–20)', () => {
 
     const dispose = createGestureAttachment({ sensors: [pointerSensor()], gestures: [pan({ axis: 'y' })] })(el);
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-x');
-    dispose();
+    if (typeof dispose === 'function') dispose();
     expect(el.style.getPropertyValue('touch-action')).toBe('auto');
+
+    // Reactive getter overload produces a Svelte 5 attachment via fromAction
+    const reactiveAttachment = createGestureAttachment(() => ({ sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })] }));
+    expect(typeof reactiveAttachment).toBe('function');
     el.remove();
   });
 
-  it('T53: Vue vGesture directive stores handles in WeakMap and cleans up in beforeUnmount', () => {
+  it('T53: Vue vGesture handles nullable values & oldValue bailout, and useGestures uses flush: post', async () => {
     const el = document.createElement('div');
     el.style.setProperty('touch-action', 'manipulation', 'important');
     document.body.appendChild(el);
 
-    const binding = { value: { sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })] } } as Parameters<NonNullable<typeof vGesture.mounted>>[1];
+    const optsX = { sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })] };
+    const binding = { value: optsX, oldValue: undefined } as unknown as Parameters<NonNullable<typeof vGesture.mounted>>[1];
     const vnode = {} as Parameters<NonNullable<typeof vGesture.mounted>>[2];
+
+    // Mounting with null value is a clean no-op (no crash)
+    vGesture.mounted?.(el, { ...binding, value: null }, vnode, null);
+    expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+
     vGesture.mounted?.(el, binding, vnode, null);
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    // Same reference oldValue === value bails out without redundant updates
+    vGesture.updated?.(el, { ...binding, value: optsX, oldValue: optsX }, vnode, vnode);
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
 
     vGesture.updated?.(
       el,
-      { ...binding, value: { sensors: [pointerSensor()], gestures: [pan({ axis: 'both' })] } },
+      { ...binding, value: { sensors: [pointerSensor()], gestures: [pan({ axis: 'both' })] }, oldValue: optsX },
       vnode,
       vnode,
     );
     expect(el.style.getPropertyValue('touch-action')).toBe('none');
 
-    vGesture.beforeUnmount?.(el, binding, vnode, null);
+    // Updating to null disposes & restores original style
+    vGesture.updated?.(el, { ...binding, value: null, oldValue: optsX }, vnode, vnode);
     expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
     expect(el.style.getPropertyPriority('touch-action')).toBe('important');
 
-    // Vue composable inside effectScope cleans up with zero warnings
+    vGesture.beforeUnmount?.(el, binding, vnode, null);
+
+    // Vue composable inside effectScope uses flush: 'post' (attaches after nextTick)
     const scope = effectScope();
     const r = vueRef<Element | null>(el);
     let getHandle: (() => { readonly isDisposed: boolean } | null) | undefined;
     scope.run(() => {
       getHandle = useVueGestures(r, () => ({ sensors: [pointerSensor()], gestures: [tap()] })).getHandle;
     });
+    expect(getHandle?.()).toBeNull();
+    await nextTick();
     expect(getHandle?.()?.isDisposed).toBe(false);
     scope.stop();
     expect(getHandle?.()).toBeNull();
     el.remove();
   });
 
-  it('Lit GestureController preserves active handle across moveBefore() and disposes on disconnect', () => {
+  it('Lit GestureController preserves active handle across moveBefore(), attaches lazily in hostUpdated(), and disposes on disconnect', () => {
     const host = document.createElement('div') as unknown as GestureLitHost & { addController(c: unknown): void };
     host.addController = () => {};
     document.body.appendChild(host);
 
     const hits: number[] = [];
-    const ctrl = new GestureController(host, {
-      sensors: [pointerSensor()],
-      gestures: [tap({ onRecognize: (p) => hits.push(p.taps) })],
-    });
+    let shadowTarget: HTMLDivElement | null = null;
+    const ctrl = new GestureController(
+      host,
+      {
+        sensors: [pointerSensor()],
+        gestures: [tap({ onRecognize: (p) => hits.push(p.taps) })],
+      },
+      () => shadowTarget,
+    );
+
+    // Before Lit's first render, shadowTarget is null
     ctrl.hostConnected();
+    expect(ctrl.handle).toBeNull();
+
+    // First render creates shadow target -> hostUpdated() MUST attach!
+    shadowTarget = document.createElement('div');
+    host.appendChild(shadowTarget);
+    ctrl.hostUpdated();
     const firstHandle = ctrl.handle;
     expect(firstHandle).not.toBeNull();
 
