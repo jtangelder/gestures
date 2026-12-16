@@ -311,18 +311,28 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
       preset: env.supportsPanYPinchZoom ? 'pan' : 'tap',
       opts: env.supportsPanYPinchZoom ? { axis: 'x', preservePinchZoom: true } : {},
     });
+    expect(zoomSetup.touchAction).toContain(env.supportsPanYPinchZoom ? 'pinch-zoom' : 'manipulation');
     const cx = Math.round(zoomSetup.rect.width / 2);
     const cy = Math.round(zoomSetup.rect.height / 2);
     await dispatchTrace(zoomSetup.rect, [
       { kind: 'down', id: 1, x: cx - 30, y: cy, pointerType: 'touch' },
       { kind: 'down', id: 2, x: cx + 30, y: cy, pointerType: 'touch' },
-      { kind: 'wait', ms: 25 },
-      { kind: 'move', id: 1, x: cx - 120, y: cy, pointerType: 'touch' },
-      { kind: 'move', id: 2, x: cx + 120, y: cy, pointerType: 'touch' },
       { kind: 'wait', ms: 30 },
+      { kind: 'move', id: 1, x: cx - 55, y: cy, pointerType: 'touch' },
+      { kind: 'move', id: 2, x: cx + 55, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 35 },
+      { kind: 'move', id: 1, x: cx - 80, y: cy, pointerType: 'touch' },
+      { kind: 'move', id: 2, x: cx + 80, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 35 },
+      { kind: 'move', id: 1, x: cx - 105, y: cy, pointerType: 'touch' },
+      { kind: 'move', id: 2, x: cx + 105, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 35 },
+      { kind: 'move', id: 1, x: cx - 125, y: cy, pointerType: 'touch' },
+      { kind: 'move', id: 2, x: cx + 125, y: cy, pointerType: 'touch' },
+      { kind: 'wait', ms: 50 },
       { kind: 'up', id: 1, pointerType: 'touch' },
       { kind: 'up', id: 2, pointerType: 'touch' },
-    ], { settleMs: 250 });
+    ], { settleMs: 300 });
     const res = await harness.call('collect', { waitQuiescentMs: 400 });
     expect(res.violations).toEqual([]);
     expect(res.viewportScale).toBeGreaterThan(1.05);
