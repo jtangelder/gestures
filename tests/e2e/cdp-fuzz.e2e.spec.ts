@@ -132,6 +132,7 @@ const HARNESS_STAGE_SCRIPT = `
       return { touchAction: getComputedStyle(el).touchAction };
     },
     clear() {
+      if (handle && handle.session.isActive) handle.session.cancelAll('reconfigured');
       events = [];
       violations = [];
       activeLifecycles = new Set();

@@ -136,6 +136,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
             if (scrollIntercepted === false) return;
             intercept = shouldIntercept(frame);
             if (scrollIntercepted === null) scrollIntercepted = intercept;
+            if (!scrollIntercepted) return;
           } else {
             intercept = shouldIntercept(frame);
           }

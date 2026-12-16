@@ -404,4 +404,62 @@ describe('@gestures/dom audit regressions', () => {
     parent.remove();
     host.remove();
   });
+
+  it('wheel start after a failed pointer stream cleanly intercepts and closes, and Tick-#1 passthrough never leaks into sink', async () => {
+    vi.useFakeTimers();
+    try {
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+      const states: string[] = [];
+
+      const handle = attach(el, {
+        sensors: [pointerSensor(), trackpadSensor({ idleTimeoutMs: 80 })],
+        gestures: pan({ axis: 'both' }),
+        onEmit: (snap) => states.push(`${snap.kind}:${snap.state}`),
+      });
+
+      // Right-button mouse down puts pan() into terminal 'failed' state without going live
+      el.dispatchEvent(
+        pe('pointerdown', {
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+          button: 2,
+          buttons: 2,
+          clientX: 40,
+          clientY: 40,
+          timeStamp: 10,
+        }),
+      );
+
+      // Fresh wheel start MUST still intercept, begin pan, and cleanly close after idleTimeoutMs
+      const wheelEv = we({ deltaX: 20, deltaY: -30, timeStamp: 25 });
+      el.dispatchEvent(wheelEv);
+      expect(wheelEv.defaultPrevented).toBe(true);
+      expect(states).toEqual(['pan:began']);
+
+      vi.advanceTimersByTime(100);
+      expect(states).toEqual(['pan:began', 'pan:ended']);
+      expect(handle.session.isActive).toBe(false);
+
+      // Separate element: Tick-#1 passthrough MUST NOT leak into sink(frame)
+      const pt = document.createElement('div');
+      document.body.appendChild(pt);
+      const ac = new AbortController();
+      const leaked: InputFrame[] = [];
+      getElementState(pt).shouldInterceptWheel = () => 'passthrough';
+      trackpadSensor({ idleTimeoutMs: 80 }).connect(pt, (f) => leaked.push(f), ac.signal);
+      const ptWheel = we({ deltaX: 0, deltaY: 30, timeStamp: 200 });
+      pt.dispatchEvent(ptWheel);
+      expect(ptWheel.defaultPrevented).toBe(false);
+      expect(leaked).toHaveLength(0);
+
+      ac.abort();
+      handle.dispose();
+      el.remove();
+      pt.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

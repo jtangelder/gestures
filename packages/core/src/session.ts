@@ -209,8 +209,8 @@ export class GestureSession {
       return false;
     };
 
-    const canRunSlot = (slot: number) =>
-      Boolean(unlocked[slot]) && !isDone(states[slot]) && !hasBlocker(slot, isWinning);
+    const canRunSlot = (slot: number, allowDone?: boolean) =>
+      unlocked[slot] && (allowDone || !isDone(states[slot])) && !hasBlocker(slot, isWinning);
 
     const cancelTimer = (timerId: TimerId) => {
       activeTimers.delete(timerId);
@@ -514,7 +514,7 @@ export class GestureSession {
               return (
                 (existing.id === incoming.id ||
                   (!existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind)) &&
-                (existing === incoming || Boolean(existing.updateOptions && incoming.config))
+                (existing === incoming || (existing.updateOptions && incoming.config))
               );
             });
           if (sameTopology) {
@@ -531,7 +531,8 @@ export class GestureSession {
           !isStopped() &&
           leaves.some(
             (r, slot) =>
-              canRunSlot(slot) && r.shouldInterceptWheel?.(frame, contexts[slot] as RecognizerContext) === 'intercept',
+              canRunSlot(slot, frame.phase === 'start' && !states.some(isLive)) &&
+              r.shouldInterceptWheel?.(frame, contexts[slot] as RecognizerContext) === 'intercept',
           )
             ? 'intercept'
             : 'passthrough',
