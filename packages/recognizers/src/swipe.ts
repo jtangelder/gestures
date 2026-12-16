@@ -1,7 +1,6 @@
 import type {
   ActivationSeed,
   DirectContact,
-  GestureHandlers,
   InputFrame,
   LogicalDeltas,
   Recognizer,
@@ -12,7 +11,7 @@ import type {
   VelocityStrategy,
 } from '@gestures/core';
 import { impulse, VelocityEngine } from '@gestures/core/velocity';
-import { centroidOf, makeRecognizerId } from './shared.js';
+import { centroidOf, feedVelocity, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
 
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
@@ -53,13 +52,16 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   const { id, explicitId } = makeRecognizerId('swipe', options.id);
   let cfg: SwipeOptions = { ...options };
   // Align mouse button release gap tolerance with pan's 80ms window while keeping crisp 40ms touch stop detection
-  const vel = new VelocityEngine({
-    strategy: cfg.velocityStrategy ?? impulse(),
-    minSpeed: 0,
-    mouseLiftGapToleranceMs: 80,
-  });
+  const makeVel = (strategy?: VelocityStrategy) =>
+    new VelocityEngine({
+      strategy: strategy ?? impulse(),
+      minSpeed: 0,
+      mouseLiftGapToleranceMs: 80,
+    });
+  let vel = makeVel(cfg.velocityStrategy);
 
   let tracking = false;
+  let frozen = false;
   let moved = false;
   let startTime = 0;
   let startX = 0;
@@ -68,31 +70,33 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   let lastY = 0;
   let pathDist = 0;
   let deviceKind = 'touch';
+  let streamTrusted = true;
 
   const reset = () => {
     tracking = false;
+    frozen = false;
     moved = false;
     startTime = startX = startY = lastX = lastY = pathDist = 0;
+    streamTrusted = true;
     vel.reset();
   };
 
-  const startTracking = (contacts: readonly DirectContact[], timeStamp: number) => {
+  const startTracking = (contacts: readonly DirectContact[], timeStamp: number, trusted: boolean) => {
     const pos = centroidOf(contacts);
     tracking = true;
+    frozen = false;
     moved = false;
     startTime = timeStamp;
     startX = lastX = pos.x;
     startY = lastY = pos.y;
     pathDist = 0;
     deviceKind = contacts[0]?.deviceKind ?? 'touch';
+    streamTrusted = trusted;
     vel.reset();
     vel.addSample(timeStamp, pos.x, pos.y);
   };
 
-  const handlers: GestureHandlers<SwipePayload> = {
-    onRecognize: (p) => cfg.onRecognize?.(p),
-    onSync: (p, s) => cfg.onSync?.(p, s),
-  };
+  const handlers = makeHandlers<SwipePayload>(() => cfg);
 
   return {
     id,
@@ -113,12 +117,14 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as SwipeOptions) };
+      const nextCfg = { ...cfg, ...(next as SwipeOptions) };
+      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
+      cfg = nextCfg;
     },
     onActivate(seed: ActivationSeed) {
       reset();
       if (seed.activeContacts.length === (cfg.pointers ?? 1)) {
-        startTracking(seed.activeContacts, seed.timeStamp);
+        startTracking(seed.activeContacts, seed.timeStamp, seed.activeContacts.every((c) => c.isTrusted));
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<SwipePayload> {
@@ -131,33 +137,22 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
           return { state: 'failed' };
         }
         if (frame.active.length === targetPtrs) {
-          startTracking(frame.active, frame.timeStamp);
+          startTracking(frame.active, frame.timeStamp, isDirectFrameTrusted(frame));
         }
         return { state: 'possible' };
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
         if (!tracking) return { state: 'idle' };
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        // Freeze centroid/velocity once a multi-finger swipe starts lifting off so remaining finger doesn't shift centroid
+        if (frozen || frame.active.length !== targetPtrs) return { state: 'possible' };
         const pos = centroidOf(frame.active);
         pathDist += Math.hypot(pos.x - lastX, pos.y - lastY);
         lastX = pos.x;
         lastY = pos.y;
         moved = true;
-        if (frame.active.length === 1 && frame.coalesced.length > 0) {
-          let lastSampleT = -Infinity;
-          for (let i = 0; i < frame.coalesced.length; i++) {
-            const s = frame.coalesced[i];
-            if (s) {
-              vel.addSample(s.timeStamp, s.x, s.y);
-              lastSampleT = s.timeStamp;
-            }
-          }
-          if (frame.timeStamp > lastSampleT) {
-            vel.addSample(frame.timeStamp, pos.x, pos.y);
-          }
-        } else {
-          vel.addSample(frame.timeStamp, pos.x, pos.y);
-        }
+        feedVelocity(vel, frame, pos.x, pos.y);
         if (frame.timeStamp - startTime > (cfg.maxDurationMs ?? 500)) {
           reset();
           return { state: 'failed' };
@@ -166,22 +161,32 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       }
 
       if (frame.phase === 'up') {
-        if (!tracking) return { state: 'idle' };
-        const up = frame.changed[0];
-        if (up) {
-          pathDist += Math.hypot(up.x - lastX, up.y - lastY);
-          lastX = up.x;
-          lastY = up.y;
-          // Discard capacitive lift-off peel on pointerup when move samples exist (T31)
-          if (!moved) vel.addSample(frame.timeStamp, up.x, up.y);
+        if (!tracking) {
+          // Unblock exclusive(swipe({ pointers: 2 }), tap()) when a 1F stroke ends
+          return { state: frame.active.length === 0 ? 'failed' : 'idle' };
+        }
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        if (targetPtrs === 1) {
+          const up = frame.changed[0];
+          if (up) {
+            pathDist += Math.hypot(up.x - lastX, up.y - lastY);
+            lastX = up.x;
+            lastY = up.y;
+            // Discard capacitive lift-off peel on pointerup when move samples exist (T31)
+            if (!moved) vel.addSample(frame.timeStamp, up.x, up.y);
+          }
+        } else {
+          // Multi-finger staggered release: freeze at last full-chord centroid to prevent span-jump false swipes
+          frozen = true;
         }
         if (frame.active.length > 0) return { state: 'possible' };
 
-        const dur = frame.timeStamp - startTime;
+        const dur = Math.max(0, frame.timeStamp - startTime);
         const dx = lastX - startX;
         const dy = lastY - startY;
         const dist = Math.hypot(dx, dy);
         const travelled = pathDist;
+        const trusted = streamTrusted;
         vel.endSample(frame.timeStamp, deviceKind === 'mouse');
         const v = vel.compute(frame.timeStamp, deviceKind === 'mouse');
         reset();
@@ -229,7 +234,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
             durationMs: dur,
             logical: ctx.projectLogical(dx, dy),
             timeStamp: frame.timeStamp,
-            isTrusted: frame.isTrusted,
+            isTrusted: trusted,
           },
         };
       }

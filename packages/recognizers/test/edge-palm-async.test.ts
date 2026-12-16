@@ -70,13 +70,13 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     session.dispatch(df('up', 32, [c(40, 200, 32)]));
     expect(out).toHaveLength(0);
 
-    // Inside valid edge band [20, 44] dragging inward (+X) -> triggers!
+    // Inside valid edge band [20, 44] dragging inward (+X) -> triggers with 10px slop subtracted (zero jump-cut)!
     session.dispatch(df('down', 100, [c(28, 200, 100)]));
     session.dispatch(df('move', 116, [c(68, 200, 116)]));
     expect(out).toHaveLength(1);
     expect(out[0]?.edge).toBe('left');
-    expect(out[0]?.totalX).toBeCloseTo(40, 4);
-    expect(out[0]?.progress).toBeCloseTo(40 / 400, 4);
+    expect(out[0]?.totalX).toBeCloseTo(30, 4);
+    expect(out[0]?.progress).toBeCloseTo(30 / 400, 4);
   });
 
   it('PalmGuard blocks palm >45px and touches during pen+300ms cooldown, but never rejects W3C default 1x1 touch', () => {
@@ -119,12 +119,14 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
 
   it('AsyncRecognizerAdapter caps stroke buffer at MAX_STROKE_POINTS=1024 and drops stale completions', async () => {
     let capturedLen = 0;
+    let lastX = 0;
     const results: string[] = [];
     let resolveFirst: ((v: string | null) => void) | undefined;
 
     const rec = asyncRecognizer<string>({
       classify: (points) => {
         capturedLen = points.length;
+        lastX = points.at(-1)?.x ?? 0;
         return new Promise((r) => {
           resolveFirst = r;
         });
@@ -138,7 +140,9 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
       session.dispatch(df('move', i, [c(i, i, i)]));
     }
     session.dispatch(df('up', 1600, [c(1500, 1500, 1600)]));
-    expect(capturedLen).toBe(MAX_STROKE_POINTS);
+    expect(capturedLen).toBeGreaterThan(512);
+    expect(capturedLen).toBeLessThanOrEqual(MAX_STROKE_POINTS);
+    expect(lastX).toBe(1500);
 
     // Start a new gesture (bumps generation) before first promise resolves -> stale result ignored!
     session.dispatch(df('down', 2000, [c(0, 0, 2000)]));

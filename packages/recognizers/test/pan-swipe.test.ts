@@ -149,7 +149,7 @@ describe('pan recognizer (Task 6)', () => {
       timeStamp: 10,
       x: 10,
       y: 10,
-      deltaX: -20,
+      deltaX: 20,
       deltaY: 2,
       isMomentum: false,
       isDiscrete: false,
@@ -158,6 +158,7 @@ describe('pan recognizer (Task 6)', () => {
     };
     const vWheel: IndirectScrollFrame = { ...hWheel, deltaX: 2, deltaY: 30 };
     expect(session.shouldInterceptWheel(hWheel)).toBe('intercept');
+    expect(session.shouldInterceptWheel({ ...hWheel, deltaX: -20 })).toBe('passthrough');
     expect(session.shouldInterceptWheel(vWheel)).toBe('passthrough');
 
     // Semantic nudge bypasses slop

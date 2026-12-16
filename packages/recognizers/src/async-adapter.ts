@@ -1,4 +1,6 @@
 import type {
+  ContactEpoch,
+  DirectContact,
   InputFrame,
   Recognizer,
   RecognizerResult,
@@ -12,6 +14,11 @@ export interface StrokePoint {
   readonly y: number;
   readonly timeStamp: number;
   readonly pressure: number;
+  readonly isTrusted?: boolean;
+  readonly tiltX?: number;
+  readonly tiltY?: number;
+  readonly twist?: number;
+  readonly isEraser?: boolean;
 }
 
 export interface AsyncRecognizerOptions<TResult> {
@@ -27,20 +34,34 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
   const { id, explicitId } = makeRecognizerId('async', options.id);
   let cfg = options;
   let points: StrokePoint[] = [];
-  let tracking = false;
+  let activeEpoch: ContactEpoch | undefined;
   let generation = 0;
 
-  const pushPoint = (x: number, y: number, timeStamp: number, pressure: number) => {
-    if (points.length < MAX_STROKE_POINTS) {
-      points.push({ x, y, timeStamp, pressure });
-    } else {
-      // Uniform decimation keeps newest tail bounded cleanly at MAX_STROKE_POINTS
-      points[MAX_STROKE_POINTS - 1] = { x, y, timeStamp, pressure };
+  const pushPoint = (c: DirectContact, timeStamp: number, frameTrusted: boolean) => {
+    if (points.length >= MAX_STROKE_POINTS) {
+      // Stride-2 uniform decimation keeps the entire stroke silhouette bounded under MAX_STROKE_POINTS
+      const next: StrokePoint[] = [];
+      for (let i = 0; i < points.length; i += 2) {
+        const p = points[i];
+        if (p) next.push(p);
+      }
+      points = next;
     }
+    points.push({
+      x: c.x,
+      y: c.y,
+      timeStamp,
+      pressure: c.pressure,
+      isTrusted: frameTrusted && c.isTrusted,
+      tiltX: c.tiltX,
+      tiltY: c.tiltY,
+      twist: c.twist,
+      isEraser: c.isEraser,
+    });
   };
 
   const reset = () => {
-    tracking = false;
+    activeEpoch = undefined;
     points = [];
   };
 
@@ -56,35 +77,45 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
       cfg = { ...cfg, ...(next as Partial<AsyncRecognizerOptions<TResult>>) };
     },
     onFrame(frame: InputFrame): RecognizerResult<TResult> {
-      if (frame.kind !== 'direct') return { state: tracking ? 'possible' : 'idle' };
+      if (frame.kind !== 'direct') return { state: activeEpoch !== undefined ? 'possible' : 'idle' };
 
       if (frame.phase === 'down') {
+        // Ignore stray 2nd finger down while actively recording a single-stroke template
+        if (activeEpoch !== undefined) return { state: 'possible' };
         generation++;
         points = [];
         const pt = frame.active[0];
         if (!pt) return { state: 'idle' };
-        tracking = true;
-        pushPoint(pt.x, pt.y, frame.timeStamp, pt.pressure);
+        activeEpoch = pt.epoch;
+        pushPoint(pt, frame.timeStamp, frame.isTrusted);
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'move' && tracking) {
+      if (frame.phase === 'move' && activeEpoch !== undefined) {
         const samples = frame.coalesced.length > 0 ? frame.coalesced : frame.active;
         for (let i = 0; i < samples.length; i++) {
           const s = samples[i];
-          if (s) pushPoint(s.x, s.y, s.timeStamp, s.pressure);
+          if (s && s.epoch === activeEpoch) pushPoint(s, s.timeStamp, frame.isTrusted);
         }
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'up' && tracking) {
-        const pt = frame.changed[0];
-        if (pt) pushPoint(pt.x, pt.y, frame.timeStamp, pt.pressure);
+      if (frame.phase === 'up' && activeEpoch !== undefined) {
+        const pt = frame.changed.find((c) => c.epoch === activeEpoch);
+        // Ignore lift of an unrelated secondary contact
+        if (!pt) return { state: 'possible' };
+        pushPoint(pt, frame.timeStamp, frame.isTrusted);
         const snapshot = points;
         const myGen = generation;
         reset();
         if (snapshot.length >= (cfg.minPoints ?? 4)) {
-          void Promise.resolve(cfg.classify(snapshot)).then(
+          let pending: Promise<TResult | null>;
+          try {
+            pending = Promise.resolve(cfg.classify(snapshot));
+          } catch (err) {
+            pending = Promise.reject(err);
+          }
+          void pending.then(
             (res) => {
               if (myGen === generation && res !== null) cfg.onResult(res);
             },
@@ -97,12 +128,15 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
       }
 
       if (frame.phase === 'cancel') {
+        if (activeEpoch !== undefined && frame.active.some((c) => c.epoch === activeEpoch)) {
+          return { state: 'possible' };
+        }
         generation++;
         reset();
         return { state: 'failed' };
       }
 
-      return { state: tracking ? 'possible' : 'idle' };
+      return { state: activeEpoch !== undefined ? 'possible' : 'idle' };
     },
     onCancel() {
       generation++;

@@ -2,7 +2,6 @@ import type {
   CancelReason,
   ContactEpoch,
   DeviceKind,
-  GestureHandlers,
   InputFrame,
   Recognizer,
   RecognizerContext,
@@ -10,7 +9,7 @@ import type {
   RecognizerState,
   TimerId,
 } from '@gestures/core';
-import { centroidOf, defaultSlop, makeRecognizerId } from './shared.js';
+import { centroidOf, defaultSlop, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
 
 export interface HoldPayload {
   readonly x: number;
@@ -55,6 +54,8 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   let trusted = true;
   let hlTimer: TimerId | undefined;
   let holdTimer: TimerId | undefined;
+  // Per-epoch origins ensure symmetric multi-finger pinch/rotate fails hold()
+  const origins = new Map<number, readonly [number, number]>();
 
   const clearTimers = (ctx?: RecognizerContext) => {
     if (ctx) {
@@ -70,8 +71,10 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     held = false;
     startTime = startX = startY = curX = curY = 0;
     primaryEpoch = undefined;
+    trusted = true;
     hlTimer = undefined;
     holdTimer = undefined;
+    origins.clear();
   };
 
   const makePayload = (stage: 'highlight' | 'held', now: number): HoldPayload => ({
@@ -84,14 +87,15 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     isTrusted: trusted,
   });
 
-  const handlers: GestureHandlers<HoldPayload> = {
-    onStart: (p) => cfg.onStart?.(p),
-    onMove: (p) => cfg.onMove?.(p),
-    onEnd: (p) => cfg.onEnd?.(p),
-    onCancel: (p) => cfg.onCancel?.(p),
-    onRecognize: (p) => cfg.onRecognize?.(p),
-    onSync: (p, s) => cfg.onSync?.(p, s),
+  const exceedsOriginLimit = (contacts: readonly { readonly epoch: number; readonly x: number; readonly y: number }[], limit: number): boolean => {
+    for (const c of contacts) {
+      const origin = origins.get(c.epoch);
+      if (origin && Math.hypot(c.x - origin[0], c.y - origin[1]) > limit) return true;
+    }
+    return false;
   };
+
+  const handlers = makeHandlers<HoldPayload>(() => cfg);
 
   return {
     id,
@@ -101,7 +105,8 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       return {
         minContacts: cfg.pointers ?? 1,
         suppressCallout: true,
-        suppressSelection: 'while-active' as const,
+        // Surface-scoped selection suppression blocks iOS callout/selection BEFORE delayMs elapses
+        suppressSelection: 'surface' as const,
         suppressTouchContextMenu: cfg.suppressTouchContextMenu ?? true,
       };
     },
@@ -135,7 +140,9 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
           startY = curY = pos.y;
           primaryEpoch = first?.epoch;
           deviceKind = first?.deviceKind ?? 'touch';
-          trusted = frame.isTrusted;
+          trusted = isDirectFrameTrusted(frame);
+          origins.clear();
+          for (const c of frame.active) origins.set(c.epoch, [c.x, c.y]);
           clearTimers(ctx);
           if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
           holdTimer = ctx.scheduleTimer(delay);
@@ -148,17 +155,21 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         const pos = centroidOf(frame.active);
         curX = pos.x;
         curY = pos.y;
-        trusted = frame.isTrusted;
+        trusted = trusted && isDirectFrameTrusted(frame);
         if (!held) {
           const slop = defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-          if (Math.hypot(curX - startX, curY - startY) > slop) {
+          if (Math.hypot(curX - startX, curY - startY) > slop || exceedsOriginLimit(frame.active, slop)) {
             clearTimers(ctx);
             reset();
             return { state: 'failed' };
           }
           return { state: 'possible' };
         }
-        if (cfg.allowableMovementPx !== undefined && Math.hypot(curX - startX, curY - startY) > cfg.allowableMovementPx) {
+        if (
+          cfg.allowableMovementPx !== undefined &&
+          (Math.hypot(curX - startX, curY - startY) > cfg.allowableMovementPx ||
+            exceedsOriginLimit(frame.active, cfg.allowableMovementPx))
+        ) {
           clearTimers(ctx);
           reset();
           return { state: 'cancelled' };
@@ -167,8 +178,12 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       }
 
       if (frame.phase === 'up') {
-        if (!active) return { state: 'idle' };
-        if (frame.active.length > 0 && !held) return { state: 'possible' };
+        if (!active) {
+          // Unblock exclusive(hold({ pointers: 2 }), tap()) when a 1F stroke ends
+          return { state: frame.active.length === 0 ? 'failed' : 'idle' };
+        }
+        trusted = trusted && isDirectFrameTrusted(frame);
+        if (frame.active.length >= targetPtrs && !held) return { state: 'possible' };
         clearTimers(ctx);
         if (held) {
           const payload = makePayload('held', frame.timeStamp);
@@ -180,6 +195,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       }
 
       if (frame.phase === 'cancel') {
+        if (held && frame.active.length >= targetPtrs) return { state: 'changed' };
         const wasHeld = held;
         clearTimers(ctx);
         reset();

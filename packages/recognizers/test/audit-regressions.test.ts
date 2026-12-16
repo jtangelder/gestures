@@ -1,0 +1,429 @@
+import { describe, expect, it } from 'vitest';
+import {
+  asContactEpoch,
+  exclusive,
+  GestureSession,
+  race,
+  type DirectContact,
+  type DirectContactFrame,
+  type IndirectPinchFrame,
+  type IndirectRotateFrame,
+  type IndirectScrollFrame,
+} from '@gestures/core';
+import { createManualClock } from '@gestures/core/testing';
+import {
+  asyncRecognizer,
+  edge,
+  hold,
+  PalmGuard,
+  pan,
+  pinch,
+  quickScale,
+  rotate,
+  swipe,
+  tap,
+  transform,
+  withPalmGuard,
+  type EdgePayload,
+  type PanPayload,
+  type QuickScalePayload,
+  type StrokePoint,
+  type SwipePayload,
+  type TapPayload,
+  type TransformPayload,
+} from '../src/index.js';
+
+function pt(
+  x: number,
+  y: number,
+  t: number,
+  epoch = 1,
+  overrides: Partial<DirectContact> = {},
+): DirectContact {
+  return {
+    epoch: asContactEpoch(epoch),
+    pointerId: epoch,
+    deviceKind: 'touch',
+    isPrimary: epoch === 1,
+    x,
+    y,
+    width: 10,
+    height: 10,
+    pressure: 0.5,
+    hasPressure: false,
+    altitudeAngle: Math.PI / 2,
+    azimuthAngle: 0,
+    tiltX: 0,
+    tiltY: 0,
+    twist: 0,
+    tangentialPressure: 0,
+    button: 0,
+    buttons: 1,
+    isEraser: false,
+    timeStamp: t,
+    isTrusted: true,
+    ...overrides,
+  };
+}
+
+function df(
+  phase: DirectContactFrame['phase'],
+  t: number,
+  active: DirectContact[],
+  changed: DirectContact[] = active,
+  overrides: Partial<DirectContactFrame> = {},
+): DirectContactFrame {
+  return {
+    kind: 'direct',
+    phase,
+    timeStamp: t,
+    changed,
+    active,
+    coalesced: changed,
+    predicted: [],
+    isTrusted: true,
+    modifiers: 0,
+    ...overrides,
+  };
+}
+
+describe('@gestures/recognizers audit regressions', () => {
+  it('pan honors 30deg lockAngleDeg, negates trackpad scroll polarity, ends on rejected momentum, preserves wheel release velocity, and avoids canConsume wind-up debt', () => {
+    // 1. Default lockAngleDeg = 30 deg must REJECT a 40-deg drag for axis: 'x'
+    const started: PanPayload[] = [];
+    const sAngle = new GestureSession({
+      gestures: pan({ axis: 'x', slopPx: 10, onStart: (p) => started.push(p) }),
+    });
+    sAngle.dispatch(df('down', 0, [pt(0, 0, 0)]));
+    // 40 deg: dx=15, dy=12.6 (tan 40 = 0.84 > tan 30 = 0.577)
+    sAngle.dispatch(df('move', 16, [pt(15, 12.6, 16)]));
+    expect(started).toHaveLength(0);
+
+    // 2. Trackpad wheel scroll polarity matches direct touch (deltaY=+20 -> handle deltaY=-20),
+    //    release velocity is computed at last wheel tick (not +150ms idle lag), and rejected momentum ends cleanly.
+    const wheelEvs: Array<{ state: string; p: PanPayload }> = [];
+    const sWheel = new GestureSession({
+      gestures: pan({
+        axis: 'y',
+        acceptMomentum: false,
+        onStart: (p) => wheelEvs.push({ state: 'start', p }),
+        onMove: (p) => wheelEvs.push({ state: 'move', p }),
+        onEnd: (p) => wheelEvs.push({ state: 'end', p }),
+      }),
+    });
+    const baseW: IndirectScrollFrame = {
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'start',
+      timeStamp: 100,
+      x: 50,
+      y: 50,
+      deltaX: 0,
+      deltaY: 20,
+      isMomentum: false,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    };
+    sWheel.dispatch(baseW);
+    sWheel.dispatch({ ...baseW, phase: 'move', timeStamp: 116, deltaY: 24 });
+    sWheel.dispatch({ ...baseW, phase: 'move', timeStamp: 132, deltaY: 28 });
+    // First momentum frame when acceptMomentum=false must END cleanly with non-zero release velocity
+    sWheel.dispatch({ ...baseW, phase: 'move', timeStamp: 148, deltaY: 20, isMomentum: true });
+    expect(wheelEvs[0]?.p.deltaY).toBe(-20);
+    expect(wheelEvs.at(-1)?.state).toBe('end');
+    expect(wheelEvs.at(-1)?.p.vy).toBeLessThan(-500);
+    expect(sWheel.isActive).toBe(false);
+
+    // 3. canConsume boundary clamping does not accumulate phantom wind-up debt
+    const moves: PanPayload[] = [];
+    let clamped = true;
+    const sClamp = new GestureSession({
+      gestures: pan({
+        axis: 'x',
+        slopPx: 0,
+        catchUpDistancePx: 0,
+        canConsume: (dx) => (clamped && dx > 0 ? { consumedX: 0, consumedY: 0 } : { consumedX: dx, consumedY: 0 }),
+        onStart: (p) => moves.push(p),
+        onMove: (p) => moves.push(p),
+      }),
+    });
+    sClamp.dispatch(df('down', 0, [pt(0, 0, 0)]));
+    sClamp.dispatch(df('move', 16, [pt(-10, 0, 16)])); // totalX = -10
+    sClamp.dispatch(df('move', 32, [pt(40, 0, 32)])); // +50 clamped -> 0 consumed
+    clamped = false;
+    sClamp.dispatch(df('move', 48, [pt(45, 0, 48)])); // only +5 incremental delta, NOT +55 wind-up!
+    expect(moves.at(-1)?.deltaX).toBeCloseTo(5, 4);
+  });
+
+  it('pan survives partial cancel on multi-finger drag and avoids smoothstep reversal jump', () => {
+    const events: string[] = [];
+    const pMoves: PanPayload[] = [];
+    const s = new GestureSession({
+      gestures: pan({
+        axis: 'both',
+        pointers: 1,
+        slopPx: 10,
+        catchUpDistancePx: 30,
+        onStart: (p) => {
+          events.push('start');
+          pMoves.push(p);
+        },
+        onMove: (p) => {
+          events.push('move');
+          pMoves.push(p);
+        },
+        onCancel: () => events.push('cancel'),
+      }),
+    });
+    const f1 = pt(0, 0, 0, 1);
+    const f2 = pt(100, 0, 0, 2);
+    s.dispatch(df('down', 0, [f1, f2]));
+    s.dispatch(df('move', 16, [pt(20, 0, 16, 1), pt(120, 0, 16, 2)]));
+    // Partial cancel drops f2 while f1 survives -> pan stays active (W19)
+    s.dispatch(df('cancel', 32, [pt(20, 0, 32, 1)], [pt(120, 0, 32, 2)]));
+    expect(events).not.toContain('cancel');
+    expect(s.isActive).toBe(true);
+    // Reverse slightly during catch-up: totalX must move monotonically backwards, never un-blend slop
+    const beforeRev = pMoves.at(-1)?.totalX ?? 0;
+    s.dispatch(df('move', 48, [pt(15, 0, 48, 1)]));
+    expect((pMoves.at(-1)?.totalX ?? 0) - beforeRev).toBeCloseTo(-5, 3);
+  });
+
+  it('tap unblocks exclusive(dbl, sgl) on semantic tap, handles 2F staggered lift, uses 12px desktop interTapSlop, and propagates policy', () => {
+    // 1. exclusive(dbl, sgl) + semantic tap -> sgl fires immediately!
+    const hits: string[] = [];
+    const dbl = tap({ taps: 2, onRecognize: () => hits.push('dbl') });
+    const sgl = tap({ taps: 1, onRecognize: () => hits.push('sgl') });
+    expect(dbl.policy.suppressDoubleTapZoom).toBe(true);
+    expect(tap({ pointers: 2 }).policy.claimPinchZoom).toBe(true);
+    const sEx = new GestureSession({ gestures: exclusive(dbl, sgl) });
+    sEx.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true });
+    expect(hits).toEqual(['sgl']);
+
+    // 2. 2F tap with staggered finger lift & slight move on remaining finger succeeds at 2F centroid
+    const twoFTaps: TapPayload[] = [];
+    const s2 = new GestureSession({ gestures: tap({ pointers: 2, onRecognize: (p) => twoFTaps.push(p) }) });
+    s2.dispatch(df('down', 0, [pt(100, 100, 0, 1), pt(200, 100, 0, 2)]));
+    // Finger 2 lifts first; finger 1 jitters 2px while still down
+    s2.dispatch(df('up', 40, [pt(100, 100, 40, 1)], [pt(200, 100, 40, 2)]));
+    s2.dispatch(df('move', 50, [pt(102, 100, 50, 1)]));
+    s2.dispatch(df('up', 60, [], [pt(102, 100, 60, 1)]));
+    expect(twoFTaps).toHaveLength(1);
+    expect(twoFTaps[0]?.x).toBeCloseTo(150, 1);
+
+    // 3. Mouse double-tap rejects 40px inter-tap jump (desktop default 12px, not 100px touch)
+    const clock = createManualClock(0);
+    const mouseDbl: TapPayload[] = [];
+    const sMouse = new GestureSession({ clock, gestures: tap({ taps: 2, onRecognize: (p) => mouseDbl.push(p) }) });
+    sMouse.dispatch(df('down', 0, [pt(10, 10, 0, 1, { deviceKind: 'mouse' })]));
+    sMouse.dispatch(df('up', 30, [], [pt(10, 10, 30, 1, { deviceKind: 'mouse' })]));
+    sMouse.dispatch(df('down', 100, [pt(50, 10, 100, 2, { deviceKind: 'mouse' })]));
+    sMouse.dispatch(df('up', 130, [], [pt(50, 10, 130, 2, { deviceKind: 'mouse' })]));
+    expect(mouseDbl).toHaveLength(0);
+  });
+
+  it('swipe avoids 2F stationary false-fire on staggered lift and unblocks exclusive(swipe2, tap)', () => {
+    const swipes: SwipePayload[] = [];
+    const taps: TapPayload[] = [];
+    const s = new GestureSession({
+      gestures: exclusive(
+        swipe({ pointers: 2, onRecognize: (p) => swipes.push(p) }),
+        tap({ pointers: 1, onRecognize: (p) => taps.push(p) }),
+      ),
+    });
+    // 1F tap must not be blocked forever by swipe({ pointers: 2 })
+    s.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
+    s.dispatch(df('up', 30, [], [pt(100, 100, 30, 1)]));
+    expect(taps).toHaveLength(1);
+
+    // Stationary 2F tap with wide span (200px) and staggered lift must NOT fire a swipe!
+    s.dispatch(df('down', 100, [pt(100, 100, 100, 2), pt(300, 100, 100, 3)]));
+    s.dispatch(df('up', 120, [pt(100, 100, 120, 2)], [pt(300, 100, 120, 3)]));
+    s.dispatch(df('up', 130, [], [pt(100, 100, 130, 2)]));
+    expect(swipes).toHaveLength(0);
+  });
+
+  it('hold fails 2F hold on symmetric pinch, cancels on finger drop below targetPtrs, and unblocks exclusive(hold2, tap)', () => {
+    const clock = createManualClock(0);
+    const holds: string[] = [];
+    const taps: string[] = [];
+    const h2 = hold({ pointers: 2, delayMs: 200, onStart: () => holds.push('held') });
+    expect(h2.policy.suppressSelection).toBe('surface');
+    const s = new GestureSession({
+      clock,
+      gestures: exclusive(h2, tap({ pointers: 1, onRecognize: () => taps.push('tap') })),
+    });
+    // 1F tap unblocked when 2F hold fails on up
+    s.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
+    s.dispatch(df('up', 30, [], [pt(100, 100, 30, 1)]));
+    expect(taps).toEqual(['tap']);
+
+    // Symmetric 2F pinch (centroid stays fixed at 150, 100, each finger moves 40px) must FAIL 2F hold!
+    clock.set(100);
+    s.dispatch(df('down', 100, [pt(100, 100, 100, 2), pt(200, 100, 100, 3)]));
+    s.dispatch(df('move', 130, [pt(60, 100, 130, 2), pt(240, 100, 130, 3)]));
+    clock.advance(250);
+    expect(holds).toEqual([]);
+
+    // Dropping 1 of 2 fingers before delayMs must cancel hold timer
+    clock.set(500);
+    s.dispatch(df('down', 500, [pt(100, 100, 500, 4), pt(200, 100, 500, 5)]));
+    s.dispatch(df('up', 550, [pt(100, 100, 550, 4)], [pt(200, 100, 550, 5)]));
+    clock.advance(250);
+    expect(holds).toEqual([]);
+  });
+
+  it('pinch and rotate do not falsely claim Safari no-op gesturestart in race([pinch, rotate]) and transform negates wheel + guards momentum', () => {
+    // 1. Safari trackpad pure rotation emits gesturestart(scale=1, rot=0) -> gesturechange(scale=1, rot=0.3)
+    const winners: string[] = [];
+    const sRace = new GestureSession({
+      gestures: race(
+        pinch({ onStart: () => winners.push('pinch') }),
+        rotate({ onStart: () => winners.push('rotate') }),
+      ),
+    });
+    const pStart: IndirectPinchFrame = {
+      kind: 'indirect',
+      modality: 'pinch',
+      phase: 'start',
+      timeStamp: 10,
+      x: 100,
+      y: 100,
+      deltaScale: 1,
+      scale: 1,
+      deltaRotationRad: 0,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    };
+    const rStart: IndirectRotateFrame = {
+      kind: 'indirect',
+      modality: 'rotate',
+      phase: 'start',
+      timeStamp: 10,
+      x: 100,
+      y: 100,
+      deltaRotationRad: 0,
+      rotationRad: 0,
+      isTrusted: true,
+      modifiers: 0,
+    };
+    sRace.dispatch(pStart);
+    sRace.dispatch(rStart);
+    sRace.dispatch({ ...pStart, phase: 'move', timeStamp: 26, deltaScale: 1, scale: 1, deltaRotationRad: 0.3 });
+    sRace.dispatch({ ...rStart, phase: 'move', timeStamp: 26, deltaRotationRad: 0.3, rotationRad: 0.3 });
+    expect(winners).toEqual(['rotate']);
+
+    // 2. transform negates wheel scroll deltas and ignores momentum scroll when acceptMomentum is false
+    const tOut: TransformPayload[] = [];
+    const sTrans = new GestureSession({
+      gestures: transform({ onStart: (p) => tOut.push(p), onMove: (p) => tOut.push(p), onEnd: (p) => tOut.push(p) }),
+    });
+    const wScroll: IndirectScrollFrame = {
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'start',
+      timeStamp: 10,
+      x: 50,
+      y: 50,
+      deltaX: 15,
+      deltaY: 25,
+      isMomentum: false,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    };
+    sTrans.dispatch(wScroll);
+    expect(tOut[0]?.deltaX).toBe(-15);
+    expect(tOut[0]?.deltaY).toBe(-25);
+    sTrans.dispatch({ ...wScroll, phase: 'move', timeStamp: 26, isMomentum: true });
+    expect(sTrans.isActive).toBe(false);
+  });
+
+  it('edge supports logical inline-start, excludeSafeArea=false, slop-free start, and quickScale enforces vertical cone + final deltaY', () => {
+    // 1. RTL inline-start resolves to physical right edge, and excludeSafeArea=false ignores safeInsets
+    const edgeEvs: EdgePayload[] = [];
+    const sEdge = new GestureSession({
+      metrics: { width: 400, height: 800, direction: 'rtl', safeInsets: { top: 0, right: 40, bottom: 0, left: 40 } },
+      gestures: edge({ edge: 'inline-start', thresholdPx: 24, slopPx: 10, excludeSafeArea: false, onStart: (p) => edgeEvs.push(p) }),
+    });
+    // With excludeSafeArea=false, right edge zone is [376..400], NOT [336..400]!
+    sEdge.dispatch(df('down', 0, [pt(390, 200, 0)]));
+    sEdge.dispatch(df('move', 16, [pt(375, 200, 16)])); // 15px inward, slop 10px -> began deltaX = -5 (not -15 jump!)
+    expect(edgeEvs).toHaveLength(1);
+    expect(edgeEvs[0]?.deltaX).toBeCloseTo(-5, 3);
+
+    // 2. quickScale rejects horizontal drag on tap-2 and emits non-zero final deltaY on end
+    const clock = createManualClock(0);
+    const qs: QuickScalePayload[] = [];
+    const sQs = new GestureSession({
+      clock,
+      gestures: quickScale({ dragSlopPx: 8, onStart: (p) => qs.push(p), onMove: (p) => qs.push(p), onEnd: (p) => qs.push(p) }),
+    });
+    // Horizontal drag fails vertical cone
+    sQs.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
+    sQs.dispatch(df('up', 40, [], [pt(100, 100, 40, 1)]));
+    sQs.dispatch(df('down', 120, [pt(100, 100, 120, 2)]));
+    sQs.dispatch(df('move', 140, [pt(140, 110, 140, 2)])); // dx=40 > dy=10 -> fails!
+    expect(qs).toHaveLength(0);
+
+    // Vertical drag starts smoothly without slop jump and reports final deltaY on up
+    clock.set(500);
+    sQs.dispatch(df('down', 500, [pt(100, 100, 500, 3)]));
+    sQs.dispatch(df('up', 540, [], [pt(100, 100, 540, 3)]));
+    sQs.dispatch(df('down', 620, [pt(100, 100, 620, 4)]));
+    sQs.dispatch(df('move', 650, [pt(100, 118, 650, 4)])); // dy=18, slop=8 -> effective dy=10
+    sQs.dispatch(df('up', 680, [], [pt(100, 118, 680, 4)]));
+    expect(qs[0]?.deltaY).toBeCloseTo(10, 4);
+    expect(qs.at(-1)?.deltaY).toBeCloseTo(10, 4);
+  });
+
+  it('PalmGuard preserves pen cooldown across reset, cancels mid-stroke palm expansion, and asyncRecognizer ignores 2nd finger & catches sync throws', async () => {
+    // 1. PalmGuard drops palm down alongside surviving finger & withPalmGuard preserves penCooldownMs across reset
+    const guard = new PalmGuard({ penCooldownMs: 300, maxTouchDiameterPx: 45 });
+    const fGood = pt(50, 50, 100, 1);
+    const fPalm = pt(200, 200, 100, 2, { width: 60, height: 60 });
+    expect(guard.filterFrame(df('down', 100, [fGood, fPalm], [fPalm]))).toBeNull();
+
+    const hits: string[] = [];
+    const wrapped = withPalmGuard(tap({ onRecognize: () => hits.push('tap') }), { penCooldownMs: 300 });
+    const sPalm = new GestureSession({ gestures: wrapped });
+    // Pen tap finishes and triggers session idle reset()
+    sPalm.dispatch(df('down', 0, [pt(50, 50, 0, 1, { deviceKind: 'pen' })]));
+    sPalm.dispatch(df('up', 20, [], [pt(50, 50, 20, 1, { deviceKind: 'pen' })]));
+    expect(hits).toEqual(['tap']);
+    // Touch 100ms after pen lift is STILL within 300ms cooldown -> rejected!
+    sPalm.dispatch(df('down', 120, [pt(80, 80, 120, 2, { deviceKind: 'touch' })]));
+    sPalm.dispatch(df('up', 140, [], [pt(80, 80, 140, 2, { deviceKind: 'touch' })]));
+    expect(hits).toEqual(['tap']);
+
+    // 2. asyncRecognizer ignores stray 2nd finger and routes synchronous classify() throws to onError
+    let captured: readonly StrokePoint[] = [];
+    let caughtErr: unknown;
+    const sAsync = new GestureSession({
+      gestures: asyncRecognizer({
+        minPoints: 2,
+        classify: (pts) => {
+          captured = pts;
+          throw new Error('sync boom');
+        },
+        onResult: () => {},
+        onError: (e) => {
+          caughtErr = e;
+        },
+      }),
+    });
+    sAsync.dispatch(df('down', 0, [pt(10, 10, 0, 1, { tiltX: 15, isEraser: true })]));
+    // Stray 2nd finger must not corrupt stroke points or reset tracking
+    sAsync.dispatch(df('down', 10, [pt(10, 10, 10, 1), pt(999, 999, 10, 2)], [pt(999, 999, 10, 2)]));
+    sAsync.dispatch(df('move', 20, [pt(30, 30, 20, 1), pt(999, 999, 20, 2)], [pt(30, 30, 20, 1)]));
+    sAsync.dispatch(df('up', 30, [pt(999, 999, 30, 2)], [pt(30, 30, 30, 1)]));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(captured.every((p) => p.x < 100)).toBe(true);
+    expect(captured[0]?.tiltX).toBe(15);
+    expect(captured[0]?.isEraser).toBe(true);
+    expect((caughtErr as Error)?.message).toBe('sync boom');
+  });
+});

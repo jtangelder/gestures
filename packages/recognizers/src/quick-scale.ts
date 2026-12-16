@@ -1,6 +1,5 @@
 import type {
   CancelReason,
-  GestureHandlers,
   InputFrame,
   Recognizer,
   RecognizerContext,
@@ -8,7 +7,7 @@ import type {
   RecognizerState,
   TimerId,
 } from '@gestures/core';
-import { defaultSlop, makeRecognizerId } from './shared.js';
+import { defaultSlop, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
 
 export interface QuickScalePayload {
   readonly scale: number;
@@ -28,6 +27,7 @@ export interface QuickScaleOptions {
   readonly tapSlopPx?: number;
   readonly interTapSlopPx?: number;
   readonly dragSlopPx?: number;
+  readonly maxAngleDeg?: number;
   readonly sensitivity?: number;
   readonly invertY?: boolean;
   readonly onStart?: (payload: QuickScalePayload) => void;
@@ -47,9 +47,13 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   let tap1UpTime = 0;
   let focalX = 0;
   let focalY = 0;
+  let dragStartX = 0;
   let dragStartY = 0;
+  let dragOriginY = 0;
+  let lastDeltaY = 0;
   let lastScale = 1;
   let deviceKind = 'touch';
+  let streamTrusted = true;
   let timer: TimerId | undefined;
 
   const clearTimer = (ctx?: RecognizerContext) => {
@@ -59,18 +63,13 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
 
   const reset = () => {
     stage = 'idle';
-    downTime = tap1UpTime = focalX = focalY = dragStartY = 0;
+    downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastDeltaY = 0;
     lastScale = 1;
+    streamTrusted = true;
     timer = undefined;
   };
 
-  const handlers: GestureHandlers<QuickScalePayload> = {
-    onStart: (p) => cfg.onStart?.(p),
-    onMove: (p) => cfg.onMove?.(p),
-    onEnd: (p) => cfg.onEnd?.(p),
-    onCancel: (p) => cfg.onCancel?.(p),
-    onSync: (p, s) => cfg.onSync?.(p, s),
-  };
+  const handlers = makeHandlers<QuickScalePayload>(() => cfg);
 
   return {
     id,
@@ -78,7 +77,8 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     kind: 'quick-scale',
     policy: {
       claimPinchZoom: true,
-      suppressSelection: 'while-active',
+      suppressSelection: 'surface',
+      suppressCallout: true,
       suppressNativeDrag: 'surface',
       minContacts: 1,
     },
@@ -94,8 +94,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
 
       const maxTapDur = cfg.maxTapDurationMs ?? 300;
       const maxIti = cfg.maxIntervalMs ?? 300;
-      const interSlop = cfg.interTapSlopPx ?? 80;
-      const dragSlop = (cfg.dragSlopPx ?? 8) / Math.max(1, ctx.metrics.visualScale);
+      const scaleFactor = Math.max(1, ctx.metrics.visualScale);
+      const interSlop = (cfg.interTapSlopPx ?? 80) / scaleFactor;
+      const dragSlop = (cfg.dragSlopPx ?? 8) / scaleFactor;
       const sens = (cfg.sensitivity ?? 0.008) * (cfg.invertY ? -1 : 1);
 
       if (frame.phase === 'down') {
@@ -114,6 +115,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           focalX = pt.x;
           focalY = pt.y;
           deviceKind = pt.deviceKind;
+          streamTrusted = isDirectFrameTrusted(frame);
           timer = ctx.scheduleTimer(maxTapDur);
           return { state: 'possible' };
         }
@@ -121,12 +123,20 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           const iti = frame.timeStamp - tap1UpTime;
           const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
           clearTimer(ctx);
-          if (iti < minIti || iti > maxIti || Math.hypot(pt.x - focalX, pt.y - focalY) > interSlop) {
+          if (
+            pt.deviceKind !== deviceKind ||
+            iti < minIti ||
+            iti > maxIti ||
+            Math.hypot(pt.x - focalX, pt.y - focalY) > interSlop
+          ) {
             reset();
             return { state: 'failed' };
           }
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           stage = 'tap2-down';
-          dragStartY = pt.y;
+          focalX = dragStartX = pt.x;
+          focalY = dragStartY = dragOriginY = pt.y;
+          lastDeltaY = 0;
           lastScale = 1;
           return { state: 'possible' };
         }
@@ -136,8 +146,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       if (frame.phase === 'move') {
         const pt = frame.active[0];
         if (!pt) return { state: 'idle' };
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (stage === 'tap1-down') {
-          const slop = defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.tapSlopPx);
+          const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
           if (Math.hypot(pt.x - focalX, pt.y - focalY) > slop) {
             clearTimer(ctx);
             reset();
@@ -146,35 +157,54 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           return { state: 'possible' };
         }
         if (stage === 'tap2-down') {
+          const dx = pt.x - dragStartX;
           const dy = pt.y - dragStartY;
-          if (Math.abs(dy) < dragSlop) return { state: 'possible' };
+          const dist = Math.hypot(dx, dy);
+          if (dist < dragSlop) return { state: 'possible' };
+          const maxAngle = cfg.maxAngleDeg ?? 45;
+          const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180);
+          if (Math.abs(dy) < dragSlop || Math.abs(dx) > Math.abs(dy) * tanCone) {
+            reset();
+            return { state: 'failed' };
+          }
+          // Subtract dragSlop along Y so scale starts smoothly from 1.0 with zero jump
+          dragOriginY = dragStartY + Math.sign(dy) * dragSlop;
           stage = 'scaling';
           ctx.requestCapture(pt.epoch);
-          const scale = Math.exp(dy * sens);
+          const effDy = pt.y - dragOriginY;
+          lastDeltaY = effDy;
+          const scale = Math.exp(effDy * sens);
           const deltaScale = scale / lastScale;
           lastScale = scale;
           return {
             state: 'began',
-            payload: { scale, deltaScale, focalX, focalY, deltaY: dy, timeStamp: frame.timeStamp, isTrusted: frame.isTrusted },
+            payload: { scale, deltaScale, focalX, focalY, deltaY: effDy, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
           };
         }
         if (stage === 'scaling') {
-          const dy = pt.y - dragStartY;
-          const scale = Math.exp(dy * sens);
+          const effDy = pt.y - dragOriginY;
+          lastDeltaY = effDy;
+          const scale = Math.exp(effDy * sens);
           const deltaScale = scale / lastScale;
           lastScale = scale;
           return {
             state: 'changed',
-            payload: { scale, deltaScale, focalX, focalY, deltaY: dy, timeStamp: frame.timeStamp, isTrusted: frame.isTrusted },
+            payload: { scale, deltaScale, focalX, focalY, deltaY: effDy, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
           };
         }
         return { state: 'possible' };
       }
 
       if (frame.phase === 'up') {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (stage === 'tap1-down') {
           clearTimer(ctx);
-          if (frame.timeStamp - downTime > maxTapDur) {
+          const up = frame.changed[0];
+          const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
+          if (
+            frame.timeStamp - downTime > maxTapDur ||
+            (up && Math.hypot(up.x - focalX, up.y - focalY) > slop)
+          ) {
             reset();
             return { state: 'failed' };
           }
@@ -195,9 +225,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             deltaScale: 1,
             focalX,
             focalY,
-            deltaY: 0,
+            deltaY: lastDeltaY,
             timeStamp: frame.timeStamp,
-            isTrusted: frame.isTrusted,
+            isTrusted: streamTrusted,
           };
           reset();
           return { state: 'ended', payload };
