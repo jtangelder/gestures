@@ -198,16 +198,19 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
         preset: 'pan',
         opts: { axis: 'x', slopPx: 8 },
       });
+      // Center horizontally around the stage midpoint so touches land inside the 220x180 transformed inner target.
+      const dcx = Math.round(domSetup.rect.width / 2);
+      const dcy = 130;
       await dispatchTrace(domSetup.rect, [
-        { kind: 'down', id: 1, x: 50, y: 120, pointerType: 'touch' },
+        { kind: 'down', id: 1, x: dcx - 65, y: dcy, pointerType: 'touch' },
         { kind: 'wait', ms: 20 },
-        { kind: 'move', id: 1, x: 180, y: 120, pointerType: 'touch' },
+        { kind: 'move', id: 1, x: dcx + 65, y: dcy, pointerType: 'touch' },
         { kind: 'wait', ms: 40 },
-        { kind: 'up', id: 1, x: 180, y: 120, pointerType: 'touch' },
+        { kind: 'up', id: 1, x: dcx + 65, y: dcy, pointerType: 'touch' },
       ], { settleMs: 50 });
       res = await harness.call('collect', { waitQuiescentMs: 400 });
-      expect(res.violations).toEqual([]);
-      expect(res.events.some((e) => e.kind === 'pan' && e.state === 'ended')).toBe(true);
+      expect(res.violations, `dom-${variant} invariant violations`).toEqual([]);
+      expect(res.events.some((e) => e.kind === 'pan' && e.state === 'ended'), `dom-${variant} pan:ended`).toBe(true);
     }
   }, 180_000);
 
