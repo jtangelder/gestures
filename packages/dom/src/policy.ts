@@ -42,7 +42,7 @@ interface PolicyStack {
   readonly saved: Map<string, SavedProp>;
   readonly leases: Set<LeaseEntry>;
   managedTouchAction: boolean;
-  holdsRootLock: boolean;
+  rootLockDoc: Document | null;
   suppressRightDragCtx: boolean;
   rightDragged: boolean;
   ctxListener: ((ev: Event) => void) | null;
@@ -180,9 +180,9 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   const style = el.style;
   if (stack.leases.size === 0) {
     // Restore every managed inline property and priority once the final lease releases (T53)
-    if (stack.holdsRootLock) {
-      stack.holdsRootLock = false;
-      setRootSelectionLock(el.ownerDocument, false);
+    if (stack.rootLockDoc) {
+      setRootSelectionLock(stack.rootLockDoc, false);
+      stack.rootLockDoc = null;
     }
     for (const prop of stack.saved.keys()) applyOrRestoreProp(style, stack.saved, prop, '');
     stack.ctxListener = syncElementListener(el, 'contextmenu', false, stack.ctxListener, () => () => {});
@@ -229,11 +229,12 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   applyOrRestoreProp(style, stack.saved, '-webkit-user-select', selValue);
   applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
 
-  // W108 / W109 / T72: Hold per-Document root selection lock only while an active drag owns the surface
-  const wantRootLock = anyActive && suppressSel && !getElementState(el).selectionYielded;
-  if (wantRootLock !== stack.holdsRootLock) {
-    stack.holdsRootLock = wantRootLock;
-    setRootSelectionLock(el.ownerDocument, wantRootLock);
+  // W108 / W109 / T72 / W119: Hold per-Document root selection lock on the exact Document where acquired
+  const targetDoc = anyActive && suppressSel && !getElementState(el).selectionYielded ? el.ownerDocument : null;
+  if (targetDoc !== stack.rootLockDoc) {
+    if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, false);
+    stack.rootLockDoc = targetDoc;
+    if (targetDoc) setRootSelectionLock(targetDoc, true);
   }
 
   // W73: Suppress Safari -webkit-user-drag on images/links when native drag suppression is active
@@ -350,7 +351,7 @@ export function applySurfacePolicy(
       saved,
       leases: new Set(),
       managedTouchAction: false,
-      holdsRootLock: false,
+      rootLockDoc: null,
       suppressRightDragCtx: false,
       rightDragged: false,
       ctxListener: null,

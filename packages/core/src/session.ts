@@ -73,7 +73,7 @@ const isFiniteCoord = (c: DirectContact): boolean => isBounded(c.x) && isBounded
 function isValidFrame(frame: InputFrame): boolean {
   if (!Number.isFinite(frame.timeStamp)) return false;
   if (frame.kind === 'direct') {
-    return frame.phase === 'cancel' || (frame.changed.every(isFiniteCoord) && frame.active.every(isFiniteCoord));
+    return (frame.phase === 'cancel' || frame.changed.every(isFiniteCoord)) && frame.active.every(isFiniteCoord);
   }
   if (frame.kind === 'indirect' && frame.phase === 'cancel') return true;
   for (const [k, v] of Object.entries(frame)) {
@@ -494,7 +494,7 @@ export class GestureSession {
           const isSemantic = kind === 'semantic';
           const phase = isDirect || kind === 'indirect' ? frame.phase : '';
           if (!isValidFrame(frame)) {
-            if (phase === 'up' || phase === 'end') stopAll('platform-cancel');
+            if (phase === 'up' || phase === 'end' || phase === 'cancel') stopAll('platform-cancel');
             return;
           }
           if (frame.timeStamp >= lastTime) {

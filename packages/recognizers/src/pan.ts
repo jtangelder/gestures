@@ -417,6 +417,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
           updateCentroid(frame.active);
           deviceKind = frame.active[0]?.deviceKind ?? 'touch';
           if (phase === 'idle') {
+            totalX = totalY = 0;
             phase = 'possible';
             velocity.addSample(frame.timeStamp, rawX, rawY);
           }
