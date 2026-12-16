@@ -124,4 +124,63 @@ describe('Svelte, Vue & Lit adapters (Tasks 19–20)', () => {
     expect(firstHandle?.isDisposed).toBe(true);
     expect(ctrl.handle).toBeNull();
   });
+
+  it('Round 2 (W119/W120/W121): Lit hostMoved()/hostAdopted(), Vue vGesture & Svelte gestures re-attach on AbortSignal change', () => {
+    // 1. Svelte gestures() re-attaches when AbortSignal changes
+    const sEl = document.createElement('div');
+    document.body.appendChild(sEl);
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const sAct = gestures(sEl, { sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })], signal: ac1.signal });
+    expect(sEl.style.getPropertyValue('touch-action')).toBe('pan-y');
+    sAct.update({ sensors: [pointerSensor()], gestures: [pan({ axis: 'both' })], signal: ac2.signal });
+    // Aborting old ac1 MUST NOT dispose the new handle bound to ac2!
+    ac1.abort();
+    expect(sEl.style.getPropertyValue('touch-action')).toBe('none');
+    ac2.abort();
+    expect(sEl.style.getPropertyValue('touch-action')).toBe('');
+    sAct.destroy();
+    sEl.remove();
+
+    // 2. Vue vGesture re-attaches when AbortSignal changes
+    const vEl = document.createElement('div');
+    document.body.appendChild(vEl);
+    const vac1 = new AbortController();
+    const vac2 = new AbortController();
+    const vnode = {} as Parameters<NonNullable<typeof vGesture.mounted>>[2];
+    const bindBase = { value: { sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })], signal: vac1.signal }, oldValue: undefined } as unknown as Parameters<NonNullable<typeof vGesture.mounted>>[1];
+    vGesture.mounted?.(vEl, bindBase, vnode, null);
+    vGesture.updated?.(
+      vEl,
+      { ...bindBase, value: { sensors: [pointerSensor()], gestures: [pan({ axis: 'both' })], signal: vac2.signal }, oldValue: bindBase.value },
+      vnode,
+      vnode,
+    );
+    vac1.abort();
+    expect(vEl.style.getPropertyValue('touch-action')).toBe('none');
+    vac2.abort();
+    expect(vEl.style.getPropertyValue('touch-action')).toBe('');
+    vGesture.beforeUnmount?.(vEl, bindBase, vnode, null);
+    vEl.remove();
+
+    // 3. Lit GestureController hostMoved() & hostAdopted() preserve/adopt handle across realms
+    const lHost = document.createElement('div') as unknown as GestureLitHost & { addController(c: unknown): void };
+    lHost.addController = () => {};
+    document.body.appendChild(lHost);
+    const ctrl = new GestureController(lHost, { sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })] });
+    ctrl.hostConnected();
+    const h = ctrl.handle;
+    expect(h).not.toBeNull();
+    ctrl.hostMoved();
+    expect(ctrl.handle).toBe(h);
+    expect(ctrl.handle?.isDisposed).toBe(false);
+
+    const doc2 = document.implementation.createHTMLDocument('lit-adopt');
+    doc2.adoptNode(lHost);
+    doc2.body.appendChild(lHost);
+    ctrl.hostAdopted();
+    expect(ctrl.handle).toBe(h);
+    expect(ctrl.handle?.isDisposed).toBe(false);
+    ctrl.dispose();
+  });
 });

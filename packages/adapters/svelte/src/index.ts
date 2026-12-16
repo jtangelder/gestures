@@ -23,11 +23,18 @@ function toUpdatePatch(next: AttachOptions): UpdateAttachOptions {
   };
 }
 
-/** Svelte 4/5 `use:gestures={options}` action updating gestures in place without teardown. */
+/** Svelte 4/5 `use:gestures={options}` action updating gestures in place without teardown (re-attaching cleanly if `signal` changes). */
 export function gestures(node: Element, options: AttachOptions): SvelteGestureActionReturn {
-  const handle: GestureHandle = attach(node, options);
+  let handle: GestureHandle = attach(node, options);
+  let currentSignal = options.signal;
   return {
     update(next: AttachOptions) {
+      if (next.signal !== currentSignal || handle.isDisposed) {
+        handle.dispose();
+        handle = attach(node, next);
+        currentSignal = next.signal;
+        return;
+      }
       handle.update(toUpdatePatch(next));
     },
     destroy() {

@@ -125,6 +125,26 @@ describe('React & Angular adapters (Tasks 19–20: StrictMode, SSR, Zoneless)', 
     expect(reactState.refs[0]?.current).toBe(handleAfterFirst);
     if (typeof cleanupB === 'function') cleanupB();
     expect((handleAfterFirst as { isDisposed?: boolean } | null)?.isDisposed).toBe(true);
+
+    // useGestureRef re-attaches when AbortSignal changes (W120)
+    reactState.refs = [];
+    reactState.refIdx = 0;
+    reactState.effects = [];
+    const sig1 = new AbortController();
+    const sig2 = new AbortController();
+    const cbRefSig = useGestureRef({ sensors: [pointerSensor()], gestures: [pan({ axis: 'x' })], signal: sig1.signal });
+    cbRefSig(el);
+    reactState.effects[0]?.();
+    const hSig1 = reactState.refs[0]?.current as { isDisposed?: boolean } | null;
+    reactState.refIdx = 0;
+    reactState.effects = [];
+    useGestureRef({ sensors: [pointerSensor()], gestures: [pan({ axis: 'both' })], signal: sig2.signal });
+    reactState.effects[0]?.();
+    expect(hSig1?.isDisposed).toBe(true);
+    sig1.abort();
+    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+    sig2.abort();
+    expect(el.style.getPropertyValue('touch-action')).toBe('auto');
     el.remove();
   });
 

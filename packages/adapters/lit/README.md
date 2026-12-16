@@ -23,6 +23,14 @@ export class ZoomBox extends LitElement {
     gestures: [pinch({ onMove: (e) => console.log(e.scale) })],
   });
 
+  connectedMoveCallback() {
+    this.gestures.hostMoved();
+  }
+
+  adoptedCallback() {
+    this.gestures.hostAdopted();
+  }
+
   override render() {
     return html`<slot></slot>`;
   }

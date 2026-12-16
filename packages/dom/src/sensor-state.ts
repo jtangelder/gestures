@@ -89,7 +89,9 @@ export function flatParent(el: Element): Element | null {
   if (slot) return slot;
   if (el.parentElement) return el.parentElement;
   const root = el.getRootNode?.();
-  return root && typeof root === 'object' && 'host' in root ? ((root as ShadowRoot).host ?? null) : null;
+  return root && typeof root === 'object' && (root as Node).nodeType === 11 && 'host' in root
+    ? ((root as ShadowRoot).host ?? null)
+    : null;
 }
 
 function resolveElement(target: EventTarget | null | undefined): Element | null {

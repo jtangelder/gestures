@@ -21,7 +21,12 @@ export interface VueGestureReturn {
   readonly dispose: () => void;
 }
 
-const DIRECTIVE_HANDLES = new WeakMap<Element, GestureHandle>();
+interface DirectiveEntry {
+  readonly handle: GestureHandle;
+  readonly signal: AbortSignal | undefined;
+}
+
+const DIRECTIVE_HANDLES = new WeakMap<Element, DirectiveEntry>();
 
 function toUpdatePatch(opts: AttachOptions): UpdateAttachOptions {
   return {
@@ -71,31 +76,32 @@ export function useGestures(
   return { getHandle: () => handle, dispose };
 }
 
-/** Vue 3 v-gesture directive supporting nullable options, WeakMap storage, oldValue bailout, and beforeUnmount cleanup (T53). */
+/** Vue 3 v-gesture directive supporting nullable options, WeakMap storage, oldValue bailout, AbortSignal re-attach, and beforeUnmount cleanup (T53). */
 export const vGesture: Directive<Element, AttachOptions | null | undefined> = {
   mounted(el, binding) {
-    DIRECTIVE_HANDLES.get(el)?.dispose();
+    DIRECTIVE_HANDLES.get(el)?.handle.dispose();
     DIRECTIVE_HANDLES.delete(el);
     if (binding.value) {
-      DIRECTIVE_HANDLES.set(el, attach(el, binding.value));
+      DIRECTIVE_HANDLES.set(el, { handle: attach(el, binding.value), signal: binding.value.signal });
     }
   },
   updated(el, binding) {
     if (binding.value === binding.oldValue) return;
-    const h = DIRECTIVE_HANDLES.get(el);
+    const entry = DIRECTIVE_HANDLES.get(el);
     if (!binding.value) {
-      h?.dispose();
+      entry?.handle.dispose();
       DIRECTIVE_HANDLES.delete(el);
       return;
     }
-    if (!h || h.isDisposed) {
-      DIRECTIVE_HANDLES.set(el, attach(el, binding.value));
+    if (!entry || entry.handle.isDisposed || entry.signal !== binding.value.signal) {
+      entry?.handle.dispose();
+      DIRECTIVE_HANDLES.set(el, { handle: attach(el, binding.value), signal: binding.value.signal });
       return;
     }
-    h.update(toUpdatePatch(binding.value));
+    entry.handle.update(toUpdatePatch(binding.value));
   },
   beforeUnmount(el) {
-    DIRECTIVE_HANDLES.get(el)?.dispose();
+    DIRECTIVE_HANDLES.get(el)?.handle.dispose();
     DIRECTIVE_HANDLES.delete(el);
   },
 };

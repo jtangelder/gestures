@@ -81,14 +81,24 @@ export function useGestures<T extends Element>(
 export function useGestureRef(options: AttachOptions): (el: Element | null) => (() => void) | undefined {
   const handleRef = useRef<GestureHandle | null>(null);
   const attachedElRef = useRef<Element | null>(null);
+  const attachedSignalRef = useRef<AbortSignal | undefined>(undefined);
   const latestRef = useRef<AttachOptions>(options);
 
-  // Commit latest options and patch any active handle without mutating refs during render
+  // Commit latest options and patch (or re-attach on AbortSignal change) without mutating refs during render
   useEffect(() => {
     latestRef.current = options;
     const h = handleRef.current;
-    if (!h || h.isDisposed) return;
-    h.update(toUpdatePatch(options));
+    const el = attachedElRef.current;
+    if (!el) return;
+    if (h && !h.isDisposed && attachedSignalRef.current === options.signal) {
+      h.update(toUpdatePatch(options));
+      return;
+    }
+    if (attachedSignalRef.current !== options.signal) {
+      h?.dispose();
+      handleRef.current = attach(el, options);
+      attachedSignalRef.current = options.signal;
+    }
   });
 
   useEffect(() => {
@@ -96,6 +106,7 @@ export function useGestureRef(options: AttachOptions): (el: Element | null) => (
       handleRef.current?.dispose();
       handleRef.current = null;
       attachedElRef.current = null;
+      attachedSignalRef.current = undefined;
     };
   }, []);
 
@@ -104,17 +115,24 @@ export function useGestureRef(options: AttachOptions): (el: Element | null) => (
       handleRef.current?.dispose();
       handleRef.current = null;
       attachedElRef.current = null;
+      attachedSignalRef.current = undefined;
       return;
     }
 
-    // Idempotent: do not tear down an active gesture if React re-invokes with the same node
-    if (attachedElRef.current === el && handleRef.current && !handleRef.current.isDisposed) {
+    // Idempotent: do not tear down an active gesture if React re-invokes with the same node and signal
+    if (
+      attachedElRef.current === el &&
+      handleRef.current &&
+      !handleRef.current.isDisposed &&
+      attachedSignalRef.current === latestRef.current.signal
+    ) {
       const existing = handleRef.current;
       return () => {
         if (handleRef.current === existing) {
           existing.dispose();
           handleRef.current = null;
           attachedElRef.current = null;
+          attachedSignalRef.current = undefined;
         }
       };
     }
@@ -123,12 +141,14 @@ export function useGestureRef(options: AttachOptions): (el: Element | null) => (
     const handle = attach(el, latestRef.current);
     handleRef.current = handle;
     attachedElRef.current = el;
+    attachedSignalRef.current = latestRef.current.signal;
 
     return () => {
       if (handleRef.current === handle) {
         handle.dispose();
         handleRef.current = null;
         attachedElRef.current = null;
+        attachedSignalRef.current = undefined;
       }
     };
   }, []);

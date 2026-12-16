@@ -10,7 +10,10 @@ export type AnomalyCode =
   | 'COALESCED_OVERFLOW'
   | 'UNTRUSTED_MUTATION'
   | 'UNPREVENTED_DRAGSTART'
-  | 'PRESSURE_ZERO_TOUCH';
+  | 'PRESSURE_ZERO_TOUCH'
+  | 'PRESSURE_ZERO_PEN'
+  | 'RESTING_PALM_CANCEL_STORM'
+  | 'UNPREVENTED_SELECTSTART';
 
 export interface TraceAnomaly {
   readonly code: AnomalyCode;
@@ -27,8 +30,14 @@ export interface DomTraceEntry {
   readonly isPrimary?: boolean;
   readonly clientX?: number;
   readonly clientY?: number;
+  readonly width?: number;
+  readonly height?: number;
   readonly pressure?: number;
+  readonly button?: number;
   readonly buttons?: number;
+  readonly tiltX?: number;
+  readonly tiltY?: number;
+  readonly persistentDeviceId?: number;
   readonly coalescedCount?: number;
   readonly ctrlKey?: boolean;
   readonly isTrusted: boolean;
@@ -43,14 +52,21 @@ interface MutableDomTraceEntry {
   isPrimary?: boolean;
   clientX?: number;
   clientY?: number;
+  width?: number;
+  height?: number;
   pressure?: number;
+  button?: number;
   buttons?: number;
+  tiltX?: number;
+  tiltY?: number;
+  persistentDeviceId?: number;
   coalescedCount?: number;
   ctrlKey?: boolean;
   isTrusted: boolean;
   defaultPrevented: boolean;
 }
 
+// STRICTLY ZERO touchstart/touchmove/touchend listeners so recording never triggers WebKit W105 VoiceOver suppression
 const CAPTURE_EVENTS = [
   'pointerdown',
   'pointermove',
@@ -63,7 +79,9 @@ const CAPTURE_EVENTS = [
   'gestureend',
 ] as const;
 
-/** Analyzes recorded DOM event entries for all 10 known cross-browser gesture anomalies. */
+const BUBBLE_EVENTS = ['dragstart', 'selectstart', 'blur', 'visibilitychange', 'pagehide'] as const;
+
+/** Analyzes recorded DOM event entries for all 13 known cross-browser gesture anomalies (Ch. 1–39). */
 export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomaly[] {
   const anomalies: TraceAnomaly[] = [];
   // W04: Key active contacts by `${pointerType}:${pointerId}` so concurrent mouse/touch ID collisions don't false-positive
@@ -71,6 +89,7 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
   let lastT = -Infinity;
   let lastTouchUp = -Infinity;
   let safariGestureOpen = false;
+  const recentTouchCancels: number[] = [];
 
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
@@ -103,6 +122,15 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
         severity: 'warn',
         timeStamp: e.timeStamp,
         message: 'Native HTML5 dragstart fired unprevented while pointers were active.',
+      });
+    }
+
+    if (e.type === 'selectstart' && !e.defaultPrevented && active.size > 0) {
+      anomalies.push({
+        code: 'UNPREVENTED_SELECTSTART',
+        severity: 'warn',
+        timeStamp: e.timeStamp,
+        message: 'Native selectstart fired unprevented while pointers were active (W108 / T72).',
       });
     }
 
@@ -156,6 +184,14 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
           message: 'Touch pointerdown reported pressure === 0 (Safari W08).',
         });
       }
+      if (pointerType === 'pen' && e.pressure === 0) {
+        anomalies.push({
+          code: 'PRESSURE_ZERO_PEN',
+          severity: 'warn',
+          timeStamp: e.timeStamp,
+          message: 'Pen pointerdown reported pressure === 0 (Apple Pencil USB-C / non-pressure stylus W115).',
+        });
+      }
       active.set(key, {
         x: e.clientX ?? 0,
         y: e.clientY ?? 0,
@@ -192,6 +228,28 @@ export function analyzeAnomalies(entries: readonly DomTraceEntry[]): TraceAnomal
         });
       }
       active.delete(key);
+      if (e.type === 'pointercancel' && pointerType === 'touch') {
+        recentTouchCancels.push(e.timeStamp);
+        while (recentTouchCancels.length > 0 && e.timeStamp - (recentTouchCancels[0] ?? 0) > 500) {
+          recentTouchCancels.shift();
+        }
+        let hasActivePen = false;
+        for (const st of active.values()) {
+          if (st.type === 'pen') {
+            hasActivePen = true;
+            break;
+          }
+        }
+        // W116: Burst of touch pointercancels while pen is active (or >=3 in 500ms) signals resting-palm storm
+        if ((hasActivePen && recentTouchCancels.length >= 2) || recentTouchCancels.length >= 3) {
+          anomalies.push({
+            code: 'RESTING_PALM_CANCEL_STORM',
+            severity: 'warn',
+            timeStamp: e.timeStamp,
+            message: `Resting-palm cancellation storm detected (${recentTouchCancels.length} touch cancels within 500ms; W116).`,
+          });
+        }
+      }
     }
   }
 
@@ -220,11 +278,11 @@ export class DomTraceRecorder {
     this.#ac = ac;
     // STRICTLY passive — ZERO observer effect on compositor or gesture arbitration!
     const captureOpts: AddEventListenerOptions = { passive: true, capture: true, signal: ac.signal };
-    // Bubble phase for dragstart so defaultPrevented accurately reflects whether surface policy suppressed drag
+    // Bubble phase for dragstart/selectstart so defaultPrevented accurately reflects surface policy suppression
     const bubbleOpts: AddEventListenerOptions = { passive: true, capture: false, signal: ac.signal };
 
     const onEvent = (raw: Event) => {
-      const pe = raw as PointerEvent;
+      const pe = raw as PointerEvent & { readonly persistentDeviceId?: number };
       const we = raw as WheelEvent;
       const entry: MutableDomTraceEntry = {
         type: raw.type,
@@ -239,8 +297,16 @@ export class DomTraceRecorder {
         entry.clientX = pe.clientX;
         entry.clientY = pe.clientY;
       }
+      if (typeof pe.width === 'number' && pe.width > 0) entry.width = pe.width;
+      if (typeof pe.height === 'number' && pe.height > 0) entry.height = pe.height;
       if (typeof pe.pressure === 'number') entry.pressure = pe.pressure;
+      if (typeof pe.button === 'number') entry.button = pe.button;
       if (typeof pe.buttons === 'number') entry.buttons = pe.buttons;
+      if (typeof pe.tiltX === 'number' && pe.tiltX !== 0) entry.tiltX = pe.tiltX;
+      if (typeof pe.tiltY === 'number' && pe.tiltY !== 0) entry.tiltY = pe.tiltY;
+      if (typeof pe.persistentDeviceId === 'number' && pe.persistentDeviceId > 0) {
+        entry.persistentDeviceId = pe.persistentDeviceId;
+      }
       if (raw.type === 'pointermove' && typeof pe.getCoalescedEvents === 'function') {
         entry.coalescedCount = pe.getCoalescedEvents().length;
       }
@@ -251,7 +317,9 @@ export class DomTraceRecorder {
     for (const type of CAPTURE_EVENTS) {
       target.addEventListener(type, onEvent, captureOpts);
     }
-    target.addEventListener('dragstart', onEvent, bubbleOpts);
+    for (const type of BUBBLE_EVENTS) {
+      target.addEventListener(type, onEvent, bubbleOpts);
+    }
   }
 
   push(entry: DomTraceEntry): void {
@@ -272,6 +340,14 @@ export class DomTraceRecorder {
 
   analyze(): TraceAnomaly[] {
     return analyzeAnomalies(this.entries());
+  }
+
+  /** Exports recorded zero-PII DOM events as newline-delimited JSONL with optional header metadata. */
+  exportJsonl(meta?: Readonly<Record<string, unknown>>): string {
+    const lines: string[] = [];
+    if (meta) lines.push(JSON.stringify({ v: 1, meta }));
+    for (const entry of this.entries()) lines.push(JSON.stringify(entry));
+    return lines.join('\n');
   }
 
   clear(): void {

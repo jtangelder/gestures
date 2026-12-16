@@ -180,4 +180,70 @@ describe('@gestures/devtools (Task 18)', () => {
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.timeStamp).toBe(42);
   });
+
+  it('Round 2 (Ch. 33-36): flags viewport/selection/ARIA/stylus surface traps, new trace anomalies, and exports JSONL', () => {
+    // 1. Dynamic viewport, user-select prefix/contain, inline touch ancestor, aria-actions, missing name/role
+    const wrapper = document.createElement('div');
+    wrapper.setAttribute('ontouchstart', 'return false');
+    const surface = document.createElement('div');
+    surface.setAttribute('tabindex', '0');
+    surface.setAttribute('aria-actions', 'act1');
+    surface.setAttribute('style', 'height: 100dvh; user-select: none; overflow: hidden; touch-action: none;');
+    wrapper.appendChild(surface);
+    document.body.appendChild(wrapper);
+
+    const codes = auditSurface(surface).map((w) => w.code);
+    expect(codes).toContain('DYNAMIC_VIEWPORT_UNIT_THRASH');
+    expect(codes).toContain('USER_SELECT_MISSING_WEBKIT_PREFIX');
+    expect(codes).toContain('MISSING_ACCESSIBLE_NAME');
+    expect(codes).toContain('MISSING_INTERACTIVE_ROLE');
+    expect(codes).toContain('OVERFLOW_HIDDEN_SCROLL_TRAP');
+    expect(codes).toContain('INLINE_TOUCH_HANDLER_ANCESTOR');
+    expect(codes).toContain('ARIA_ACTIONS_NO_ANDROID_FALLBACK');
+
+    // 2. Custom slider incomplete ARIA, user-select: contain, editable user-select: none, canvas stylus trap
+    const slider = document.createElement('div');
+    slider.setAttribute('role', 'slider');
+    slider.setAttribute('tabindex', '0');
+    slider.setAttribute('aria-label', 'Zoom');
+    slider.setAttribute('style', 'user-select: contain; bottom: env(keyboard-inset-height);');
+    const sliderCodes = auditSurface(slider).map((w) => w.code);
+    expect(sliderCodes).toContain('CUSTOM_SLIDER_INCOMPLETE_ARIA');
+    expect(sliderCodes).toContain('USER_SELECT_CONTAIN_UNSHIPPED');
+    expect(sliderCodes).toContain('KEYBOARD_INSET_BOTTOM_TRAP');
+
+    const editable = document.createElement('div');
+    editable.setAttribute('contenteditable', 'true');
+    editable.style.setProperty('user-select', 'none');
+    expect(auditSurface(editable).map((w) => w.code)).toContain('USER_SELECT_NONE_ON_EDITABLE');
+
+    const canvas = document.createElement('canvas');
+    expect(auditSurface(canvas).map((w) => w.code)).toContain('CANVAS_STYLUS_HANDWRITING_TRAP');
+
+    // 3. New trace anomalies: PRESSURE_ZERO_PEN, RESTING_PALM_CANCEL_STORM, UNPREVENTED_SELECTSTART + exportJsonl()
+    const anomalies = analyzeAnomalies([
+      { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'pen', clientX: 50, clientY: 50, pressure: 0, isTrusted: true, defaultPrevented: false },
+      { type: 'selectstart', timeStamp: 15, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerdown', timeStamp: 20, pointerId: 2, pointerType: 'touch', clientX: 80, clientY: 80, pressure: 0.5, isTrusted: true, defaultPrevented: false },
+      { type: 'pointercancel', timeStamp: 30, pointerId: 2, pointerType: 'touch', clientX: 80, clientY: 80, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerdown', timeStamp: 40, pointerId: 3, pointerType: 'touch', clientX: 85, clientY: 85, pressure: 0.5, isTrusted: true, defaultPrevented: false },
+      { type: 'pointercancel', timeStamp: 50, pointerId: 3, pointerType: 'touch', clientX: 85, clientY: 85, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerup', timeStamp: 80, pointerId: 1, pointerType: 'pen', clientX: 60, clientY: 60, pressure: 0, isTrusted: true, defaultPrevented: false },
+    ]);
+    const aCodes = anomalies.map((a) => a.code);
+    expect(aCodes).toContain('PRESSURE_ZERO_PEN');
+    expect(aCodes).toContain('UNPREVENTED_SELECTSTART');
+    expect(aCodes).toContain('RESTING_PALM_CANCEL_STORM');
+
+    const rec = new DomTraceRecorder();
+    rec.start(surface);
+    surface.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
+    const jsonl = rec.exportJsonl({ surface: 'demo' });
+    const lines = jsonl.trim().split('\n');
+    expect(lines.length).toBe(2);
+    expect(JSON.parse(lines[0] ?? '{}')).toEqual({ v: 1, meta: { surface: 'demo' } });
+    expect(JSON.parse(lines[1] ?? '{}')).toMatchObject({ type: 'selectstart' });
+    rec.stop();
+    wrapper.remove();
+  });
 });
