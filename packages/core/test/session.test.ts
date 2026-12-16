@@ -260,4 +260,230 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     session.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: 80, isTrusted: true });
     expect(emitted).toEqual(['nudge:changed', 'zoom:changed']);
   });
+
+  it('does not let idle exclusive() blockers drop semantic tap or starve 1F drags', () => {
+    const emitted: string[] = [];
+    const idleBlocker = makeStubRecognizer('idleBlocker', {
+      onFrame: () => ({ state: 'idle' }),
+    });
+    const responder = makeStubRecognizer('responder', {
+      onFrame: (f) => (f.kind === 'semantic' && f.action === 'tap' ? { state: 'ended', payload: 'ok' } : { state: 'idle' }),
+    });
+    const s = new GestureSession({
+      gestures: exclusive(idleBlocker, responder),
+      onEmit: (ev) => emitted.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true });
+    expect(emitted).toEqual(['responder:ended']);
+  });
+
+  it('enforces mutual exclusion on same-frame discrete winners and prevents 2F escalation from cancelling exclusive blocker', () => {
+    const emitted: string[] = [];
+    const t1 = makeStubRecognizer('t1', { onFrame: () => ({ state: 'ended', payload: 1 }) });
+    const t2 = makeStubRecognizer('t2', { onFrame: () => ({ state: 'ended', payload: 2 }) });
+    const s1 = new GestureSession({
+      gestures: race(t1, t2),
+      onEmit: (ev) => emitted.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s1.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true });
+    expect(emitted).toEqual(['t1:ended']);
+
+    const emitted2: string[] = [];
+    const p1 = makeStubRecognizer('p1', {
+      policy: { minContacts: 1 },
+      onFrame: () => ({ state: 'began', payload: 'p1' }),
+    });
+    const p2 = makeStubRecognizer('p2', {
+      policy: { minContacts: 2 },
+      onFrame: (f) => (f.kind === 'direct' && f.active.length >= 2 ? { state: 'began', payload: 'p2' } : { state: 'idle' }),
+    });
+    const s2 = new GestureSession({
+      gestures: exclusive(p1, p2),
+      onEmit: (ev) => emitted2.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s2.dispatch(makeDownFrame(0));
+    const base = makeDownFrame(16);
+    const c1 = base.active[0];
+    if (!c1) throw new Error('expected contact');
+    const twoF: DirectContactFrame = {
+      ...base,
+      active: [c1, { ...c1, epoch: asContactEpoch(2), pointerId: 2 }],
+    };
+    s2.dispatch(twoF);
+    expect(emitted2).toEqual(['p1:began', 'p1:began']);
+  });
+
+  it('keeps sequence() predecessor live on successor begin, supports nested & compound sequences, and unlocks on deferred flush', () => {
+    const clock = createManualClock(0);
+    const emitted: string[] = [];
+    const hold = makeStubRecognizer('hold', {
+      onFrame(f) {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'held' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'held' };
+        return { state: 'changed', payload: 'held' };
+      },
+    });
+    const pan = makeStubRecognizer('pan', {
+      onFrame(f) {
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'drag' };
+        return { state: 'possible' };
+      },
+    });
+    const s = new GestureSession({
+      clock,
+      gestures: sequence(hold, pan),
+      onEmit: (ev) => emitted.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s.dispatch(makeDownFrame(0));
+    s.dispatch({ ...makeDownFrame(16, 40, 40), phase: 'move' });
+    // pan beginning must NOT cancel hold with arbitration-denied!
+    expect(emitted).toEqual(['hold:began', 'hold:changed', 'pan:began']);
+
+    // Right-nested sequence(A, sequence(B, C)) must not unlock C when A begins
+    const activated: string[] = [];
+    const a = makeStubRecognizer('a', { onFrame: () => ({ state: 'began', payload: 'a' }) });
+    const b = makeStubRecognizer('b', { onActivate: () => activated.push('b'), onFrame: () => ({ state: 'possible' }) });
+    const c = makeStubRecognizer('c', { onActivate: () => activated.push('c'), onFrame: () => ({ state: 'possible' }) });
+    const sNested = new GestureSession({ gestures: sequence(a, sequence(b, c)) });
+    sNested.dispatch(makeDownFrame(0));
+    expect(activated).toEqual(['b']);
+
+    // Compound step 1: sequence(race(r1, r2), after) unlocks `after` when r1 wins
+    const activated2: string[] = [];
+    const r1 = makeStubRecognizer('r1', { onFrame: () => ({ state: 'ended', payload: 'r1' }) });
+    const r2 = makeStubRecognizer('r2', { onFrame: () => ({ state: 'possible' }) });
+    const after = makeStubRecognizer('after', { onActivate: () => activated2.push('after'), onFrame: () => ({ state: 'possible' }) });
+    const sComp = new GestureSession({ gestures: sequence(race(r1, r2), after) });
+    sComp.dispatch(makeDownFrame(0));
+    expect(activated2).toEqual(['after']);
+  });
+
+  it('guards re-entrant cancelAll/updateOptions/dispose inside callbacks and preserves external clock on dispose', () => {
+    // 1. cancelAll() inside onEmit on 'ended' must suppress onSync/onEnd/onRecognize
+    const calls: string[] = [];
+    const r = makeStubRecognizer('tap', {
+      handlers: {
+        onSync: () => calls.push('onSync'),
+        onEnd: () => calls.push('onEnd'),
+        onRecognize: () => calls.push('onRecognize'),
+      },
+      onFrame: () => ({ state: 'ended', payload: 'ok' }),
+    });
+    const s = new GestureSession({
+      gestures: r,
+      onEmit: (ev) => {
+        calls.push(`onEmit:${ev.state}`);
+        if (ev.state === 'ended') s.cancelAll('arbitration-denied');
+      },
+    });
+    s.dispatch(makeDownFrame(0));
+    expect(calls).toEqual(['onEmit:ended']);
+
+    // 2. Shrinking leaves via updateOptions inside onCancel does not crash
+    const only = makeStubRecognizer('only', { onFrame: () => ({ state: 'idle' }) });
+    const p1 = makeStubRecognizer('p1', {
+      policy: { minContacts: 1 },
+      onCancel: () => sShrink.updateOptions({ gestures: only }),
+      onFrame: () => ({ state: 'began', payload: 1 }),
+    });
+    const p2 = makeStubRecognizer('p2', {
+      policy: { minContacts: 2 },
+      onFrame: (f) => (f.kind === 'direct' && f.active.length >= 2 ? { state: 'began', payload: 2 } : { state: 'idle' }),
+    });
+    const sShrink = new GestureSession({ gestures: race(p1, p2) });
+    sShrink.dispatch(makeDownFrame(0));
+    const base2 = makeDownFrame(16);
+    const c2 = base2.active[0];
+    if (!c2) throw new Error('expected contact');
+    const twoF: DirectContactFrame = {
+      ...base2,
+      active: [c2, { ...c2, epoch: asContactEpoch(2), pointerId: 2 }],
+    };
+    expect(() => sShrink.dispatch(twoF)).not.toThrow();
+
+    // 3. Disposing session A must NOT dispose a shared external ClockScheduler used by session B
+    const sharedClock = createManualClock(0);
+    let bFired = false;
+    const sA = new GestureSession({ clock: sharedClock, gestures: makeStubRecognizer('a') });
+    const sB = new GestureSession({
+      clock: sharedClock,
+      gestures: makeStubRecognizer('b', {
+        onFrame(f, ctx) {
+          if (f.kind === 'direct' && f.phase === 'down') {
+            ctx.scheduleTimer(100);
+            return { state: 'possible' };
+          }
+          return { state: 'possible' };
+        },
+        onTimer: () => {
+          bFired = true;
+          return { state: 'ended', payload: 'ok' };
+        },
+      }),
+    });
+    sB.dispatch(makeDownFrame(0));
+    sA.dispose();
+    sharedClock.advance(150);
+    expect(bFired).toBe(true);
+  });
+
+  it('propagates isTrusted=false through timers & cancels, handles semantic cancel, and supports vertical-rl default projectLogical', () => {
+    const clock = createManualClock(0);
+    const events: Array<{ state: string; isTrusted: boolean; timeStamp: number }> = [];
+    let logicalOut: unknown;
+    const rec = makeStubRecognizer('hold', {
+      onFrame(f, ctx) {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          logicalOut = ctx.projectLogical(-10, 20);
+          ctx.scheduleTimer(100);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer: () => ({ state: 'began', payload: 'held' }),
+    });
+    const s = new GestureSession({
+      clock,
+      metrics: { writingMode: 'vertical-rl', direction: 'ltr' },
+      gestures: rec,
+      onEmit: (ev) => events.push({ state: ev.state, isTrusted: ev.isTrusted, timeStamp: ev.timeStamp }),
+    });
+    const downBase = makeDownFrame(50);
+    const c = downBase.active[0];
+    if (!c) throw new Error('expected contact');
+    const untrustedDown: DirectContactFrame = {
+      ...downBase,
+      isTrusted: false,
+      active: [{ ...c, isTrusted: false }],
+      changed: [{ ...c, isTrusted: false }],
+    };
+    s.dispatch(untrustedDown);
+    expect(logicalOut).toMatchObject({ inlineHandle: 20, blockHandle: 10, writingMode: 'vertical-rl', direction: 'ltr' });
+
+    clock.advance(100);
+    expect(events[0]).toMatchObject({ state: 'began', isTrusted: false });
+    expect(events[0]?.timeStamp).toBeGreaterThanOrEqual(150);
+
+    // Semantic cancel (Escape) cancels active gesture cleanly
+    s.dispatch({ kind: 'semantic', action: 'cancel', timeStamp: 180, isTrusted: true });
+    expect(events[1]).toMatchObject({ state: 'cancelled' });
+    expect(s.isActive).toBe(false);
+  });
+
+  it('detects combinator swap in updateOptions() and keeps hover from wiping activeContacts', () => {
+    const fired: string[] = [];
+    const a = makeStubRecognizer('a', { onFrame: () => ({ state: 'possible' }) });
+    const b = makeStubRecognizer('b', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'move' ? { state: 'began', payload: 'b' } : { state: 'possible' }),
+    });
+    const s = new GestureSession({
+      gestures: sequence(a, b),
+      onEmit: (ev) => fired.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    // Swap sequence -> race with same leaf ids: b must unlock!
+    s.updateOptions({ gestures: race(a, b) });
+    s.dispatch(makeDownFrame(0));
+    s.dispatch({ ...makeDownFrame(16), phase: 'move' });
+    expect(fired).toEqual(['b:began']);
+  });
 });

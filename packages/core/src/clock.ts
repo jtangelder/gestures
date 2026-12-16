@@ -17,7 +17,7 @@ interface GlobalClockHost {
 /** Runtime clock backed by globalThis.performance and setTimeout/clearTimeout. */
 export function createRuntimeClock(): ClockScheduler {
   const host = globalThis as unknown as GlobalClockHost;
-  const activeTimers = new Map<TimerId, unknown>();
+  let activeTimers: Map<TimerId, unknown> | undefined = new Map();
   let nextId = 1;
   const clearHandle = (handle: unknown) => host.clearTimeout(handle);
 
@@ -25,22 +25,27 @@ export function createRuntimeClock(): ClockScheduler {
     now: () => host.performance?.now() ?? Date.now(),
     schedule(delayMs, callback) {
       const id = nextId++ as TimerId;
-      activeTimers.set(
-        id,
-        host.setTimeout(() => {
-          activeTimers.delete(id);
-          callback();
-        }, delayMs),
-      );
+      if (activeTimers && delayMs < Infinity) {
+        activeTimers.set(
+          id,
+          host.setTimeout(
+            () => {
+              activeTimers?.delete(id);
+              callback();
+            },
+            delayMs > 0 ? Math.min(2_147_483_647, delayMs) : 0,
+          ),
+        );
+      }
       return id;
     },
     cancel(id) {
-      clearHandle(activeTimers.get(id));
-      activeTimers.delete(id);
+      clearHandle(activeTimers?.get(id));
+      activeTimers?.delete(id);
     },
     dispose() {
-      activeTimers.forEach(clearHandle);
-      activeTimers.clear();
+      activeTimers?.forEach(clearHandle);
+      activeTimers = undefined;
     },
   };
 }

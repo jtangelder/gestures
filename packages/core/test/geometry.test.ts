@@ -126,4 +126,52 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     expect(snap.scale).toBeCloseTo(1, 12);
     expect(snap.rotationRad).toBeCloseTo(0, 12);
   });
+
+  it('promotes anchor once contacts spread past minSpanPx instead of freezing scale/rotation forever', () => {
+    const geom = new MultiTouchGeometry({ minSpanPx: 16 });
+    geom.update([makeContact(1, 100, 100, 0), makeContact(2, 110, 100, 0)]); // span = 10 < 16
+    const promoted = geom.update([makeContact(1, 80, 100, 16), makeContact(2, 130, 100, 16)]); // span = 50
+    expect(promoted.scale).toBeCloseTo(1, 6);
+    const scaled = geom.update([makeContact(1, 105, 0, 32), makeContact(2, 105, 200, 32)]); // 4x + 90 deg
+    expect(scaled.scale).toBeCloseTo(4, 5);
+    expect(scaled.rmsScale).toBeCloseTo(4, 5);
+    expect(scaled.rotationRad).toBeCloseTo(Math.PI / 2, 5);
+  });
+
+  it('ignores non-finite coordinates without poisoning geometry state', () => {
+    const geom = new MultiTouchGeometry();
+    geom.update([makeContact(1, 10, 10, 0)]);
+    const bad = geom.update([makeContact(1, Number.NaN, 20, 16)]);
+    expect(Number.isFinite(bad.totalX)).toBe(true);
+    expect(Number.isFinite(bad.deltaX)).toBe(true);
+    const recovered = geom.update([makeContact(1, 50, 50, 32)]);
+    expect(recovered.totalX).toBeCloseTo(40, 6);
+    expect(recovered.deltaX).toBeCloseTo(40, 6);
+  });
+
+  it('computes rmsScale independently of Procrustes norm under 3-finger reflection', () => {
+    const geom = new MultiTouchGeometry();
+    const r0 = 50;
+    const r1 = 100;
+    const tri = (r: number, mirror: boolean, t: number): DirectContact[] =>
+      [0, 1, 2].map((i) => {
+        const a = (i * 2 * Math.PI) / 3;
+        const x = Math.cos(a) * r;
+        const y = Math.sin(a) * r * (mirror ? -1 : 1);
+        return makeContact(i + 1, 200 + x, 200 + y, t);
+      });
+    geom.update(tri(r0, false, 0));
+    const reflected = geom.update(tri(r1, true, 16));
+    expect(reflected.rmsScale).toBeCloseTo(2, 5);
+    expect(reflected.deltaRmsScale).toBeCloseTo(2, 5);
+  });
+
+  it('preserves surviving-finger motion when another finger joins on the same frame', () => {
+    const geom = new MultiTouchGeometry();
+    geom.update([makeContact(1, 100, 100, 0)]);
+    geom.update([makeContact(1, 120, 100, 16)]);
+    const joined = geom.update([makeContact(1, 140, 100, 32), makeContact(2, 300, 300, 32)]);
+    expect(joined.deltaX).toBeCloseTo(20, 6);
+    expect(joined.totalX).toBeCloseTo(40, 6);
+  });
 });

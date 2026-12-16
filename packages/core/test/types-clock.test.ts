@@ -128,6 +128,41 @@ describe('ClockScheduler edge cases', () => {
       clock.dispose();
       vi.advanceTimersByTime(200);
       expect(fired).toBe(1);
+
+      // Scheduling after dispose is a no-op
+      clock.schedule(5, () => fired++);
+      vi.advanceTimersByTime(50);
+      expect(fired).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('treats delayMs = Infinity as never-firing and preserves re-entrant ManualClock.set() advances', () => {
+    const manual = createManualClock(0);
+    let infFired = 0;
+    manual.schedule(Number.POSITIVE_INFINITY, () => infFired++);
+    manual.advance(1_000_000);
+    expect(infFired).toBe(0);
+
+    const manual2 = createManualClock(0);
+    manual2.schedule(100, () => manual2.set(500));
+    manual2.advance(200);
+    expect(manual2.now()).toBe(500);
+
+    manual2.dispose();
+    manual2.schedule(10, () => infFired++);
+    manual2.advance(100);
+    expect(infFired).toBe(0);
+
+    vi.useFakeTimers();
+    try {
+      const rt = createRuntimeClock();
+      let rtInf = 0;
+      rt.schedule(Number.POSITIVE_INFINITY, () => rtInf++);
+      vi.advanceTimersByTime(100);
+      expect(rtInf).toBe(0);
+      rt.dispose();
     } finally {
       vi.useRealTimers();
     }

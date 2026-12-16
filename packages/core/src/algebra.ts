@@ -29,6 +29,7 @@ export interface CompiledGesturePlan {
   readonly simultaneousWith: readonly ReadonlySet<number>[];
   readonly blockedBy: readonly ReadonlySet<number>[];
   readonly sequencePredecessor: readonly number[];
+  readonly sequencePredecessors: readonly ReadonlySet<number>[];
   readonly mergedPolicy: SurfacePolicyRequirements;
 }
 
@@ -43,6 +44,7 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
   const simultaneousWith: Set<number>[] = [];
   const blockedBy: Set<number>[] = [];
   const sequencePredecessor: number[] = [];
+  const sequencePredecessors: Set<number>[] = [];
 
   const visit = (node: GestureNode): number[] => {
     const isCombinator = isCombinatorNode(node);
@@ -57,6 +59,7 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
       simultaneousWith.push(new Set());
       blockedBy.push(new Set());
       sequencePredecessor.push(-1);
+      sequencePredecessors.push(new Set());
       return [leaves.push(node) - 1];
     }
 
@@ -65,13 +68,22 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     const combinator = node.combinator;
 
     if (combinator !== 'race') {
-      childGroups.forEach((groupA, indexA) => {
+      let prevNonEmpty: number[] | undefined;
+      for (let indexA = 0; indexA < childGroups.length; indexA++) {
+        const groupA = childGroups[indexA] as number[];
         if (combinator === 'sequence') {
-          // Each step in a sequence unlocks once the tail recognizer of the previous step activates/completes
-          const predecessor = childGroups[indexA - 1]?.at(-1);
-          if (predecessor !== undefined) {
-            for (const leafIndex of groupA) sequencePredecessor[leafIndex] = predecessor;
+          if (prevNonEmpty) {
+            const tail = prevNonEmpty[prevNonEmpty.length - 1] as number;
+            for (const leafIndex of groupA) {
+              const preds = sequencePredecessors[leafIndex] as Set<number>;
+              // Never overwrite a deeper nested sequence()'s inner predecessor
+              if (preds.size === 0) {
+                sequencePredecessor[leafIndex] = tail;
+                for (const p of prevNonEmpty) preds.add(p);
+              }
+            }
           }
+          if (groupA.length > 0) prevNonEmpty = groupA;
         } else {
           // Pairwise relation across sibling subtrees: symmetric for simultaneous, priority-ordered for exclusive
           for (let indexB = indexA + 1; indexB < childGroups.length; indexB++) {
@@ -88,7 +100,7 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
             }
           }
         }
-      });
+      }
     }
 
     visiting.delete(node);
@@ -101,6 +113,7 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     simultaneousWith,
     blockedBy,
     sequencePredecessor,
+    sequencePredecessors,
     mergedPolicy: mergePolicies(leaves.map((leaf) => leaf.policy)),
   };
 }

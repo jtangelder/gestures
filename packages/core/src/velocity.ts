@@ -1,13 +1,16 @@
 import type { VelocityEstimate, VelocityStrategy } from './types.js';
+export type { VelocityEstimate, VelocityStrategy };
 
 const RING_CAPACITY = 32;
 const RING_MASK = RING_CAPACITY - 1;
-const SINGULAR_EPS = 1e-10;
 const ZERO_VELOCITY: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
+
+const centralWeight = (ageMs: number): number =>
+  ageMs <= 0 ? 0.5 : ageMs < 10 ? 0.5 + 0.05 * ageMs : ageMs <= 50 ? 1 : ageMs < 60 ? 1 - 0.05 * (ageMs - 50) : 0.5;
 
 /**
  * Solves centered least-squares velocity at the newest sample (tRef = times[count - 1]).
- * Downgrades cleanly to linear OLS for count <= 4 and accepts an optional sample-weight callback.
+ * Downgrades cleanly to linear OLS for count <= 4 and uses squared weights (w_i^2) matching AOSP.
  */
 function solveLsq(
   times: Float64Array,
@@ -29,7 +32,8 @@ function solveLsq(
 
   for (let i = 0; i < count; i++) {
     const ageMs = latestTime - (times[i] as number);
-    const weight = useQuadratic && weightForAge ? weightForAge(ageMs) : 1;
+    const rawW = weightForAge ? weightForAge(ageMs) : 1;
+    const weight = rawW * rawW;
     const dtSec = -ageMs * 0.001;
     const value = values[i] as number;
     const wx = weight * dtSec;
@@ -49,14 +53,15 @@ function solveLsq(
   const invW = 1 / sumW;
   const sxx = sumX2 - sumX * sumX * invW;
   const sxy = sumXY - sumX * sumY * invW;
-  const linearSlope = Math.abs(sxx) < SINGULAR_EPS ? 0 : sxy / sxx;
+  const linearSlope = sxx <= 1e-15 ? 0 : sxy / sxx;
   if (!useQuadratic) return linearSlope;
 
   const sxx2 = sumX3 - sumX * sumX2 * invW;
   const sx2y = sumX2Y - sumX2 * sumY * invW;
   const sx2x2 = sumX4 - sumX2 * sumX2 * invW;
   const det = sxx * sx2x2 - sxx2 * sxx2;
-  const velocity = Math.abs(det) < SINGULAR_EPS ? linearSlope : (sxy * sx2x2 - sx2y * sxx2) / det;
+  // Dimensionless Cauchy-Schwarz conditioning check (det / (sxx * sx2x2) <= 1e-12) stays scale-invariant at 120-1000 Hz
+  const velocity = det <= 1e-12 * sxx * sx2x2 ? linearSlope : (sxy * sx2x2 - sx2y * sxx2) / det;
   return Number.isFinite(velocity) ? velocity : 0;
 }
 
@@ -99,10 +104,7 @@ export function impulse(): VelocityStrategy {
 export function wlsq2Central(): VelocityStrategy {
   return {
     name: 'wlsq2-central',
-    compute: (times, values, count) =>
-      solveLsq(times, values, count, (ageMs) =>
-        ageMs < 10 ? 0.5 + 0.05 * ageMs : ageMs <= 50 ? 1 : ageMs < 60 ? 1 - 0.05 * (ageMs - 50) : 0.5,
-      ),
+    compute: (times, values, count) => solveLsq(times, values, count, centralWeight),
   };
 }
 
@@ -131,6 +133,7 @@ export class VelocityEngine {
     const minGapMs = options.minSampleGapMs ?? 1;
     const minSpeed = options.minSpeed ?? 50;
     const maxSpeed = options.maxSpeed ?? 8000;
+    const isRestricted2D = strategy.name === 'lsq2-restricted';
 
     // Pre-allocated ring buffers + linear scratch slices keep steady-state addSample/compute allocation-free
     const ringT = new Float64Array(RING_CAPACITY);
@@ -163,12 +166,12 @@ export class VelocityEngine {
               reset();
               slot = 0;
             } else if (dt < minGapMs) {
-              // Overwrite newest sample in place on sub-millisecond duplicate timestamps
-              slot = (head - 1) & RING_MASK;
-              ringT[slot] = timeMs;
-              ringX[slot] = x;
-              ringY[slot] = y;
-              lastTime = timeMs;
+              // Overwrite in-place only on identical timestamps (W40 1 ms quantization); decimate sub-minGapMs bursts without advancing lastTime
+              if (dt === 0) {
+                slot = (head - 1) & RING_MASK;
+                ringX[slot] = x;
+                ringY[slot] = y;
+              }
               return;
             }
           }
@@ -199,8 +202,19 @@ export class VelocityEngine {
           }
           if (count < 2) return ZERO_VELOCITY;
           const refTime = nowMs ?? lastTime;
-          let vx = strategy.compute(workT, workX, count, refTime);
-          let vy = strategy.compute(workT, workY, count, refTime);
+          let vx: number;
+          let vy: number;
+          if (isRestricted2D) {
+            // Chromium 2D RESTRICTION_ALIGNED_DIRECTIONS: zero velocity only when v · d < 0
+            vx = solveLsq(workT, workX, count);
+            vy = solveLsq(workT, workY, count);
+            const dx = (workX[count - 1] as number) - (workX[0] as number);
+            const dy = (workY[count - 1] as number) - (workY[0] as number);
+            if (vx * dx + vy * dy < 0) return ZERO_VELOCITY;
+          } else {
+            vx = strategy.compute(workT, workX, count, refTime);
+            vy = strategy.compute(workT, workY, count, refTime);
+          }
           let speed = Math.hypot(vx, vy);
           if (!Number.isFinite(speed) || speed < minSpeed) return ZERO_VELOCITY;
           if (speed > maxSpeed) {

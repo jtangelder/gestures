@@ -1,6 +1,8 @@
 import type { ClockScheduler } from './clock.js';
 import { asTimerId, type TimerId } from './types.js';
 
+export type { ClockScheduler, TimerId };
+
 export interface ManualClock extends ClockScheduler {
   advance(deltaMs: number): void;
   set(timeMs: number): void;
@@ -17,6 +19,7 @@ interface PendingTimer {
 export function createManualClock(initialTimeMs = 0): ManualClock {
   let currentTime = initialTimeMs;
   let nextId = 1;
+  let disposed = false;
   const timers = new Map<TimerId, PendingTimer>();
 
   const flushUpTo = (target: number): void => {
@@ -27,16 +30,17 @@ export function createManualClock(initialTimeMs = 0): ManualClock {
       }
       if (!earliest) break;
       timers.delete(earliest.id);
-      currentTime = earliest.dueAt;
+      if (earliest.dueAt > currentTime) currentTime = earliest.dueAt;
       earliest.callback();
     }
-    currentTime = target;
+    if (target > currentTime) currentTime = target;
   };
 
   return {
     now: () => currentTime,
     schedule(delayMs, callback) {
       const id = asTimerId(nextId++);
+      if (disposed || delayMs === Infinity) return id;
       const safeDelay = Number.isFinite(delayMs) && delayMs > 0 ? delayMs : 0;
       timers.set(id, { id, dueAt: currentTime + safeDelay, callback });
       return id;
@@ -54,6 +58,7 @@ export function createManualClock(initialTimeMs = 0): ManualClock {
       return timers.size;
     },
     dispose() {
+      disposed = true;
       timers.clear();
     },
   };

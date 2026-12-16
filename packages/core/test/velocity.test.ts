@@ -134,4 +134,73 @@ describe('VelocityEngine (T28–T32, T35)', () => {
     expect(slow.speed).toBe(0);
     expect(slow.vx).toBe(0);
   });
+
+  it('keeps LSQ2 quadratic exactness on short 120/240/1000 Hz accelerating flicks (dimensionless det)', () => {
+    for (const [hz, samples] of [
+      [120, 5],
+      [240, 8],
+      [1000, 25],
+    ] as const) {
+      const tracker = new VelocityEngine({ strategy: lsq2Restricted(), minSampleGapMs: 0.5 });
+      const dtMs = 1000 / hz;
+      for (let i = 0; i < samples; i++) {
+        const tMs = i * dtMs;
+        const tSec = tMs * 0.001;
+        tracker.addSample(tMs, 0.5 * 20_000 * tSec * tSec, 0);
+      }
+      const expected = 20_000 * ((samples - 1) * dtMs * 0.001);
+      expect(tracker.compute().vx).toBeCloseTo(expected, 0);
+    }
+  });
+
+  it('does not starve VelocityEngine on >1000 Hz / sub-minGapMs polling bursts', () => {
+    const tracker = new VelocityEngine({ strategy: lsq2Restricted() });
+    for (let i = 0; i <= 100; i++) {
+      tracker.addSample(i * 0.5, i * 1, 0); // 2000 px/s at 2000 Hz
+    }
+    expect(tracker.compute().vx).toBeCloseTo(2000, 0);
+  });
+
+  it('uses AOSP squared weights w^2 and ageMs<=0 clamping in wlsq2Central()', () => {
+    const w = wlsq2Central();
+    const times = new Float64Array([0, 8, 16, 24, 32, 40, 48, 56, 64, 72]);
+    const vals = new Float64Array([0, 8, 16, 24, 32, 40, 48, 56, 64, 67]);
+    // Exact AOSP squared-weight WLSQ2_CENTRAL yields 904.224 px/s (linear weight yielded 870.984)
+    expect(w.compute(times, vals, 10, 72)).toBeCloseTo(904.224, 1);
+
+    // Negative age (unsorted input) clamps weight to 0.5 instead of going negative
+    const unsortedT = new Float64Array([120, 10, 20, 30, 40]);
+    const unsortedV = new Float64Array([120, 10, 20, 30, 40]);
+    expect(w.compute(unsortedT, unsortedV, 5, 40)).toBeCloseTo(1000, 0);
+  });
+
+  it('applies 2D dot-product anti-whiplash in VelocityEngine so curved J-flings preserve tangential heading', () => {
+    const tracker = new VelocityEngine({ strategy: lsq2Restricted() });
+    for (let i = 0; i <= 8; i++) {
+      const tMs = i * 10;
+      const t = tMs * 0.001;
+      tracker.addSample(tMs, 1000 * t - 10_000 * t * t, 2000 * t);
+    }
+    const v = tracker.compute();
+    expect(v.vx).toBeCloseTo(-600, 0);
+    expect(v.vy).toBeCloseTo(2000, 0);
+  });
+
+  it('wraps 32-slot ring buffer cleanly over 50+ samples across +X/-X/+Y/-Y within 1 px/s', () => {
+    for (const [vxTrue, vyTrue] of [
+      [1000, 0],
+      [-1000, 0],
+      [0, 1200],
+      [0, -1200],
+    ] as const) {
+      const tracker = new VelocityEngine({ strategy: lsq2Restricted() });
+      for (let i = 0; i < 60; i++) {
+        const tMs = i * 4;
+        tracker.addSample(tMs, (vxTrue * tMs) / 1000, (vyTrue * tMs) / 1000);
+      }
+      const v = tracker.compute();
+      expect(v.vx).toBeCloseTo(vxTrue, 0);
+      expect(v.vy).toBeCloseTo(vyTrue, 0);
+    }
+  });
 });

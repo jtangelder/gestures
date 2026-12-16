@@ -112,6 +112,7 @@ export interface DirectContactFrame {
   readonly predicted: readonly DirectContact[];
   readonly isTrusted: boolean;
   readonly modifiers: ModifierMask;
+  readonly cancelReason?: CancelReason;
   readonly nativeEvent?: unknown;
 }
 
@@ -272,6 +273,7 @@ export interface SurfacePolicyRequirements {
   readonly claimPanY?: boolean;
   readonly claimPinchZoom?: boolean;
   readonly preservePinchZoom?: boolean;
+  readonly suppressDoubleTapZoom?: boolean;
   readonly suppressSelection?: 'never' | 'while-active' | 'surface';
   readonly suppressCallout?: boolean;
   readonly suppressNativeDrag?: 'none' | 'surface' | 'all';

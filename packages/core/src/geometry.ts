@@ -1,7 +1,9 @@
 import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode } from './types.js';
+export type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode };
 
 const TWO_PI = Math.PI * 2;
 const CROSS_EPS = 1e-6;
+const byEpoch = (a: DirectContact, b: DirectContact) => (a.epoch as number) - (b.epoch as number);
 
 /** Projects physical CSS-px deltas into all 10 CSS direction x writing-mode logical axes. */
 export function projectLogicalAxes(
@@ -54,6 +56,8 @@ interface Anchor {
   readonly epoch: ContactEpoch;
   readonly x: number;
   readonly y: number;
+  lx: number;
+  ly: number;
 }
 
 function stats(pts: readonly { readonly x: number; readonly y: number }[]) {
@@ -102,13 +106,30 @@ export class MultiTouchGeometry {
     this.#minSpan = options.minSpanPx ?? 16;
   }
 
+  setMinSpan(minSpanPx: number): void {
+    this.#minSpan = minSpanPx;
+  }
+
+  #rebase(sorted: readonly DirectContact[], c: { cx: number; cy: number; span: number; spp: number }): void {
+    this.#bx = this.#lx;
+    this.#by = this.#ly;
+    this.#bs = this.#ls;
+    this.#brms = this.#lrms;
+    this.#br = this.#lr;
+    this.#anchors = sorted.map((p) => ({ epoch: p.epoch, x: p.x, y: p.y, lx: p.x, ly: p.y }));
+    this.#acx = c.cx;
+    this.#acy = c.cy;
+    this.#aSpan = c.span;
+    this.#aSpp = c.spp;
+    this.#la = 0;
+    this.#ua = 0;
+  }
+
   update(contacts: readonly DirectContact[]): GeometrySnapshot {
     const n = contacts.length;
     if (n === 0) return this.#snap(0, this.#acx, this.#acy, 0, 0, 0, 1, 1, 0);
 
-    const sorted = n === 1
-      ? [contacts[0] as DirectContact]
-      : [...contacts].sort((a, b) => (a.epoch as number) - (b.epoch as number));
+    const sorted = n === 1 ? [contacts[0] as DirectContact] : [...contacts].sort(byEpoch);
 
     let same = sorted.length === this.#anchors.length;
     for (let i = 0; same && i < n; i++) {
@@ -116,21 +137,35 @@ export class MultiTouchGeometry {
     }
 
     const c = stats(sorted);
+    if (!Number.isFinite(c.cx + c.cy + c.spp)) {
+      return this.#snap(n, this.#acx, this.#acy, 0, 0, this.#aSpan, 1, 1, 0);
+    }
+
     if (!same) {
-      // Contact set changed (finger added/lifted): commit accumulated transform and re-anchor cleanly (zero jump)
-      this.#bx = this.#lx;
-      this.#by = this.#ly;
-      this.#bs = this.#ls;
-      this.#brms = this.#lrms;
-      this.#br = this.#lr;
-      this.#anchors = sorted.map((p) => ({ epoch: p.epoch, x: p.x, y: p.y }));
-      this.#acx = c.cx;
-      this.#acy = c.cy;
-      this.#aSpan = c.span;
-      this.#aSpp = c.spp;
-      this.#la = 0;
-      this.#ua = 0;
-      return this.#snap(n, c.cx, c.cy, 0, 0, c.span, 1, 1, 0);
+      // Preserve true translation of surviving contacts on batched finger join/lift before rebasing (zero centroid jump)
+      let survDx = 0;
+      let survDy = 0;
+      let survCount = 0;
+      for (let i = 0; i < n; i++) {
+        const pt = sorted[i] as DirectContact;
+        for (let j = 0; j < this.#anchors.length; j++) {
+          const an = this.#anchors[j] as Anchor;
+          if (an.epoch === pt.epoch) {
+            survDx += pt.x - an.lx;
+            survDy += pt.y - an.ly;
+            survCount++;
+            break;
+          }
+        }
+      }
+      if (survCount > 0) {
+        survDx /= survCount;
+        survDy /= survCount;
+        this.#lx += survDx;
+        this.#ly += survDy;
+      }
+      this.#rebase(sorted, c);
+      return this.#snap(n, c.cx, c.cy, survDx, survDy, c.span, 1, 1, 0);
     }
 
     const tx = this.#bx + (c.cx - this.#acx);
@@ -141,11 +176,32 @@ export class MultiTouchGeometry {
     let drms = 1;
     let dr = 0;
 
-    // Closed-form O(N) 2D Procrustes similarity fit against the current contact anchor set:
-    // dotSum = sum(p · q) and crossSum = sum(p × q) directly give scale = hypot(dotSum, crossSum) / sum(|p|^2)
-    // and rotation = atan2(crossSum, dotSum) without iterative SVD or frame-to-frame drift.
+    // Update last-frame positions for surviving-finger tracking
+    for (let i = 0; i < n; i++) {
+      const an = this.#anchors[i] as Anchor;
+      const pt = sorted[i] as DirectContact;
+      an.lx = pt.x;
+      an.ly = pt.y;
+    }
+
+    // Closed-form O(N) 2D Procrustes similarity fit against the current contact anchor set
     const minSpp = n * (this.#minSpan * 0.5) ** 2;
+    if (n >= 2 && this.#aSpp < minSpp && c.spp >= minSpp) {
+      // Promote anchor once closely-landed contacts spread past minSpanPx instead of staying frozen forever
+      this.#lx = tx;
+      this.#ly = ty;
+      this.#rebase(sorted, c);
+      return this.#snap(n, c.cx, c.cy, dx, dy, c.span, 1, 1, 0);
+    }
+
     if (n >= 2 && this.#aSpp >= minSpp && c.spp >= minSpp) {
+      const rStep = this.#aSpan > 0 ? c.span / this.#aSpan : 1;
+      if (Number.isFinite(rStep) && rStep > 0) {
+        const next = this.#brms * rStep;
+        drms = this.#lrms > 0 ? next / this.#lrms : 1;
+        this.#lrms = next;
+      }
+
       let dotSum = 0;
       let crossSum = 0;
       for (let i = 0; i < n; i++) {
@@ -161,16 +217,10 @@ export class MultiTouchGeometry {
       const norm = Math.hypot(dotSum, crossSum);
       if (norm > CROSS_EPS * this.#aSpp) {
         const sStep = norm / this.#aSpp;
-        const rStep = c.span / this.#aSpan;
         if (Number.isFinite(sStep) && sStep > 0) {
           const next = this.#bs * sStep;
           ds = this.#ls > 0 ? next / this.#ls : 1;
           this.#ls = next;
-        }
-        if (Number.isFinite(rStep) && rStep > 0) {
-          const next = this.#brms * rStep;
-          drms = this.#lrms > 0 ? next / this.#lrms : 1;
-          this.#lrms = next;
         }
         // Unwrap angle smoothly across the +/-pi branch cut
         const ang = Math.atan2(crossSum, dotSum);
