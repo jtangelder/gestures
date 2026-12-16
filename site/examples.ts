@@ -94,6 +94,48 @@ export function Canvas() {
   return <div ref={ref} tabIndex={0} role="region" aria-label="Interactive gesture canvas" className="canvas" />;
 }`,
   },
+  {
+    id: 'headless',
+    label: 'DOM-less (Node / Worker)',
+    install: 'pnpm add @gestures/core @gestures/recognizers',
+    code: `import { asContactEpoch, GestureSession, simultaneous } from '@gestures/core';
+import { createDirectContact, createManualClock } from '@gestures/core/testing';
+import { pan, pinch } from '@gestures/recognizers';
+
+// Zero DOM globals — runs in Node 22+, Web Workers, WebGL/OffscreenCanvas, or CI:
+const clock = createManualClock(0);
+const session = new GestureSession({
+  clock,
+  metrics: { width: 800, height: 600 },
+  gestures: simultaneous(
+    pan({ axis: 'both', onChange: (e) => console.log('pan', e.totalX, e.totalY) }),
+    pinch({ onChange: (e) => console.log('pinch', e.scale.toFixed(2)) }),
+  ),
+});
+
+const c1 = createDirectContact({ epoch: asContactEpoch(1), pointerId: 1, x: 100, y: 120, timeStamp: 0 });
+session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+clock.advance(16);
+const c1Move = { ...c1, x: 148, y: 124, timeStamp: 16 };
+session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, active: [c1Move], changed: [c1Move], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });`,
+  },
+  {
+    id: 'physics',
+    label: 'Physics',
+    install: 'pnpm add @gestures/physics',
+    code: `import { decayHitBoundary, OneEuroFilter2D, projectDecay, rubberBand, Spring, SPRING_SNAPPY } from '@gestures/physics';
+
+// 1. Analytical fling projection + exact wall collision handoff (all time units in ms):
+const landingX = projectDecay(posX, vx);
+const hit = decayHitBoundary(posX, vx, maxBound);
+const spring = new Spring({ ...SPRING_SNAPPY, from: hit.hit ? maxBound : posX, to: maxBound, velocity: hit.hit ? hit.velocity : vx });
+const sample = spring.evaluate(16); // tMs in milliseconds
+
+// 2. Hyperbolic overscroll resistance + isotropic 2D jitter filtering:
+const clamped = rubberBand(overscrollPx, 90);
+const filter = new OneEuroFilter2D({ minCutoff: 1.0, beta: 0.007 });
+const smooth = filter.filter({ x: rawX, y: rawY, timeStamp: 16 });`,
+  },
 ];
 
 const KEYWORDS = new Set([

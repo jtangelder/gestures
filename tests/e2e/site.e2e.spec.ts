@@ -119,9 +119,50 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await expect(page.locator('#heroGestureLabel')).toContainText(/Hold → Swipe right/i);
   await cdp.detach();
 
-  // Accessible Quick Start tabs: click + keyboard ArrowRight
+  // Interactive Physics Lab: Spring curve, fling projection, presets, and OneEuroFilter2D jitter filter
+  await expect(page.locator('#physCurvePath')).toHaveAttribute('d', /^M/);
+  await page.locator('[data-phys-action="fling-right"]').click();
+  await expect(page.locator('#physMetDecay')).toContainText('px');
+  await expect(page.locator('#physMetSpline')).toContainText('ms');
+  await expect(page.locator('#physMetWall')).toContainText(/Wall in|Stops inside/);
+
+  await page.locator('[data-spring-preset="bouncy"]').click();
+  await expect(page.locator('#physBounceVal')).toHaveText('0.30');
+
+  await page.locator('#physModeFilterBtn').click();
+  await expect(page.locator('#physFilterPane')).toBeVisible();
+  await page.locator('#physSimStrokeBtn').click();
+  await expect(page.locator('#physRawLine')).toHaveAttribute('points', /\d/);
+  await expect(page.locator('#physFiltLine')).toHaveAttribute('points', /\d/);
+  await expect(page.locator('#physFilterStatus')).toContainText('90-point stroke');
+
+  // DOM-less & Headless Engine demo: 2F Pinch+Rotate, Hold->Pan ManualClock, Exclusive Tap step, JSONL Trace Replay
+  await expect(page.locator('#headlessProofBadge')).toContainText('0 DOM listeners');
+  await expect(page.locator('#headlessLog')).toContainText('pinch →');
+  await expect(page.locator('#headlessLog')).toContainText('rotate →');
+
+  await page.locator('[data-headless-scenario="hold-sequence"]').click();
+  await expect(page.locator('#headlessLog')).toContainText('clock.advance(200 ms)');
+  await expect(page.locator('#headlessLog')).toContainText('hold → began');
+  await expect(page.locator('#headlessLog')).toContainText('swipe → ended');
+
+  await page.locator('[data-headless-scenario="exclusive-tap"]').click();
+  await page.locator('#headlessResetBtn').click();
+  await expect(page.locator('#headlessClockBadge')).toContainText('Step 0/4');
+  await page.locator('#headlessStepBtn').click();
+  await expect(page.locator('#headlessClockBadge')).toContainText('Step 1/4');
+  await page.locator('#headlessRunBtn').click();
+  await expect(page.locator('#headlessLog')).toContainText('tap[single-tap] → ended');
+
+  await page.locator('[data-headless-scenario="jsonl-replay"]').click();
+  await expect(page.locator('#headlessLog')).toContainText('serializeTrace(');
+  await expect(page.locator('#headlessLog')).toContainText('swipe → ended');
+  await page.locator('#headlessViewJsonlBtn').click();
+  await expect(page.locator('#headlessLog')).toContainText('"v":');
+
+  // Accessible Quick Start tabs: click + keyboard ArrowRight across all 5 tabs
   const tabs = page.locator('#codeTabsRoot [role="tab"]');
-  expect(await tabs.count()).toBe(3);
+  expect(await tabs.count()).toBe(5);
   const seqTab = tabs.nth(1);
   await seqTab.click();
   await expect(seqTab).toHaveAttribute('aria-selected', 'true');
@@ -129,6 +170,12 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await seqTab.press('ArrowRight');
   await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-react')).toBeVisible();
+  await tabs.nth(2).press('ArrowRight');
+  await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#qs-panel-headless')).toBeVisible();
+  await tabs.nth(3).press('ArrowRight');
+  await expect(tabs.nth(4)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#qs-panel-physics')).toBeVisible();
 
   // Verify responsive mobile layout (375px) has zero horizontal overflow
   await page.setViewportSize({ width: 375, height: 812 });

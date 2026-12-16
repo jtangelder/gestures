@@ -24,6 +24,8 @@
         <nav aria-label="Primary" class="primary-nav">
           <ul>
             <li><a href="#capabilities">Architecture</a></li>
+            <li><a href="#physics-demo">Physics</a></li>
+            <li><a href="#headless-demo">DOM-less</a></li>
             <li><a href="#quick-start">Quick Start</a></li>
             <li><a href="#packages">Packages</a></li>
             <li><a href="./playground.html" class="nav-pill">Playground</a></li>
@@ -224,6 +226,323 @@
                 clicks &amp; popovers, and 10,000+ fast-check + Chromium CDP fuzz runs.
               </p>
             </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="physics-demo" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>Analytical Physics Lab (<code>@gestures/physics</code>)</h2>
+            <p>
+              Closed-form millisecond kinematics with zero DOM dependencies — fling the puck to compare
+              <code>projectDecay()</code> against Android <code>projectAndroidSpline()</code>, pull past
+              either wall for <code>rubberBand()</code> overscroll, watch <code>decayHitBoundary()</code>
+              hand off impact velocity into a C1-continuous WWDC23 <code>Spring</code>, or switch to
+              <code>OneEuroFilter2D</code> to suppress sensor jitter.
+            </p>
+          </div>
+
+          <div class="demo-panel">
+            <div class="hero-demo-bar">
+              <div class="mode-switch" role="group" aria-label="Physics demo mode">
+                <button type="button" id="physModeKinBtn" class="mode-btn" aria-pressed="true">
+                  Spring, Decay &amp; Rubber-Band
+                </button>
+                <button type="button" id="physModeFilterBtn" class="mode-btn" aria-pressed="false">
+                  OneEuroFilter2D (Jitter)
+                </button>
+              </div>
+              <button type="button" id="physDecelBtn" class="btn-ghost" aria-pressed="false">
+                Decel: iOS Normal (0.998)
+              </button>
+            </div>
+
+            <div id="physKinPane" class="demo-pane">
+              <div class="phys-grid">
+                <div class="phys-stage-col">
+                  <div class="phys-status-bar">
+                    <span id="physStatus" class="phys-status" role="status" aria-live="polite">
+                      Drag or fling the puck — pull past either dashed wall for rubberBand()
+                    </span>
+                  </div>
+
+                  <div
+                    id="physTrack"
+                    class="phys-track"
+                    role="region"
+                    aria-label="Interactive physics track. Drag or fling the puck horizontally between the boundary walls, or use the action buttons below."
+                  >
+                    <div class="phys-wall phys-wall-left" aria-hidden="true"><span>Min</span></div>
+                    <div class="phys-wall phys-wall-right" aria-hidden="true"><span>Max</span></div>
+                    <div class="phys-rail" aria-hidden="true"></div>
+                    <div id="physTargetMarker" class="phys-target-marker" aria-hidden="true"></div>
+                    <div id="physPuck" class="phys-puck" data-overscroll="false" aria-hidden="true">
+                      <span>⇄</span>
+                    </div>
+                  </div>
+
+                  <div class="phys-actions" role="toolbar" aria-label="Physics impulse controls">
+                    <button type="button" class="a11y-btn" data-phys-action="fling-left">← Fling Left</button>
+                    <button type="button" class="a11y-btn" data-phys-action="fling-right">Fling Right →</button>
+                    <button type="button" class="a11y-btn" data-phys-action="retarget">Retarget Mid-Flight</button>
+                    <button type="button" class="a11y-btn" data-phys-action="snap-center">Snap Center</button>
+                  </div>
+
+                  <dl class="telemetry-grid" aria-label="Live physics telemetry">
+                    <div class="telemetry-item">
+                      <dt>Position / Velocity</dt>
+                      <dd id="physMetPos">0 px · 0 px/s</dd>
+                    </div>
+                    <div class="telemetry-item">
+                      <dt>iOS <code>projectDecay()</code></dt>
+                      <dd id="physMetDecay">—</dd>
+                    </div>
+                    <div class="telemetry-item">
+                      <dt>Android <code>projectAndroidSpline()</code></dt>
+                      <dd id="physMetSpline">—</dd>
+                    </div>
+                    <div class="telemetry-item">
+                      <dt><code>decayHitBoundary()</code></dt>
+                      <dd id="physMetWall">Drag or fling puck</dd>
+                    </div>
+                  </dl>
+                </div>
+
+                <div class="phys-controls-col">
+                  <div class="curve-card">
+                    <div class="curve-header">
+                      <span class="curve-title">Closed-form <code>Spring</code> step response</span>
+                      <span class="curve-axis">0 → 1100 ms</span>
+                    </div>
+                    <svg
+                      class="curve-svg"
+                      viewBox="0 0 420 128"
+                      role="img"
+                      aria-label="Analytical spring step response curve from 0 to 1100 milliseconds"
+                    >
+                      <title>Analytical Spring step response curve</title>
+                      <line x1="12" y1="34" x2="408" y2="34" class="curve-target-line" />
+                      <line x1="12" y1="108" x2="408" y2="108" class="curve-base-line" />
+                      <path id="physCurvePath" class="curve-path" d="" />
+                      <circle id="physCurveDot" class="curve-dot" cx="12" cy="108" r="4.5" />
+                    </svg>
+                  </div>
+
+                  <div class="preset-row" role="group" aria-label="Spring presets">
+                    <button type="button" class="chip-btn" data-spring-preset="smooth" aria-pressed="false">Smooth</button>
+                    <button type="button" class="chip-btn" data-spring-preset="snappy" aria-pressed="true">Snappy</button>
+                    <button type="button" class="chip-btn" data-spring-preset="bouncy" aria-pressed="false">Bouncy</button>
+                    <button type="button" class="chip-btn" data-spring-preset="overdamped" aria-pressed="false">Overdamped</button>
+                  </div>
+
+                  <div class="slider-group">
+                    <div class="slider-row">
+                      <label for="physDuration"><code>durationMs</code></label>
+                      <span id="physDurationVal" class="slider-val">500 ms</span>
+                    </div>
+                    <input
+                      id="physDuration"
+                      class="range-slider"
+                      type="range"
+                      min="150"
+                      max="1000"
+                      step="10"
+                      value="500"
+                    />
+                  </div>
+
+                  <div class="slider-group">
+                    <div class="slider-row">
+                      <label for="physBounce"><code>bounce</code></label>
+                      <span id="physBounceVal" class="slider-val">0.15</span>
+                    </div>
+                    <input
+                      id="physBounce"
+                      class="range-slider"
+                      type="range"
+                      min="-0.5"
+                      max="0.65"
+                      step="0.01"
+                      value="0.15"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div id="physFilterPane" class="demo-pane" hidden>
+              <div class="phys-grid">
+                <div class="phys-stage-col">
+                  <div class="phys-status-bar">
+                    <span id="physFilterStatus" class="phys-status" role="status" aria-live="polite">
+                      Drag inside the pad or press "Simulate Jittery Stroke"
+                    </span>
+                  </div>
+                  <div
+                    id="physFilterPad"
+                    class="filter-pad"
+                    role="region"
+                    aria-label="OneEuroFilter2D interactive stroke pad. Drag to draw a noisy input stroke and compare raw versus filtered trails."
+                  >
+                    <svg
+                      class="filter-svg"
+                      viewBox="0 0 420 190"
+                      role="img"
+                      aria-label="Comparison of raw noisy stroke versus smoothed OneEuroFilter2D output"
+                    >
+                      <title>Raw noisy trail versus OneEuroFilter2D smoothed trail</title>
+                      <polyline id="physRawLine" class="filter-raw-line" points="" />
+                      <polyline id="physFiltLine" class="filter-filt-line" points="" />
+                      <circle id="physRawDot" class="filter-raw-dot" cx="0" cy="0" r="4" />
+                      <circle id="physFiltDot" class="filter-filt-dot" cx="0" cy="0" r="5" />
+                    </svg>
+                  </div>
+                  <div class="phys-actions" role="toolbar" aria-label="Jitter filter controls">
+                    <button type="button" id="physSimStrokeBtn" class="a11y-btn">Simulate Jittery Stroke</button>
+                    <button type="button" id="physClearFilterBtn" class="a11y-btn">Clear</button>
+                    <span class="filter-legend">
+                      <span class="legend-swatch legend-raw" aria-hidden="true"></span> Raw noisy input
+                      <span class="legend-swatch legend-filt" aria-hidden="true"></span> <code>OneEuroFilter2D</code>
+                    </span>
+                  </div>
+                </div>
+
+                <div class="phys-controls-col">
+                  <div class="slider-group">
+                    <div class="slider-row">
+                      <label for="physMinCutoff"><code>minCutoff</code> (slow smoothness)</label>
+                      <span id="physMinCutoffVal" class="slider-val">1.0 Hz</span>
+                    </div>
+                    <input
+                      id="physMinCutoff"
+                      class="range-slider"
+                      type="range"
+                      min="0.2"
+                      max="5"
+                      step="0.1"
+                      value="1.0"
+                    />
+                  </div>
+
+                  <div class="slider-group">
+                    <div class="slider-row">
+                      <label for="physBeta"><code>beta</code> (speed responsiveness)</label>
+                      <span id="physBetaVal" class="slider-val">0.007</span>
+                    </div>
+                    <input
+                      id="physBeta"
+                      class="range-slider"
+                      type="range"
+                      min="0"
+                      max="0.08"
+                      step="0.001"
+                      value="0.007"
+                    />
+                  </div>
+
+                  <div class="slider-group">
+                    <div class="slider-row">
+                      <label for="physJitter">Synthetic sensor noise</label>
+                      <span id="physJitterVal" class="slider-val">±9 px</span>
+                    </div>
+                    <input
+                      id="physJitter"
+                      class="range-slider"
+                      type="range"
+                      min="0"
+                      max="18"
+                      step="1"
+                      value="9"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="headless-demo" class="section">
+        <div class="container">
+          <div class="section-head">
+            <h2>DOM-less &amp; Headless Engine (<code>@gestures/core</code>)</h2>
+            <p>
+              This interactive runner imports <strong>zero</strong> symbols from <code>@gestures/dom</code> —
+              it drives <code>GestureSession</code>, <code>createManualClock()</code>, pure recognizers, and
+              <code>@gestures/devtools/trace</code> directly with plain coordinate objects, identical to
+              Node 22+, Web Workers, WebGL/OffscreenCanvas, or deterministic CI tests.
+            </p>
+          </div>
+
+          <div class="demo-panel">
+            <div class="hero-demo-bar">
+              <div class="preset-row" role="group" aria-label="DOM-less scenario">
+                <button type="button" class="chip-btn" data-headless-scenario="pinch-rotate" aria-pressed="true">
+                  2F Pinch + Rotate
+                </button>
+                <button type="button" class="chip-btn" data-headless-scenario="hold-sequence" aria-pressed="false">
+                  Hold → Pan (ManualClock)
+                </button>
+                <button type="button" class="chip-btn" data-headless-scenario="exclusive-tap" aria-pressed="false">
+                  Exclusive Tap
+                </button>
+                <button type="button" class="chip-btn" data-headless-scenario="jsonl-replay" aria-pressed="false">
+                  JSONL Trace Replay
+                </button>
+              </div>
+              <span id="headlessProofBadge" class="proof-pill">
+                0 @gestures/dom imports · pure ES2022 GestureSession
+              </span>
+            </div>
+
+            <div class="headless-grid">
+              <div class="headless-stage-col">
+                <p id="headlessSummary" class="headless-summary"></p>
+                <div class="headless-canvas-wrap">
+                  <div class="headless-canvas-bar">
+                    <code id="headlessCodeLabel" class="headless-code-label"></code>
+                    <span id="headlessClockBadge" class="hud-badge">Step 0/0 · ManualClock: 0 ms</span>
+                  </div>
+                  <svg
+                    id="headlessSvg"
+                    class="headless-svg"
+                    viewBox="0 0 360 210"
+                    role="img"
+                    aria-label="Virtual coordinate plane showing synthetic headless contact paths fed into GestureSession without DOM event listeners"
+                  >
+                    <title>Virtual coordinate plane for DOM-less GestureSession</title>
+                  </svg>
+                </div>
+                <div class="phys-actions" role="toolbar" aria-label="Headless execution controls">
+                  <button type="button" id="headlessRunBtn" class="btn btn-primary btn-sm">Run All</button>
+                  <button type="button" id="headlessStepBtn" class="a11y-btn">Step +1 Frame</button>
+                  <button type="button" id="headlessResetBtn" class="a11y-btn">Reset</button>
+                </div>
+              </div>
+
+              <div class="headless-console-col">
+                <div class="console-header">
+                  <span class="console-title">Pure ES2022 Session Output</span>
+                  <div class="mode-switch" role="group" aria-label="Output format">
+                    <button type="button" id="headlessViewLogBtn" class="mode-btn" aria-pressed="true">
+                      Event Stream
+                    </button>
+                    <button type="button" id="headlessViewJsonlBtn" class="mode-btn" aria-pressed="false">
+                      JSONL Trace
+                    </button>
+                  </div>
+                </div>
+                <div
+                  id="headlessLog"
+                  class="headless-log"
+                  role="log"
+                  aria-live="polite"
+                  aria-label="Headless GestureSession execution log"
+                  tabindex="0"
+                ></div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
