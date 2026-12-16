@@ -1026,6 +1026,7 @@ a {
 .phys-status-bar {
   display: flex;
   align-items: center;
+  min-inline-size: 0;
   padding: 0.45rem 0.7rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -1037,7 +1038,11 @@ a {
 .phys-status {
   font-family: var(--font-mono);
   font-size: 0.79rem;
-  overflow-wrap: anywhere;
+  min-inline-size: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Horizontal physics track with visible rubberBand() boundary walls */

@@ -177,12 +177,29 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await expect(tabs.nth(4)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-physics')).toBeVisible();
 
-  // Verify responsive mobile layout (375px) has zero horizontal overflow
+  // Verify responsive mobile layout (375px) has zero horizontal overflow and zero physics status-bar vertical shift
   await page.setViewportSize({ width: 375, height: 812 });
   const mobileOverflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(mobileOverflow).toBeLessThanOrEqual(1);
+
+  await page.locator('#physModeKinBtn').click();
+  const readTrackDocY = () =>
+    page.evaluate(() => {
+      const track = document.getElementById('physTrack');
+      const bar = document.getElementById('physStatus')?.parentElement;
+      return {
+        y: track ? track.getBoundingClientRect().top + window.scrollY : 0,
+        barHeight: bar ? bar.getBoundingClientRect().height : 0,
+      };
+    });
+  const before = await readTrackDocY();
+  await page.locator('[data-phys-action="fling-right"]').click();
+  await page.waitForTimeout(160);
+  const during = await readTrackDocY();
+  expect(Math.abs(during.barHeight - before.barHeight)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(during.y - before.y)).toBeLessThanOrEqual(0.5);
 
   // Follow playground link and verify V1 playground loads cleanly
   await page.locator('a[href="./playground.html"]').first().click();

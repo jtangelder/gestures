@@ -234,7 +234,7 @@ export function mountPhysicsDemo(): () => void {
     if (reducedMotion) {
       rawPos = clampedTo;
       renderPuck(clampedTo, 0, clampedTo);
-      statusEl.textContent = `${label} — snapped immediately (reduced motion)`;
+      statusEl.textContent = `${label} → ${Math.round(clampedTo)} px`;
       return;
     }
     const spring = new Spring({
@@ -246,7 +246,7 @@ export function mountPhysicsDemo(): () => void {
     });
     const startMs = performance.now();
     activeSpring = { spring, startMs };
-    statusEl.textContent = `${label} · Spring(${durationMs} ms, bounce ${bounce.toFixed(2)})`;
+    statusEl.textContent = `${label} · ${durationMs}ms, b=${bounce.toFixed(2)}`;
 
     const tick = (now: number) => {
       if (!activeSpring) return;
@@ -277,7 +277,7 @@ export function mountPhysicsDemo(): () => void {
       metDecay.textContent = `${Math.round(wall)} px (boundary)`;
       metSpline.textContent = '0 px (rebound)';
       metWall.textContent = 'Overscroll rebound';
-      runSpringTo(wall, velocity * 0.35, 'Rubber-band rebound');
+      runSpringTo(wall, velocity * 0.35, 'Rubber rebound');
       return;
     }
 
@@ -302,7 +302,7 @@ export function mountPhysicsDemo(): () => void {
       const finalPos = Math.max(-trackLimit, Math.min(trackLimit, projected));
       rawPos = finalPos;
       renderPuck(finalPos, 0, finalPos);
-      statusEl.textContent = `Fling landed at ${Math.round(finalPos)} px (reduced motion)`;
+      statusEl.textContent = `Landed at ${Math.round(finalPos)} px`;
       return;
     }
 
@@ -310,8 +310,8 @@ export function mountPhysicsDemo(): () => void {
     const startMs = performance.now();
     const targetVisual = Math.max(-trackLimit, Math.min(trackLimit, projected));
     statusEl.textContent = hit.hit
-      ? `Decay flight → wall impact in ${Math.round(hit.timeMs)} ms`
-      : `iOS exponential decay (${decelRate})`;
+      ? `Decay → wall in ${Math.round(hit.timeMs)} ms`
+      : `iOS decay (${decelRate})`;
 
     const tickDecay = (now: number) => {
       const elapsedMs = Math.max(0, now - startMs);
@@ -319,7 +319,7 @@ export function mountPhysicsDemo(): () => void {
         // Analytical impact handoff into Spring with exact impact velocity!
         rawPos = boundary;
         renderPuck(boundary, hit.velocity, boundary);
-        runSpringTo(boundary, hit.velocity * 0.45, 'Wall bounce handoff');
+        runSpringTo(boundary, hit.velocity * 0.45, 'Wall bounce');
         return;
       }
       const sample = sampleDecay(startPos, v, elapsedMs, decelRate);
@@ -329,7 +329,7 @@ export function mountPhysicsDemo(): () => void {
         rawPos = sample.value;
         renderPuck(rawPos, 0, rawPos);
         animRaf = null;
-        statusEl.textContent = `Decayed to rest at ${Math.round(rawPos)} px`;
+        statusEl.textContent = `Decayed to ${Math.round(rawPos)} px`;
         return;
       }
       animRaf = requestAnimationFrame(tickDecay);
@@ -348,7 +348,7 @@ export function mountPhysicsDemo(): () => void {
           stopAnim();
           isDraggingTrack = true;
           rawPos = displayPos;
-          statusEl.textContent = 'Dragging puck — pull past walls for rubberBand()';
+          statusEl.textContent = 'Dragging — pull past walls';
         },
         onChange: (e) => {
           rawPos += e.deltaX;
@@ -430,7 +430,7 @@ export function mountPhysicsDemo(): () => void {
           const elapsedMs = Math.max(0, performance.now() - activeSpring.startMs);
           activeSpring.spring.retarget(nextTo, elapsedMs);
           activeSpring.startMs = performance.now();
-          statusEl.textContent = `C1-continuous retarget() mid-flight → ${Math.round(nextTo)} px`;
+          statusEl.textContent = `Retargeted → ${Math.round(nextTo)} px`;
         } else {
           runSpringTo(nextTo, 900, 'Impulse spring');
         }
@@ -487,7 +487,7 @@ export function mountPhysicsDemo(): () => void {
     }
     renderTrails();
     const err = Math.hypot(rx - out.x, ry - out.y);
-    filterStatus.textContent = `${rawTrail.length} samples · jitter suppressed Δ=${err.toFixed(1)} px (minCutoff=${minCutoff.toFixed(1)} Hz, beta=${beta.toFixed(3)})`;
+    filterStatus.textContent = `${rawTrail.length} pts · Δ=${err.toFixed(1)} px (${minCutoff.toFixed(1)}Hz)`;
   };
 
   const runSimulatedStroke = () => {
@@ -505,7 +505,7 @@ export function mountPhysicsDemo(): () => void {
       t += i < 45 ? 16 : 8;
       pushFilterSample(x, y, t);
     }
-    filterStatus.textContent = `Simulated 90-point stroke (±${jitterPx} px jitter) · slow smoothness + fast responsiveness`;
+    filterStatus.textContent = `90-point stroke (±${jitterPx} px jitter)`;
   };
 
   const filterHandle: GestureHandle = attachSurface(filterPad, {
@@ -563,7 +563,7 @@ export function mountPhysicsDemo(): () => void {
     filtTrail = [];
     rebuildFilter();
     renderTrails();
-    filterStatus.textContent = 'Drag inside the pad or press "Simulate Jittery Stroke"';
+    filterStatus.textContent = 'Drag pad or simulate jittery stroke';
   });
 
   const setMode = (next: PhysicsMode) => {
