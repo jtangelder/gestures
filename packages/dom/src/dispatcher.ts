@@ -77,7 +77,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
 
       if (activeListeners.size > 0 && !armedController) {
         armedController = new AbortController();
-        const win = doc.defaultView ?? globalThis;
+        const win = doc.defaultView;
         const signal = armedController.signal;
         const listen = (host: EventTarget | null | undefined, type: string, handler: EventListener, capture = false) => {
           if (host && typeof host.addEventListener === 'function') {
@@ -97,6 +97,8 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         listen(doc, 'contextmenu', (event) => {
           if (!event.defaultPrevented) broadcastCancel('platform-cancel', event.timeStamp, true);
         });
+        // W125: Entering or exiting pointer lock invalidates in-flight direct contacts
+        listen(doc, 'pointerlockchange', (event) => broadcastCancel('environment-change', event.timeStamp));
 
         const onWindowBlur = (event: Event) => broadcastCancel('window-blur', event.timeStamp);
         listen(win, 'blur', onWindowBlur);

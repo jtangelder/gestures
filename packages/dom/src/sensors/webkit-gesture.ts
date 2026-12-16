@@ -25,9 +25,9 @@ export function webkitGestureSensor(): Sensor<Element> {
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
-      const win = doc.defaultView ?? globalThis;
-      // W46: Check 'GestureEvent' in window (NOT 'ongesturestart' in window)
-      if (!('GestureEvent' in win)) return;
+      const win = doc.defaultView;
+      // W46 / W119: Check 'GestureEvent' in owner window (NOT 'ongesturestart' and never opener globalThis)
+      if (!win || !('GestureEvent' in win)) return;
 
       const elState = getElementState(target);
       const controller = new AbortController();
@@ -110,6 +110,12 @@ export function webkitGestureSensor(): Sensor<Element> {
           }
         }
 
+        const clientX = event.clientX ?? 0;
+        const clientY = event.clientY ?? 0;
+        // T82: Reject out-of-content-rect starts before claiming/preventing native GestureEvent
+        const projected = elState.projector?.projectPoint(clientX, clientY, !isStart);
+        if (isStart && projected === null) return;
+
         claimedIndirect.add(event);
         if (event.cancelable) event.preventDefault();
 
@@ -137,11 +143,8 @@ export function webkitGestureSensor(): Sensor<Element> {
         prevScale = scale;
         prevRotationDeg = rotationDeg;
 
-        const clientX = event.clientX ?? 0;
-        const clientY = event.clientY ?? 0;
-        const projected = elState.projector?.projectPoint(clientX, clientY);
-        lastX = projected?.x ?? clientX;
-        lastY = projected?.y ?? clientY;
+        lastX = projected ? projected.x : projected === null ? lastX : clientX;
+        lastY = projected ? projected.y : projected === null ? lastY : clientY;
 
         const frame: IndirectPinchFrame = {
           kind: 'indirect',

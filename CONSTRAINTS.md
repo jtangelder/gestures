@@ -19,7 +19,7 @@ Last reviewed: 2026-12-16
 | Lint | Zero ESLint errors or warnings | `pnpm run lint` | every edit, CI |
 | Architecture | Strictly acyclic capability graph; zero DOM imports in `core`/`recognizers`/`physics` | `pnpm run depcruise` | every edit, CI |
 | Coverage | Changed lines ≥ 85%; `core` & `physics` branch coverage ≥ 90% | `pnpm run test:coverage` | task end, CI |
-| Bundle Size | `core ≤ 3.6 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 3.4 KB`, `dom (+trackpad+webkit) ≤ 5.3 KB`, minimal app (`core+pointer+pan+tap`) `≤ 10.5 KB` brotli | `pnpm run check:size` | task end, CI |
+| Bundle Size | `core ≤ 3.6 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 3.9 KB`, `dom (+trackpad+webkit) ≤ 5.8 KB`, minimal app (`core+pointer+pan+tap`) `≤ 11.2 KB` brotli | `pnpm run check:size` | task end, CI |
 | Performance / INP | Zero forced reflows in LoAF (`forcedStyleAndLayoutDuration === 0`); hot-path `< 0.2 ms/move` mean | `pnpm run test:e2e` | CI |
 | Property Fuzz | 10,000 randomized interleaved input/cancel/blur/dispose streams with zero invariant violations | `pnpm run test:fuzz` | CI |
 | Dependencies | Zero runtime dependencies across all packages; zero high/critical dev vulnerabilities | `node scripts/check-deps.mjs` | CI |

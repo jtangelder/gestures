@@ -1,5 +1,5 @@
 import type { AbortSignalLike, InputFrame, SemanticActionFrame, Sensor } from '@gestures/core';
-import { getElementState, isEditableElement } from '../sensor-state.js';
+import { flatParent, getElementState, isEditableElement } from '../sensor-state.js';
 
 export interface A11ySensorOptions {
   readonly enableKeyboard?: boolean;
@@ -10,17 +10,91 @@ export interface A11ySensorOptions {
   readonly pointerClickWindowMs?: number;
 }
 
+type ClickEventLike = MouseEvent & {
+  readonly pointerId?: number;
+  readonly pointerType?: string;
+  readonly mozInputSource?: number;
+};
+
+interface CloseWatcherLike extends EventTarget {
+  destroy?: () => void;
+  close?: () => void;
+}
+
 const DEG_TO_RAD = Math.PI / 180;
 const IME_POST_MS = 100;
 
-function isNativeActivatable(target: EventTarget | null): boolean {
-  if (!target || typeof target !== 'object' || !('tagName' in target)) return false;
-  const el = target as Element;
+function isActivatableElement(el: Element): boolean {
   const tag = el.tagName;
-  return tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'INPUT' || (tag === 'A' && el.hasAttribute('href'));
+  return (
+    tag === 'BUTTON' ||
+    tag === 'SUMMARY' ||
+    tag === 'INPUT' ||
+    tag === 'SELECT' ||
+    tag === 'TEXTAREA' ||
+    (tag === 'A' && el.hasAttribute('href'))
+  );
 }
 
-/** WCAG 2.2 AA accessibility sensor: deduplicates AT synthetic clicks and maps keyboard shortcuts to SemanticActionFrame. */
+/** Walks the flat tree from `origin` up to (excluding) `stopAt` so clicks on icons inside nested buttons are not hijacked (W104). */
+function hasNativeActivatableAncestor(origin: EventTarget | null, stopAt: Element): boolean {
+  if (!origin || typeof origin !== 'object') return false;
+  let cur: Element | null =
+    'nodeType' in origin && (origin as Node).nodeType === 3
+      ? (origin as Node).parentElement
+      : 'tagName' in origin
+        ? (origin as Element)
+        : null;
+  while (cur && cur !== stopAt) {
+    if (isActivatableElement(cur)) return true;
+    cur = flatParent(cur);
+  }
+  return false;
+}
+
+/**
+ * Progressive dismiss bridge using CloseWatcher (Chrome 126+, Firefox 149+, Safari 27.3+) for
+ * Android TalkBack L-gesture Back + iOS VoiceOver Z-scrub, with Escape keydown fallback (W107 / T70).
+ */
+export function bindDismiss(
+  win: Window | null | undefined,
+  onDismiss: () => void,
+  signal?: AbortSignalLike,
+): () => void {
+  if (!win || signal?.aborted) return () => {};
+  const ac = new AbortController();
+  const CW = (win as Window & { CloseWatcher?: new (opts?: { signal?: AbortSignal }) => CloseWatcherLike }).CloseWatcher;
+  let watcher: CloseWatcherLike | null = null;
+
+  if (typeof CW === 'function') {
+    try {
+      watcher = new CW({ signal: ac.signal });
+      watcher.addEventListener('close', () => onDismiss(), { signal: ac.signal });
+    } catch {
+      watcher = null;
+    }
+  }
+  if (!watcher && typeof win.addEventListener === 'function') {
+    win.addEventListener(
+      'keydown',
+      (raw) => {
+        const ev = raw as KeyboardEvent;
+        if (!ev.defaultPrevented && ev.key === 'Escape') onDismiss();
+      },
+      { passive: true, signal: ac.signal },
+    );
+  }
+
+  const cleanup = () => {
+    watcher?.destroy?.();
+    watcher = null;
+    ac.abort();
+  };
+  signal?.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
+
+/** WCAG 2.2 AA accessibility sensor: deduplicates AT synthetic clicks and maps keyboard/slider shortcuts to SemanticActionFrame. */
 export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
   const enableKb = options.enableKeyboard !== false;
   const stepPx = options.stepPx ?? 24;
@@ -37,21 +111,70 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       const ac = new AbortController();
       let composing = false;
       let lastCompEnd = -Infinity;
+      let pendingClickTime: number | undefined;
+      let lastConsumedUpTime = -Infinity;
+      let pendingWasVirtual = false;
 
-      // Route AT / keyboard synthetic clicks (detail === 0, pointerId === -1, or no recent pointerdown/up) -> semantic tap
+      const isVirtualPtr = (ev: PointerEvent & { readonly mozInputSource?: number }): boolean =>
+        ev.isTrusted &&
+        (ev.pointerType === '' ||
+          ev.pointerId === -1 ||
+          ev.mozInputSource === 0 ||
+          (ev.width === 0 && ev.height === 0) ||
+          (ev.pointerType === 'mouse' && ev.width === 1 && ev.height === 1 && ev.pressure === 0 && ev.detail === 0));
+
+      // Self-contained W104 pairing: capture-phase passive tracking works even without pointerSensor
+      target.addEventListener(
+        'pointerdown',
+        (raw) => {
+          pendingClickTime = undefined;
+          pendingWasVirtual = isVirtualPtr(raw as PointerEvent);
+        },
+        { capture: true, passive: true, signal: ac.signal },
+      );
+      target.addEventListener(
+        'pointerup',
+        (raw) => {
+          const ev = raw as PointerEvent;
+          pendingClickTime = ev.timeStamp;
+          pendingWasVirtual = pendingWasVirtual || isVirtualPtr(ev);
+        },
+        { capture: true, passive: true, signal: ac.signal },
+      );
+      target.addEventListener(
+        'pointercancel',
+        () => {
+          pendingClickTime = undefined;
+          pendingWasVirtual = false;
+        },
+        { capture: true, passive: true, signal: ac.signal },
+      );
+
+      // W104 / T69: Route orphan AT/keyboard clicks to semantic tap while strictly deduplicating paired pointerup -> click
       target.addEventListener(
         'click',
         (raw) => {
-          const ev = raw as MouseEvent & { readonly pointerId?: number };
+          const ev = raw as ClickEventLike;
           const origin = (ev.composedPath?.()[0] ?? ev.target) as EventTarget | null;
-          // Do not hijack clicks on nested native links/buttons inside a gesture container
-          if (origin && origin !== target && isNativeActivatable(origin)) return;
-          const lastPtr = Math.max(elState.lastPointerDownTime ?? -Infinity, elState.lastPointerUpTime ?? -Infinity);
-          const isSynthetic =
+          // Do not hijack clicks on nested native links/buttons (or icons inside them) inside a gesture container
+          if (hasNativeActivatableAncestor(origin, target)) return;
+
+          const isATClick =
             ev.detail === 0 ||
             ev.pointerId === -1 ||
-            ev.timeStamp - lastPtr > clickWindowMs;
-          if (!isSynthetic) return;
+            (ev.isTrusted && (ev.pointerType === '' || ev.buttons === 1 || ev.mozInputSource === 0));
+          const sharedUp = elState.lastPointerUpTime;
+          const upTime =
+            pendingClickTime ?? (sharedUp !== undefined && sharedUp !== lastConsumedUpTime ? sharedUp : undefined);
+          const dt = upTime !== undefined ? ev.timeStamp - upTime : Infinity;
+          // Consume one-shot pairing token: paired physical or virtual pointerup -> click skips duplicate semantic tap
+          const isPairedWithPointer =
+            upTime !== undefined && dt >= 0 && dt <= clickWindowMs && (!isATClick || pendingWasVirtual);
+          pendingClickTime = undefined;
+          pendingWasVirtual = false;
+          if (sharedUp !== undefined) lastConsumedUpTime = sharedUp;
+          if (isPairedWithPointer) return;
+
           const frame: SemanticActionFrame = {
             kind: 'semantic',
             action: 'tap',
@@ -64,7 +187,13 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       );
 
       if (enableKb) {
-        target.addEventListener('compositionstart', () => { composing = true; }, { passive: true, signal: ac.signal });
+        target.addEventListener(
+          'compositionstart',
+          () => {
+            composing = true;
+          },
+          { passive: true, signal: ac.signal },
+        );
         target.addEventListener(
           'compositionend',
           (ev) => {
@@ -78,8 +207,9 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           'keydown',
           (raw) => {
             const ev = raw as KeyboardEvent;
-            // Never intercept IME composition or browser/OS modifier shortcuts (Ctrl/Cmd +/- zoom, Alt+Arrow back/fwd)
+            // W107: Respect prior handlers, IME composition, and browser/OS modifier shortcuts
             if (
+              ev.defaultPrevented ||
               ev.isComposing ||
               ev.keyCode === 229 ||
               composing ||
@@ -93,22 +223,64 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             const origin = ev.composedPath?.()[0] ?? ev.target;
             if (isEditableElement(origin)) return;
 
-            const step = ev.shiftKey ? stepPx * shiftMult : stepPx;
+            const isSlider = target.getAttribute('role') === 'slider';
+            const isVerticalSlider = isSlider && target.getAttribute('aria-orientation') === 'vertical';
+            const dirAttr =
+              target.getAttribute('dir') ??
+              (typeof target.closest === 'function' ? target.closest('[dir]')?.getAttribute('dir') : null);
+            const rtlSign = isSlider && !isVerticalSlider && dirAttr?.toLowerCase() === 'rtl' ? -1 : 1;
+
+            const pageStep = stepPx * shiftMult;
+            const step = ev.shiftKey ? pageStep : stepPx;
             let frame: SemanticActionFrame | null = null;
             let shouldPrevent = true;
 
             switch (ev.key) {
               case 'ArrowLeft':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: -step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                frame = { kind: 'semantic', action: 'nudge', deltaX: -step * rtlSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
                 break;
               case 'ArrowRight':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                frame = { kind: 'semantic', action: 'nudge', deltaX: step * rtlSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
                 break;
               case 'ArrowUp':
                 frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
                 break;
               case 'ArrowDown':
                 frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                break;
+              case 'PageUp':
+                if (isSlider) {
+                  frame = {
+                    kind: 'semantic',
+                    action: 'nudge',
+                    deltaX: isVerticalSlider ? 0 : pageStep,
+                    deltaY: isVerticalSlider ? -pageStep : 0,
+                    timeStamp: ev.timeStamp,
+                    isTrusted: ev.isTrusted,
+                  };
+                }
+                break;
+              case 'PageDown':
+                if (isSlider) {
+                  frame = {
+                    kind: 'semantic',
+                    action: 'nudge',
+                    deltaX: isVerticalSlider ? 0 : -pageStep,
+                    deltaY: isVerticalSlider ? pageStep : 0,
+                    timeStamp: ev.timeStamp,
+                    isTrusted: ev.isTrusted,
+                  };
+                }
+                break;
+              case 'Home':
+                if (isSlider) {
+                  frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, boundary: 'min', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                }
+                break;
+              case 'End':
+                if (isSlider) {
+                  frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, boundary: 'max', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                }
                 break;
               case '+':
               case '=':
@@ -125,12 +297,15 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
                 frame = { kind: 'semantic', action: 'rotate', deltaRotationRad: rotStep, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
                 break;
               case 'Enter':
-              case ' ':
+              case ' ': {
                 // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
-                if (!isNativeActivatable(origin)) {
+                const originEl = origin && typeof origin === 'object' && 'tagName' in origin ? (origin as Element) : null;
+                const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);
+                if (!nativeTarget) {
                   frame = { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
                 }
                 break;
+              }
               case 'Escape': {
                 frame = { kind: 'semantic', action: 'cancel', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
                 // Only prevent Escape default when a gesture is actively running so dialogs/popovers still close

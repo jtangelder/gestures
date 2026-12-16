@@ -56,6 +56,8 @@ export interface GestureHandle {
   readonly isDisposed: boolean;
   update(patch: UpdateAttachOptions): void;
   trigger(action: SemanticActionFrame): void;
+  /** Rebinds sensors and plugins after cross-document adoption (iframe / Document PiP, W119 / T78). */
+  adopt(): void;
   dispose(): void;
 }
 
@@ -69,9 +71,11 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   let userOnEmit = options.onEmit;
   let userOnFrame = options.onFrame;
   let activeProjector = options.projector;
+  let userTouchActionMode: TouchActionMode = options.touchActionMode ?? 'auto';
 
   const elState = getElementState(target);
-  const controller = new AbortController();
+  // Per-realm controller aborted & recreated on adopt() without AbortSignal.any() (baseline 114 / W120)
+  let bindingController = new AbortController();
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as HTMLElement).style : null;
   let holdsAutoTouchAction = false;
@@ -139,48 +143,59 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     }
   };
 
+  const baseDispatch = (frame: InputFrame) => {
+    if (disposed) return;
+    userOnFrame?.(frame);
+    session.dispatch(frame);
+  };
+
+  const baseEmit = (event: GestureEmitEvent) => {
+    userOnEmit?.(event);
+  };
+
+  const baseUpdate = (patch: UpdateAttachOptions) => {
+    if (disposed) return;
+    if ('onEmit' in patch) userOnEmit = patch.onEmit;
+    if ('onFrame' in patch) userOnFrame = patch.onFrame;
+    if ('projector' in patch) {
+      if (activeProjector && elState.projector === activeProjector) elState.projector = null;
+      activeProjector = patch.projector;
+      if (activeProjector) {
+        elState.projector = activeProjector;
+        syncProjectorMetrics(activeProjector);
+      }
+    }
+    if (patch.gestures !== undefined) session.updateOptions({ gestures: patch.gestures });
+    if (patch.touchActionMode) {
+      userTouchActionMode = patch.touchActionMode;
+      ctx.touchActionMode = patch.touchActionMode;
+    }
+    syncAutoTouchAction(ctx.touchActionMode === 'auto');
+  };
+
   // Middleware pipeline object: plugins wrap dispatch / emit / update cleanly in place
   const ctx: AttachPluginContext = {
     target,
     session,
-    signal: controller.signal,
-    touchActionMode: options.touchActionMode ?? 'auto',
-    dispatch(frame) {
-      if (disposed) return;
-      userOnFrame?.(frame);
-      session.dispatch(frame);
+    get signal() {
+      return bindingController.signal;
     },
-    emit(event) {
-      userOnEmit?.(event);
-    },
-    update(patch) {
-      if (disposed) return;
-      if ('onEmit' in patch) userOnEmit = patch.onEmit;
-      if ('onFrame' in patch) userOnFrame = patch.onFrame;
-      if ('projector' in patch) {
-        if (activeProjector && elState.projector === activeProjector) elState.projector = null;
-        activeProjector = patch.projector;
-        if (activeProjector) {
-          elState.projector = activeProjector;
-          syncProjectorMetrics(activeProjector);
-        }
-      }
-      if (patch.gestures !== undefined) session.updateOptions({ gestures: patch.gestures });
-      if (patch.touchActionMode) ctx.touchActionMode = patch.touchActionMode;
-      syncAutoTouchAction(ctx.touchActionMode === 'auto');
-    },
+    touchActionMode: userTouchActionMode,
+    dispatch: baseDispatch,
+    emit: baseEmit,
+    update: baseUpdate,
   };
 
-  if (disposed) {
-    // Pre-aborted AbortSignal returns an already-disposed handle with zero DOM writes or listeners
-    session.dispose();
-  } else {
+  const bindRealm = () => {
+    bindingController = new AbortController();
+    ctx.touchActionMode = userTouchActionMode;
+    ctx.dispatch = baseDispatch;
+    ctx.emit = baseEmit;
+    ctx.update = baseUpdate;
     if (activeProjector) {
       elState.projector = activeProjector;
       syncProjectorMetrics(activeProjector);
     }
-    // Register session in per-element Set so trackpadSensor supports order-independent Tick-#1 wheel checks
-    (elState.sessions ??= new Set()).add(session);
 
     // Run opt-in plugins before base touch-action and sensors so plugins see untouched styles and frame #1
     for (const plugin of options.plugins ?? []) plugin(ctx);
@@ -188,17 +203,35 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     syncAutoTouchAction(ctx.touchActionMode === 'auto');
 
     for (const sensor of options.sensors ?? []) {
-      sensor.connect(target, (frame) => ctx.dispatch(frame), controller.signal);
+      sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
     }
+  };
 
+  if (disposed) {
+    // Pre-aborted AbortSignal returns an already-disposed handle with zero DOM writes or listeners
+    session.dispose();
+  } else {
+    // Register session in per-element Set so trackpadSensor supports order-independent Tick-#1 wheel checks
+    (elState.sessions ??= new Set()).add(session);
+
+    bindRealm();
     options.signal?.addEventListener('abort', dispose, { once: true });
+  }
+
+  function adopt(): void {
+    if (disposed) return;
+    session.cancelAll('environment-change');
+    bindingController.abort();
+    syncAutoTouchAction(false);
+    activeProjector?.invalidate?.();
+    bindRealm();
   }
 
   function dispose(): void {
     if (disposed) return;
     disposed = true;
     options.signal?.removeEventListener('abort', dispose);
-    controller.abort();
+    bindingController.abort();
     elState.sessions?.delete(session);
     syncAutoTouchAction(false);
     if (activeProjector && elState.projector === activeProjector) elState.projector = null;
@@ -213,6 +246,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     },
     update: (patch) => ctx.update(patch),
     trigger: (action) => ctx.dispatch(action),
+    adopt,
     dispose,
   };
 }

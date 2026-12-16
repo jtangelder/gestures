@@ -16,7 +16,7 @@ export function forceTouchSensor(): Sensor<Element> {
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
-      const win = doc.defaultView ?? globalThis;
+      const win = doc.defaultView;
       const elState = getElementState(target);
       const ac = new AbortController();
       let releaseAc: AbortController | null = null;
@@ -42,9 +42,10 @@ export function forceTouchSensor(): Sensor<Element> {
               ? Math.min(1, Math.max(0, force - FORCE_CLICK))
               : Math.min(1, Math.max(0, force));
         if (typeof me.clientX === 'number' && typeof me.clientY === 'number') {
-          const pt = elState.projector?.projectPoint(me.clientX, me.clientY);
-          lastX = pt ? pt.x : me.clientX;
-          lastY = pt ? pt.y : me.clientY;
+          const pt = elState.projector?.projectPoint(me.clientX, me.clientY, phase !== 'start');
+          if (pt === null && phase === 'start') return false;
+          lastX = pt ? pt.x : pt === null ? lastX : me.clientX;
+          lastY = pt ? pt.y : pt === null ? lastY : me.clientY;
         }
         sessionTrusted = sessionTrusted && ev.isTrusted;
         const frame: IndirectForceFrame = {
@@ -61,6 +62,7 @@ export function forceTouchSensor(): Sensor<Element> {
           nativeEvent: ev,
         };
         sink(frame);
+        return true;
       };
 
       const finish = (phase: 'end' | 'cancel', ev: Event) => {
@@ -75,17 +77,33 @@ export function forceTouchSensor(): Sensor<Element> {
         if (releaseAc) return;
         releaseAc = new AbortController();
         const sig = releaseAc.signal;
-        if (typeof win.addEventListener === 'function') {
+        if (win && typeof win.addEventListener === 'function') {
           win.addEventListener('pointerup', (ev) => finish('end', ev), { passive: true, signal: sig });
           win.addEventListener('mouseup', (ev) => finish('end', ev), { passive: true, signal: sig });
           win.addEventListener('pointercancel', (ev) => finish('cancel', ev), { passive: true, signal: sig });
           win.addEventListener('blur', (ev) => finish('cancel', ev), { passive: true, signal: sig });
+          win.addEventListener('pagehide', (ev) => finish('cancel', ev), { passive: true, signal: sig });
         }
+        doc.addEventListener(
+          'visibilitychange',
+          (ev) => {
+            if (doc.visibilityState === 'hidden') finish('cancel', ev);
+          },
+          { passive: true, signal: sig },
+        );
       };
 
       target.addEventListener(
         'webkitmouseforcewillbegin',
         (ev) => {
+          const me = ev as WebKitForceEvent;
+          if (
+            typeof me.clientX === 'number' &&
+            typeof me.clientY === 'number' &&
+            elState.projector?.projectPoint(me.clientX, me.clientY, false) === null
+          ) {
+            return;
+          }
           if (ev.cancelable) ev.preventDefault();
         },
         { passive: false, signal: ac.signal },
@@ -98,12 +116,12 @@ export function forceTouchSensor(): Sensor<Element> {
           // W55: Ignore bogus zero-force spikes while primary button remains pressed
           if ((ev.webkitForce ?? 0) === 0 && (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
           const phase = active ? 'move' : 'start';
+          if (!active) sessionTrusted = ev.isTrusted;
+          if (!emit(phase, ev)) return;
           if (!active) {
             active = true;
-            sessionTrusted = ev.isTrusted;
             armRelease();
           }
-          emit(phase, ev);
         },
         { passive: true, signal: ac.signal },
       );
@@ -112,12 +130,12 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcedown',
         (raw) => {
           const ev = raw as WebKitForceEvent;
+          if (!active) sessionTrusted = ev.isTrusted;
+          if (!emit(active ? 'move' : 'start', ev)) return;
           if (!active) {
             active = true;
-            sessionTrusted = ev.isTrusted;
             armRelease();
           }
-          emit('move', ev);
         },
         { passive: true, signal: ac.signal },
       );

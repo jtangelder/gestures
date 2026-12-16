@@ -31,17 +31,19 @@ function acquireCtrlTracker(doc: Document): { readonly isDown: () => boolean; re
   if (!tracker) {
     const ac = new AbortController();
     const t: DocCtrlTracker = { down: false, refs: 0, ac };
-    const win = doc.defaultView ?? globalThis;
+    // W119: never fall back to opener globalThis on detached documents
+    const win = doc.defaultView;
     const onKey = (ev: Event) => {
       if ((ev as KeyboardEvent).key === 'Control') t.down = ev.type === 'keydown';
     };
     const clear = () => {
       t.down = false;
     };
-    if (typeof win.addEventListener === 'function') {
+    if (win && typeof win.addEventListener === 'function') {
       win.addEventListener('keydown', onKey, { capture: true, passive: true, signal: ac.signal });
       win.addEventListener('keyup', onKey, { capture: true, passive: true, signal: ac.signal });
       win.addEventListener('blur', clear, { passive: true, signal: ac.signal });
+      win.addEventListener('pagehide', clear, { passive: true, signal: ac.signal });
     }
     doc.addEventListener(
       'visibilitychange',
@@ -68,8 +70,9 @@ function acquireCtrlTracker(doc: Document): { readonly isDown: () => boolean; re
 }
 
 /**
- * Hardened trackpad & mouse wheel sensor with W48 deltaMode-first read, Tick-#1 synchronous
- * wheel interception + W89 passthrough latch, W50/W51 momentum classification, and nested dedup.
+ * Hardened trackpad & mouse wheel sensor with W48 deltaMode-first read, W98 Shift+Wheel horizontal
+ * mapping, Tick-#1 synchronous wheel interception + W89 passthrough latch, W50/W51 momentum classification,
+ * W125 blur/pagehide/visibility cancel, and T82 null-projection rejection.
  */
 export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Element> {
   const pxPerLine = options.pixelsPerLine ?? 40;
@@ -81,15 +84,15 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
-      const win = doc.defaultView ?? globalThis;
+      const win = doc.defaultView;
       const elState = getElementState(target);
       const controller = new AbortController();
       const ctrlTracker = acquireCtrlTracker(doc);
 
       // Cache page height via ResizeObserver — never force layout reflow inside the wheel handler
-      let cachedPageHeight = typeof win.innerHeight === 'number' && win.innerHeight > 0 ? win.innerHeight : 800;
+      let cachedPageHeight = win && typeof win.innerHeight === 'number' && win.innerHeight > 0 ? win.innerHeight : 800;
       let resizeObserver: ResizeObserver | null = null;
-      const RO = (win as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver ?? globalThis.ResizeObserver;
+      const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver ?? globalThis.ResizeObserver;
       if (typeof RO === 'function') {
         resizeObserver = new RO((entries) => {
           const height = entries[0]?.contentRect.height;
@@ -153,7 +156,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         sink(frame);
       };
 
-      const endSession = (timeStamp: number) => {
+      const finishSession = (phase: 'end' | 'cancel', timeStamp: number) => {
         clearIdle();
         if (!activeMode) return;
         const mode = activeMode;
@@ -168,7 +171,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         if (wasPassthrough) return;
         const base = {
           kind: 'indirect' as const,
-          phase: 'end' as const,
+          phase,
           timeStamp,
           x: lastX,
           y: lastY,
@@ -244,14 +247,18 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         // Ignore zero-delta ctrl+wheel pings (macOS smartMagnify / kGesturePinchEnd)
         if (isCtrl && deltaX === 0 && deltaY === 0) return;
 
-        const projected = elState.projector?.projectPoint(event.clientX, event.clientY);
-        const x = projected?.x ?? event.clientX;
-        const y = projected?.y ?? event.clientY;
+        // T82: Reject out-of-content-rect wheel starts before preventDefault(); clamp/retain while active
+        const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
+        const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
+        const projected = elState.projector?.projectPoint(clientX, clientY, activeMode !== null);
+        if (projected === null && activeMode === null) return;
+        const x = projected ? projected.x : projected === null ? lastX : clientX;
+        const y = projected ? projected.y : projected === null ? lastY : clientY;
         lastX = x;
         lastY = y;
 
         const nextMode: 'scroll' | 'pinch' = isCtrl ? 'pinch' : 'scroll';
-        if (activeMode !== null && activeMode !== nextMode) endSession(event.timeStamp);
+        if (activeMode !== null && activeMode !== nextMode) finishSession('end', event.timeStamp);
         const isFirst = activeMode === null;
         if (isFirst) {
           sessionTrusted = event.isTrusted;
@@ -285,8 +292,13 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           cumulativeScale *= deltaScale;
           dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
         } else {
+          // W98 / T64: Normalize desktop Shift+Wheel vertical ticks to horizontal scroll before projection
+          if (event.shiftKey && deltaX === 0 && deltaY !== 0) {
+            deltaX = deltaY;
+            deltaY = 0;
+          }
           if (elState.projector) {
-            const pd = elState.projector.projectDelta(event.clientX, event.clientY, event.clientX + deltaX, event.clientY + deltaY);
+            const pd = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY);
             deltaX = pd.dx;
             deltaY = pd.dy;
           }
@@ -296,11 +308,25 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         }
 
         clearIdle();
-        idleTimer = setTimeout(() => endSession(event.timeStamp + idleMs), idleMs);
+        idleTimer = setTimeout(() => finishSession('end', event.timeStamp + idleMs), idleMs);
       };
 
       // Element-scoped ONLY — never attach passive: false on window or document
       target.addEventListener('wheel', onWheel, { passive: false, signal: controller.signal });
+
+      // W125: Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
+      const onDrop = (ev: Event) => finishSession('cancel', ev.timeStamp);
+      if (win && typeof win.addEventListener === 'function') {
+        win.addEventListener('blur', onDrop, { passive: true, signal: controller.signal });
+        win.addEventListener('pagehide', onDrop, { passive: true, signal: controller.signal });
+      }
+      doc.addEventListener(
+        'visibilitychange',
+        (ev) => {
+          if (doc.visibilityState === 'hidden') onDrop(ev);
+        },
+        { passive: true, signal: controller.signal },
+      );
 
       signal.addEventListener(
         'abort',

@@ -23,13 +23,18 @@ export async function requestSmartPointerLock(target: Element): Promise<void> {
   }
 }
 
-/** Pointer Lock relative-delta sensor lazily binding document pointermove only while locked and guarding warp spikes. */
+/**
+ * Pointer Lock relative-delta sensor lazily binding document pointermove only while locked,
+ * guarding warp spikes and NaN/(0,0) pings (W123), synchronous moveBefore lock drops (W121),
+ * and blur/pagehide/visibility/pointerlockerror failsafes (W125).
+ */
 export function pointerLockSensor(): Sensor<Element> {
   return {
     id: 'pointer-lock',
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
+      const win = doc.defaultView;
       const ac = new AbortController();
       let lockAc: AbortController | null = null;
 
@@ -37,6 +42,8 @@ export function pointerLockSensor(): Sensor<Element> {
         const root = target.getRootNode?.() as (Document | ShadowRoot) | undefined;
         return root?.pointerLockElement === target || doc.pointerLockElement === target;
       };
+
+      const now = (): number => (win?.performance ?? globalThis.performance)?.now() ?? 0;
 
       let locked = false;
       let lockedAt = -Infinity;
@@ -48,6 +55,25 @@ export function pointerLockSensor(): Sensor<Element> {
         lockAc = null;
       };
 
+      const terminateLock = (phase: 'end' | 'cancel', timeStamp: number, ev?: Event) => {
+        if (!locked) return;
+        locked = false;
+        disarmLockListeners();
+        const frame: IndirectDeltaFrame = {
+          kind: 'indirect',
+          modality: 'delta',
+          phase,
+          timeStamp,
+          deltaX: 0,
+          deltaY: 0,
+          isTrusted: sessionTrusted && (ev ? ev.isTrusted : true),
+          modifiers: 0,
+          nativeEvent: ev,
+        };
+        sessionTrusted = true;
+        sink(frame);
+      };
+
       const armLockListeners = () => {
         disarmLockListeners();
         lockAc = new AbortController();
@@ -57,8 +83,16 @@ export function pointerLockSensor(): Sensor<Element> {
           (raw) => {
             if (!locked) return;
             const ev = raw as PointerEvent;
+            // W121: Blink moveBefore() can synchronously drop pointer lock before pointerlockchange fires
+            if (!isLockedToTarget()) {
+              terminateLock('end', ev.timeStamp, ev);
+              return;
+            }
             const dx = ev.movementX ?? 0;
             const dy = ev.movementY ?? 0;
+            // W123: drop non-finite deltas and initial (0, 0) lock-entry pings before seenFirstMove
+            if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+            if (!seenFirstMove && dx === 0 && dy === 0) return;
             const isFirst = !seenFirstMove;
             seenFirstMove = true;
             // Drop both first-move warp spikes (even past 50ms) and any >300px warp within 50ms of lock
@@ -81,12 +115,27 @@ export function pointerLockSensor(): Sensor<Element> {
           },
           { passive: true, signal: sig },
         );
+
+        // W125: Focus loss / pagehide / tab hide / pointerlockerror cancel active relative streams
+        const onCancel = (ev: Event) => terminateLock('cancel', ev.timeStamp, ev);
+        if (win && typeof win.addEventListener === 'function') {
+          win.addEventListener('blur', onCancel, { passive: true, signal: sig });
+          win.addEventListener('pagehide', onCancel, { passive: true, signal: sig });
+        }
+        doc.addEventListener(
+          'visibilitychange',
+          (ev) => {
+            if (doc.visibilityState === 'hidden') onCancel(ev);
+          },
+          { passive: true, signal: sig },
+        );
+        doc.addEventListener('pointerlockerror', onCancel, { passive: true, signal: sig });
       };
 
       // Sync initial lock state if sensor connects after pointer lock was already acquired
       if (isLockedToTarget()) {
         locked = true;
-        lockedAt = globalThis.performance?.now() ?? 0;
+        lockedAt = now();
         seenFirstMove = false;
         armLockListeners();
       }
@@ -102,21 +151,7 @@ export function pointerLockSensor(): Sensor<Element> {
             sessionTrusted = ev.isTrusted;
             armLockListeners();
           } else if (!nowLocked && locked) {
-            locked = false;
-            disarmLockListeners();
-            const endFrame: IndirectDeltaFrame = {
-              kind: 'indirect',
-              modality: 'delta',
-              phase: 'end',
-              timeStamp: ev.timeStamp,
-              deltaX: 0,
-              deltaY: 0,
-              isTrusted: sessionTrusted && ev.isTrusted,
-              modifiers: 0,
-              nativeEvent: ev,
-            };
-            sessionTrusted = true;
-            sink(endFrame);
+            terminateLock('end', ev.timeStamp, ev);
           }
         },
         { passive: true, signal: ac.signal },
