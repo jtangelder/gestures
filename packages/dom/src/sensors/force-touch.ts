@@ -1,4 +1,4 @@
-import type { AbortSignalLike, IndirectForceFrame, InputFrame, Sensor } from '@gestures/core';
+import { readModifiers, type AbortSignalLike, type IndirectForceFrame, type InputFrame, type Sensor } from '@gestures/core';
 import { getElementState } from '../sensor-state.js';
 
 interface WebKitForceEvent extends MouseEvent {
@@ -9,18 +9,31 @@ const FORCE_CLICK = 1.0;
 const FORCE_DEEP = 2.0;
 const BUTTONS_PRIMARY_MASK = 1;
 
-/** Safari Force Touch sensor with sync Look Up suppression and W55 MouseForceUp zero-spike filter. */
+/** Safari Force Touch sensor with sync Look Up suppression, W55 zero-spike filter, and lazy release cleanup. */
 export function forceTouchSensor(): Sensor<Element> {
   return {
     id: 'force-touch',
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
+      const doc = target.ownerDocument;
+      const win = doc.defaultView ?? globalThis;
       const elState = getElementState(target);
       const ac = new AbortController();
+      let releaseAc: AbortController | null = null;
       let active = false;
+      let lastX = 0;
+      let lastY = 0;
+      let sessionTrusted = true;
 
-      const emit = (phase: IndirectForceFrame['phase'], ev: WebKitForceEvent) => {
-        const force = typeof ev.webkitForce === 'number' && Number.isFinite(ev.webkitForce) ? ev.webkitForce : 0;
+      const disarmRelease = () => {
+        releaseAc?.abort();
+        releaseAc = null;
+      };
+
+      const emit = (phase: IndirectForceFrame['phase'], ev: WebKitForceEvent | Event, forceOverride?: number) => {
+        const me = ev as WebKitForceEvent;
+        const rawForce = forceOverride ?? me.webkitForce;
+        const force = typeof rawForce === 'number' && Number.isFinite(rawForce) ? rawForce : 0;
         const stage: 0 | 1 | 2 = force >= FORCE_DEEP ? 2 : force >= FORCE_CLICK ? 1 : 0;
         const stageProgress =
           stage === 2
@@ -28,21 +41,46 @@ export function forceTouchSensor(): Sensor<Element> {
             : stage === 1
               ? Math.min(1, Math.max(0, force - FORCE_CLICK))
               : Math.min(1, Math.max(0, force));
-        const pt = elState.projector?.projectPoint(ev.clientX ?? 0, ev.clientY ?? 0);
+        if (typeof me.clientX === 'number' && typeof me.clientY === 'number') {
+          const pt = elState.projector?.projectPoint(me.clientX, me.clientY);
+          lastX = pt ? pt.x : me.clientX;
+          lastY = pt ? pt.y : me.clientY;
+        }
+        sessionTrusted = sessionTrusted && ev.isTrusted;
         const frame: IndirectForceFrame = {
           kind: 'indirect',
           modality: 'force',
           phase,
           timeStamp: ev.timeStamp,
-          x: pt ? pt.x : (ev.clientX ?? 0),
-          y: pt ? pt.y : (ev.clientY ?? 0),
+          x: lastX,
+          y: lastY,
           stage,
           stageProgress,
-          isTrusted: ev.isTrusted,
-          modifiers: 0,
+          isTrusted: sessionTrusted,
+          modifiers: readModifiers(me),
           nativeEvent: ev,
         };
         sink(frame);
+      };
+
+      const finish = (phase: 'end' | 'cancel', ev: Event) => {
+        if (!active) return;
+        active = false;
+        disarmRelease();
+        emit(phase, ev, 0);
+        sessionTrusted = true;
+      };
+
+      const armRelease = () => {
+        if (releaseAc) return;
+        releaseAc = new AbortController();
+        const sig = releaseAc.signal;
+        if (typeof win.addEventListener === 'function') {
+          win.addEventListener('pointerup', (ev) => finish('end', ev), { passive: true, signal: sig });
+          win.addEventListener('mouseup', (ev) => finish('end', ev), { passive: true, signal: sig });
+          win.addEventListener('pointercancel', (ev) => finish('cancel', ev), { passive: true, signal: sig });
+          win.addEventListener('blur', (ev) => finish('cancel', ev), { passive: true, signal: sig });
+        }
       };
 
       target.addEventListener(
@@ -57,8 +95,14 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcechanged',
         (raw) => {
           const ev = raw as WebKitForceEvent;
+          // W55: Ignore bogus zero-force spikes while primary button remains pressed
+          if ((ev.webkitForce ?? 0) === 0 && (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
           const phase = active ? 'move' : 'start';
-          active = true;
+          if (!active) {
+            active = true;
+            sessionTrusted = ev.isTrusted;
+            armRelease();
+          }
           emit(phase, ev);
         },
         { passive: true, signal: ac.signal },
@@ -67,8 +111,13 @@ export function forceTouchSensor(): Sensor<Element> {
       target.addEventListener(
         'webkitmouseforcedown',
         (raw) => {
-          active = true;
-          emit('move', raw as WebKitForceEvent);
+          const ev = raw as WebKitForceEvent;
+          if (!active) {
+            active = true;
+            sessionTrusted = ev.isTrusted;
+            armRelease();
+          }
+          emit('move', ev);
         },
         { passive: true, signal: ac.signal },
       );
@@ -77,16 +126,28 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforceup',
         (raw) => {
           const ev = raw as WebKitForceEvent;
+          const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
           // W55: Ignore bogus webkitForce === 0 spike on MouseForceUp while primary button stays held!
-          if ((ev.webkitForce ?? 0) === 0 && (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
+          if ((ev.webkitForce ?? 0) === 0 && primaryHeld) return;
           if (!active) return;
-          active = false;
-          emit('end', ev);
+          if (primaryHeld) {
+            // Stepping back from stage 2 -> stage 1 while button stays pressed is a continuous move, not end
+            emit('move', ev);
+            return;
+          }
+          finish('end', ev);
         },
         { passive: true, signal: ac.signal },
       );
 
-      signal.addEventListener('abort', () => ac.abort(), { once: true });
+      signal.addEventListener(
+        'abort',
+        () => {
+          disarmRelease();
+          ac.abort();
+        },
+        { once: true },
+      );
     },
   };
 }

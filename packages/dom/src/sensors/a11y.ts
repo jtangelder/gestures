@@ -1,5 +1,5 @@
 import type { AbortSignalLike, InputFrame, SemanticActionFrame, Sensor } from '@gestures/core';
-import { getElementState } from '../sensor-state.js';
+import { getElementState, isEditableElement } from '../sensor-state.js';
 
 export interface A11ySensorOptions {
   readonly enableKeyboard?: boolean;
@@ -11,11 +11,13 @@ export interface A11ySensorOptions {
 }
 
 const DEG_TO_RAD = Math.PI / 180;
+const IME_POST_MS = 100;
 
-function isEditable(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+function isNativeActivatable(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object' || !('tagName' in target)) return false;
+  const el = target as Element;
+  const tag = el.tagName;
+  return tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'INPUT' || (tag === 'A' && el.hasAttribute('href'));
 }
 
 /** WCAG 2.2 AA accessibility sensor: deduplicates AT synthetic clicks and maps keyboard shortcuts to SemanticActionFrame. */
@@ -33,16 +35,22 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       if (signal.aborted) return;
       const elState = getElementState(target);
       const ac = new AbortController();
+      let composing = false;
+      let lastCompEnd = -Infinity;
 
-      // Route AT / keyboard synthetic clicks (detail === 0, pointerId === -1, or no recent pointerdown) -> semantic tap
+      // Route AT / keyboard synthetic clicks (detail === 0, pointerId === -1, or no recent pointerdown/up) -> semantic tap
       target.addEventListener(
         'click',
         (raw) => {
           const ev = raw as MouseEvent & { readonly pointerId?: number };
+          const origin = (ev.composedPath?.()[0] ?? ev.target) as EventTarget | null;
+          // Do not hijack clicks on nested native links/buttons inside a gesture container
+          if (origin && origin !== target && isNativeActivatable(origin)) return;
+          const lastPtr = Math.max(elState.lastPointerDownTime ?? -Infinity, elState.lastPointerUpTime ?? -Infinity);
           const isSynthetic =
             ev.detail === 0 ||
             ev.pointerId === -1 ||
-            ev.timeStamp - (elState.lastPointerDownTime ?? -Infinity) > clickWindowMs;
+            ev.timeStamp - lastPtr > clickWindowMs;
           if (!isSynthetic) return;
           const frame: SemanticActionFrame = {
             kind: 'semantic',
@@ -56,13 +64,38 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       );
 
       if (enableKb) {
+        target.addEventListener('compositionstart', () => { composing = true; }, { passive: true, signal: ac.signal });
+        target.addEventListener(
+          'compositionend',
+          (ev) => {
+            composing = false;
+            lastCompEnd = ev.timeStamp;
+          },
+          { passive: true, signal: ac.signal },
+        );
+
         target.addEventListener(
           'keydown',
           (raw) => {
             const ev = raw as KeyboardEvent;
-            if (isEditable(ev.target)) return;
+            // Never intercept IME composition or browser/OS modifier shortcuts (Ctrl/Cmd +/- zoom, Alt+Arrow back/fwd)
+            if (
+              ev.isComposing ||
+              ev.keyCode === 229 ||
+              composing ||
+              ev.timeStamp - lastCompEnd < IME_POST_MS ||
+              ev.ctrlKey ||
+              ev.metaKey ||
+              ev.altKey
+            ) {
+              return;
+            }
+            const origin = ev.composedPath?.()[0] ?? ev.target;
+            if (isEditableElement(origin)) return;
+
             const step = ev.shiftKey ? stepPx * shiftMult : stepPx;
             let frame: SemanticActionFrame | null = null;
+            let shouldPrevent = true;
 
             switch (ev.key) {
               case 'ArrowLeft':
@@ -91,13 +124,32 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               case ']':
                 frame = { kind: 'semantic', action: 'rotate', deltaRotationRad: rotStep, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
                 break;
-              case 'Escape':
-                frame = { kind: 'semantic', action: 'cancel', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+              case 'Enter':
+              case ' ':
+                // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
+                if (!isNativeActivatable(origin)) {
+                  frame = { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                }
                 break;
+              case 'Escape': {
+                frame = { kind: 'semantic', action: 'cancel', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                // Only prevent Escape default when a gesture is actively running so dialogs/popovers still close
+                let anyActive = false;
+                if (elState.sessions) {
+                  for (const s of elState.sessions) {
+                    if (s.isActive) {
+                      anyActive = true;
+                      break;
+                    }
+                  }
+                }
+                shouldPrevent = anyActive;
+                break;
+              }
             }
 
             if (frame) {
-              if (ev.cancelable) ev.preventDefault();
+              if (shouldPrevent && ev.cancelable) ev.preventDefault();
               sink(frame);
             }
           },

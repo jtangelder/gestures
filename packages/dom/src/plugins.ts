@@ -5,9 +5,20 @@ import { getDocumentCoordinator } from './coordinator.js';
 import { getDocumentDispatcher } from './dispatcher.js';
 import { observeReducedMotion } from './motion.js';
 import { applySurfacePolicy, type StyleableElement } from './policy.js';
-import { getElementState } from './sensor-state.js';
+import { flatParent, getElementState, normalizeWritingMode } from './sensor-state.js';
 
 const IME_POST_GUARD_MS = 100;
+
+function flatContains(container: Element, node: Node | null): boolean {
+  if (!node) return false;
+  if (container === node || container.contains(node)) return true;
+  let cur: Element | null = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  while (cur) {
+    if (cur === container) return true;
+    cur = flatParent(cur);
+  }
+  return false;
+}
 
 /**
  * Pluggable per-Document transferable ownership coordinator (zero stopPropagation()):
@@ -19,22 +30,24 @@ export function coordinatorPlugin(): AttachPlugin {
     let currentEpoch: ContactEpoch | null = null;
 
     ctx.session.updateOptions({
-      onYieldBoundary: (dx, dy) =>
-        currentEpoch !== null ? coordinator.yieldBoundary(currentEpoch, ctx.target, dx, dy) : false,
+      onYieldBoundary: (dx, dy, timeStamp, isTrusted) =>
+        currentEpoch !== null
+          ? coordinator.yieldBoundary(currentEpoch, ctx.target, dx, dy, timeStamp, isTrusted)
+          : false,
     });
 
     const surfaceId = ctx.session.surfaceId;
     const unsubCoordinator = coordinator.registerSurface(ctx.target, surfaceId, {
       onDeny: () => ctx.session.cancelAll('arbitration-denied'),
       onPreempt: () => ctx.session.cancelAll('escalated'),
-      onYieldReceive: (dx, dy) => {
+      onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
         ctx.session.dispatch({
           kind: 'semantic',
           action: 'nudge',
           deltaX: dx,
           deltaY: dy,
-          timeStamp: Date.now(),
-          isTrusted: true,
+          timeStamp: timeStamp ?? (globalThis.performance?.now() ?? 0),
+          isTrusted: isTrusted ?? true,
         });
       },
     });
@@ -56,7 +69,7 @@ export function coordinatorPlugin(): AttachPlugin {
         frame.active.length === 0 &&
         currentEpoch !== null
       ) {
-        coordinator.endEpoch(currentEpoch);
+        coordinator.leaveEpoch(currentEpoch, surfaceId);
         currentEpoch = null;
       }
     };
@@ -66,19 +79,42 @@ export function coordinatorPlugin(): AttachPlugin {
       // Claim ownership on continuous 'began' and discrete 'ended' (e.g. nested tap/swipe) using the winning recognizer's minContacts
       if ((event.state === 'began' || event.state === 'ended') && currentEpoch !== null) {
         const minContacts = ctx.session.getRecognizer(event.recognizerId)?.policy.minContacts ?? 1;
-        if (coordinator.claim(currentEpoch, surfaceId, { minContacts }) === 'denied') {
+        const outcome = coordinator.claim(currentEpoch, surfaceId, { minContacts });
+        if (outcome === 'denied') {
           ctx.session.cancelAll('arbitration-denied');
           return;
         }
+        if (outcome === 'waiting-barrier') return;
       }
       nextEmit(event);
     };
   };
 }
 
+/** Accumulates incremental deltas when coalescing multiple continuous move payloads into one rAF tick. */
+function mergeMovePayload(prev: unknown, next: unknown): unknown {
+  if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return next;
+  const p = prev as Record<string, unknown>;
+  const n = next as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...n };
+  if (typeof p['deltaX'] === 'number' && typeof n['deltaX'] === 'number') {
+    merged['deltaX'] = p['deltaX'] + n['deltaX'];
+  }
+  if (typeof p['deltaY'] === 'number' && typeof n['deltaY'] === 'number') {
+    merged['deltaY'] = p['deltaY'] + n['deltaY'];
+  }
+  if (typeof p['deltaScale'] === 'number' && typeof n['deltaScale'] === 'number') {
+    merged['deltaScale'] = p['deltaScale'] * n['deltaScale'];
+  }
+  if (typeof p['deltaRotationRad'] === 'number' && typeof n['deltaRotationRad'] === 'number') {
+    merged['deltaRotationRad'] = p['deltaRotationRad'] + n['deltaRotationRad'];
+  }
+  return merged;
+}
+
 /**
- * Coalesces continuous onMove callbacks into a single requestAnimationFrame tick while keeping
- * onStart, onEnd, onCancel, onRecognize, and onSync strictly synchronous.
+ * Coalesces continuous onMove callbacks into a single requestAnimationFrame tick (accumulating incremental
+ * deltas and flushing before onEnd) while keeping onStart, onEnd, onCancel, onRecognize, and onSync synchronous.
  */
 export function rafSchedulePlugin(): AttachPlugin {
   return (ctx) => {
@@ -90,8 +126,12 @@ export function rafSchedulePlugin(): AttachPlugin {
     const flush = () => {
       rafId = null;
       if (disposed || pendingMoves.size === 0) return;
-      for (const [payload, invoke] of pendingMoves.values()) invoke(payload);
+      // Snapshot and clear before invoking so re-entrant moves scheduled inside onMove are preserved
+      const batch = [...pendingMoves.values()];
       pendingMoves.clear();
+      for (const [payload, invoke] of batch) {
+        if (!disposed) invoke(payload);
+      }
     };
 
     const schedule = () => {
@@ -103,7 +143,8 @@ export function rafSchedulePlugin(): AttachPlugin {
 
     ctx.session.updateOptions({
       deferMove(id, payload, invoke) {
-        pendingMoves.set(id, [payload, invoke]);
+        const existing = pendingMoves.get(id);
+        pendingMoves.set(id, [existing ? mergeMovePayload(existing[0], payload) : payload, invoke]);
         schedule();
         return true;
       },
@@ -111,7 +152,16 @@ export function rafSchedulePlugin(): AttachPlugin {
 
     const nextEmit = ctx.emit;
     ctx.emit = (event) => {
-      if (event.state === 'ended' || event.state === 'cancelled') pendingMoves.delete(event.recognizerId);
+      if (event.state === 'ended') {
+        // Flush any buffered move for this recognizer synchronously BEFORE onEnd runs
+        const queued = pendingMoves.get(event.recognizerId);
+        if (queued) {
+          pendingMoves.delete(event.recognizerId);
+          queued[1](queued[0]);
+        }
+      } else if (event.state === 'cancelled') {
+        pendingMoves.delete(event.recognizerId);
+      }
       nextEmit(event);
     };
 
@@ -142,20 +192,25 @@ export function reducedMotionPlugin(): AttachPlugin {
 
 /**
  * Tracks ResizeObserver bounds, visualViewport.scale, initial writing-mode/direction,
- * and enables full 10-combo logical axis projection (vertical-rl, vertical-lr, sideways-*).
+ * and passive scroll/viewport/stroke-start projector invalidation (zero pointermove reflows).
  */
 export function viewportMetricsPlugin(): AttachPlugin {
   return (ctx) => {
-    const win = ctx.target.ownerDocument.defaultView;
+    const doc = ctx.target.ownerDocument;
+    const win = doc.defaultView;
     const elState = getElementState(ctx.target);
     let writingMode: WritingMode = 'horizontal-tb';
     let direction: TextDirection = 'ltr';
     if (win && typeof win.getComputedStyle === 'function') {
       const computed = win.getComputedStyle(ctx.target);
-      writingMode = (computed.writingMode || 'horizontal-tb') as WritingMode;
+      writingMode = normalizeWritingMode(computed.writingMode);
       direction = computed.direction === 'rtl' ? 'rtl' : 'ltr';
     }
+    const initRect = typeof ctx.target.getBoundingClientRect === 'function' ? ctx.target.getBoundingClientRect() : null;
     ctx.session.updateMetrics({
+      ...(initRect && (initRect.width > 0 || initRect.height > 0)
+        ? { width: initRect.width, height: initRect.height }
+        : {}),
       visualScale: win?.visualViewport?.scale ?? 1,
       writingMode,
       direction,
@@ -164,20 +219,35 @@ export function viewportMetricsPlugin(): AttachPlugin {
     ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
 
     let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver === 'function') {
-      resizeObserver = new ResizeObserver((entries) => {
-        const rect = entries[0]?.contentRect;
-        if (rect) ctx.session.updateMetrics({ width: rect.width, height: rect.height });
+    const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver ?? globalThis.ResizeObserver;
+    if (typeof RO === 'function') {
+      resizeObserver = new RO((entries) => {
+        const entry = entries[0];
+        const border = entry?.borderBoxSize?.[0];
+        const rect = entry?.contentRect;
+        const width = border ? border.inlineSize : rect?.width;
+        const height = border ? border.blockSize : rect?.height;
+        if (width !== undefined && height !== undefined) ctx.session.updateMetrics({ width, height });
         elState.projector?.invalidate();
       });
       resizeObserver.observe(ctx.target);
     }
 
-    const onViewportResize = () => {
+    const invalidateProjector = () => elState.projector?.invalidate();
+    const onViewportChange = () => {
       ctx.session.updateMetrics({ visualScale: win?.visualViewport?.scale ?? 1 });
       elState.projector?.invalidate();
     };
-    win?.visualViewport?.addEventListener?.('resize', onViewportResize, { passive: true, signal: ctx.signal });
+    win?.visualViewport?.addEventListener?.('resize', onViewportChange, { passive: true, signal: ctx.signal });
+    win?.visualViewport?.addEventListener?.('scroll', invalidateProjector, { passive: true, signal: ctx.signal });
+    win?.addEventListener?.('resize', onViewportChange, { passive: true, signal: ctx.signal });
+    win?.addEventListener?.('orientationchange', onViewportChange, { passive: true, signal: ctx.signal });
+    doc.addEventListener('scroll', invalidateProjector, { capture: true, passive: true, signal: ctx.signal });
+    doc.addEventListener('scrollend', invalidateProjector, { capture: true, passive: true, signal: ctx.signal });
+    doc.addEventListener('fullscreenchange', invalidateProjector, { passive: true, signal: ctx.signal });
+
+    // Re-sync cached projector once on stroke start (pointerdown) — zero layout reads during pointermove
+    ctx.target.addEventListener('pointerdown', invalidateProjector, { capture: true, passive: true, signal: ctx.signal });
 
     ctx.signal.addEventListener(
       'abort',
@@ -190,67 +260,110 @@ export function viewportMetricsPlugin(): AttachPlugin {
   };
 }
 
+interface SharedInputGuards {
+  refs: number;
+  teardown: () => void;
+}
+
+const DOC_INPUT_GUARDS = new WeakMap<Document, SharedInputGuards>();
+
 /**
- * Binds IME composition blocking (+ 100ms post-guard), top-layer dialog:modal blocking,
- * and environment-change / unprevented dragstart global cancel listeners on a DocumentDispatcher.
+ * Ref-counted per-Document IME composition blocking (+ 100ms post-guard), stacked top-layer
+ * dialog:modal blocking (flat-tree / Shadow DOM safe), and environment/dragstart/popover cancel guards.
  */
 export function bindInputGuards(doc: Document, signal: AbortSignal): () => void {
-  const dispatcher = getDocumentDispatcher(doc);
-  const win = doc.defaultView ?? globalThis;
-  const controller = new AbortController();
-  const captureOpts: AddEventListenerOptions = { capture: true, passive: true, signal: controller.signal };
-  const passiveOpts: AddEventListenerOptions = { passive: true, signal: controller.signal };
+  if (signal.aborted) return () => {};
 
-  let composing = false;
-  let lastCompositionEnd = -Infinity;
+  let shared = DOC_INPUT_GUARDS.get(doc);
+  if (!shared) {
+    const dispatcher = getDocumentDispatcher(doc);
+    const win = doc.defaultView ?? globalThis;
+    const controller = new AbortController();
+    const captureOpts: AddEventListenerOptions = { capture: true, passive: true, signal: controller.signal };
+    const passiveOpts: AddEventListenerOptions = { passive: true, signal: controller.signal };
 
-  doc.addEventListener(
-    'compositionstart',
-    () => {
-      composing = true;
-      dispatcher.broadcastCancel('ime-composition', Date.now());
-    },
-    captureOpts,
-  );
-  doc.addEventListener(
-    'compositionend',
-    (event) => {
+    let composing = false;
+    let lastCompositionEnd = -Infinity;
+
+    doc.addEventListener(
+      'compositionstart',
+      (event) => {
+        composing = true;
+        dispatcher.broadcastCancel('ime-composition', event.timeStamp);
+      },
+      captureOpts,
+    );
+    doc.addEventListener(
+      'compositionend',
+      (event) => {
+        composing = false;
+        lastCompositionEnd = event.timeStamp;
+      },
+      captureOpts,
+    );
+
+    const resetComposing = () => {
       composing = false;
-      lastCompositionEnd = event.timeStamp;
-    },
-    captureOpts,
-  );
-
-  const onEnvironmentChange = (event: Event) => dispatcher.broadcastCancel('environment-change', event.timeStamp);
-  win.addEventListener('orientationchange', onEnvironmentChange, passiveOpts);
-  doc.addEventListener('fullscreenchange', onEnvironmentChange, passiveOpts);
-  doc.addEventListener('pointerlockchange', onEnvironmentChange, passiveOpts);
-
-  // Bubble-phase dragstart fail-safe: cancels only when native drag was NOT prevented by surface policy
-  win.addEventListener(
-    'dragstart',
-    (event) => {
-      if (!event.defaultPrevented) dispatcher.broadcastCancel('drag-start', event.timeStamp);
-    },
-    { capture: false, passive: true, signal: controller.signal },
-  );
-
-  const unregisterGuard = dispatcher.registerGuard((event, target) => {
-    if (composing || event.timeStamp - lastCompositionEnd < IME_POST_GUARD_MS) return true;
-    try {
-      const modal = doc.querySelector('dialog:modal');
-      if (!modal) return false;
-      // Read composedPath()[0] only on down (never move) to respect Shadow DOM modal boundaries
-      const originNode = event.composedPath?.()[0] ?? event.target;
-      return !modal.contains(target) || (originNode instanceof Element && !modal.contains(originNode));
-    } catch {
-      return false;
+    };
+    if (typeof win.addEventListener === 'function') {
+      win.addEventListener('blur', resetComposing, passiveOpts);
+      win.addEventListener('orientationchange', (ev) => dispatcher.broadcastCancel('environment-change', ev.timeStamp), passiveOpts);
+      // Bubble-phase dragstart fail-safe: cancels only when native drag was NOT prevented by surface policy
+      win.addEventListener(
+        'dragstart',
+        (event) => {
+          if (!event.defaultPrevented) dispatcher.broadcastCancel('drag-start', event.timeStamp);
+        },
+        { capture: false, passive: true, signal: controller.signal },
+      );
     }
-  });
+    doc.addEventListener(
+      'visibilitychange',
+      () => {
+        if (doc.visibilityState === 'hidden') resetComposing();
+      },
+      passiveOpts,
+    );
 
+    const onEnvironmentChange = (event: Event) => dispatcher.broadcastCancel('environment-change', event.timeStamp);
+    doc.addEventListener('fullscreenchange', onEnvironmentChange, passiveOpts);
+    doc.addEventListener('pointerlockchange', onEnvironmentChange, passiveOpts);
+    doc.addEventListener('toggle', onEnvironmentChange, captureOpts);
+    const screenOrient = (win as { screen?: { orientation?: EventTarget } }).screen?.orientation;
+    screenOrient?.addEventListener?.('change', onEnvironmentChange, passiveOpts);
+
+    const unregisterGuard = dispatcher.registerGuard((event, target) => {
+      if (composing || event.timeStamp - lastCompositionEnd < IME_POST_GUARD_MS) return true;
+      try {
+        const modals = doc.querySelectorAll('dialog:modal');
+        if (!modals.length) return false;
+        // Check the topmost stacked modal dialog across flat DOM / Shadow DOM boundaries
+        const topModal = modals[modals.length - 1] as Element;
+        const originNode = (event.composedPath?.()[0] ?? event.target) as Node | null;
+        return !flatContains(topModal, target) || (originNode !== null && !flatContains(topModal, originNode));
+      } catch {
+        return false;
+      }
+    });
+
+    shared = {
+      refs: 0,
+      teardown() {
+        controller.abort();
+        unregisterGuard();
+        DOC_INPUT_GUARDS.delete(doc);
+      },
+    };
+    DOC_INPUT_GUARDS.set(doc, shared);
+  }
+
+  shared.refs++;
+  let cleaned = false;
   const cleanup = () => {
-    controller.abort();
-    unregisterGuard();
+    if (cleaned) return;
+    cleaned = true;
+    signal.removeEventListener('abort', cleanup);
+    if (shared && --shared.refs <= 0) shared.teardown();
   };
   signal.addEventListener('abort', cleanup, { once: true });
   return cleanup;
@@ -258,7 +371,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
 
 /**
  * Full multi-property ref-counted SurfacePolicy plugin (touch-action, user-select, -webkit-user-select,
- * -webkit-touch-callout, editable-element exclusions, dragstart, and touch-only contextmenu suppression).
+ * -webkit-touch-callout, -webkit-user-drag, editable exclusions, dragstart, and touch contextmenu suppression).
  */
 export function surfacePolicyPlugin(): AttachPlugin {
   return (ctx) => {
@@ -273,12 +386,6 @@ export function surfacePolicyPlugin(): AttachPlugin {
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
       nextDispatch(frame);
-      lease.setActive(ctx.session.isActive);
-    };
-
-    const nextEmit = ctx.emit;
-    ctx.emit = (event) => {
-      nextEmit(event);
       lease.setActive(ctx.session.isActive);
     };
 
@@ -298,13 +405,13 @@ export function inputGuardsPlugin(): AttachPlugin {
   };
 }
 
-/** Standard full-featured browser plugin preset (coordinator + surface policy + reduced motion + viewport/writing-mode + input guards). */
+/** Standard full-featured browser plugin preset (reads computed styles via viewportMetrics before surfacePolicy writes inline styles). */
 export function standardPlugins(): readonly AttachPlugin[] {
   return [
     coordinatorPlugin(),
+    viewportMetricsPlugin(),
     surfacePolicyPlugin(),
     reducedMotionPlugin(),
-    viewportMetricsPlugin(),
     inputGuardsPlugin(),
   ];
 }

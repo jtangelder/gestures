@@ -345,14 +345,14 @@ describe('AttachPlugins and hoverSensor', () => {
     document.dispatchEvent(pe('pointermove', 20, 0, 116));
     expect(events).toEqual(['start']);
     window.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
-    expect(events).toEqual(['start', 'cancel:platform-cancel']);
+    expect(events).toEqual(['start', 'cancel:drag-start']);
 
     // Environment change (fullscreenchange) cancels active pan
     events.length = 0;
     el.dispatchEvent(pe('pointerdown', 0, 0, 200));
     document.dispatchEvent(pe('pointermove', 20, 0, 216));
     document.dispatchEvent(new Event('fullscreenchange'));
-    expect(events).toEqual(['start', 'cancel:platform-cancel']);
+    expect(events).toEqual(['start', 'cancel:environment-change']);
 
     // IME composition blocks tap during composition and 100ms post-guard
     events.length = 0;

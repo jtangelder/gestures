@@ -1,4 +1,5 @@
 import type { CoordinateProjector, ProjectedDelta, ProjectedPoint } from '@gestures/core';
+import { flatParent } from '../sensor-state.js';
 
 export interface PlanarHomographyOptions {
   /** Optional custom 4x4 column-major DOMMatrix values (m11..m44) for testing or external camera transforms. */
@@ -10,6 +11,12 @@ export interface PlanarHomographyOptions {
 const DET_EPS = 1e-9;
 const W_FWD_EPS = 1e-6;
 
+function parseCssZoom(raw: string | undefined): number {
+  if (!raw) return 1;
+  const z = raw.endsWith('%') ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
+  return Number.isFinite(z) && z > 0 ? z : 1;
+}
+
 function readEffectiveZoom(el: Element): number {
   const native = (el as Element & { readonly currentCSSZoom?: number }).currentCSSZoom;
   if (typeof native === 'number' && Number.isFinite(native) && native > 0) return native;
@@ -20,58 +27,119 @@ function readEffectiveZoom(el: Element): number {
   let zoom = 1;
   let cur: Element | null = el;
   while (cur) {
-    const raw = (win.getComputedStyle(cur) as CSSStyleDeclaration & { zoom?: string }).zoom;
-    if (raw) {
-      const z = raw.endsWith('%') ? Number.parseFloat(raw) / 100 : Number.parseFloat(raw);
-      if (Number.isFinite(z) && z > 0) zoom *= z;
-    }
-    if (cur.parentElement) {
-      cur = cur.parentElement;
-    } else {
-      const root = cur.getRootNode();
-      cur = root instanceof ShadowRoot ? root.host : null;
-    }
+    zoom *= parseCssZoom((win.getComputedStyle(cur) as CSSStyleDeclaration & { zoom?: string }).zoom);
+    cur = flatParent(cur);
   }
   return zoom;
 }
 
-function readElementMatrix(el: Element): readonly number[] {
+function parseOrigin(raw: string | undefined): [number, number, number] {
+  if (!raw) return [0, 0, 0];
+  const parts = raw.trim().split(/\s+/);
+  const ox = Number.parseFloat(parts[0] ?? '0') || 0;
+  const oy = Number.parseFloat(parts[1] ?? '0') || 0;
+  const oz = Number.parseFloat(parts[2] ?? '0') || 0;
+  return [ox, oy, oz];
+}
+
+function readElementMatrix(el: Element, zoom: number): readonly number[] {
   const win = el.ownerDocument.defaultView;
   const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-  const tx = rect ? rect.left : 0;
-  const ty = rect ? rect.top : 0;
+  const rLeft = rect ? rect.left / zoom : 0;
+  const rTop = rect ? rect.top / zoom : 0;
   const DOMMat = (win as (Window & { DOMMatrix?: typeof DOMMatrix }) | null)?.DOMMatrix ?? globalThis.DOMMatrix;
 
   if (!win || typeof win.getComputedStyle !== 'function' || typeof DOMMat !== 'function') {
-    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, ty, 0, 1];
+    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rLeft, rTop, 0, 1];
   }
 
-  // Walk flat tree to compose cumulative CSS transforms (identity when 'none')
+  // Walk flat tree to compose CSS Transforms L2 (translate/rotate/scale/transform), perspective, and preserve-3d flattening
   const chain: Element[] = [];
   let cur: Element | null = el;
   while (cur) {
     chain.push(cur);
-    if (cur.parentElement) cur = cur.parentElement;
-    else {
-      const root = cur.getRootNode();
-      cur = root instanceof ShadowRoot ? root.host : null;
-    }
+    cur = flatParent(cur);
   }
 
   let acc = new DOMMat();
   for (let i = chain.length - 1; i >= 0; i--) {
     const node = chain[i];
     if (!node) continue;
-    const t = win.getComputedStyle(node).transform;
-    if (t && t !== 'none') {
-      acc = acc.multiply(new DOMMat(t));
+    const cs = win.getComputedStyle(node) as CSSStyleDeclaration & {
+      translate?: string;
+      rotate?: string;
+      scale?: string;
+      perspective?: string;
+      perspectiveOrigin?: string;
+    };
+
+    const parts: string[] = [];
+    if (cs.translate && cs.translate !== 'none') parts.push(`translate(${cs.translate.trim().replace(/\s+/g, ',')})`);
+    if (cs.rotate && cs.rotate !== 'none') parts.push(`rotate(${cs.rotate.trim()})`);
+    if (cs.scale && cs.scale !== 'none') parts.push(`scale(${cs.scale.trim().replace(/\s+/g, ',')})`);
+    if (cs.transform && cs.transform !== 'none') parts.push(cs.transform);
+
+    if (parts.length > 0) {
+      const [ox, oy, oz] = parseOrigin(cs.transformOrigin);
+      const local = new DOMMat()
+        .translate(ox, oy, oz)
+        .multiply(new DOMMat(parts.join(' ')))
+        .translate(-ox, -oy, -oz);
+      acc = acc.multiply(local);
+    }
+
+    // Apply ancestor perspective matrix for descendants
+    if (i > 0) {
+      if (cs.transformStyle && cs.transformStyle !== 'preserve-3d') {
+        acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
+        acc.m33 = 1;
+      }
+      if (cs.perspective && cs.perspective !== 'none') {
+        const p = Number.parseFloat(cs.perspective);
+        if (Number.isFinite(p) && p > 0) {
+          const [px, py] = parseOrigin(cs.perspectiveOrigin);
+          const pMat = new DOMMat();
+          pMat.m34 = -1 / p;
+          acc = acc.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
+        }
+      }
     }
   }
+
+  // Anchor the transformed local box's screen-space bounding box to getBoundingClientRect() (zero zoom double-scaling)
+  const localW = (el as HTMLElement).offsetWidth || (rect ? rect.width / zoom : 0);
+  const localH = (el as HTMLElement).offsetHeight || (rect ? rect.height / zoom : 0);
+  let tx = rLeft;
+  let ty = rTop;
+  if (rect && (localW > 0 || localH > 0)) {
+    const corners: readonly (readonly [number, number])[] = [
+      [0, 0],
+      [localW, 0],
+      [0, localH],
+      [localW, localH],
+    ];
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const [u, v] of corners) {
+      const w = acc.m14 * u + acc.m24 * v + acc.m44;
+      if (Math.abs(w) > W_FWD_EPS) {
+        const sx = (acc.m11 * u + acc.m21 * v + acc.m41) / w;
+        const sy = (acc.m12 * u + acc.m22 * v + acc.m42) / w;
+        if (sx < minX) minX = sx;
+        if (sy < minY) minY = sy;
+      }
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      tx = acc.m41 + (rLeft - minX);
+      ty = acc.m42 + (rTop - minY);
+    }
+  }
+
   return [
     acc.m11, acc.m12, acc.m13, acc.m14,
     acc.m21, acc.m22, acc.m23, acc.m24,
     acc.m31, acc.m32, acc.m33, acc.m34,
-    acc.m41 || tx, acc.m42 || ty, acc.m43, acc.m44,
+    tx, ty, acc.m43, acc.m44,
   ];
 }
 
@@ -93,7 +161,7 @@ export function planarHomographyProjector(
   const recompute = () => {
     zoom = options.getZoom ? options.getZoom() : readEffectiveZoom(el);
     if (!Number.isFinite(zoom) || zoom <= 0) zoom = 1;
-    const m = options.getMatrix ? options.getMatrix() : readElementMatrix(el);
+    const m = options.getMatrix ? options.getMatrix() : readElementMatrix(el, zoom);
 
     // Drop row 3 & column 3 of 4x4 column-major DOMMatrix into 3x3 planar homography H
     const h00 = m[0] ?? 1;  // m11

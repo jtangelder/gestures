@@ -1,14 +1,17 @@
 import {
   GestureSession,
+  mergePolicies,
   type CoordinateProjector,
   type GestureEmitEvent,
   type GestureNode,
   type InputFrame,
   type SemanticActionFrame,
   type Sensor,
+  type TextDirection,
+  type WritingMode,
 } from '@gestures/core';
 import type { TouchActionMode } from './policy.js';
-import { getElementState } from './sensor-state.js';
+import { getElementState, isEditableElement } from './sensor-state.js';
 import { computeTouchAction } from './touch-action.js';
 
 /**
@@ -32,17 +35,19 @@ export interface AttachOptions {
   readonly gestures: GestureNode | readonly GestureNode[];
   readonly sensors?: readonly Sensor<Element>[];
   readonly plugins?: readonly AttachPlugin[];
-  readonly projector?: CoordinateProjector;
+  readonly projector?: CoordinateProjector | undefined;
   readonly touchActionMode?: TouchActionMode;
   readonly signal?: AbortSignal;
-  readonly onEmit?: (event: GestureEmitEvent) => void;
-  readonly onFrame?: (frame: InputFrame) => void;
+  readonly onEmit?: ((event: GestureEmitEvent) => void) | undefined;
+  readonly onFrame?: ((frame: InputFrame) => void) | undefined;
 }
 
 export interface UpdateAttachOptions {
   readonly gestures?: GestureNode | readonly GestureNode[];
   readonly touchActionMode?: TouchActionMode;
-  readonly onEmit?: (event: GestureEmitEvent) => void;
+  readonly projector?: CoordinateProjector | undefined;
+  readonly onEmit?: ((event: GestureEmitEvent) => void) | undefined;
+  readonly onFrame?: ((frame: InputFrame) => void) | undefined;
 }
 
 export interface GestureHandle {
@@ -62,26 +67,76 @@ export interface GestureHandle {
 export function attach(target: Element, options: AttachOptions): GestureHandle {
   let disposed = Boolean(options.signal?.aborted);
   let userOnEmit = options.onEmit;
+  let userOnFrame = options.onFrame;
+  let activeProjector = options.projector;
 
   const elState = getElementState(target);
   const controller = new AbortController();
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as HTMLElement).style : null;
-  let savedTouchAction: readonly [string, string] | null = null;
+  let holdsAutoTouchAction = false;
 
   const session = new GestureSession({
     gestures: options.gestures,
     invokeHandlers: !disposed,
-    onRequestCapture: (epoch) => elState.captureEpoch?.(epoch),
+    onRequestCapture: (epoch) => {
+      if (elState.captureCallbacks?.size) {
+        for (const cb of elState.captureCallbacks) cb(epoch);
+      } else {
+        elState.captureEpoch?.(epoch);
+      }
+    },
     onEmit: (event) => ctx.emit(event),
   });
 
-  /** Writes a computed touch-action value or restores the exact original inline value and !important priority. */
-  const syncTouchAction = (value: string) => {
-    if (!style || !savedTouchAction) return;
-    const nextValue = value || savedTouchAction[0];
-    if (nextValue) style.setProperty('touch-action', nextValue, value ? '' : savedTouchAction[1]);
+  /** Writes a computed touch-action value (skipping redundant writes) or restores the original inline value/priority. */
+  const applyBaseTouchAction = (value: string) => {
+    const saved = elState.savedTouchAction;
+    if (!style || !saved) return;
+    const nextValue = value || saved[0];
+    const nextPrio = value ? '' : saved[1];
+    if (style.getPropertyValue('touch-action') === nextValue && style.getPropertyPriority('touch-action') === nextPrio) {
+      return;
+    }
+    if (nextValue) style.setProperty('touch-action', nextValue, nextPrio);
     else style.removeProperty('touch-action');
+  };
+
+  const computeElementTouchAction = (): string => {
+    if (isEditableElement(target)) return '';
+    const policies = elState.sessions ? [...elState.sessions].map((s) => s.policy) : [session.policy];
+    return computeTouchAction(mergePolicies(policies));
+  };
+
+  const syncAutoTouchAction = (enabled: boolean) => {
+    if (!style) return;
+    if (enabled) {
+      if (!holdsAutoTouchAction) {
+        holdsAutoTouchAction = true;
+        if ((elState.autoTouchActionCount ?? 0) === 0) {
+          elState.savedTouchAction = [style.getPropertyValue('touch-action'), style.getPropertyPriority('touch-action')];
+        }
+        elState.autoTouchActionCount = (elState.autoTouchActionCount ?? 0) + 1;
+      }
+      applyBaseTouchAction(computeElementTouchAction());
+    } else if (holdsAutoTouchAction) {
+      holdsAutoTouchAction = false;
+      const nextCount = Math.max(0, (elState.autoTouchActionCount ?? 1) - 1);
+      elState.autoTouchActionCount = nextCount;
+      if (nextCount === 0) {
+        applyBaseTouchAction('');
+        elState.savedTouchAction = null;
+      } else {
+        applyBaseTouchAction(computeElementTouchAction());
+      }
+    }
+  };
+
+  const syncProjectorMetrics = (proj: CoordinateProjector | undefined) => {
+    if (proj && 'writingMode' in proj && 'direction' in proj) {
+      const wm = proj as CoordinateProjector & { readonly writingMode: WritingMode; readonly direction: TextDirection };
+      session.updateMetrics({ writingMode: wm.writingMode, direction: wm.direction });
+    }
   };
 
   // Middleware pipeline object: plugins wrap dispatch / emit / update cleanly in place
@@ -92,7 +147,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     touchActionMode: options.touchActionMode ?? 'auto',
     dispatch(frame) {
       if (disposed) return;
-      options.onFrame?.(frame);
+      userOnFrame?.(frame);
       session.dispatch(frame);
     },
     emit(event) {
@@ -100,10 +155,19 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     },
     update(patch) {
       if (disposed) return;
-      if (patch.onEmit !== undefined) userOnEmit = patch.onEmit;
+      if ('onEmit' in patch) userOnEmit = patch.onEmit;
+      if ('onFrame' in patch) userOnFrame = patch.onFrame;
+      if ('projector' in patch) {
+        if (activeProjector && elState.projector === activeProjector) elState.projector = null;
+        activeProjector = patch.projector;
+        if (activeProjector) {
+          elState.projector = activeProjector;
+          syncProjectorMetrics(activeProjector);
+        }
+      }
       if (patch.gestures !== undefined) session.updateOptions({ gestures: patch.gestures });
       if (patch.touchActionMode) ctx.touchActionMode = patch.touchActionMode;
-      if (ctx.touchActionMode === 'auto') syncTouchAction(computeTouchAction(session.policy));
+      syncAutoTouchAction(ctx.touchActionMode === 'auto');
     },
   };
 
@@ -111,17 +175,17 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     // Pre-aborted AbortSignal returns an already-disposed handle with zero DOM writes or listeners
     session.dispose();
   } else {
-    if (options.projector) elState.projector = options.projector;
+    if (activeProjector) {
+      elState.projector = activeProjector;
+      syncProjectorMetrics(activeProjector);
+    }
     // Register session in per-element Set so trackpadSensor supports order-independent Tick-#1 wheel checks
     (elState.sessions ??= new Set()).add(session);
 
     // Run opt-in plugins before base touch-action and sensors so plugins see untouched styles and frame #1
     for (const plugin of options.plugins ?? []) plugin(ctx);
 
-    if (style && ctx.touchActionMode === 'auto') {
-      savedTouchAction = [style.getPropertyValue('touch-action'), style.getPropertyPriority('touch-action')];
-      syncTouchAction(computeTouchAction(session.policy));
-    }
+    syncAutoTouchAction(ctx.touchActionMode === 'auto');
 
     for (const sensor of options.sensors ?? []) {
       sensor.connect(target, (frame) => ctx.dispatch(frame), controller.signal);
@@ -133,10 +197,11 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    options.signal?.removeEventListener('abort', dispose);
     controller.abort();
-    syncTouchAction('');
     elState.sessions?.delete(session);
-    if (options.projector && elState.projector === options.projector) elState.projector = null;
+    syncAutoTouchAction(false);
+    if (activeProjector && elState.projector === activeProjector) elState.projector = null;
     session.dispose();
   }
 

@@ -7,6 +7,7 @@ import type {
   WritingMode,
 } from '@gestures/core';
 import { projectLogicalAxes } from '@gestures/core/geometry';
+import { normalizeWritingMode } from '../sensor-state.js';
 
 export interface WritingModeProjector extends CoordinateProjector {
   readonly writingMode: WritingMode;
@@ -26,7 +27,7 @@ export function writingModeProjector(el: Element): WritingModeProjector {
     const win = el.ownerDocument.defaultView;
     if (!win || typeof win.getComputedStyle !== 'function') return;
     const cs = win.getComputedStyle(el);
-    writingMode = (cs.writingMode || 'horizontal-tb') as WritingMode;
+    writingMode = normalizeWritingMode(cs.writingMode);
     direction = cs.direction === 'rtl' ? 'rtl' : 'ltr';
   };
 

@@ -1,5 +1,5 @@
 import { mergePolicies, type SurfacePolicyRequirements } from '@gestures/core';
-import { getElementState } from './sensor-state.js';
+import { getElementState, isEditableElement } from './sensor-state.js';
 import { computeTouchAction } from './touch-action.js';
 
 export { computeTouchAction };
@@ -27,6 +27,7 @@ interface LeaseEntry {
 interface PolicyStack {
   readonly saved: Map<string, SavedProp>;
   readonly leases: Set<LeaseEntry>;
+  managedTouchAction: boolean;
   ctxListener: ((ev: Event) => void) | null;
   dragListener: ((ev: Event) => void) | null;
   dragMode: 'none' | 'surface' | 'all';
@@ -34,33 +35,28 @@ interface PolicyStack {
 
 export type StyleableElement = HTMLElement | SVGElement;
 
-const MANAGED_PROPS = ['touch-action', 'user-select', '-webkit-user-select', '-webkit-touch-callout'] as const;
+const MANAGED_PROPS = [
+  'touch-action',
+  'user-select',
+  '-webkit-user-select',
+  '-webkit-touch-callout',
+  '-webkit-user-drag',
+] as const;
 const POLICY_STACKS = new WeakMap<StyleableElement, PolicyStack>();
 
-function isEditableElement(el: Element): boolean {
-  const tag = el.tagName;
-  return (
-    tag === 'INPUT' ||
-    tag === 'TEXTAREA' ||
-    Boolean((el as HTMLElement).isContentEditable) ||
-    el.getAttribute('contenteditable') !== null
-  );
-}
-
-/** Applies a managed CSS property, or restores its exact pre-attach inline value and !important priority. */
+/** Applies a managed CSS property (skipping redundant writes), or restores its exact pre-attach value and !important priority. */
 function applyOrRestoreProp(
   style: CSSStyleDeclaration,
   saved: Map<string, SavedProp>,
   prop: string,
   value: string,
 ): void {
-  if (value) {
-    style.setProperty(prop, value);
-  } else {
-    const original = saved.get(prop);
-    if (original?.[0]) style.setProperty(prop, original[0], original[1]);
-    else style.removeProperty(prop);
-  }
+  const original = saved.get(prop);
+  const nextVal = value || (original?.[0] ?? '');
+  const nextPrio = value ? '' : (original?.[1] ?? '');
+  if (style.getPropertyValue(prop) === nextVal && style.getPropertyPriority(prop) === nextPrio) return;
+  if (nextVal) style.setProperty(prop, nextVal, nextPrio);
+  else style.removeProperty(prop);
 }
 
 /** Lazily binds or detaches an element listener based on whether the policy feature is currently required. */
@@ -95,45 +91,57 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   }
 
   const allReqs: SurfacePolicyRequirements[] = [];
-  let autoTouchAction = false;
+  const autoReqs: SurfacePolicyRequirements[] = [];
   let anyActive = false;
   for (const lease of stack.leases) {
     allReqs.push(lease.req);
-    if (lease.mode === 'auto') autoTouchAction = true;
+    if (lease.mode === 'auto') autoReqs.push(lease.req);
     if (lease.active) anyActive = true;
   }
   const merged = mergePolicies(allReqs);
+  const editable = isEditableElement(el);
 
-  if (autoTouchAction) {
-    applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(merged));
+  // W29: Never narrow touch-action on editable elements; isolate manual leases & restore on auto->manual
+  if (autoReqs.length > 0 && !editable) {
+    stack.managedTouchAction = true;
+    applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(mergePolicies(autoReqs)));
+  } else if (stack.managedTouchAction) {
+    stack.managedTouchAction = false;
+    applyOrRestoreProp(style, stack.saved, 'touch-action', '');
   }
 
   // Never suppress selection inside editable fields (<input>, <textarea>, [contenteditable])
   const suppressSel =
-    !isEditableElement(el) &&
+    !editable &&
     (merged.suppressSelection === 'surface' || (merged.suppressSelection === 'while-active' && anyActive));
   const selValue = suppressSel ? 'none' : '';
   applyOrRestoreProp(style, stack.saved, 'user-select', selValue);
   applyOrRestoreProp(style, stack.saved, '-webkit-user-select', selValue);
   applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
 
-  // Suppress long-press touch contextmenu only — preserves desktop mouse right-click
+  // W73: Suppress Safari -webkit-user-drag on images/links when native drag suppression is active
+  const dragMode = merged.suppressNativeDrag ?? 'none';
+  stack.dragMode = dragMode;
+  applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
+
+  // Suppress long-press touch contextmenu only (prefer Pointer Events L3 pointerType, fallback to lastPointerType)
   stack.ctxListener = syncElementListener(
     el,
     'contextmenu',
     Boolean(merged.suppressTouchContextMenu),
     stack.ctxListener,
     () => (ev) => {
-      if (getElementState(el).lastPointerType === 'touch' && ev.cancelable) ev.preventDefault();
+      const ptrType = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
+      const isTouch = ptrType ? ptrType === 'touch' : getElementState(el).lastPointerType === 'touch';
+      if (isTouch && ev.cancelable) ev.preventDefault();
     },
   );
 
   // Suppress native HTML5 dragstart so images/selected text do not hijack active pans
-  const dragMode = merged.suppressNativeDrag ?? 'none';
-  stack.dragMode = dragMode;
   stack.dragListener = syncElementListener(el, 'dragstart', dragMode !== 'none', stack.dragListener, () => (ev) => {
     if (!ev.cancelable) return;
-    if (stack.dragMode === 'surface' && ev.target instanceof Element && isEditableElement(ev.target)) return;
+    const origin = ev.composedPath?.()[0] ?? ev.target;
+    if (stack.dragMode === 'surface' && isEditableElement(origin)) return;
     ev.preventDefault();
   });
 }
@@ -150,7 +158,14 @@ export function applySurfacePolicy(
     for (const prop of MANAGED_PROPS) {
       saved.set(prop, [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
     }
-    stack = { saved, leases: new Set(), ctxListener: null, dragListener: null, dragMode: 'none' };
+    stack = {
+      saved,
+      leases: new Set(),
+      managedTouchAction: false,
+      ctxListener: null,
+      dragListener: null,
+      dragMode: 'none',
+    };
     POLICY_STACKS.set(el, stack);
   }
 

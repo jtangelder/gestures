@@ -159,7 +159,7 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     // Surface calls deferred setPointerCapture -> sets tr.captured = true -> browser fires lostpointercapture on CONNECTED child!
     if (ep !== undefined) getElementState(surface).captureEpoch?.(ep);
     const childLpc = makePointerEvent('lostpointercapture', { pointerId: 5, pointerType: 'touch', clientX: 110, clientY: 100 });
-    Object.defineProperty(childLpc, 'target', { value: child });
+    Object.defineProperties(childLpc, { target: { value: child }, isTrusted: { value: true } });
     document.dispatchEvent(childLpc);
 
     // Contact MUST remain active — NOT cancelled!
@@ -173,7 +173,7 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     // Subsequent lostpointercapture on a DETACHED child DOES reap/cancel (W5)
     child.remove();
     const detachedLpc = makePointerEvent('lostpointercapture', { pointerId: 5, pointerType: 'touch', clientX: 0, clientY: 0 });
-    Object.defineProperty(detachedLpc, 'target', { value: child });
+    Object.defineProperties(detachedLpc, { target: { value: child }, isTrusted: { value: true } });
     document.dispatchEvent(detachedLpc);
     expect(frames.at(-1)?.phase).toBe('cancel');
     expect(frames.at(-1)?.changed[0]?.x).toBe(140);
