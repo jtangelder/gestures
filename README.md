@@ -14,7 +14,7 @@ A greenfield, zero-legacy, modular TypeScript gesture engine for modern web devi
 
 ## Quick Start
 
-`attach()` returns a tiny handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that plugs directly into Vanilla TypeScript, React `useEffect`, Vue `watchEffect`, Svelte actions, Solid `onMount`, Angular `afterNextRender`, or Web Component lifecycles with no framework adapter package required.
+`attach()` returns a tiny handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that plugs directly into Vanilla TypeScript, React, or any UI framework lifecycle with no adapter package required.
 
 ```ts
 import { exclusive, simultaneous } from '@gestures/core';

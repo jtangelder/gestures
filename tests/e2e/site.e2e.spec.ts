@@ -121,7 +121,7 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
 
   // Accessible Quick Start tabs: click + keyboard ArrowRight
   const tabs = page.locator('#codeTabsRoot [role="tab"]');
-  expect(await tabs.count()).toBe(8);
+  expect(await tabs.count()).toBe(3);
   const seqTab = tabs.nth(1);
   await seqTab.click();
   await expect(seqTab).toHaveAttribute('aria-selected', 'true');
