@@ -1,8 +1,13 @@
 import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const PLAYGROUND_URL = pathToFileURL(resolve(process.cwd(), 'playground/dist/index.html')).href;
+
+test.beforeAll(() => {
+  execFileSync(process.execPath, [resolve(process.cwd(), 'scripts/build-playground.mjs')], { stdio: 'inherit' });
+});
 
 test('playground loads with zero errors, switches presets, shows detected gestures, event payload JSON, and supports CDP multi-touch + keyboard', async ({ page }) => {
   const errors: string[] = [];
@@ -27,7 +32,7 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   await expect(page.locator('#appliedTouchAction')).toHaveText('pan-x');
 
   await page.locator('#presetSelect').selectOption('feed-card');
-  await expect(page.locator('#appliedTouchAction')).toHaveText('(unset)');
+  await expect(page.locator('#appliedTouchAction')).toHaveText('manipulation');
 
   await page.locator('.preset-chip[data-preset="all"]').click();
   await expect(page.locator('#appliedTouchAction')).toHaveText('none');
@@ -54,13 +59,13 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   await page.mouse.click(cx, cy);
   await expect(page.locator('#testPopover')).not.toBeVisible();
 
-  // 4. WCAG 2.2 keyboard operation via A11ySensor
+  // 4. WCAG 2.2 keyboard operation via A11ySensor + single-pointer button controls
   await page.locator('#stage').focus();
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('#hudGestureName')).toContainText('Pan');
   await expect(page.locator('#payloadCode')).toContainText('"modality": "semantic"');
 
-  await page.keyboard.press('+');
+  await page.locator('[data-stage-action="zoom-in"]').click();
   await expect(page.locator('#hudGestureName')).toContainText('Pinch');
 
   // 5. CDP real multi-touch drag & 2-finger pinch starting directly on the center card (#cardGestureLabel)

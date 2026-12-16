@@ -13,13 +13,15 @@
   --text-dark: #f1f5f9;
   --muted-light: #475569;
   --muted-dark: #94a3b8;
-  --accent-light: #0284c7;
+  --accent-light: #0369a1;
   --accent-dark: #38bdf8;
-  --accent-soft-light: rgba(2, 132, 199, 0.12);
+  --accent-ink-light: #ffffff;
+  --accent-ink-dark: #082f49;
+  --accent-soft-light: rgba(3, 105, 161, 0.12);
   --accent-soft-dark: rgba(56, 189, 248, 0.18);
-  --ok-light: #059669;
+  --ok-light: #047857;
   --ok-dark: #34d399;
-  --warn-light: #d97706;
+  --warn-light: #b45309;
   --warn-dark: #fbbf24;
   --danger-light: #dc2626;
   --danger-dark: #f87171;
@@ -35,6 +37,7 @@
   --text: var(--text-light);
   --muted: var(--muted-light);
   --accent: var(--accent-light);
+  --accent-ink: var(--accent-ink-light);
   --accent-soft: var(--accent-soft-light);
   --ok: var(--ok-light);
   --warn: var(--warn-light);
@@ -59,6 +62,7 @@
     --text: var(--text-dark);
     --muted: var(--muted-dark);
     --accent: var(--accent-dark);
+    --accent-ink: var(--accent-ink-dark);
     --accent-soft: var(--accent-soft-dark);
     --ok: var(--ok-dark);
     --warn: var(--warn-dark);
@@ -77,6 +81,7 @@
     --text: light-dark(var(--text-light), var(--text-dark));
     --muted: light-dark(var(--muted-light), var(--muted-dark));
     --accent: light-dark(var(--accent-light), var(--accent-dark));
+    --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
     --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
     --ok: light-dark(var(--ok-light), var(--ok-dark));
     --warn: light-dark(var(--warn-light), var(--warn-dark));
@@ -90,6 +95,11 @@
 *::before,
 *::after {
   box-sizing: border-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 body {
@@ -133,6 +143,27 @@ kbd {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+.skip-link {
+  position: fixed;
+  inset-block-start: 0.5rem;
+  inset-inline-start: 0.5rem;
+  z-index: 100;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.skip-link:not(:focus-visible) {
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  padding: 0;
 }
 
 .topbar {
@@ -244,7 +275,35 @@ summary:focus-visible {
 .btn-primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #ffffff;
+  color: var(--accent-ink);
+}
+
+.a11y-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  border-block-start: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.a11y-controls .a11y-btn {
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.a11y-controls .a11y-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .btn-secondary {

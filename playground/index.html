@@ -8,10 +8,12 @@
     <!-- PLAYGROUND_STYLES -->
   </head>
   <body>
+    <a href="#main-content" class="skip-link">Skip to main content</a>
+
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
-          <a href="./" class="brand-home" aria-label="Back to @gestures overview">← Home</a>
+          <a href="./" class="brand-home" aria-label="Home — back to @gestures overview"><span aria-hidden="true">←</span> Home</a>
           <h1>@gestures <span class="version-pill">V1 Playground</span></h1>
         </div>
         <div class="toolbar-controls">
@@ -24,13 +26,13 @@
             rel="noopener noreferrer"
             class="btn btn-secondary"
           >
-            GitHub ↗
+            GitHub <span aria-hidden="true">↗</span>
           </a>
         </div>
       </div>
     </header>
 
-    <main class="page">
+    <main id="main-content" class="page" tabindex="-1">
       <nav class="preset-bar" aria-label="Quick setup presets" id="presetChips"></nav>
 
       <div class="playground-grid">
@@ -53,8 +55,15 @@
             </header>
 
             <div class="stage-host">
-              <div id="stage" class="stage" tabindex="0" aria-label="Interactive gesture test area. Touch, drag, pinch, rotate, scroll, or use keyboard arrows, plus, minus, and brackets.">
-                <div class="detected-hud" id="detectedHud" data-state="idle" aria-live="polite" aria-atomic="true">
+              <div
+                id="stage"
+                class="stage"
+                role="region"
+                aria-roledescription="interactive gesture canvas"
+                tabindex="0"
+                aria-label="Interactive gesture test area. Touch, drag, pinch, rotate, scroll, or use keyboard arrows, plus, minus, and brackets."
+              >
+                <div class="detected-hud" id="detectedHud" data-state="idle">
                   <span class="hud-state-dot" aria-hidden="true"></span>
                   <div class="hud-copy">
                     <span class="hud-kicker">Detected Gesture</span>
@@ -62,6 +71,7 @@
                   </div>
                   <span class="hud-pill" id="hudStatePill">idle</span>
                 </div>
+                <div id="stageAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
                 <svg id="pointerOverlay" class="pointer-overlay" aria-hidden="true"></svg>
 
@@ -88,6 +98,17 @@
                   <p>Tap or click outside to test deferred <code>setPointerCapture()</code> preservation (W72).</p>
                 </div>
               </div>
+            </div>
+
+            <div class="a11y-controls" role="toolbar" aria-label="Single-pointer transform controls">
+              <button type="button" class="a11y-btn" data-stage-action="pan-left" aria-label="Pan left">←</button>
+              <button type="button" class="a11y-btn" data-stage-action="pan-right" aria-label="Pan right">→</button>
+              <button type="button" class="a11y-btn" data-stage-action="pan-up" aria-label="Pan up">↑</button>
+              <button type="button" class="a11y-btn" data-stage-action="pan-down" aria-label="Pan down">↓</button>
+              <button type="button" class="a11y-btn" data-stage-action="zoom-out" aria-label="Zoom out">−</button>
+              <button type="button" class="a11y-btn" data-stage-action="zoom-in" aria-label="Zoom in">+</button>
+              <button type="button" class="a11y-btn" data-stage-action="rot-ccw" aria-label="Rotate counter-clockwise">↺</button>
+              <button type="button" class="a11y-btn" data-stage-action="rot-cw" aria-label="Rotate clockwise">↻</button>
             </div>
 
             <div class="surface-footer">

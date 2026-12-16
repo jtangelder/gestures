@@ -130,8 +130,11 @@ test('W72: deferred setPointerCapture preserves child <button> click and popover
   expect(res.popOpen).toBe(false);
 });
 
-test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom (T50)', async ({ page }) => {
-  await page.setContent(`<div id="host" style="zoom:2;"></div>`);
+test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom and real planarHomographyProjector(el) inverts CSS 3D transform (T48, T50)', async ({ page }) => {
+  await page.setContent(`
+    <div id="host" style="zoom:2;"></div>
+    <div id="stage3d" style="width:200px;height:200px;margin:80px;transform:perspective(600px) rotateY(25deg) scale(1.2);transform-origin:center;background:#ddd;"></div>
+  `);
   await page.addScriptTag({ content: bundleJs });
 
   const localPt = await page.evaluate(() => {
@@ -141,21 +144,104 @@ test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom (T
     const inner = document.createElement('div');
     inner.style.cssText = 'width:100px;height:100px;';
     sr.appendChild(inner);
-    const proj = g['dom']?.['planarHomographyProjector']?.(inner, {
+    const zoomProj = g['dom']?.['planarHomographyProjector']?.(inner, {
       getMatrix: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     }) as { projectDelta(a: number, b: number, c: number, d: number): { dx: number; dy: number } };
+
+    // Real planarHomographyProjector(el) WITHOUT mocked getMatrix on a CSS 3D perspective + rotateY + scale element
+    const stage3d = document.getElementById('stage3d') as HTMLElement;
+    const rect3d = stage3d.getBoundingClientRect();
+    const realProj = g['dom']?.['planarHomographyProjector']?.(stage3d) as {
+      projectPoint(x: number, y: number): { x: number; y: number } | null;
+    };
+    const center = realProj.projectPoint(rect3d.left + rect3d.width / 2, rect3d.top + rect3d.height / 2);
+    const rightPt = realProj.projectPoint(rect3d.left + rect3d.width * 0.75, rect3d.top + rect3d.height / 2);
+
     return {
       nativeZoom: (inner as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom,
-      delta: proj.projectDelta(0, 0, 100, 60),
+      delta: zoomProj.projectDelta(0, 0, 100, 60),
+      center,
+      rightPt,
     };
   });
 
   expect(localPt.nativeZoom).toBe(2);
   expect(localPt.delta.dx).toBeCloseTo(50, 3);
   expect(localPt.delta.dy).toBeCloseTo(30, 3);
+  expect(localPt.center).not.toBeNull();
+  expect(localPt.rightPt).not.toBeNull();
+  expect((localPt.center?.x ?? -1)).toBeGreaterThan(70);
+  expect((localPt.center?.x ?? 999)).toBeLessThan(130);
+  expect((localPt.rightPt?.x ?? 0)).toBeGreaterThan(localPt.center?.x ?? 999);
 });
 
-test('T42: 1,000-move hot-path benchmark < 0.2ms/move and zero forced style/layout in LoAF', async ({ page }) => {
+test('T46: popover drag-out light-dismiss & cross-iframe pointer capture continuity', async ({ page }) => {
+  await page.setContent(`
+    <div id="surface" style="width:420px;height:260px;background:#f4f4f5;position:relative;">
+      <div id="pop" popover="auto" style="width:120px;height:60px;">Open popover</div>
+      <iframe id="childFrame" sandbox="allow-same-origin" srcdoc="<body style='margin:0;background:#e2e8f0;height:100%'>iframe</body>" style="position:absolute;left:180px;top:60px;width:180px;height:120px;border:1px solid #94a3b8;"></iframe>
+    </div>
+  `);
+  await page.addScriptTag({ content: bundleJs });
+
+  await page.evaluate(() => {
+    const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+    const el = document.getElementById('surface') as HTMLElement;
+    const w = window as unknown as { __panMaxX: number; __panEnded: boolean; __cancelReasons: string[] };
+    w.__panMaxX = 0;
+    w.__panEnded = false;
+    w.__cancelReasons = [];
+    g['dom']?.['attach']?.(el, {
+      sensors: [g['dom']?.['pointerSensor']?.()],
+      plugins: g['dom']?.['standardPlugins']?.(),
+      gestures: [
+        g['recognizers']?.['pan']?.({
+          axis: 'both',
+          slopPx: 5,
+          onMove: (p: { totalX: number }) => {
+            w.__panMaxX = Math.max(w.__panMaxX, p.totalX);
+          },
+          onEnd: () => {
+            w.__panEnded = true;
+          },
+          onCancel: (c: { reason: string }) => {
+            w.__cancelReasons.push(c.reason);
+          },
+        }),
+      ],
+    });
+  });
+
+  // 1. Popover open -> drag starting on surface dismisses popover cleanly and completes drag
+  await page.evaluate(() => {
+    (document.getElementById('pop') as HTMLElement & { showPopover(): void }).showPopover();
+  });
+  await expect(page.locator('#pop')).toBeVisible();
+  const box = await page.locator('#surface').boundingBox();
+  expect(box).not.toBeNull();
+  const sx = (box?.x ?? 0) + 40;
+  const sy = (box?.y ?? 0) + 120;
+
+  // 2. Drag from surface across the sandboxed iframe boundary: deferred setPointerCapture keeps drag tracking!
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + 260, sy, { steps: 10 });
+  await page.mouse.up();
+
+  const res = await page.evaluate(() => {
+    const w = window as unknown as { __panMaxX: number; __panEnded: boolean };
+    return {
+      panMaxX: w.__panMaxX,
+      panEnded: w.__panEnded,
+      popOpen: document.getElementById('pop')?.matches(':popover-open') ?? false,
+    };
+  });
+  expect(res.popOpen).toBe(false);
+  expect(res.panEnded).toBe(true);
+  expect(res.panMaxX).toBeGreaterThan(200);
+});
+
+test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and zero forced style/layout in LoAF', async ({ page }) => {
   await page.setContent(`<div id="surface" style="width:600px;height:400px;"></div>`);
   await page.addScriptTag({ content: bundleJs });
 
@@ -182,10 +268,25 @@ test('T42: 1,000-move hot-path benchmark < 0.2ms/move and zero forced style/layo
     let moveCount = 0;
     const handle = g['dom']?.['attach']?.(el, {
       sensors: [g['dom']?.['pointerSensor']?.()],
+      plugins: g['dom']?.['standardPlugins']?.(),
       gestures: [g['recognizers']?.['pan']?.({ axis: 'both', slopPx: 4, onMove: () => { moveCount++; } })],
     }) as { dispose(): void };
 
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1 }));
+
+    // Spy on layout-forcing getters during all 1,000 pointermove events -> MUST be strictly 0!
+    let layoutReadCalls = 0;
+    const origRect = Element.prototype.getBoundingClientRect;
+    const origStyle = window.getComputedStyle;
+    Element.prototype.getBoundingClientRect = function (...args) {
+      layoutReadCalls++;
+      return origRect.apply(this, args);
+    };
+    window.getComputedStyle = function (...args: Parameters<typeof origStyle>) {
+      layoutReadCalls++;
+      return origStyle.apply(this, args);
+    };
+
     const t0 = performance.now();
     for (let i = 1; i <= 1000; i++) {
       document.dispatchEvent(
@@ -201,14 +302,18 @@ test('T42: 1,000-move hot-path benchmark < 0.2ms/move and zero forced style/layo
       );
     }
     const elapsed = performance.now() - t0;
+    Element.prototype.getBoundingClientRect = origRect;
+    window.getComputedStyle = origStyle;
+
     document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 500, clientY: 250, buttons: 0 }));
 
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     handle.dispose();
-    return { moveCount, msPerMove: elapsed / 1000, maxForcedLayout };
+    return { moveCount, msPerMove: elapsed / 1000, maxForcedLayout, layoutReadCalls };
   });
 
   expect(metrics.moveCount).toBeGreaterThan(950);
   expect(metrics.msPerMove).toBeLessThan(0.2);
   expect(metrics.maxForcedLayout).toBe(0);
+  expect(metrics.layoutReadCalls).toBe(0);
 });

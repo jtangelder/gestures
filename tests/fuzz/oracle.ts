@@ -185,13 +185,13 @@ export class GestureOracle {
         const myIdx = this.#indexById.get(ev.recognizerId);
         if (myIdx !== undefined && !this.#allowMidEmitInterrupt) {
           const simSet = this.#plan.simultaneousWith[myIdx];
-          const myPred = this.#plan.sequencePredecessor[myIdx];
+          const myPreds = this.#plan.sequencePredecessors[myIdx];
           for (const [peerId, peerKind] of this.#activeContinuous) {
             if (peerId === ev.recognizerId) continue;
             const peerIdx = this.#indexById.get(peerId);
             if (peerIdx === undefined) continue;
-            const peerPred = this.#plan.sequencePredecessor[peerIdx];
-            if (!simSet?.has(peerIdx) && myPred !== peerIdx && peerPred !== myIdx) {
+            const peerPreds = this.#plan.sequencePredecessors[peerIdx];
+            if (!simSet?.has(peerIdx) && !myPreds?.has(peerIdx) && !peerPreds?.has(myIdx)) {
               this.violations.push(
                 `${label}: active concurrently with non-simultaneous peer ${peerKind}[${peerId}]`,
               );

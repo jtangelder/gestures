@@ -116,6 +116,7 @@ function boot(): void {
   const detectedHud = byId<HTMLElement>('detectedHud');
   const hudGestureName = byId<HTMLElement>('hudGestureName');
   const hudStatePill = byId<HTMLElement>('hudStatePill');
+  const stageAnnouncer = document.getElementById('stageAnnouncer');
 
   const telGesture = byId<HTMLElement>('telGesture');
   const telModality = byId<HTMLElement>('telModality');
@@ -222,6 +223,9 @@ function boot(): void {
     hudGestureName.textContent = name;
     hudStatePill.textContent = state;
     cardGestureLabel.textContent = name;
+    if (stageAnnouncer && state !== 'changed') {
+      stageAnnouncer.textContent = `${name} (${state})`;
+    }
 
     telGesture.textContent = name;
     telModality.textContent = `${modality} · ${state}`;
@@ -704,7 +708,12 @@ function boot(): void {
         } else if (frame.kind === 'semantic') {
           pushLog('frame', `semantic:${frame.action}`, `trusted=${frame.isTrusted}`);
         }
-        if (activeContacts.length === 0) syncAnomalies();
+        if (
+          (frame.kind === 'direct' && (frame.phase === 'up' || frame.phase === 'cancel') && activeContacts.length === 0) ||
+          (frame.kind === 'indirect' && frame.phase === 'end')
+        ) {
+          syncAnomalies();
+        }
       },
     });
 
@@ -750,7 +759,9 @@ function boot(): void {
   };
 
   const patchConfig = (patch: Partial<PlaygroundConfig>) => {
-    config = { ...config, ...patch, preset: 'custom' };
+    const next: PlaygroundConfig = { ...config, ...patch, preset: 'custom' };
+    // Ensure sequence(hold, pan) cannot stay stranded when Hold is disabled
+    config = next.enableHold ? next : { ...next, sequenceHoldToPan: false };
     mountEngine();
   };
 
@@ -795,6 +806,23 @@ function boot(): void {
 
   centerBtn.addEventListener('click', () => stageCtrl.reset(true));
 
+  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed through handle.trigger()
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-stage-action]')) {
+    btn.addEventListener('click', () => {
+      if (!handle) return;
+      const action = btn.dataset['stageAction'];
+      const t = performance.now();
+      if (action === 'pan-left') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: t, isTrusted: true });
+      else if (action === 'pan-right') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 24, deltaY: 0, timeStamp: t, isTrusted: true });
+      else if (action === 'pan-up') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -24, timeStamp: t, isTrusted: true });
+      else if (action === 'pan-down') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: t, isTrusted: true });
+      else if (action === 'zoom-in') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: t, isTrusted: true });
+      else if (action === 'zoom-out') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1 / 1.2, timeStamp: t, isTrusted: true });
+      else if (action === 'rot-cw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: Math.PI / 12, timeStamp: t, isTrusted: true });
+      else if (action === 'rot-ccw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: -Math.PI / 12, timeStamp: t, isTrusted: true });
+    });
+  }
+
   childButton.addEventListener('click', () => {
     childClicks++;
     childClickCount.textContent = String(childClicks);
@@ -817,19 +845,31 @@ function boot(): void {
 
   copyPayloadBtn.addEventListener('click', () => {
     if (!lastPayloadJson) return;
-    void navigator.clipboard?.writeText(lastPayloadJson).then(() => {
-      copyPayloadBtn.textContent = 'Copied!';
-      setTimeout(() => { copyPayloadBtn.textContent = 'Copy JSON'; }, 1200);
-    });
+    void navigator.clipboard
+      ?.writeText(lastPayloadJson)
+      .then(() => {
+        copyPayloadBtn.textContent = 'Copied!';
+        setTimeout(() => { copyPayloadBtn.textContent = 'Copy JSON'; }, 1200);
+      })
+      .catch(() => {
+        copyPayloadBtn.textContent = 'Copy failed';
+        setTimeout(() => { copyPayloadBtn.textContent = 'Copy JSON'; }, 1200);
+      });
   });
 
   copyTraceBtn.addEventListener('click', () => {
     const jsonl = serializeTrace(recordedFrames);
     if (!jsonl) return;
-    void navigator.clipboard?.writeText(jsonl).then(() => {
-      copyTraceBtn.textContent = 'Copied JSONL!';
-      setTimeout(() => { copyTraceBtn.textContent = 'Copy JSONL'; }, 1200);
-    });
+    void navigator.clipboard
+      ?.writeText(jsonl)
+      .then(() => {
+        copyTraceBtn.textContent = 'Copied JSONL!';
+        setTimeout(() => { copyTraceBtn.textContent = 'Copy JSONL'; }, 1200);
+      })
+      .catch(() => {
+        copyTraceBtn.textContent = 'Copy failed';
+        setTimeout(() => { copyTraceBtn.textContent = 'Copy JSONL'; }, 1200);
+      });
   });
 
   mountEngine();

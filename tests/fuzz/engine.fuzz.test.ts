@@ -12,55 +12,54 @@ import {
 import { createManualClock } from '@gestures/core/testing';
 import {
   applyFocalTransform,
+  decayHitBoundary,
   OneEuroFilter2D,
+  projectAndroidSpline,
+  projectDecay,
   rubberBand,
   rubberBandInverse,
   Spring,
 } from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap, transform } from '@gestures/recognizers';
-
-function assertAllNumbersFinite(obj: unknown): void {
-  if (typeof obj === 'number') {
-    expect(Number.isFinite(obj)).toBe(true);
-    return;
-  }
-  if (obj && typeof obj === 'object') {
-    for (const v of Object.values(obj as Record<string, unknown>)) {
-      if (typeof v === 'number') expect(Number.isFinite(v)).toBe(true);
-    }
-  }
-}
+import { GestureOracle } from './oracle.js';
 
 describe('T41: 10,000-run fast-check property fuzzing (Zero NaN, Zero Stuck State, Zero Crashes)', () => {
-  it('fuzzes GestureSession + all built-in recognizers across 5,000 chaotic multi-modal event sequences', () => {
+  it('fuzzes GestureSession + GestureOracle across 5,000 chaotic multi-modal event sequences (including hostile NaN/Infinity)', () => {
+    const arbHostileCoord = fc.oneof(
+      { weight: 20, arbitrary: fc.double({ min: -500, max: 1500, noNaN: true, noDefaultInfinity: true }) },
+      { weight: 1, arbitrary: fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1e308) },
+    );
     const stepArb = fc.record({
       kind: fc.constantFrom<'down' | 'move' | 'up' | 'cancel' | 'wheel' | 'pinch' | 'semantic' | 'tick'>(
         'down', 'move', 'up', 'cancel', 'wheel', 'pinch', 'semantic', 'tick',
       ),
       id: fc.integer({ min: 1, max: 4 }),
-      x: fc.double({ min: -500, max: 1500, noNaN: true, noDefaultInfinity: true }),
-      y: fc.double({ min: -500, max: 1500, noNaN: true, noDefaultInfinity: true }),
+      x: arbHostileCoord,
+      y: arbHostileCoord,
       dt: fc.integer({ min: -5, max: 120 }),
-      scale: fc.double({ min: 0.5, max: 2.0, noNaN: true, noDefaultInfinity: true }),
+      scale: fc.oneof(
+        { weight: 20, arbitrary: fc.double({ min: 0.5, max: 2.0, noNaN: true, noDefaultInfinity: true }) },
+        { weight: 1, arbitrary: fc.constantFrom(0, -1, Number.NaN, Number.POSITIVE_INFINITY) },
+      ),
     });
 
     fc.assert(
       fc.property(fc.array(stepArb, { minLength: 1, maxLength: 18 }), (steps) => {
         const clock = createManualClock(0);
+        const gestures = race(
+          exclusive(tap({ taps: 2 }), tap({ taps: 1 })),
+          simultaneous(pan({ axis: 'lock', breakoutDistancePx: 25 }), pinch(), rotate()),
+          swipe(),
+          hold({ delayMs: 200 }),
+          quickScale(),
+          transform({ minScale: 0.25, maxScale: 4 }),
+        );
+        const oracle = new GestureOracle(gestures);
         const session = new GestureSession({
           clock,
           metrics: { width: 400, height: 400 },
-          gestures: race(
-            exclusive(tap({ taps: 2 }), tap({ taps: 1 })),
-            simultaneous(pan({ axis: 'lock', breakoutDistancePx: 25 }), pinch(), rotate()),
-            swipe(),
-            hold({ delayMs: 200 }),
-            quickScale(),
-            transform({ minScale: 0.25, maxScale: 4 }),
-          ),
-          onEmit: (ev) => {
-            assertAllNumbersFinite(ev.payload);
-          },
+          gestures,
+          onEmit: oracle.onEmit,
         });
 
         const active = new Map<number, DirectContact>();
@@ -197,7 +196,7 @@ describe('T41: 10,000-run fast-check property fuzzing (Zero NaN, Zero Stuck Stat
           modifiers: 2,
         });
         clock.advance(1000);
-        expect(session.isActive).toBe(false);
+        oracle.assertAll({ checkQuiescence: true, session });
         session.dispose();
         expect(session.isDisposed).toBe(true);
       }),
@@ -205,7 +204,12 @@ describe('T41: 10,000-run fast-check property fuzzing (Zero NaN, Zero Stuck Stat
     );
   });
 
-  it('fuzzes @gestures/physics invariants across 5,000 arbitrary parameter combinations', () => {
+  it('fuzzes @gestures/physics invariants across 5,000 randomized + hostile parameter combinations', () => {
+    const arbHostile = fc.oneof(
+      { weight: 10, arbitrary: fc.double({ min: -5000, max: 5000, noNaN: true, noDefaultInfinity: true }) },
+      { weight: 1, arbitrary: fc.constantFrom(0, -0, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 1e308) },
+    );
+
     fc.assert(
       fc.property(
         fc.double({ min: -5000, max: 5000, noNaN: true, noDefaultInfinity: true }),
@@ -213,31 +217,73 @@ describe('T41: 10,000-run fast-check property fuzzing (Zero NaN, Zero Stuck Stat
         fc.double({ min: -2, max: 2, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: 0.01, max: 5, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: 0, max: 10, noNaN: true, noDefaultInfinity: true }),
-        (offset, dim, bounce, duration, t) => {
+        fc.double({ min: 0.1, max: 10, noNaN: true, noDefaultInfinity: true }),
+        fc.double({ min: -Math.PI, max: Math.PI, noNaN: true, noDefaultInfinity: true }),
+        arbHostile,
+        (offset, dim, bounce, duration, t, deltaScale, deltaRot, hostile) => {
+          // 1. Rubber-band round-trip & asymptote invariants
           const b = rubberBand(offset, dim, 0.55);
           expect(Number.isFinite(b)).toBe(true);
           expect(Math.abs(b)).toBeLessThan(dim);
           const inv = rubberBandInverse(b, dim, 0.55);
           expect(Number.isFinite(inv)).toBe(true);
           expect(Math.abs(inv - offset)).toBeLessThan(1e-5 * Math.max(1, Math.abs(offset)));
+          expect(Number.isFinite(rubberBand(hostile, dim, 0.55))).toBe(true);
+          expect(Number.isFinite(rubberBandInverse(hostile, dim, 0.55))).toBe(true);
 
+          // 2. Spring stability across regular and hostile params
           const sp = new Spring({ duration, bounce, from: 0, to: 100, velocity: offset });
           const sample = sp.evaluate(t);
           expect(Number.isFinite(sample.value)).toBe(true);
           expect(Number.isFinite(sample.velocity)).toBe(true);
+          const spHostile = new Spring({ duration: hostile, bounce: hostile, from: hostile, to: 0, velocity: hostile });
+          const hs = spHostile.evaluate(hostile);
+          expect(Number.isFinite(hs.value) && Number.isFinite(hs.velocity)).toBe(true);
 
+          // 3. Randomized applyFocalTransform invariants (scale bounds, finite output, zero drift at clamped ceiling)
+          const minScale = 0.25;
+          const maxScale = 4;
           const cam = applyFocalTransform(
-            { x: 0, y: 0, scale: 4, rotationRad: 0 },
-            { prevFocalX: 100, prevFocalY: 100, focalX: 100, focalY: 100, deltaScale: 2, deltaRotationRad: 0 },
-            { minScale: 0.5, maxScale: 4 },
+            { x: offset * 0.1, y: dim * 0.1, scale: Math.min(maxScale, Math.max(minScale, duration)), rotationRad: bounce },
+            {
+              prevFocalX: offset * 0.05,
+              prevFocalY: dim * 0.05,
+              focalX: offset * 0.05 + 10,
+              focalY: dim * 0.05 - 5,
+              deltaScale,
+              deltaRotationRad: deltaRot,
+            },
+            { minScale, maxScale },
           );
-          expect(cam.x).toBeCloseTo(0, 8);
-          expect(cam.y).toBeCloseTo(0, 8);
+          expect(Number.isFinite(cam.x) && Number.isFinite(cam.y)).toBe(true);
+          expect(cam.scale).toBeGreaterThanOrEqual(minScale - 1e-9);
+          expect(cam.scale).toBeLessThanOrEqual(maxScale + 1e-9);
+          expect(Number.isFinite(cam.rotationRad)).toBe(true);
 
+          // Zero focal drift when scale is already at ceiling and focal point does not move
+          const clampedCam = applyFocalTransform(
+            { x: offset * 0.1, y: dim * 0.1, scale: maxScale, rotationRad: 0 },
+            { prevFocalX: dim, prevFocalY: offset, focalX: dim, focalY: offset, deltaScale: 2, deltaRotationRad: 0 },
+            { minScale, maxScale },
+          );
+          expect(clampedCam.x).toBeCloseTo(offset * 0.1, 6);
+          expect(clampedCam.y).toBeCloseTo(dim * 0.1, 6);
+
+          // 4. Decay & Android spline finiteness under hostile inputs
+          expect(Number.isFinite(projectDecay(hostile, offset))).toBe(true);
+          const hit = decayHitBoundary(0, offset, dim);
+          if (hit.hit) {
+            expect(Number.isFinite(hit.timeSec) && Number.isFinite(hit.velocity)).toBe(true);
+          }
+          const spl = projectAndroidSpline(hostile);
+          expect(Number.isFinite(spl.distance) && Number.isFinite(spl.durationMs)).toBe(true);
+
+          // 5. OneEuroFilter2D duplicate timestamp & hostile input guards
           const f = new OneEuroFilter2D();
           const p1 = f.filter(t * 100, offset, dim);
-          const p2 = f.filter(t * 100, offset + 10, dim + 10); // duplicate timestamp guard
-          expect(Number.isFinite(p1.x) && Number.isFinite(p2.x)).toBe(true);
+          const p2 = f.filter(t * 100, offset + 10, dim + 10);
+          const p3 = f.filter(hostile, hostile, hostile);
+          expect(Number.isFinite(p1.x) && Number.isFinite(p2.x) && Number.isFinite(p3.x)).toBe(true);
         },
       ),
       { numRuns: 5000 },

@@ -13,15 +13,15 @@
   --text-dark: #f1f5f9;
   --muted-light: #475569;
   --muted-dark: #94a3b8;
-  --accent-light: #0284c7;
+  --accent-light: #0369a1;
   --accent-dark: #38bdf8;
   --accent-ink-light: #ffffff;
   --accent-ink-dark: #082f49;
-  --accent-soft-light: rgba(2, 132, 199, 0.11);
+  --accent-soft-light: rgba(3, 105, 161, 0.11);
   --accent-soft-dark: rgba(56, 189, 248, 0.16);
-  --ok-light: #059669;
+  --ok-light: #047857;
   --ok-dark: #34d399;
-  --warn-light: #d97706;
+  --warn-light: #b45309;
   --warn-dark: #fbbf24;
   --grid-light: rgba(15, 23, 42, 0.06);
   --grid-dark: rgba(248, 250, 252, 0.06);
@@ -942,3 +942,33 @@ a {
 .footer-links a:hover {
   text-decoration: underline;
 }
+
+.a11y-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.75rem;
+  border-block-start: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.a11y-controls .a11y-btn {
+  min-inline-size: 2rem;
+  min-block-size: 2rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.a11y-controls .a11y-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+

@@ -64,6 +64,19 @@ function withExternalConsumer<T>(fn: (consumerDir: string) => T | Promise<T>): P
     const shortName = pkg.name.replace('@gestures/', '');
     symlinkSync(path.join(rootDir, pkg.dir), path.join(scopeDir, shortName), 'dir');
   }
+  // Link peer framework types so external consumer tsc checks cover all 6 framework adapters too
+  for (const peer of ['react', 'vue', 'svelte', 'solid-js', 'lit']) {
+    const src = path.join(rootDir, 'node_modules', peer);
+    if (existsSync(src)) symlinkSync(src, path.join(consumerDir, 'node_modules', peer), 'dir');
+  }
+  const typesScope = path.join(consumerDir, 'node_modules', '@types');
+  mkdirSync(typesScope, { recursive: true });
+  const reactTypes = path.join(rootDir, 'node_modules', '@types', 'react');
+  if (existsSync(reactTypes)) symlinkSync(reactTypes, path.join(typesScope, 'react'), 'dir');
+  const angularScope = path.join(consumerDir, 'node_modules', '@angular');
+  mkdirSync(angularScope, { recursive: true });
+  const angularCore = path.join(rootDir, 'node_modules', '@angular', 'core');
+  if (existsSync(angularCore)) symlinkSync(angularCore, path.join(angularScope, 'core'), 'dir');
 
   return Promise.resolve()
     .then(() => fn(consumerDir))
@@ -311,7 +324,7 @@ export function mount(el) {
         'webkit-gesture',
         'force-touch',
         'pointer-lock',
-        'PlanarHomographyProjector',
+        'planar-homography',
         'PalmGuard',
         'OneEuroFilter2D',
       ]) {
@@ -576,6 +589,65 @@ export function runPure(): number {
       const resPure = runTsc(pureCfg);
       expect(resPure.status, `Pure ES2022 zero-DOM consumer tsc failed:\n${resPure.stdout}\n${resPure.stderr}`).toBe(0);
 
+      // 3. Valid external consumer exercising published .d.ts of ALL 6 framework adapters
+      writeFileSync(
+        path.join(consumerDir, 'valid-adapters.ts'),
+        `
+import type { RefObject } from 'react';
+import type { Ref as VueRef } from 'vue';
+import type { ElementRef } from '@angular/core';
+import { useGestures as useReactGestures, useGestureRef, type AttachOptions } from '@gestures/react';
+import { useGestures as useVueGestures, vGesture, type VueGestureReturn } from '@gestures/vue';
+import { gestures as svelteGestures, createGestureAttachment } from '@gestures/svelte';
+import { createGestures, gestureDirective } from '@gestures/solid';
+import { injectGestures, type AngularGestureRef } from '@gestures/angular';
+import { GestureController, type GestureLitHost, type LitSemanticAction } from '@gestures/lit';
+import { tap } from '@gestures/recognizers';
+
+export function checkAdapters(
+  reactRef: RefObject<HTMLDivElement | null>,
+  vueRef: VueRef<Element | null>,
+  el: HTMLElement,
+  ngRef: ElementRef<Element>,
+  litHost: GestureLitHost,
+): void {
+  const opts: AttachOptions = { gestures: [tap()] };
+  void useReactGestures(reactRef, opts);
+  void useGestureRef(opts);
+  const v: VueGestureReturn = useVueGestures(vueRef, () => opts);
+  void v;
+  void vGesture;
+  void svelteGestures(el, opts);
+  void createGestureAttachment(() => opts);
+  void createGestures(() => el, () => opts);
+  gestureDirective(el, () => opts);
+  const ng: AngularGestureRef = injectGestures(ngRef, opts);
+  void ng;
+  const ctrl = new GestureController(litHost, opts);
+  const act: LitSemanticAction = { kind: 'semantic', action: 'tap', timeStamp: 0, isTrusted: true };
+  ctrl.trigger(act);
+}
+`,
+      );
+      const adaptersCfg = path.join(consumerDir, 'tsconfig.adapters.json');
+      writeFileSync(
+        adaptersCfg,
+        JSON.stringify({
+          compilerOptions: {
+            target: 'ES2022',
+            module: 'ESNext',
+            moduleResolution: 'Bundler',
+            lib: ['ES2022', 'DOM'],
+            strict: true,
+            exactOptionalPropertyTypes: true,
+            skipLibCheck: true,
+          },
+          files: ['valid-adapters.ts'],
+        }),
+      );
+      const resAdapters = runTsc(adaptersCfg);
+      expect(resAdapters.status, `Adapters .d.ts tsc failed:\n${resAdapters.stdout}\n${resAdapters.stderr}`).toBe(0);
+
       // Negative type checks (verify published .d.ts catches all 4 invalid consumer patterns in one tsc run)
       const negativeCases: ReadonlyArray<{ name: string; code: string; expectedCode: string }> = [
         {
@@ -662,6 +734,7 @@ export function runPure(): number {
         expect(filePaths, `${pkg.name} tarball README.md`).toContain('README.md');
         expect(filePaths, `${pkg.name} tarball dist/index.mjs`).toContain('dist/index.mjs');
         expect(filePaths, `${pkg.name} tarball dist/index.d.ts`).toContain('dist/index.d.ts');
+        expect(filePaths.some((p) => p.endsWith('.d.ts.map')), `${pkg.name} no dangling .d.ts.map`).toBe(false);
         expect(filePaths.some((p) => p.startsWith('src/') || p.startsWith('test/')), `${pkg.name} no src/test leaks`).toBe(false);
 
         const packedManifestRaw = execFileSync(

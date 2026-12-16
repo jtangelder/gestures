@@ -52,7 +52,8 @@ import { hold, pan } from '@gestures/recognizers';
 const clearState = () => cardEl.classList.remove('pressing', 'lifted');
 
 // Hold 300ms to lift a card, then hand the active contact straight to pan()
-// without lifting the finger or hijacking normal page scroll:
+// without lifting the finger (use axis: 'x' or touchActionMode: 'manual' if
+// native vertical page scroll must remain active on touchscreens):
 attach(cardEl, {
   sensors: standardSensors(),
   plugins: standardPlugins(),
@@ -373,14 +374,24 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     copyBtn.addEventListener('click', () => {
       const text = example.code;
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        void navigator.clipboard.writeText(text).then(() => {
-          copyBtn.textContent = 'Copied';
-          statusLive.textContent = `Copied ${example.label} code example`;
-          if (resetCopyTimer) clearTimeout(resetCopyTimer);
-          resetCopyTimer = setTimeout(() => {
-            copyBtn.textContent = 'Copy';
-          }, 1500);
-        });
+        void navigator.clipboard
+          .writeText(text)
+          .then(() => {
+            copyBtn.textContent = 'Copied';
+            statusLive.textContent = `Copied ${example.label} code example`;
+            if (resetCopyTimer) clearTimeout(resetCopyTimer);
+            resetCopyTimer = setTimeout(() => {
+              copyBtn.textContent = 'Copy';
+            }, 1500);
+          })
+          .catch(() => {
+            copyBtn.textContent = 'Copy failed';
+            statusLive.textContent = 'Clipboard permission denied';
+            if (resetCopyTimer) clearTimeout(resetCopyTimer);
+            resetCopyTimer = setTimeout(() => {
+              copyBtn.textContent = 'Copy';
+            }, 1500);
+          });
       }
     });
 

@@ -179,8 +179,8 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
     makeGroup(
       'Two-Stage Hold',
       makeRow(
-        makeCheck('Hold', cfg.enableHold, (v) => onPatch({ enableHold: v })),
-        makeCheck('sequence(hold, pan)', cfg.sequenceHoldToPan, (v) => onPatch({ sequenceHoldToPan: v })),
+        makeCheck('Hold', cfg.enableHold, (v) => onPatch({ enableHold: v, ...(v ? {} : { sequenceHoldToPan: false }) })),
+        makeCheck('sequence(hold, pan)', cfg.sequenceHoldToPan, (v) => onPatch({ sequenceHoldToPan: v }), !cfg.enableHold),
       ),
       makeGrid(
         makeNumber('Highlight (ms)', cfg.holdHighlightMs, 0, 400, 25, (v) => onPatch({ holdHighlightMs: v })),

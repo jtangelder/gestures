@@ -42,6 +42,7 @@ function mountHeroDemo(): () => void {
   const hud = document.getElementById('heroHud') as HTMLDivElement | null;
   const hudLabel = document.getElementById('heroGestureLabel') as HTMLElement | null;
   const hudBadge = document.getElementById('heroStateBadge') as HTMLElement | null;
+  const announcer = document.getElementById('heroAnnouncer') as HTMLElement | null;
   const modeDesc = document.getElementById('heroModeDesc') as HTMLElement | null;
   const modeCanvasBtn = document.getElementById('modeCanvasBtn') as HTMLButtonElement | null;
   const modeSequenceBtn = document.getElementById('modeSequenceBtn') as HTMLButtonElement | null;
@@ -93,6 +94,10 @@ function mountHeroDemo(): () => void {
     hud.dataset['state'] = state;
     hudLabel.textContent = label;
     hudBadge.textContent = badge;
+    // Announce discrete milestones via dedicated sr-only live region (never spam 60 Hz active moves)
+    if (announcer && state === 'recognized') {
+      announcer.textContent = label;
+    }
   };
 
   const clampSpringVel = (v: number) => Math.max(-900, Math.min(900, v));
@@ -452,8 +457,26 @@ function mountHeroDemo(): () => void {
     clearHoldStyles();
     cardTitle.textContent = mode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
     setHud('Reset to origin', 'idle', 'idle');
+    if (announcer) announcer.textContent = 'Reset to origin';
     springToRest();
   });
+
+  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed through handle.trigger()
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-hero-action]')) {
+    btn.addEventListener('click', () => {
+      if (!handle) return;
+      const action = btn.dataset['heroAction'];
+      const t = performance.now();
+      if (action === 'pan-left') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: t, isTrusted: true });
+      else if (action === 'pan-right') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 24, deltaY: 0, timeStamp: t, isTrusted: true });
+      else if (action === 'pan-up') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -24, timeStamp: t, isTrusted: true });
+      else if (action === 'pan-down') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: t, isTrusted: true });
+      else if (action === 'zoom-in') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: t, isTrusted: true });
+      else if (action === 'zoom-out') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1 / 1.2, timeStamp: t, isTrusted: true });
+      else if (action === 'rot-cw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: Math.PI / 12, timeStamp: t, isTrusted: true });
+      else if (action === 'rot-ccw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: -Math.PI / 12, timeStamp: t, isTrusted: true });
+    });
+  }
 
   mountMode('canvas');
 

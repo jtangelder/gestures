@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="Zero-dependency TypeScript gesture engine unifying touchscreens, trackpads, styluses, mice, Pointer Lock, and WCAG 2.2 AA assistive inputs around a 2.79 KB pure ES2022 microkernel."
+      content="Zero-dependency TypeScript gesture engine unifying touchscreens, trackpads, styluses, mice, Pointer Lock, and WCAG 2.2 AA assistive inputs around a 3.59 KB pure ES2022 microkernel."
     />
     <title>@gestures — Modern Gesture Engine for the Web</title>
     <!-- SITE_STYLES -->
@@ -45,7 +45,7 @@
       <section class="hero-section">
         <div class="container hero-grid">
           <div class="hero-copy">
-            <p class="eyebrow">Pure ES2022 · 2.79 KB core brotli · Zero runtime dependencies</p>
+            <p class="eyebrow">Pure ES2022 · 3.59 KB core brotli · Zero runtime dependencies</p>
             <h1>Modern gesture recognition for every web input</h1>
             <p class="hero-lead">
               A greenfield, zero-legacy TypeScript gesture engine unifying touchscreens, laptop
@@ -68,15 +68,15 @@
             <dl class="hero-stats" aria-label="Verified engineering metrics">
               <div class="stat-item">
                 <dt>Core kernel</dt>
-                <dd>2.79 KB</dd>
+                <dd>3.59 KB</dd>
               </div>
               <div class="stat-item">
                 <dt>DOM + pointer</dt>
-                <dd>2.20 KB</dd>
+                <dd>3.22 KB</dd>
               </div>
               <div class="stat-item">
                 <dt>120 Hz pan</dt>
-                <dd>12.6 µs</dd>
+                <dd>14.5 µs</dd>
               </div>
               <div class="stat-item">
                 <dt>Runtime deps</dt>
@@ -111,6 +111,8 @@
             <div
               id="heroStage"
               class="hero-stage"
+              role="region"
+              aria-roledescription="interactive gesture canvas"
               tabindex="0"
               aria-label="Interactive gesture canvas. Drag, tap, double-tap, pinch, rotate, hold, scroll on a trackpad, or use keyboard arrows, plus, minus, and brackets."
             >
@@ -118,13 +120,12 @@
                 id="heroHud"
                 class="hero-hud"
                 data-state="idle"
-                aria-live="polite"
-                aria-atomic="true"
               >
                 <span class="hud-dot" aria-hidden="true"></span>
                 <span id="heroGestureLabel" class="hud-label">Ready — drag, swipe, pinch, tap, or scroll</span>
                 <span id="heroStateBadge" class="hud-badge">idle</span>
               </div>
+              <div id="heroAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 
               <svg id="heroOverlay" class="hero-overlay" aria-hidden="true"></svg>
 
@@ -133,6 +134,17 @@
                 <span id="heroCardMeta" class="card-meta">(0, 0) px · 1.00× · 0.0°</span>
                 <small id="heroCardHint">Touch, trackpad pinch/scroll, pen, mouse, or keyboard</small>
               </div>
+            </div>
+
+            <div class="a11y-controls" role="toolbar" aria-label="Single-pointer transform controls">
+              <button type="button" class="a11y-btn" data-hero-action="pan-left" aria-label="Pan left">←</button>
+              <button type="button" class="a11y-btn" data-hero-action="pan-right" aria-label="Pan right">→</button>
+              <button type="button" class="a11y-btn" data-hero-action="pan-up" aria-label="Pan up">↑</button>
+              <button type="button" class="a11y-btn" data-hero-action="pan-down" aria-label="Pan down">↓</button>
+              <button type="button" class="a11y-btn" data-hero-action="zoom-out" aria-label="Zoom out">−</button>
+              <button type="button" class="a11y-btn" data-hero-action="zoom-in" aria-label="Zoom in">+</button>
+              <button type="button" class="a11y-btn" data-hero-action="rot-ccw" aria-label="Rotate counter-clockwise">↺</button>
+              <button type="button" class="a11y-btn" data-hero-action="rot-cw" aria-label="Rotate clockwise">↻</button>
             </div>
 
             <div class="hero-demo-footer">
@@ -179,7 +191,7 @@
             <article class="card">
               <h3>Opt-In Plugins &amp; Zero <code>stopPropagation()</code></h3>
               <p>
-                Base <code>attach()</code> stays lean at 2.20 KB brotli. Add middleware
+                Base <code>attach()</code> stays lean at 3.22 KB brotli. Add middleware
                 <code>AttachPlugin</code>s for transferable cross-surface arbitration
                 (<code>DocumentCoordinator</code>), ref-counted <code>SurfacePolicy</code>,
                 <code>rAF</code> coalescing, reduced motion, and IME/modal guards.
