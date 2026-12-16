@@ -1,5 +1,6 @@
 import type {
   CancelReason,
+  DeviceKind,
   InputFrame,
   Recognizer,
   RecognizerContext,
@@ -9,7 +10,7 @@ import type {
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
-import { defaultSlop, feedVelocity, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import { defaultSlop, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
 
 export type PhysicalEdgeSide = 'left' | 'right' | 'top' | 'bottom';
 export type EdgeSide = PhysicalEdgeSide | 'inline-start' | 'inline-end' | 'block-start' | 'block-end';
@@ -25,6 +26,7 @@ export interface EdgePayload {
   readonly progress: number;
   readonly vx: number;
   readonly vy: number;
+  readonly deviceKind: DeviceKind | 'semantic';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -72,7 +74,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   let originY = 0;
   let lastX = 0;
   let lastY = 0;
-  let deviceKind = 'touch';
+  let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
 
   const reset = () => {
@@ -143,6 +145,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       progress: Math.max(0, Math.min(1, inwardDelta(phys, tx, ty) / span)),
       vx: v.vx,
       vy: v.vy,
+      deviceKind,
       timeStamp: t,
       isTrusted: trusted,
     };
@@ -158,7 +161,13 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       const s = cfg.edge;
       const horiz = s === 'left' || s === 'right' || s === 'inline-start' || s === 'inline-end';
       const vert = s === 'top' || s === 'bottom' || s === 'block-start' || s === 'block-end';
-      return { claimPanX: horiz, claimPanY: vert, suppressSelection: 'while-active', minContacts: 1 };
+      return {
+        claimPanX: horiz,
+        claimPanY: vert,
+        suppressSelection: 'while-active',
+        suppressNativeDrag: 'surface',
+        minContacts: 1,
+      };
     },
     handlers,
     get config() {
@@ -187,6 +196,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
               progress: Math.max(0, Math.min(1, inward / span)),
               vx: 0,
               vy: 0,
+              deviceKind: 'semantic',
               timeStamp: frame.timeStamp,
               isTrusted: frame.isTrusted,
             },
@@ -198,6 +208,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       if (frame.kind !== 'direct') return { state: phase === 'active' ? 'changed' : phase };
 
       if (frame.phase === 'down') {
+        if (isMouseBlocked(frame)) return { state: phase === 'active' ? 'changed' : 'failed' };
         if (frame.active.length !== 1 || phase === 'active') {
           const was = phase === 'active';
           reset();
@@ -215,7 +226,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'move') {
+      if (frame.phase === 'move' || frame.phase === 'chord') {
         const pt = frame.active[0];
         if (!pt || phase === 'idle') return { state: 'idle' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -268,6 +279,9 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       }
 
       if (frame.phase === 'cancel') {
+        if (phase !== 'idle' && frame.active.length > 0) {
+          return { state: phase === 'active' ? 'changed' : 'possible' };
+        }
         const was = phase === 'active';
         reset();
         return { state: was ? 'cancelled' : 'failed' };

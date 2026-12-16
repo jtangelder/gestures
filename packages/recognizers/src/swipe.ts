@@ -1,5 +1,6 @@
 import type {
   ActivationSeed,
+  DeviceKind,
   DirectContact,
   InputFrame,
   LogicalDeltas,
@@ -11,7 +12,7 @@ import type {
   VelocityStrategy,
 } from '@gestures/core';
 import { impulse, VelocityEngine } from '@gestures/core/velocity';
-import { centroidOf, feedVelocity, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
 
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
@@ -24,6 +25,7 @@ export interface SwipePayload {
   readonly speed: number;
   readonly durationMs: number;
   readonly logical: LogicalDeltas;
+  readonly deviceKind: DeviceKind;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -69,7 +71,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   let lastX = 0;
   let lastY = 0;
   let pathDist = 0;
-  let deviceKind = 'touch';
+  let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
 
   const reset = () => {
@@ -109,6 +111,8 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       return {
         claimPanX: hasX,
         claimPanY: hasY,
+        suppressSelection: 'while-active',
+        suppressNativeDrag: 'surface',
         minContacts: cfg.pointers ?? 1,
       };
     },
@@ -132,6 +136,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       const targetPtrs = cfg.pointers ?? 1;
 
       if (frame.phase === 'down') {
+        if (isMouseBlocked(frame)) return { state: 'failed' };
         if (frame.active.length > targetPtrs) {
           reset();
           return { state: 'failed' };
@@ -187,8 +192,9 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
         const dist = Math.hypot(dx, dy);
         const travelled = pathDist;
         const trusted = streamTrusted;
-        vel.endSample(frame.timeStamp, deviceKind === 'mouse');
-        const v = vel.compute(frame.timeStamp, deviceKind === 'mouse');
+        const kind = deviceKind;
+        vel.endSample(frame.timeStamp, kind === 'mouse');
+        const v = vel.compute(frame.timeStamp, kind === 'mouse');
         reset();
 
         const minDist = cfg.minDistancePx ?? 30;
@@ -233,6 +239,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
             speed: v.speed,
             durationMs: dur,
             logical: ctx.projectLogical(dx, dy),
+            deviceKind: kind,
             timeStamp: frame.timeStamp,
             isTrusted: trusted,
           },
@@ -240,6 +247,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       }
 
       if (frame.phase === 'cancel') {
+        if (tracking && frame.active.length === targetPtrs) return { state: 'possible' };
         reset();
         return { state: 'failed' };
       }

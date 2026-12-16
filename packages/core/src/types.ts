@@ -98,6 +98,8 @@ export interface DirectContact {
   readonly button: number;
   readonly buttons: number;
   readonly isEraser: boolean;
+  /** Persistent stylus/device hardware ID (> 0 on Chromium; undefined when unsupported or Firefox hardcoded 0). */
+  readonly persistentDeviceId?: number;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -112,6 +114,8 @@ export interface DirectContactFrame {
   readonly predicted: readonly DirectContact[];
   readonly isTrusted: boolean;
   readonly modifiers: ModifierMask;
+  /** True during mid-drag viewport/keyboard shifts so velocity engines flush instead of spiking (W113). */
+  readonly suppressVelocity?: boolean;
   readonly cancelReason?: CancelReason;
   readonly nativeEvent?: unknown;
 }
@@ -207,6 +211,7 @@ export type SemanticActionFrame =
       readonly action: 'nudge';
       readonly deltaX: number;
       readonly deltaY: number;
+      readonly boundary?: 'min' | 'max';
       readonly timeStamp: number;
       readonly isTrusted: boolean;
     }
@@ -278,6 +283,7 @@ export interface SurfacePolicyRequirements {
   readonly suppressCallout?: boolean;
   readonly suppressNativeDrag?: 'none' | 'surface' | 'all';
   readonly suppressTouchContextMenu?: boolean;
+  readonly suppressMiddleClickAutoscroll?: boolean;
   readonly requireTick1Wheel?: boolean;
   readonly requireSafariGesture?: boolean;
   readonly requireHoverFrames?: boolean;
@@ -415,7 +421,7 @@ export interface ProjectedDelta {
 export interface CoordinateProjector {
   readonly id: string;
   invalidate(): void;
-  projectPoint(clientX: number, clientY: number): ProjectedPoint | null;
+  projectPoint(clientX: number, clientY: number, clamp?: boolean): ProjectedPoint | null;
   projectDelta(
     prevClientX: number,
     prevClientY: number,

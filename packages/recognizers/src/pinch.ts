@@ -75,6 +75,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     get policy(): SurfacePolicyRequirements {
       return {
         claimPinchZoom: true,
+        suppressSelection: 'while-active',
+        suppressNativeDrag: 'surface',
         requireTick1Wheel: cfg.acceptIndirect !== false,
         requireSafariGesture: cfg.acceptIndirect !== false,
         minContacts: 2,

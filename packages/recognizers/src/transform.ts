@@ -1,6 +1,7 @@
 import type {
   ActivationSeed,
   CancelReason,
+  DeviceKind,
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
@@ -11,7 +12,7 @@ import type {
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import { isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
 
 export interface TransformState {
   readonly x: number;
@@ -29,6 +30,7 @@ export interface TransformPayload extends TransformState {
   readonly focalY: number;
   readonly pointers: number;
   readonly modality: 'direct' | 'indirect' | 'semantic';
+  readonly deviceKind: DeviceKind | 'indirect' | 'semantic';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -41,6 +43,10 @@ export interface TransformOptions {
   readonly allowRotate?: boolean;
   readonly allowSinglePointerPan?: boolean;
   readonly minSpanPx?: number;
+  /** Allowed mouse button indices for single-pointer pan (default: [0] primary only; W99). */
+  readonly buttons?: readonly number[];
+  /** Allow macOS Ctrl + Left-Drag to pan (default: false; W99). */
+  readonly allowCtrlPrimary?: boolean;
   readonly acceptWheel?: boolean;
   readonly acceptMomentum?: boolean;
   readonly acceptIndirect?: boolean;
@@ -67,6 +73,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   let hasPrevFocal = false;
   let prevFX = 0;
   let prevFY = 0;
+  let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
 
   const applyStep = (
@@ -129,6 +136,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     focalY: fy,
     pointers,
     modality,
+    deviceKind: modality === 'direct' ? deviceKind : modality,
     timeStamp,
     isTrusted,
   });
@@ -146,6 +154,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         claimPinchZoom: true,
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
+        ...(cfg.buttons?.includes(1) ? { suppressMiddleClickAutoscroll: true } : {}),
         requireTick1Wheel: cfg.acceptIndirect !== false && cfg.acceptWheel !== false,
         requireSafariGesture: cfg.acceptIndirect !== false,
         minContacts: cfg.allowSinglePointerPan === false ? 2 : 1,
@@ -267,8 +276,12 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
 
       if (frame.phase === 'down') {
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+          return { state: activeMode === 'direct' ? 'changed' : 'failed' };
+        }
         if (frame.active.length >= minPtrs) {
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+          deviceKind = frame.active[0]?.deviceKind ?? 'touch';
           const snap = geom.update(frame.active);
           prevFX = snap.centroidX;
           prevFY = snap.centroidY;

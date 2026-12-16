@@ -31,6 +31,49 @@ export function shortestAngleDelta(deltaRad: number): number {
   return r === -Math.PI ? Math.PI : r;
 }
 
+/** Converts W3C Pointer Events Cartesian tiltX/tiltY (degrees in [-90, 90]) to spherical altitude/azimuth (radians). */
+export function tiltToSpherical(
+  tiltX: number,
+  tiltY: number,
+): { readonly altitudeAngle: number; readonly azimuthAngle: number } {
+  const d2r = Math.PI / 180;
+  const twoPi = Math.PI * 2;
+  const tx = Number.isFinite(tiltX) ? Math.max(-90, Math.min(90, tiltX)) : 0;
+  const ty = Number.isFinite(tiltY) ? Math.max(-90, Math.min(90, tiltY)) : 0;
+  if (Math.abs(tx) >= 90 || Math.abs(ty) >= 90) {
+    const az =
+      tx === 0 && ty === 0 ? 0 : (Math.atan2(ty, tx) + twoPi) % twoPi;
+    return { altitudeAngle: 0, azimuthAngle: az };
+  }
+  const tanX = Math.tan(tx * d2r);
+  const tanY = Math.tan(ty * d2r);
+  const altitudeAngle = Math.atan2(1, Math.hypot(tanX, tanY));
+  const azimuthAngle = tanX === 0 && tanY === 0 ? 0 : (Math.atan2(tanY, tanX) + twoPi) % twoPi;
+  return { altitudeAngle, azimuthAngle };
+}
+
+/** Converts W3C Pointer Events spherical altitudeAngle/azimuthAngle (radians) to Cartesian tiltX/tiltY (degrees in [-90, 90]). */
+export function sphericalToTilt(
+  altitudeAngle: number,
+  azimuthAngle: number,
+): { readonly tiltX: number; readonly tiltY: number } {
+  const halfPi = Math.PI / 2;
+  const r2d = 180 / Math.PI;
+  const alt = Number.isFinite(altitudeAngle) ? Math.max(0, Math.min(halfPi, altitudeAngle)) : halfPi;
+  const az = Number.isFinite(azimuthAngle) ? azimuthAngle : 0;
+  if (alt >= halfPi - 1e-6) return { tiltX: 0, tiltY: 0 };
+  const tanAlt = Math.tan(alt);
+  const c = Math.cos(az);
+  const s = Math.sin(az);
+  const rawX = Math.abs(c) <= 1e-6 ? 0 : Math.round(Math.atan2(c, tanAlt) * r2d);
+  const rawY = Math.abs(s) <= 1e-6 ? 0 : Math.round(Math.atan2(s, tanAlt) * r2d);
+  const clamp = (v: number) => {
+    const clamped = Math.max(-90, Math.min(90, v));
+    return clamped === 0 ? 0 : clamped;
+  };
+  return { tiltX: clamp(rawX), tiltY: clamp(rawY) };
+}
+
 export interface GeometrySnapshot {
   readonly contactCount: number;
   readonly centroidX: number;

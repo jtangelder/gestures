@@ -91,7 +91,7 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'move' && activeEpoch !== undefined) {
+      if ((frame.phase === 'move' || frame.phase === 'chord') && activeEpoch !== undefined) {
         const samples = frame.coalesced.length > 0 ? frame.coalesced : frame.active;
         for (let i = 0; i < samples.length; i++) {
           const s = samples[i];

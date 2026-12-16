@@ -7,7 +7,7 @@ import type {
   RecognizerState,
   TimerId,
 } from '@gestures/core';
-import { defaultSlop, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
 
 export interface QuickScalePayload {
   readonly scale: number;
@@ -92,7 +92,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
       if (frame.kind !== 'direct') return { state: stage === 'scaling' ? 'changed' : stage === 'idle' ? 'idle' : 'possible' };
 
-      const maxTapDur = cfg.maxTapDurationMs ?? 300;
+      const maxTapDur = cfg.maxTapDurationMs ?? 500;
       const maxIti = cfg.maxIntervalMs ?? 300;
       const scaleFactor = Math.max(1, ctx.metrics.visualScale);
       const interSlop = (cfg.interTapSlopPx ?? 80) / scaleFactor;
@@ -100,6 +100,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       const sens = (cfg.sensitivity ?? 0.008) * (cfg.invertY ? -1 : 1);
 
       if (frame.phase === 'down') {
+        if (isMouseBlocked(frame)) return { state: stage === 'scaling' ? 'changed' : 'failed' };
         if (frame.active.length > 1 || stage === 'scaling') {
           const was = stage === 'scaling';
           clearTimer(ctx);
@@ -143,7 +144,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'move') {
+      if (frame.phase === 'move' || frame.phase === 'chord') {
         const pt = frame.active[0];
         if (!pt) return { state: 'idle' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -236,6 +237,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       }
 
       if (frame.phase === 'cancel') {
+        if (stage !== 'idle' && frame.active.length > 0) {
+          return { state: stage === 'scaling' ? 'changed' : 'possible' };
+        }
         const was = stage === 'scaling';
         clearTimer(ctx);
         reset();

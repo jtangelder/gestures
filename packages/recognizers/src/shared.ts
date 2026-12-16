@@ -1,5 +1,6 @@
 import {
   asRecognizerId,
+  MOD_CTRL,
   type DirectContact,
   type DirectContactFrame,
   type GestureHandlers,
@@ -28,9 +29,26 @@ export function centroidOf(contacts: readonly DirectContact[]): { readonly x: nu
   return { x: x / n, y: y / n };
 }
 
+/** Selects a per-device numeric threshold (mouse / pen / touch) for Ch. 32 / Ch. 36 ergonomics. */
+export function pickByDevice(deviceKind: string, mouse: number, pen: number, touch: number): number {
+  return deviceKind === 'mouse' ? mouse : deviceKind === 'pen' ? pen : touch;
+}
+
+/** Per-device drag slop defaults: mouse = 4 px, pen = 6 px, touch = 10 px (Ch. 32 / Ch. 36). */
 export function defaultSlop(deviceKind: string, visualScale: number, explicit?: number): number {
-  const base = explicit ?? (deviceKind === 'mouse' ? 4 : 10);
-  return base / Math.max(1, visualScale);
+  return (explicit ?? pickByDevice(deviceKind, 4, 6, 10)) / Math.max(1, visualScale);
+}
+
+/** Rejects non-primary mouse buttons and macOS Ctrl+Left-Click unless explicitly allowed (W99 / T65). */
+export function isMouseBlocked(
+  frame: DirectContactFrame,
+  allowedButtons?: readonly number[],
+  allowCtrlPrimary?: boolean,
+): boolean {
+  const c = frame.changed[0] ?? frame.active[0];
+  if (!c || c.deviceKind !== 'mouse') return false;
+  if (allowedButtons ? !allowedButtons.includes(c.button) : c.button !== 0) return true;
+  return !allowCtrlPrimary && c.button === 0 && (frame.modifiers & MOD_CTRL) !== 0;
 }
 
 /** Strict trust check requiring both the frame and all active/changed contacts to be trusted. */
@@ -52,7 +70,7 @@ export function makeHandlers<TPayload>(getCfg: () => GestureHandlers<TPayload>):
 
 /**
  * Feeds single-finger coalesced samples into VelocityEngine with >= 4ms downsampling (protects
- * the 20-slot ring buffer from 1000Hz mice) while always preserving the latest sample without duplication.
+ * the ring buffer from 1000-8000Hz mice) while always preserving the latest sample without duplication.
  */
 export function feedVelocity(
   vel: VelocityEngine,
@@ -62,6 +80,11 @@ export function feedVelocity(
   offsetX = 0,
   offsetY = 0,
 ): void {
+  // W113: discard pre/post-shift velocity samples during mid-drag viewport or keyboard shifts
+  if (frame.suppressVelocity) {
+    vel.reset();
+    return;
+  }
   if (frame.active.length === 1 && frame.coalesced.length > 0) {
     let lastT = -Infinity;
     const len = frame.coalesced.length;

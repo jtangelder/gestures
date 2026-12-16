@@ -1,6 +1,7 @@
 import type {
   ActivationSeed,
   CancelReason,
+  DeviceKind,
   DirectContact,
   IndirectPinchFrame,
   IndirectScrollFrame,
@@ -15,7 +16,15 @@ import type {
   VelocityStrategy,
 } from '@gestures/core';
 import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
-import { centroidOf, defaultSlop, feedVelocity, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import {
+  centroidOf,
+  defaultSlop,
+  feedVelocity,
+  isDirectFrameTrusted,
+  isMouseBlocked,
+  makeHandlers,
+  makeRecognizerId,
+} from './shared.js';
 
 export type PanAxis = 'x' | 'y' | 'both' | 'lock';
 
@@ -35,6 +44,7 @@ export interface PanPayload {
   readonly reducedMotion: boolean;
   readonly pointers: number;
   readonly modality: 'direct' | 'wheel' | 'delta' | 'semantic';
+  readonly deviceKind: DeviceKind | 'wheel' | 'delta' | 'semantic';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -50,6 +60,10 @@ export interface PanOptions {
   readonly physical?: boolean;
   readonly pointers?: number;
   readonly maxPointers?: number;
+  /** Allowed mouse button indices (default: [0] primary button only; W99 / T65). */
+  readonly buttons?: readonly number[];
+  /** Allow macOS Ctrl + Left-Drag to start pan (default: false; W99). */
+  readonly allowCtrlPrimary?: boolean;
   readonly acceptWheel?: boolean;
   readonly acceptMomentum?: boolean;
   readonly acceptDelta?: boolean;
@@ -105,7 +119,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   let activeModality: 'direct' | 'wheel' | 'delta' | null = null;
   let lastWheelTime = 0;
   let slopBypassed = false;
-  let deviceKind = 'touch';
+  let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
 
   const sameContacts = (contacts: readonly DirectContact[]): boolean => {
@@ -223,6 +237,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         reducedMotion: ctx.metrics.reducedMotion,
         pointers,
         modality,
+        deviceKind: modality === 'direct' ? deviceKind : modality,
         timeStamp: frame.timeStamp,
         isTrusted,
       },
@@ -266,6 +281,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         preservePinchZoom: Boolean(cfg.preservePinchZoom),
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
+        suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
         requireTick1Wheel: cfg.acceptWheel ?? true,
         minContacts: cfg.pointers ?? 1,
       };
@@ -313,6 +329,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       if (frame.kind === 'semantic') {
         if (frame.action === 'nudge' && cfg.acceptSemantic !== false) {
           const [dx, dy] = projectAxis(frame.deltaX, frame.deltaY);
+          // W107: never emit a spurious zero-delta onMove when an orthogonal keyboard nudge projects to 0
+          if (dx === 0 && dy === 0) return holdState();
           totalX += dx;
           totalY += dy;
           return buildResult('changed', ctx, frame, 0, 0, dx, dy, ZERO_VEL, 1, 'semantic', frame.isTrusted);
@@ -333,14 +351,14 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         const py = isWheel ? frame.y : 0;
         const ptrs = isWheel ? 0 : 1;
 
-        if (frame.phase === 'cancel' || frame.phase === 'end') {
+        const isMomentumStop = isWheel && frame.isMomentum && !cfg.acceptMomentum;
+        if (frame.phase === 'cancel' || frame.phase === 'end' || isMomentumStop) {
           if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
-          if (frame.phase === 'cancel' && isWheel) return cancelOrFail(true);
+          if (frame.phase === 'cancel') return cancelOrFail(true);
           // Evaluate wheel release velocity at the last actual wheel tick (avoid +150ms idle lag decay)
           const velAt = isWheel ? lastWheelTime : frame.timeStamp;
-          const trusted = streamTrusted && frame.isTrusted;
           const result = buildResult(
-            frame.phase === 'cancel' ? 'cancelled' : 'ended',
+            'ended',
             ctx,
             frame,
             px,
@@ -350,17 +368,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
             velocity.compute(velAt),
             ptrs,
             mode,
-            trusted,
+            streamTrusted && frame.isTrusted,
           );
-          reset();
-          return result;
-        }
-
-        if (isWheel && frame.isMomentum && !cfg.acceptMomentum) {
-          if (!isActive) return { state: 'idle' };
-          // End active wheel pan cleanly on momentum onset instead of staying stuck until idle timeout
-          const trusted = streamTrusted && frame.isTrusted;
-          const result = buildResult('ended', ctx, frame, px, py, 0, 0, velocity.compute(lastWheelTime), ptrs, mode, trusted);
           reset();
           return result;
         }
@@ -398,6 +407,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       const maxPtrs = cfg.maxPointers ?? Infinity;
 
       if (frame.phase === 'down') {
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+          return { state: phase === 'active' ? 'changed' : 'failed' };
+        }
         if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
         if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
         if (frame.active.length >= minPtrs) {
@@ -422,7 +434,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         const isFirstActive = phase === 'possible';
         if (isFirstActive) {
           const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-          if (dist < slop) return { state: 'possible' };
+          if (dist === 0 || dist < slop) return { state: 'possible' };
           const angleDeg = cfg.lockAngleDeg ?? 30;
           const tanCone = angleDeg >= 90 ? Infinity : Math.tan((Math.max(1, angleDeg) * Math.PI) / 180);
           const absX = Math.abs(rawX);
@@ -439,8 +451,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
           }
           slopDist = slop;
           catchUpMax = dist;
-          slopX = dist > 0 ? (rawX / dist) * slop : 0;
-          slopY = dist > 0 ? (rawY / dist) * slop : 0;
+          slopX = (rawX / dist) * slop;
+          slopY = (rawY / dist) * slop;
           phase = 'active';
           activeModality = 'direct';
           const primary = frame.active[0];
@@ -496,42 +508,31 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         );
       }
 
-      if (frame.phase === 'up') {
+      if (frame.phase === 'up' || frame.phase === 'cancel') {
+        // W19 / T09 / W116: partial multi-touch lift or cancel rebases surviving contacts instead of aborting
         if (frame.active.length >= minPtrs && phase !== 'idle') {
           updateCentroid(frame.active);
           return { state: phase === 'active' ? 'changed' : 'possible' };
         }
-        if (phase === 'active') {
-          const isMouse = deviceKind === 'mouse';
-          const trusted = streamTrusted && isDirectFrameTrusted(frame);
-          velocity.endSample(frame.timeStamp, isMouse);
-          const up = frame.changed[0];
-          const result = buildResult(
-            'ended',
-            ctx,
-            frame,
-            up?.x ?? 0,
-            up?.y ?? 0,
-            0,
-            0,
-            velocity.compute(frame.timeStamp, isMouse),
-            frame.active.length,
-            'direct',
-            trusted,
-          );
-          reset();
-          return result;
-        }
-        return cancelOrFail(false);
-      }
-
-      if (frame.phase === 'cancel') {
-        // W19 / T09: partial multi-touch cancel rebases surviving contacts instead of aborting the drag
-        if (frame.active.length >= minPtrs && phase === 'active') {
-          updateCentroid(frame.active);
-          return { state: 'changed' };
-        }
-        return cancelOrFail(phase === 'active');
+        if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
+        const isMouse = deviceKind === 'mouse';
+        velocity.endSample(frame.timeStamp, isMouse);
+        const up = frame.changed[0];
+        const result = buildResult(
+          'ended',
+          ctx,
+          frame,
+          up?.x ?? 0,
+          up?.y ?? 0,
+          0,
+          0,
+          velocity.compute(frame.timeStamp, isMouse),
+          frame.active.length,
+          'direct',
+          streamTrusted && isDirectFrameTrusted(frame),
+        );
+        reset();
+        return result;
       }
       return { state: phase === 'active' ? 'changed' : phase };
     },

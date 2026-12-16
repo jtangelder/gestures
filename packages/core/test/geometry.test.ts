@@ -174,4 +174,33 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     expect(joined.deltaX).toBeCloseTo(20, 6);
     expect(joined.totalX).toBeCloseTo(40, 6);
   });
+
+  it('roundtrips W3C PE L3 tiltToSpherical and sphericalToTilt cleanly across quadrants and poles (W115/T75)', async () => {
+    const { tiltToSpherical, sphericalToTilt } = await import('../src/geometry.js');
+    for (const [tx, ty] of [
+      [0, 0],
+      [30, 45],
+      [-30, -45],
+      [45, -20],
+      [-15, 60],
+      [90, 0],
+      [0, -90],
+    ] as const) {
+      const sph = tiltToSpherical(tx, ty);
+      expect(Number.isFinite(sph.altitudeAngle)).toBe(true);
+      expect(Number.isFinite(sph.azimuthAngle)).toBe(true);
+      expect(sph.altitudeAngle).toBeGreaterThanOrEqual(0);
+      expect(sph.altitudeAngle).toBeLessThanOrEqual(Math.PI / 2 + 1e-9);
+      const back = sphericalToTilt(sph.altitudeAngle, sph.azimuthAngle);
+      expect(Math.abs(back.tiltX - tx)).toBeLessThanOrEqual(1);
+      expect(Math.abs(back.tiltY - ty)).toBeLessThanOrEqual(1);
+      expect(Object.is(back.tiltX, -0)).toBe(false);
+      expect(Object.is(back.tiltY, -0)).toBe(false);
+    }
+    const flat = sphericalToTilt(0, Math.PI / 4);
+    expect(flat).toEqual({ tiltX: 90, tiltY: 90 });
+    const perp = tiltToSpherical(0, 0);
+    expect(perp.altitudeAngle).toBeCloseTo(Math.PI / 2, 6);
+    expect(perp.azimuthAngle).toBe(0);
+  });
 });

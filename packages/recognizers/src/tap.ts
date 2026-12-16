@@ -8,7 +8,15 @@ import type {
   RecognizerState,
   TimerId,
 } from '@gestures/core';
-import { centroidOf, defaultSlop, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import {
+  centroidOf,
+  defaultSlop,
+  isDirectFrameTrusted,
+  isMouseBlocked,
+  makeHandlers,
+  makeRecognizerId,
+  pickByDevice,
+} from './shared.js';
 
 export interface TapBounds {
   readonly minX: number;
@@ -150,11 +158,12 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
 
       if (frame.kind !== 'direct') return idleOrPossible();
 
-      const maxDur = cfg.maxDurationMs ?? 300;
-      const maxIti = cfg.maxIntervalMs ?? 300;
+      const maxDur = cfg.maxDurationMs ?? 500;
       const scale = Math.max(1, ctx.metrics.visualScale);
+      const maxIti = cfg.maxIntervalMs ?? pickByDevice(deviceKind, 500, 400, 300);
 
       if (frame.phase === 'down') {
+        if (isMouseBlocked(frame)) return fail(ctx);
         if (downActive && frame.active.length === frame.changed.length) {
           clearTimers(ctx);
           reset();
@@ -164,7 +173,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         if (!first) return { state: 'idle' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const pos = centroidOf(frame.active);
-        const interSlop = (cfg.interTapSlopPx ?? (first.deviceKind === 'mouse' ? 12 : 100)) / scale;
+        const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
         if (!downActive) {
           if (tapCount > 0) {
             if (first.deviceKind !== deviceKind) return fail(ctx);
@@ -199,7 +208,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'move') {
+      if (frame.phase === 'move' || frame.phase === 'chord') {
         if (!downActive) return idleOrPossible();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (frame.timeStamp - downTime > maxDur) return fail(ctx);
@@ -261,7 +270,12 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'cancel') return fail(ctx);
+      if (frame.phase === 'cancel') {
+        if (downActive && frame.active.length > 0 && frame.active.some((c) => downByEpoch.has(c.epoch))) {
+          return { state: 'possible' };
+        }
+        return fail(ctx);
+      }
       return idleOrPossible();
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<TapPayload> {

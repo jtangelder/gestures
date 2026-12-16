@@ -73,6 +73,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     get policy(): SurfacePolicyRequirements {
       return {
         claimPinchZoom: true,
+        suppressSelection: 'while-active',
+        suppressNativeDrag: 'surface',
         requireSafariGesture: cfg.acceptIndirect !== false,
         minContacts: 2,
       };

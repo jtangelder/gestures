@@ -9,7 +9,7 @@ import type {
   RecognizerState,
   TimerId,
 } from '@gestures/core';
-import { centroidOf, defaultSlop, isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import { centroidOf, defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
 
 export interface HoldPayload {
   readonly x: number;
@@ -23,11 +23,13 @@ export interface HoldPayload {
 
 export interface HoldOptions {
   readonly id?: string;
-  readonly delayMs?: number;
+  /** Hold threshold in ms, or per-device overrides (e.g. `{ mouse: 0, touch: 400 }`; 0 activates synchronously on down). */
+  readonly delayMs?: number | Partial<Record<DeviceKind, number>>;
   readonly highlightDelayMs?: number;
   readonly slopPx?: number;
   readonly allowableMovementPx?: number;
   readonly pointers?: number;
+  readonly suppressSelection?: 'never' | 'while-active' | 'surface';
   readonly suppressTouchContextMenu?: boolean;
   readonly onHighlight?: (payload: HoldPayload) => void;
   readonly onStart?: (payload: HoldPayload) => void;
@@ -38,7 +40,7 @@ export interface HoldOptions {
   readonly onSync?: (payload: HoldPayload, state: RecognizerState) => void;
 }
 
-/** Two-stage hold recognizer: 100ms non-claiming highlight followed by 400ms active hold. */
+/** Two-stage hold recognizer: 100ms non-claiming highlight followed by 400ms (or per-device) active hold. */
 export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   const { id, explicitId } = makeRecognizerId('hold', options.id);
   let cfg: HoldOptions = { ...options };
@@ -87,6 +89,13 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     isTrusted: trusted,
   });
 
+  const resolveDelay = (kind: DeviceKind): number => {
+    const raw = cfg.delayMs;
+    if (typeof raw === 'number') return raw;
+    if (raw && typeof raw === 'object') return raw[kind] ?? 400;
+    return 400;
+  };
+
   const exceedsOriginLimit = (contacts: readonly { readonly epoch: number; readonly x: number; readonly y: number }[], limit: number): boolean => {
     for (const c of contacts) {
       const origin = origins.get(c.epoch);
@@ -105,8 +114,8 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       return {
         minContacts: cfg.pointers ?? 1,
         suppressCallout: true,
-        // Surface-scoped selection suppression blocks iOS callout/selection BEFORE delayMs elapses
-        suppressSelection: 'surface' as const,
+        // Surface-scoped selection suppression blocks iOS callout/selection BEFORE delayMs elapses (configurable via suppressSelection)
+        suppressSelection: cfg.suppressSelection ?? ('surface' as const),
         suppressTouchContextMenu: cfg.suppressTouchContextMenu ?? true,
       };
     },
@@ -120,10 +129,10 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
       if (frame.kind !== 'direct') return { state: held ? 'changed' : active ? 'possible' : 'idle' };
       const targetPtrs = cfg.pointers ?? 1;
-      const delay = cfg.delayMs ?? 400;
       const hlDelay = cfg.highlightDelayMs ?? 100;
 
       if (frame.phase === 'down') {
+        if (isMouseBlocked(frame)) return { state: held ? 'changed' : 'failed' };
         if (frame.active.length > targetPtrs || held) {
           clearTimers(ctx);
           const wasHeld = held;
@@ -144,13 +153,19 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
           origins.clear();
           for (const c of frame.active) origins.set(c.epoch, [c.x, c.y]);
           clearTimers(ctx);
+          const delay = resolveDelay(deviceKind);
+          if (delay <= 0) {
+            held = true;
+            if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
+            return { state: 'began', payload: makePayload('held', frame.timeStamp) };
+          }
           if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
           holdTimer = ctx.scheduleTimer(delay);
         }
         return { state: 'possible' };
       }
 
-      if (frame.phase === 'move') {
+      if (frame.phase === 'move' || frame.phase === 'chord') {
         if (!active) return { state: 'idle' };
         const pos = centroidOf(frame.active);
         curX = pos.x;
@@ -195,7 +210,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       }
 
       if (frame.phase === 'cancel') {
-        if (held && frame.active.length >= targetPtrs) return { state: 'changed' };
+        if (active && frame.active.length >= targetPtrs) return { state: held ? 'changed' : 'possible' };
         const wasHeld = held;
         clearTimers(ctx);
         reset();
