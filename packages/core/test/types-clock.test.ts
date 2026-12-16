@@ -2,15 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   asContactEpoch,
   asRecognizerId,
-  asSurfaceId,
-  asTimerId,
-  createRuntimeClock,
   mergePolicies,
   type TextDirection,
   type WritingMode,
 } from '../src/index.js';
+import { createRuntimeClock } from '../src/clock.js';
 import { projectLogicalAxes } from '../src/geometry.js';
-import { createManualClock } from '../src/testing.js';
+import { asSurfaceId, asTimerId, createDirectContact, createManualClock } from '../src/testing.js';
 
 describe('Branded helpers & mergePolicies', () => {
   it('constructs branded nominal identifiers without runtime mutation', () => {
@@ -18,6 +16,7 @@ describe('Branded helpers & mergePolicies', () => {
     expect(asTimerId(3)).toBe(3);
     expect(asSurfaceId(2)).toBe(2);
     expect(asRecognizerId('pan')).toBe('pan');
+    expect(createDirectContact({ x: 12 }).x).toBe(12);
   });
 
   it('merges SurfacePolicyRequirements conservatively by rank and boolean OR', () => {
@@ -37,7 +36,7 @@ describe('Branded helpers & mergePolicies', () => {
         requirePointerLock: true,
         minContacts: 2,
       },
-      { suppressSelection: 'never', suppressNativeDrag: 'none', minContacts: 1 },
+      { suppressSelection: 'none', suppressNativeDrag: 'none', minContacts: 1 },
     ]);
 
     expect(merged).toEqual({

@@ -3,7 +3,6 @@ import {
   MOD_CTRL,
   type DirectContact,
   type DirectContactFrame,
-  type GestureHandlers,
   type RecognizerId,
 } from '@gestures/core';
 import type { VelocityEngine } from '@gestures/core/velocity';
@@ -29,17 +28,17 @@ export function centroidOf(contacts: readonly DirectContact[]): { readonly x: nu
   return { x: x / n, y: y / n };
 }
 
-/** Selects a per-device numeric threshold (mouse / pen / touch) for Ch. 32 / Ch. 36 ergonomics. */
+/** Selects a per-device numeric threshold (mouse / pen / touch). */
 export function pickByDevice(deviceKind: string, mouse: number, pen: number, touch: number): number {
   return deviceKind === 'mouse' ? mouse : deviceKind === 'pen' ? pen : touch;
 }
 
-/** Per-device drag slop defaults: mouse = 4 px, pen = 6 px, touch = 10 px (Ch. 32 / Ch. 36). */
+/** Per-device drag slop defaults: mouse = 4 px, pen = 6 px, touch = 10 px. */
 export function defaultSlop(deviceKind: string, visualScale: number, explicit?: number): number {
   return (explicit ?? pickByDevice(deviceKind, 4, 6, 10)) / Math.max(1, visualScale);
 }
 
-/** Rejects non-primary mouse buttons and macOS Ctrl+Left-Click unless explicitly allowed (W99 / T65). */
+/** Rejects non-primary mouse buttons and macOS Ctrl+Left-Click unless explicitly allowed. */
 export function isMouseBlocked(
   frame: DirectContactFrame,
   allowedButtons?: readonly number[],
@@ -56,18 +55,6 @@ export function isDirectFrameTrusted(frame: DirectContactFrame): boolean {
   return frame.isTrusted && frame.active.every((c) => c.isTrusted) && frame.changed.every((c) => c.isTrusted);
 }
 
-/** Shared live-config handler proxy so option updates reflect without rebuilding handler tables. */
-export function makeHandlers<TPayload>(getCfg: () => GestureHandlers<TPayload>): GestureHandlers<TPayload> {
-  return {
-    onStart: (p) => getCfg().onStart?.(p),
-    onMove: (p) => getCfg().onMove?.(p),
-    onEnd: (p) => getCfg().onEnd?.(p),
-    onCancel: (p) => getCfg().onCancel?.(p),
-    onRecognize: (p) => getCfg().onRecognize?.(p),
-    onSync: (p, s) => getCfg().onSync?.(p, s),
-  };
-}
-
 /**
  * Feeds single-finger coalesced samples into VelocityEngine with >= 4ms downsampling (protects
  * the ring buffer from 1000-8000Hz mice) while always preserving the latest sample without duplication.
@@ -80,7 +67,6 @@ export function feedVelocity(
   offsetX = 0,
   offsetY = 0,
 ): void {
-  // W113: discard pre/post-shift velocity samples during mid-drag viewport or keyboard shifts
   if (frame.suppressVelocity) {
     vel.reset();
     return;

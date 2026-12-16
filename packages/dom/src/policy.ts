@@ -45,6 +45,7 @@ interface PolicyStack {
   rootLockDoc: Document | null;
   suppressRightDragCtx: boolean;
   rightDragged: boolean;
+  rightDragTimer: ReturnType<typeof setTimeout> | null;
   ctxListener: ((ev: Event) => void) | null;
   dragListener: ((ev: Event) => void) | null;
   mousedownListener: ((ev: Event) => void) | null;
@@ -57,7 +58,7 @@ interface PolicyStack {
   suppressTouchCtx: boolean;
 }
 
-export type StyleableElement = HTMLElement | SVGElement;
+export type StyleableElement = HTMLElement | SVGElement | MathMLElement;
 
 const MANAGED_PROPS = [
   'touch-action',
@@ -180,6 +181,10 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   const style = el.style;
   if (stack.leases.size === 0) {
     // Restore every managed inline property and priority once the final lease releases (T53)
+    if (stack.rightDragTimer !== null) {
+      clearTimeout(stack.rightDragTimer);
+      stack.rightDragTimer = null;
+    }
     if (stack.rootLockDoc) {
       setRootSelectionLock(stack.rootLockDoc, false);
       stack.rootLockDoc = null;
@@ -230,7 +235,8 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
 
   // W108 / W109 / T72 / W119: Hold per-Document root selection lock on the exact Document where acquired
-  const targetDoc = anyActive && suppressSel && !getElementState(el).selectionYielded ? el.ownerDocument : null;
+  const elState = getElementState(el);
+  const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;
   if (targetDoc !== stack.rootLockDoc) {
     if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, false);
     stack.rootLockDoc = targetDoc;
@@ -242,10 +248,20 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   stack.dragMode = dragMode;
   applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
 
-  // Track right-drag suppression state when enabled (W92 / T65)
+  // Track right-button drag suppression state specifically (button 2) and auto-disarm after release (W92 / T65)
   stack.suppressRightDragCtx = optRightDrag;
-  if (optRightDrag && anyActive && getElementState(el).lastPointerType === 'mouse') {
+  if (optRightDrag && anyActive && elState.lastPointerType === 'mouse' && (elState.lastMouseButton === 2 || elState.lastMouseButton === undefined)) {
+    if (stack.rightDragTimer !== null) {
+      clearTimeout(stack.rightDragTimer);
+      stack.rightDragTimer = null;
+    }
     stack.rightDragged = true;
+  } else if (!anyActive && stack.rightDragged && stack.rightDragTimer === null) {
+    // Disarm shortly after pointerup so a later unrelated right-click is never swallowed
+    stack.rightDragTimer = setTimeout(() => {
+      stack.rightDragTimer = null;
+      stack.rightDragged = false;
+    }, 50);
   }
 
   // W104 / WP07 / W92: Suppress touch & pen contextmenu (NEVER keyboard/AT pointerType === '') and optional post-right-drag contextmenu
@@ -271,6 +287,10 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
       }
       if (stack.suppressRightDragCtx && stack.rightDragged) {
         stack.rightDragged = false;
+        if (stack.rightDragTimer !== null) {
+          clearTimeout(stack.rightDragTimer);
+          stack.rightDragTimer = null;
+        }
         if (rawPtr === undefined || rawPtr === 'mouse') ev.preventDefault();
       }
     },
@@ -335,7 +355,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   );
 }
 
-/** Applies ref-counted SurfacePolicy on HTMLElement or SVGElement, restoring exact inline styles & !important on final release. */
+/** Applies ref-counted SurfacePolicy on HTMLElement, SVGElement, or MathMLElement, restoring exact inline styles & !important on final release. */
 export function applySurfacePolicy(
   el: StyleableElement,
   req: SurfacePolicyRequirements,
@@ -354,6 +374,7 @@ export function applySurfacePolicy(
       rootLockDoc: null,
       suppressRightDragCtx: false,
       rightDragged: false,
+      rightDragTimer: null,
       ctxListener: null,
       dragListener: null,
       mousedownListener: null,

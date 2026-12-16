@@ -70,10 +70,10 @@ describe('VelocityEngine (T28–T32, T35)', () => {
     expect(v.speed).toBe(0);
   });
 
-  it('supports macOS 3-finger drag lift gap when mouseLiftGapToleranceMs is configured', () => {
+  it('supports macOS 3-finger drag lift gap when mouseLiftGapMs is configured', () => {
     const tracker = new VelocityEngine({
       strategy: lsq2Restricted(),
-      mouseLiftGapToleranceMs: 350,
+      mouseLiftGapMs: 350,
     });
     for (let i = 0; i < 6; i++) {
       tracker.addSample(i * 10, i * 10, 0);
@@ -117,8 +117,8 @@ describe('VelocityEngine (T28–T32, T35)', () => {
     expect(v.vx).toBeCloseTo(1000, -1);
   });
 
-  it('clamps diagonal velocity by Euclidean norm (preserving direction) and zeroes below minSpeed', () => {
-    const tracker = new VelocityEngine({ strategy: lsq2Restricted(), minSpeed: 50, maxSpeed: 8000 });
+  it('clamps diagonal velocity by Euclidean norm (preserving direction) and zeroes below minSpeedPxPerSec', () => {
+    const tracker = new VelocityEngine({ strategy: lsq2Restricted(), minSpeedPxPerSec: 50, maxSpeedPxPerSec: 8000 });
     for (let i = 0; i < 6; i++) {
       // 10000 px/s on both X and Y -> raw speed 14142 px/s along 45 deg
       tracker.addSample(i * 10, i * 100, i * 100);
@@ -129,7 +129,7 @@ describe('VelocityEngine (T28–T32, T35)', () => {
 
     tracker.reset();
     tracker.addSample(0, 0, 0);
-    tracker.addSample(50, 1, 0); // 20 px/s < 50 minSpeed
+    tracker.addSample(50, 1, 0); // 20 px/s < 50 minSpeedPxPerSec
     const slow = tracker.compute();
     expect(slow.speed).toBe(0);
     expect(slow.vx).toBe(0);

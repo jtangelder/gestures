@@ -1,19 +1,24 @@
 import { build } from 'esbuild';
-import { copyFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-const ENTRIES = [
-  { pkg: 'packages/core', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/core', entry: 'src/testing.ts', out: 'dist/testing.mjs' },
-  { pkg: 'packages/core', entry: 'src/geometry.ts', out: 'dist/geometry.mjs' },
-  { pkg: 'packages/core', entry: 'src/velocity.ts', out: 'dist/velocity.mjs' },
-  { pkg: 'packages/physics', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/recognizers', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/dom', entry: 'src/index.ts', out: 'dist/index.mjs' },
-  { pkg: 'packages/devtools', entry: 'src/index.ts', out: 'dist/index.mjs' },
+const PACKAGES = [
+  'packages/core',
+  'packages/physics',
+  'packages/recognizers',
+  'packages/dom',
+  'packages/devtools',
 ];
 
-const EXTERNAL = ['@gestures/*'];
+function collectFiles(dir, ext) {
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...collectFiles(full, ext));
+    else if (entry.name.endsWith(ext) && !entry.name.endsWith('.d.ts')) files.push(full);
+  }
+  return files;
+}
 
 function stripDtsMaps(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -23,24 +28,41 @@ function stripDtsMaps(dir) {
   }
 }
 
-for (const { pkg, entry, out } of ENTRIES) {
+let totalModules = 0;
+const rootLicense = resolve('LICENSE');
+
+for (const pkg of PACKAGES) {
+  const srcDir = resolve(pkg, 'src');
+  const distDir = resolve(pkg, 'dist');
+  const entryPoints = collectFiles(srcDir, '.ts');
+  totalModules += entryPoints.length;
+
+  // Unbundled per-module ESM preserves native `export { ... } from ...` barrels so downstream bundlers
+  // tree-shake at 100% file granularity without retaining unused external imports or duplicating shared state.
   await build({
-    entryPoints: [resolve(pkg, entry)],
-    outfile: resolve(pkg, out),
+    entryPoints,
+    outdir: distDir,
+    outbase: srcDir,
+    outExtension: { '.js': '.mjs' },
     format: 'esm',
     target: 'es2022',
-    bundle: true,
+    bundle: false,
     sourcemap: true,
-    external: EXTERNAL,
-    treeShaking: true,
   });
-}
 
-// Keep every publishable workspace package self-contained with root MIT LICENSE and no dangling .d.ts.map files
-const rootLicense = resolve('LICENSE');
-for (const pkg of new Set(ENTRIES.map((e) => e.pkg))) {
+  // Rewrite relative TypeScript `.js` specifiers to emitted `.mjs` files on import/export lines
+  for (const mjsFile of collectFiles(distDir, '.mjs')) {
+    const src = readFileSync(mjsFile, 'utf8');
+    const rewritten = src.replace(
+      /(\b(?:from|import)\s*['"])(\.\.?\/[^'"]+?)\.js(['"])/g,
+      '$1$2.mjs$3',
+    );
+    if (rewritten !== src) writeFileSync(mjsFile, rewritten, 'utf8');
+  }
+
+  // Keep every publishable workspace package self-contained with root MIT LICENSE and no dangling .d.ts.map files
   copyFileSync(rootLicense, resolve(pkg, 'LICENSE'));
-  stripDtsMaps(resolve(pkg, 'dist'));
+  stripDtsMaps(distDir);
 }
 
-console.log(`Built ${ENTRIES.length} ESM bundles cleanly.`);
+console.log(`Built ${totalModules} preserved ESM modules across ${PACKAGES.length} packages cleanly.`);

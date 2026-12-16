@@ -45,7 +45,7 @@ function contact(epoch: number, x: number, y: number, t = 0): DirectContact {
 
 describe('Core branch & edge-case coverage', () => {
   it('covers VelocityEngine edge cases: NaN inputs, singular det, wlsq2 age brackets, empty endSample', () => {
-    const ve = new VelocityEngine({ strategy: wlsq2Central(), minSpeed: 0 });
+    const ve = new VelocityEngine({ strategy: wlsq2Central(), minSpeedPxPerSec: 0 });
     ve.endSample(10); // empty no-op
     ve.addSample(Number.NaN, 0, 0);
     expect(ve.compute().speed).toBe(0);
@@ -89,7 +89,7 @@ describe('Core branch & edge-case coverage', () => {
   });
 
   it('covers GestureSession updateOptions, updateMetrics, wheel interception, 1F->2F escalation, cancelAll, and cycle guard', () => {
-    const cyclicNode = race() as { combinator: 'race'; children: GestureNode[] };
+    const cyclicNode: { combinator: 'race'; children: GestureNode[] } = { combinator: 'race', children: [] };
     cyclicNode.children.push(cyclicNode);
     expect(() => new GestureSession({ gestures: cyclicNode })).toThrow(GestureGraphCycleError);
 

@@ -97,7 +97,7 @@ export function contentRectProjector(
   let intrinsicH = 0;
   let geom: ContentRectGeometry = { x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
 
-  const ensureValid = () => {
+  const sync = () => {
     if (!dirty) return;
     dirty = false;
     const rect = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
@@ -115,13 +115,15 @@ export function contentRectProjector(
     geom = computeContentRect(rect.width, rect.height, intrinsicW, intrinsicH, fit);
   };
 
+  sync();
+
   return {
     id: 'content-rect',
     invalidate() {
       dirty = true;
     },
+    sync,
     projectPoint(clientX: number, clientY: number, clamp = false): ProjectedPoint | null {
-      ensureValid();
       if (geom.width <= 0 || geom.height <= 0 || geom.scaleX <= 0 || geom.scaleY <= 0) return null;
       const localX = clientX - (boxLeft + geom.x);
       const localY = clientY - (boxTop + geom.y);
@@ -135,7 +137,6 @@ export function contentRectProjector(
       };
     },
     projectDelta(prevClientX: number, prevClientY: number, currClientX: number, currClientY: number): ProjectedDelta {
-      ensureValid();
       return {
         dx: geom.scaleX > 0 ? (currClientX - prevClientX) / geom.scaleX : 0,
         dy: geom.scaleY > 0 ? (currClientY - prevClientY) / geom.scaleY : 0,

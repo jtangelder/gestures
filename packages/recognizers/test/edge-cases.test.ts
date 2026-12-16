@@ -61,7 +61,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
         physical: true,
         maxPointers: 2,
         onStart: (p) => log.push(`start:${p.modality}:${p.physical}`),
-        onMove: (p) => log.push(`move:${p.modality}`),
+        onChange: (p) => log.push(`change:${p.modality}`),
         onEnd: (p) => log.push(`end:${p.modality}`),
         onCancel: (r) => log.push(`cancel:${r.reason}`),
       }),
@@ -115,7 +115,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
       metrics: { width: 200, height: 200 },
       gestures: transform({
         onStart: (p) => states.push(`start:${p.modality}`),
-        onMove: (p) => states.push(`move:${p.modality}`),
+        onChange: (p) => states.push(`change:${p.modality}`),
         onEnd: (p) => states.push(`end:${p.modality}`),
         onCancel: (r) => states.push(`cancel:${r.reason}`),
       }),
@@ -139,7 +139,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
 
     expect(states).toContain('start:direct');
     expect(states).toContain('end:direct');
-    expect(states).toContain('move:semantic');
+    expect(states).toContain('change:semantic');
     expect(states).toContain('cancel:platform-cancel');
   });
 
@@ -160,10 +160,10 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
       s.dispatch(df('up', 32, [], [c(next[0] as number, next[1] as number, 32, 1)]));
     }
 
-    // quickScale full drag + move + end + timeout fail
+    // quickScale full drag + change + end + timeout fail
     const qs = new GestureSession({
       clock,
-      gestures: quickScale({ onStart: () => out.push('qs-start'), onMove: () => out.push('qs-move'), onEnd: () => out.push('qs-end') }),
+      gestures: quickScale({ onStart: () => out.push('qs-start'), onChange: () => out.push('qs-change'), onEnd: () => out.push('qs-end') }),
     });
     qs.dispatch(df('down', 0, [c(50, 50, 0, 1)]));
     qs.dispatch(df('up', 30, [], [c(50, 50, 30, 1)]));
@@ -174,7 +174,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
 
     // Rotate semantic + cancel, Pinch cancel
     const rotS = new GestureSession({
-      gestures: rotate({ onMove: () => out.push('rot-sem'), onCancel: () => out.push('rot-cancel') }),
+      gestures: rotate({ onChange: () => out.push('rot-sem'), onCancel: () => out.push('rot-cancel') }),
     });
     rotS.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.3, timeStamp: 10, isTrusted: true });
     rotS.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'start', timeStamp: 20, x: 0, y: 0, deltaRotationRad: 0.1, rotationRad: 0.1, isTrusted: true, modifiers: 0 });
@@ -213,7 +213,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
       gestures: asyncRecognizer<string>({
         minPoints: 2,
         classify: async (pts) => (pts.length >= 2 ? 'ok' : null),
-        onResult: (r) => out.push(`async:${r}`),
+        onRecognize: (r) => out.push(`async:${r}`),
       }),
     });
     asyncS.dispatch(df('down', 0, [c(0, 0, 0, 1)]));
@@ -225,7 +225,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(out).toEqual(
       expect.arrayContaining([
         'edge:right', 'edge-end:right', 'edge:top', 'edge-end:top', 'edge:bottom', 'edge-end:bottom',
-        'qs-start', 'qs-move', 'qs-end', 'rot-sem', 'rot-cancel', 'pinch-cancel',
+        'qs-start', 'qs-change', 'qs-end', 'rot-sem', 'rot-cancel', 'pinch-cancel',
         'tap2', 'hold-cancel', 'sw:down', 'pg-sem', 'async:ok',
       ]),
     );
@@ -254,8 +254,8 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
       metrics: { width: 300, height: 300 },
       gestures: edge({
         edge: 'left',
-        zoneWidthPx: 24,
-        thresholdPx: 16,
+        edgeWidthPx: 24,
+        slopPx: 16,
         onStart: () => events.push('edge:start'),
         onCancel: () => events.push('edge:cancel'),
       }),

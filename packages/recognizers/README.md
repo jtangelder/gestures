@@ -5,24 +5,21 @@ Pure ES2022, zero-DOM built-in gesture recognizers for `@gestures/core`: `tap`, 
 ## Install
 
 ```bash
-pnpm add @gestures/core @gestures/recognizers
+pnpm add @gestures/dom @gestures/recognizers
 ```
 
 ## Example
 
 ```ts
-import { simultaneous } from '@gestures/core';
-import { attach, standardPlugins, standardSensors } from '@gestures/dom';
+import { attachSurface, simultaneous } from '@gestures/dom';
 import { pan, pinch, swipe } from '@gestures/recognizers';
 
-attach(el, {
-  sensors: standardSensors(),
-  plugins: standardPlugins(),
+attachSurface(el, {
   gestures: [
     simultaneous(
-      pan({ axis: 'both', onMove: (e) => console.log(e.deltaX, e.deltaY) }),
-      swipe({ maxDurationMs: Infinity, requireDisplacementAlignment: false, onRecognize: (e) => console.log(e.direction) }),
-      pinch({ onMove: (e) => console.log(e.scale) }),
+      pan({ axis: 'both', onChange: (e) => console.log(e.deltaX, e.deltaY) }),
+      swipe({ mode: 'fling', onRecognize: (e) => console.log(e.direction) }),
+      pinch({ onChange: (e) => console.log(e.scale) }),
     ),
   ],
 });

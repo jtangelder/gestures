@@ -1,17 +1,17 @@
 import type {
   ActivationSeed,
   CancelReason,
+  GestureEmitState,
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import { isDirectFrameTrusted, makeRecognizerId } from './shared.js';
 
 export interface PinchPayload {
   readonly scale: number;
@@ -30,14 +30,15 @@ export interface PinchOptions {
   readonly id?: string;
   readonly minSpanPx?: number;
   readonly slopPx?: number;
-  readonly scaleThreshold?: number;
+  /** Minimum relative scale change `|scale - 1|` required to begin (default: 0.05). */
+  readonly scaleSlop?: number;
   readonly acceptIndirect?: boolean;
   readonly acceptSemantic?: boolean;
   readonly onStart?: (payload: PinchPayload) => void;
-  readonly onMove?: (payload: PinchPayload) => void;
+  readonly onChange?: (payload: PinchPayload) => void;
   readonly onEnd?: (payload: PinchPayload) => void;
   readonly onCancel?: (payload: { readonly reason: CancelReason }) => void;
-  readonly onSync?: (payload: PinchPayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: PinchPayload, state: GestureEmitState) => void;
 }
 
 /** Direct RMS-span + indirect trackpad/Safari + semantic pinch recognizer with staggered 2F promotion. */
@@ -66,8 +67,6 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     streamTrusted = true;
   };
 
-  const handlers = makeHandlers<PinchPayload>(() => cfg);
-
   return {
     id,
     explicitId,
@@ -82,13 +81,15 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         minContacts: 2,
       };
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as PinchOptions) };
-      if (cfg.minSpanPx !== undefined) geom.setMinSpan(cfg.minSpanPx);
+      cfg = { ...(next as PinchOptions) };
+      geom.setMinSpanPx(cfg.minSpanPx ?? 16);
     },
     shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {
       return cfg.acceptIndirect !== false && frame.modality === 'pinch' ? 'intercept' : 'passthrough';
@@ -105,6 +106,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PinchPayload> {
+      const holdState = (): RecognizerResult<PinchPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
+
       if (frame.kind === 'semantic') {
         if (frame.action === 'zoom' && cfg.acceptSemantic !== false) {
           const factor = Number.isFinite(frame.scaleFactor) && frame.scaleFactor > 0 ? frame.scaleFactor : 1;
@@ -125,13 +128,13 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
             },
           };
         }
-        return { state: phase === 'active' ? 'changed' : phase };
+        return holdState();
       }
 
       if (frame.kind === 'indirect' && frame.modality === 'pinch' && cfg.acceptIndirect !== false) {
-        if (phase === 'active' && !indirectActive) return { state: 'changed' };
+        if (phase === 'active' && !indirectActive) return { state: 'unchanged' };
         if (frame.phase === 'cancel') {
-          if (!indirectActive && !indirectPossible) return { state: phase === 'active' ? 'changed' : phase };
+          if (!indirectActive && !indirectPossible) return holdState();
           const was = indirectActive;
           reset();
           return { state: was ? 'cancelled' : 'failed' };
@@ -167,11 +170,10 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           !Number.isFinite(frame.scale) ||
           !(frame.scale > 0)
         ) {
-          return { state: phase === 'active' ? 'changed' : phase };
+          return holdState();
         }
         streamTrusted = streamTrusted && frame.isTrusted;
         const hasScaleChange = Math.abs(frame.deltaScale - 1) > 1e-6 || Math.abs(frame.scale - 1) > 1e-6;
-        // Wait for real scale change before entering 'began' so Safari no-op gesturestart does not cancel rotate()
         if (!indirectActive && !hasScaleChange) {
           indirectPossible = true;
           phase = 'possible';
@@ -203,8 +205,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         };
       }
 
-      if (frame.kind !== 'direct') return { state: phase === 'active' ? 'changed' : phase };
-      if (indirectActive) return { state: 'changed' };
+      if (frame.kind !== 'direct') return holdState();
+      if (indirectActive) return { state: 'unchanged' };
 
       if (frame.phase === 'down') {
         if (frame.active.length >= 2) {
@@ -217,11 +219,11 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           lastFocalX = snap.centroidX;
           lastFocalY = snap.centroidY;
         }
-        return { state: phase === 'active' ? 'changed' : phase };
+        return holdState();
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (frame.active.length < 2) return { state: phase === 'active' ? 'changed' : phase };
+        if (frame.active.length < 2) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
         lastFocalX = snap.centroidX;
@@ -235,8 +237,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         }
         if (phase === 'possible') {
           const slop = (cfg.slopPx ?? 8) / Math.max(1, ctx.metrics.visualScale);
-          const sThr = cfg.scaleThreshold ?? 0.05;
-          if (Math.abs(snap.span - startSpan) < slop && Math.abs(snap.rmsScale - 1) < sThr) {
+          const sSlop = cfg.scaleSlop ?? 0.05;
+          if (Math.abs(snap.span - startSpan) < slop && Math.abs(snap.rmsScale - 1) < sSlop) {
             return { state: 'possible' };
           }
           phase = 'active';
@@ -278,7 +280,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         if (frame.active.length >= 2) {
           const snap = geom.update(frame.active);
           if (phase === 'possible') startSpan = snap.span;
-          return { state: phase === 'active' ? 'changed' : 'possible' };
+          return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
         if (phase === 'active') {
           const trusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -298,7 +300,6 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           return { state: 'ended', payload };
         }
         reset();
-        // When 1 finger remains (2F->1F before activation), return idle so a 2nd finger can still escalate
         return { state: frame.active.length > 0 ? 'idle' : 'failed' };
       }
 
@@ -306,14 +307,14 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         if (frame.active.length >= 2) {
           const snap = geom.update(frame.active);
           if (phase === 'possible') startSpan = snap.span;
-          return { state: phase === 'active' ? 'changed' : 'possible' };
+          return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
         const was = phase === 'active';
         reset();
         return { state: was ? 'cancelled' : 'failed' };
       }
 
-      return { state: phase === 'active' ? 'changed' : phase };
+      return holdState();
     },
     onCancel() {
       reset();

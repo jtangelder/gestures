@@ -65,7 +65,7 @@ function solveLsq(
   return Number.isFinite(velocity) ? velocity : 0;
 }
 
-/** Centered 7-sum quadratic OLS with M <= 4 linear downgrade and anti-whiplash sign guard. */
+/** Centered 7-sum quadratic OLS with M <= 4 linear downgrade and 2D anti-whiplash dot-product guard. */
 export function lsq2Restricted(): VelocityStrategy {
   return {
     name: 'lsq2-restricted',
@@ -73,6 +73,13 @@ export function lsq2Restricted(): VelocityStrategy {
       const velocity = solveLsq(times, values, count);
       const netDelta = (values[count - 1] as number) - (values[0] as number);
       return netDelta !== 0 && velocity * netDelta < 0 ? 0 : velocity;
+    },
+    compute2D(times, xs, ys, count) {
+      const vx = solveLsq(times, xs, count);
+      const vy = solveLsq(times, ys, count);
+      const dx = (xs[count - 1] as number) - (xs[0] as number);
+      const dy = (ys[count - 1] as number) - (ys[0] as number);
+      return vx * dx + vy * dy < 0 ? ZERO_VELOCITY : { vx, vy };
     },
   };
 }
@@ -112,10 +119,10 @@ export interface VelocityEngineOptions {
   readonly strategy?: VelocityStrategy;
   readonly horizonMs?: number;
   readonly assumeStoppedMs?: number;
-  readonly mouseLiftGapToleranceMs?: number;
+  readonly mouseLiftGapMs?: number;
   readonly minSampleGapMs?: number;
-  readonly minSpeed?: number;
-  readonly maxSpeed?: number;
+  readonly minSpeedPxPerSec?: number;
+  readonly maxSpeedPxPerSec?: number;
 }
 
 /** Zero-alloc steady-state 2D velocity tracker backed by Float64Array ring buffers (CSS px/s). */
@@ -126,14 +133,15 @@ export class VelocityEngine {
   declare readonly reset: () => void;
 
   constructor(options: VelocityEngineOptions = {}) {
+    const minOr = (v: number | undefined, min: number, fallback: number) =>
+      v !== undefined && Number.isFinite(v) && v >= min ? v : fallback;
     const strategy = options.strategy ?? lsq2Restricted();
-    const horizonMs = options.horizonMs ?? 100;
-    const stopMs = options.assumeStoppedMs ?? 40;
-    const mouseStopMs = options.mouseLiftGapToleranceMs ?? stopMs;
-    const minGapMs = options.minSampleGapMs ?? 1;
-    const minSpeed = options.minSpeed ?? 50;
-    const maxSpeed = options.maxSpeed ?? 8000;
-    const isRestricted2D = strategy.name === 'lsq2-restricted';
+    const horizonMs = options.horizonMs !== undefined && options.horizonMs > 0 ? options.horizonMs : 100;
+    const stopMs = minOr(options.assumeStoppedMs, 0, 40);
+    const mouseStopMs = minOr(options.mouseLiftGapMs, 0, stopMs);
+    const minGapMs = minOr(options.minSampleGapMs, 0, 1);
+    const minSpeed = minOr(options.minSpeedPxPerSec, 0, 50);
+    const maxSpeed = minOr(options.maxSpeedPxPerSec, minSpeed, Math.max(minSpeed, 8000));
 
     // Pre-allocated ring buffers + linear scratch slices keep steady-state addSample/compute allocation-free
     const ringT = new Float64Array(RING_CAPACITY);
@@ -166,7 +174,7 @@ export class VelocityEngine {
               reset();
               slot = 0;
             } else if (dt < minGapMs) {
-              // Overwrite in-place only on identical timestamps (W40 1 ms quantization); decimate sub-minGapMs bursts without advancing lastTime
+              // Overwrite in-place only on identical timestamps (1 ms quantization); decimate sub-minGapMs bursts without advancing lastTime
               if (dt === 0) {
                 slot = (head - 1) & RING_MASK;
                 ringX[slot] = x;
@@ -204,13 +212,10 @@ export class VelocityEngine {
           const refTime = nowMs ?? lastTime;
           let vx: number;
           let vy: number;
-          if (isRestricted2D) {
-            // Chromium 2D RESTRICTION_ALIGNED_DIRECTIONS: zero velocity only when v · d < 0
-            vx = solveLsq(workT, workX, count);
-            vy = solveLsq(workT, workY, count);
-            const dx = (workX[count - 1] as number) - (workX[0] as number);
-            const dy = (workY[count - 1] as number) - (workY[0] as number);
-            if (vx * dx + vy * dy < 0) return ZERO_VELOCITY;
+          if (strategy.compute2D) {
+            const v2 = strategy.compute2D(workT, workX, workY, count, refTime);
+            vx = v2.vx;
+            vy = v2.vy;
           } else {
             vx = strategy.compute(workT, workX, count, refTime);
             vy = strategy.compute(workT, workY, count, refTime);

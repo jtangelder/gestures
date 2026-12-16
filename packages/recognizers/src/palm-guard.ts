@@ -14,12 +14,15 @@ import type {
 export interface PalmGuardOptions {
   readonly penCooldownMs?: number;
   readonly maxTouchDiameterPx?: number;
-  /** Optional 30-50ms temporal deferral buffer for single-touch strokes to atomically absorb resting-palm pointercancels (W116). */
-  readonly touchDeferralMs?: number;
   /** When true, rejects all single-touch strokes (Pen-Only Draw Mode). */
   readonly penOnly?: boolean;
   /** When true, permits 2+ finger non-oversized touch contacts (e.g. pinch/pan) during pen cooldown or penOnly mode. */
   readonly allowMultiTouchDuringCooldown?: boolean;
+}
+
+export interface WithPalmGuardOptions extends PalmGuardOptions {
+  /** Optional 30-50ms temporal deferral buffer for single-touch strokes to atomically absorb resting-palm pointercancels. */
+  readonly touchDeferralMs?: number;
 }
 
 /** Rejects palm touches during active stylus use (+cooldown), pen-only mode, and >45px contact area with epoch latching. */
@@ -39,6 +42,13 @@ export class PalmGuard {
     this.#allowMultiTouch = Boolean(options.allowMultiTouchDuringCooldown);
   }
 
+  updateOptions(options: PalmGuardOptions = {}): void {
+    this.#cooldown = options.penCooldownMs ?? 300;
+    this.#maxDiam = options.maxTouchDiameterPx ?? 45;
+    this.#penOnly = Boolean(options.penOnly);
+    this.#allowMultiTouch = Boolean(options.allowMultiTouchDuringCooldown);
+  }
+
   /** Latches a touch epoch as rejected so subsequent move/up/cancel frames cannot leak through. */
   rejectEpoch(epoch: ContactEpoch): void {
     this.#rejectedEpochs.add(epoch);
@@ -48,7 +58,7 @@ export class PalmGuard {
     if (contact.deviceKind !== 'touch') return false;
     if (this.#rejectedEpochs.has(contact.epoch)) return true;
     const diam = Math.max(contact.width, contact.height);
-    // W3C default unknown contact geometry reports 1x1 — never treat 1x1 as palm!
+    // W3C default unknown contact geometry reports 1x1 — never treat 1x1 as palm
     if (diam > 1 && diam > this.#maxDiam) return true;
     if (this.#allowMultiTouch && validTouchCount >= 2 && !this.#penActive) return false;
     return this.#penOnly || this.#penActive || now - this.#lastPenTime <= this.#cooldown;
@@ -58,7 +68,6 @@ export class PalmGuard {
     const hasPenActive = frame.active.some((c) => c.deviceKind === 'pen');
     const hasPenChanged = frame.changed.some((c) => c.deviceKind === 'pen');
     if (hasPenActive || hasPenChanged) this.#lastPenTime = frame.timeStamp;
-    // Always sync #penActive on non-hover frames so dropped pen cancels never leave #penActive stuck true
     if (frame.phase !== 'hover') this.#penActive = hasPenActive;
 
     let validTouchCount = 0;
@@ -88,12 +97,10 @@ export class PalmGuard {
       }
     }
 
-    // Release latched epochs once their terminal frame has been filtered
     if (frame.phase === 'up' || frame.phase === 'cancel') {
       for (const c of frame.changed) this.#rejectedEpochs.delete(c.epoch);
     }
 
-    // Drop the frame whenever every changed contact was filtered out as a palm
     if (frame.changed.length > 0 && changed.length === 0) return null;
     if (active.length === frame.active.length && changed.length === frame.changed.length) return frame;
 
@@ -119,13 +126,19 @@ export class PalmGuard {
   }
 }
 
-/** Wraps any Recognizer with a PalmGuard filter (and optional W116 temporal deferral) without modifying the recognizer. */
+interface WrappedPalmGuardConfig {
+  readonly innerConfig?: Readonly<Record<string, unknown>> | undefined;
+  readonly palmGuard: WithPalmGuardOptions;
+}
+
+/** Wraps any Recognizer with a PalmGuard filter (and optional temporal deferral) without modifying the recognizer. */
 export function withPalmGuard<TPayload>(
   inner: Recognizer<TPayload>,
-  options: PalmGuardOptions = {},
+  options: WithPalmGuardOptions = {},
 ): Recognizer<TPayload> {
   const guard = new PalmGuard(options);
-  const deferralMs = Math.max(0, options.touchDeferralMs ?? 0);
+  let guardOpts: WithPalmGuardOptions = { ...options };
+  let deferralMs = Math.max(0, guardOpts.touchDeferralMs ?? 0);
   let innerState: RecognizerState = 'idle';
   let deferTimer: TimerId | undefined;
   let buffered: DirectContactFrame[] = [];
@@ -133,7 +146,7 @@ export function withPalmGuard<TPayload>(
   const isLive = (s: RecognizerState) => s === 'began' || s === 'changed';
 
   const track = (res: RecognizerResult<TPayload>): RecognizerResult<TPayload> => {
-    innerState = res.state;
+    if (res.state !== 'unchanged') innerState = res.state;
     return res;
   };
 
@@ -154,10 +167,9 @@ export function withPalmGuard<TPayload>(
       if (last.state === 'failed' || last.state === 'cancelled') return last;
     }
     if (sawBegan && last.state === 'changed') {
-      return track({ ...last, state: 'began' });
+      return track({ state: 'began', payload: last.payload });
     }
     if (sawBegan && last.state === 'ended') {
-      // Continuous recognizer cannot emit ended without a prior committed began in a single synchronous return
       inner.reset();
       innerState = 'idle';
       return { state: 'failed' };
@@ -166,13 +178,28 @@ export function withPalmGuard<TPayload>(
   };
 
   const holdCurrentState = (): RecognizerResult<TPayload> => ({
-    state: isLive(innerState) ? 'changed' : innerState === 'possible' ? 'possible' : 'idle',
+    state: isLive(innerState) ? 'unchanged' : innerState === 'possible' ? 'possible' : 'idle',
   });
 
   const wrapped: Recognizer<TPayload> = {
     ...inner,
+    kind: `palm-guard:${inner.kind}`,
     get policy() {
       return { ...inner.policy, requireHoverFrames: true };
+    },
+    get config() {
+      return { innerConfig: inner.config, palmGuard: guardOpts } as unknown as Readonly<Record<string, unknown>>;
+    },
+    updateOptions(next) {
+      const wrappedNext = next as unknown as WrappedPalmGuardConfig;
+      if (wrappedNext && 'palmGuard' in wrappedNext) {
+        guardOpts = { ...wrappedNext.palmGuard };
+        deferralMs = Math.max(0, guardOpts.touchDeferralMs ?? 0);
+        guard.updateOptions(guardOpts);
+        if (wrappedNext.innerConfig !== undefined) inner.updateOptions?.(wrappedNext.innerConfig);
+      } else {
+        inner.updateOptions?.(next);
+      }
     },
     ...(inner.onActivate
       ? {
@@ -184,7 +211,6 @@ export function withPalmGuard<TPayload>(
       : {}),
     onFrame(frame: InputFrame, ctx) {
       if (frame.kind === 'direct') {
-        // Preempt uncommitted touch buffer immediately when a stylus arrives
         if (
           buffered.length > 0 &&
           (frame.active.some((c) => c.deviceKind === 'pen') || frame.changed.some((c) => c.deviceKind === 'pen'))
@@ -203,7 +229,6 @@ export function withPalmGuard<TPayload>(
             clearDefer(ctx);
             return { state: 'idle' };
           }
-          // W116 / tldraw invariant: never cancel a live or possible pen stroke when a concurrent palm touch is dropped
           const hasSurvivor = frame.active.some((c) => !guard.isPalm(c, frame.timeStamp));
           if (hasSurvivor) return holdCurrentState();
           if (isLive(innerState)) {
@@ -242,16 +267,12 @@ export function withPalmGuard<TPayload>(
       }
       return track(inner.onFrame(frame, ctx));
     },
-    ...(inner.onTimer || deferralMs > 0
-      ? {
-          onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<TPayload> {
-            if (tid === deferTimer) {
-              return buffered.length > 0 ? flushBuffered(ctx) : holdCurrentState();
-            }
-            return inner.onTimer ? track(inner.onTimer(tid, now, ctx)) : holdCurrentState();
-          },
-        }
-      : {}),
+    onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<TPayload> {
+      if (tid === deferTimer) {
+        return buffered.length > 0 ? flushBuffered(ctx) : holdCurrentState();
+      }
+      return inner.onTimer ? track(inner.onTimer(tid, now, ctx)) : holdCurrentState();
+    },
     onCancel(reason, ctx) {
       clearDefer(ctx);
       innerState = 'idle';
@@ -265,8 +286,5 @@ export function withPalmGuard<TPayload>(
       inner.reset();
     },
   };
-  if ('config' in inner) {
-    Object.defineProperty(wrapped, 'config', { get: () => inner.config, enumerable: true });
-  }
   return wrapped;
 }

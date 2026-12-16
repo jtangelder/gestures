@@ -1,3 +1,5 @@
+import { finiteOr, positiveOr } from './shared.js';
+
 export interface CameraState {
   readonly x: number;
   readonly y: number;
@@ -6,12 +8,16 @@ export interface CameraState {
 }
 
 export interface FocalDelta {
-  readonly prevFocalX: number;
-  readonly prevFocalY: number;
   readonly focalX: number;
   readonly focalY: number;
-  readonly deltaScale: number;
-  readonly deltaRotationRad: number;
+  /** Previous focal X (defaults to `focalX` for stationary zoom/rotate payloads). */
+  readonly prevFocalX?: number;
+  /** Previous focal Y (defaults to `focalY` for stationary zoom/rotate payloads). */
+  readonly prevFocalY?: number;
+  /** Multiplicative scale step (defaults to 1). */
+  readonly deltaScale?: number;
+  /** Incremental rotation step in radians (defaults to 0). */
+  readonly deltaRotationRad?: number;
 }
 
 export interface FocalBounds {
@@ -19,28 +25,31 @@ export interface FocalBounds {
   readonly maxScale?: number;
 }
 
-/** Pre-clamps scale BEFORE solving focal-pinned translation to eliminate zoom-limit drift. */
+/**
+ * Pre-clamps scale BEFORE solving focal-pinned translation to eliminate zoom-limit drift.
+ * Assumes CSS `transform-origin: 0 0` with `translate(x, y) scale(scale) rotate(rotationRad)`.
+ */
 export function applyFocalTransform(
   state: CameraState,
   delta: FocalDelta,
   bounds?: FocalBounds,
 ): CameraState {
-  const minS =
-    bounds?.minScale !== undefined && Number.isFinite(bounds.minScale) ? Math.max(1e-4, bounds.minScale) : 1e-4;
-  const maxS =
-    bounds?.maxScale !== undefined && Number.isFinite(bounds.maxScale) ? Math.max(minS, bounds.maxScale) : Infinity;
-  const ds = Number.isFinite(delta.deltaScale) && delta.deltaScale > 0 ? delta.deltaScale : 1;
-  const dr = Number.isFinite(delta.deltaRotationRad) ? delta.deltaRotationRad : 0;
-  const scale = Math.min(maxS, Math.max(minS, state.scale * ds));
-  const ratio = state.scale > 0 ? scale / state.scale : 1;
+  const sScale = finiteOr(state.scale, 1);
+  const fx = finiteOr(delta.focalX, 0);
+  const fy = finiteOr(delta.focalY, 0);
+  const minS = Math.max(1e-4, finiteOr(bounds?.minScale, 1e-4));
+  const maxS = Math.max(minS, finiteOr(bounds?.maxScale, Infinity));
+  const dr = finiteOr(delta.deltaRotationRad, 0);
+  const scale = Math.min(maxS, Math.max(minS, sScale * positiveOr(delta.deltaScale, 1)));
+  const ratio = sScale > 0 ? scale / sScale : 1;
   const c = Math.cos(dr);
   const s = Math.sin(dr);
-  const vx = state.x - delta.prevFocalX;
-  const vy = state.y - delta.prevFocalY;
+  const vx = finiteOr(state.x, 0) - finiteOr(delta.prevFocalX, fx);
+  const vy = finiteOr(state.y, 0) - finiteOr(delta.prevFocalY, fy);
   return {
-    x: delta.focalX + (vx * c - vy * s) * ratio,
-    y: delta.focalY + (vx * s + vy * c) * ratio,
+    x: fx + (vx * c - vy * s) * ratio,
+    y: fy + (vx * s + vy * c) * ratio,
     scale,
-    rotationRad: state.rotationRad + dr,
+    rotationRad: finiteOr(state.rotationRad, 0) + dr,
   };
 }

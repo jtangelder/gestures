@@ -31,8 +31,9 @@ export function observeReducedMotion(
 export function observeDevicePixelRatio(
   win: (Pick<Window, 'matchMedia'> & { readonly devicePixelRatio?: number }) | null | undefined,
   onChange: (dpr: number) => void,
-  signal?: AbortSignalLike,
+  options: { readonly signal?: AbortSignalLike } = {},
 ): () => void {
+  const signal = options.signal;
   if (!win || signal?.aborted) return () => {};
   let disposed = false;
   let activeMq: MediaQueryList | null = null;
@@ -64,6 +65,7 @@ export function observeDevicePixelRatio(
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
+    signal?.removeEventListener('abort', cleanup);
     detach();
   };
   signal?.addEventListener('abort', cleanup, { once: true });
@@ -96,23 +98,11 @@ export function regrabAnimation(anim: Animation): number {
   return dur > 0 ? Math.min(1, Math.max(0, ct / dur)) : 0;
 }
 
-/**
- * Progressive View Transitions guard: returns false in SSR/Node 22 (W120), when the UA already ran a
- * swipe-back visual transition (`hasUAVisualTransition === true`), or when `startViewTransition` is unavailable.
- */
-export function shouldRunViewTransition(
-  event?: { readonly hasUAVisualTransition?: boolean } | null,
-  doc: Document | null | undefined = typeof window !== 'undefined' && typeof document !== 'undefined' ? document : null,
-): boolean {
-  if (event?.hasUAVisualTransition) return false;
-  return Boolean(doc && typeof (doc as Document & { startViewTransition?: unknown }).startViewTransition === 'function');
-}
-
 /** Progressive `scrollend` listener with per-target `visualViewport` check (webkit.org/b/300493) and debounced fallback. */
 export function onScrollEnd(
   target: EventTarget,
   callback: () => void,
-  options: { readonly signal?: AbortSignal; readonly fallbackMs?: number } = {},
+  options: { readonly signal?: AbortSignalLike; readonly fallbackMs?: number } = {},
 ): () => void {
   if (options.signal?.aborted) return () => {};
   const ac = new AbortController();
@@ -139,7 +129,10 @@ export function onScrollEnd(
     );
   }
 
+  let disposed = false;
   const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
@@ -149,16 +142,4 @@ export function onScrollEnd(
   };
   options.signal?.addEventListener('abort', cleanup, { once: true });
   return cleanup;
-}
-
-/** Best-effort progressive tactile feedback via Navigator.vibrate() when available in a browser environment (W120). */
-export function triggerHaptic(pattern: number | readonly number[] = 10): boolean {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  const nav = typeof navigator !== 'undefined' ? navigator : null;
-  if (!nav || typeof nav.vibrate !== 'function') return false;
-  try {
-    return nav.vibrate(Array.isArray(pattern) ? [...pattern] : (pattern as number));
-  } catch {
-    return false;
-  }
 }

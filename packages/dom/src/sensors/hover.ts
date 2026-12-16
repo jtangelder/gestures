@@ -1,5 +1,5 @@
-import { asContactEpoch, readModifiers, type AbortSignalLike, type DeviceKind, type InputFrame, type Sensor } from '@gestures/core';
-import { getElementState, getLastDocumentTouchTime } from '../sensor-state.js';
+import { asContactEpoch, type AbortSignalLike, type DeviceKind, type InputFrame, type Sensor } from '@gestures/core';
+import { getElementState, getLastDocumentTouchTime, readModifiers } from '../sensor-state.js';
 import { normalizeAltitudeAngle } from './pointer.js';
 
 export interface HoverSensorOptions {

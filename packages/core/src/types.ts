@@ -1,7 +1,12 @@
-export type ContactEpoch = number & { readonly __brand: 'ContactEpoch' };
-export type TimerId = number & { readonly __brand: 'TimerId' };
-export type SurfaceId = number & { readonly __brand: 'SurfaceId' };
-export type RecognizerId = string & { readonly __brand: 'RecognizerId' };
+declare const contactEpochBrand: unique symbol;
+declare const timerIdBrand: unique symbol;
+declare const surfaceIdBrand: unique symbol;
+declare const recognizerIdBrand: unique symbol;
+
+export type ContactEpoch = number & { readonly [contactEpochBrand]: true };
+export type TimerId = number & { readonly [timerIdBrand]: true };
+export type SurfaceId = number & { readonly [surfaceIdBrand]: true };
+export type RecognizerId = string & { readonly [recognizerIdBrand]: true };
 
 const identity = <T>(v: T): T => v;
 export const asContactEpoch: (n: number) => ContactEpoch = identity as (n: number) => ContactEpoch;
@@ -9,7 +14,8 @@ export const asTimerId: (n: number) => TimerId = identity as (n: number) => Time
 export const asSurfaceId: (n: number) => SurfaceId = identity as (n: number) => SurfaceId;
 export const asRecognizerId: (s: string) => RecognizerId = identity as (s: string) => RecognizerId;
 
-export type DeviceKind = 'touch' | 'pen' | 'mouse' | 'xr' | 'tuio' | (string & {});
+export type KnownDeviceKind = 'touch' | 'pen' | 'mouse' | 'xr' | 'tuio';
+export type DeviceKind = KnownDeviceKind | (string & {});
 
 /** Bitmask: 1=Shift, 2=Control, 4=Alt, 8=Meta */
 export type ModifierMask = number;
@@ -17,18 +23,6 @@ export const MOD_SHIFT = 1;
 export const MOD_CTRL = 2;
 export const MOD_ALT = 4;
 export const MOD_META = 8;
-
-/** Reads Shift/Ctrl/Alt/Meta booleans from any pointer/wheel/keyboard event into a ModifierMask. */
-export const readModifiers = (ev: {
-  readonly shiftKey?: boolean;
-  readonly ctrlKey?: boolean;
-  readonly altKey?: boolean;
-  readonly metaKey?: boolean;
-}): ModifierMask =>
-  (ev.shiftKey ? MOD_SHIFT : 0) |
-  (ev.ctrlKey ? MOD_CTRL : 0) |
-  (ev.altKey ? MOD_ALT : 0) |
-  (ev.metaKey ? MOD_META : 0);
 
 export type WritingMode =
   | 'horizontal-tb'
@@ -65,47 +59,49 @@ export interface SurfaceMetrics {
   readonly direction: TextDirection;
 }
 
-export const DEFAULT_SURFACE_METRICS: SurfaceMetrics = {
-  width: 0,
-  height: 0,
-  visualScale: 1,
-  safeInsets: { top: 0, right: 0, bottom: 0, left: 0 },
-  reducedMotion: false,
-  writingMode: 'horizontal-tb',
-  direction: 'ltr',
-};
-
 export interface DirectContact {
   readonly epoch: ContactEpoch;
   readonly pointerId: number;
   readonly deviceKind: DeviceKind;
   readonly isPrimary: boolean;
+  /** CSS px coordinate. */
   readonly x: number;
+  /** CSS px coordinate. */
   readonly y: number;
+  /** Optional spatial depth in CSS px / meters for XR sensors. */
   readonly z?: number;
+  /** Contact geometry width in CSS px. */
   readonly width: number;
+  /** Contact geometry height in CSS px. */
   readonly height: number;
+  /** Normalized pressure in [0, 1]. */
   readonly pressure: number;
   readonly hasPressure: boolean;
   /** Radians in [0, pi/2]; defaults to pi/2 (perpendicular), never 0. */
   readonly altitudeAngle: number;
   /** Radians in [0, 2*pi], CW from +X. */
   readonly azimuthAngle: number;
+  /** Stylus X tilt in degrees [-90, 90]. */
   readonly tiltX: number;
+  /** Stylus Y tilt in degrees [-90, 90]. */
   readonly tiltY: number;
+  /** Stylus barrel rotation in degrees [0, 359]. */
   readonly twist: number;
+  /** Barrel tangential pressure in [-1, 1]. */
   readonly tangentialPressure: number;
   readonly button: number;
   readonly buttons: number;
   readonly isEraser: boolean;
-  /** Persistent stylus/device hardware ID (> 0 on Chromium; undefined when unsupported or Firefox hardcoded 0). */
+  /** Persistent stylus/device hardware ID (> 0 on Chromium; undefined when unsupported). */
   readonly persistentDeviceId?: number;
+  /** Monotonic timestamp in ms. */
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
 
 export interface DirectContactFrame {
   readonly kind: 'direct';
+  /** Frame lifecycle phase ('chord' indicates a secondary mouse/stylus button state change while pressed). */
   readonly phase: 'hover' | 'down' | 'move' | 'chord' | 'up' | 'cancel';
   readonly timeStamp: number;
   readonly changed: readonly DirectContact[];
@@ -114,7 +110,7 @@ export interface DirectContactFrame {
   readonly predicted: readonly DirectContact[];
   readonly isTrusted: boolean;
   readonly modifiers: ModifierMask;
-  /** True during mid-drag viewport/keyboard shifts so velocity engines flush instead of spiking (W113). */
+  /** True during mid-drag viewport/keyboard shifts so velocity engines flush instead of spiking. */
   readonly suppressVelocity?: boolean;
   readonly cancelReason?: CancelReason;
   readonly nativeEvent?: unknown;
@@ -183,7 +179,7 @@ export interface IndirectForceFrame {
 export interface IndirectDeltaFrame {
   readonly kind: 'indirect';
   readonly modality: 'delta';
-  readonly phase: 'move' | 'end' | 'cancel';
+  readonly phase: 'start' | 'move' | 'end' | 'cancel';
   readonly timeStamp: number;
   readonly deltaX: number;
   readonly deltaY: number;
@@ -203,6 +199,8 @@ export type SemanticActionFrame =
   | {
       readonly kind: 'semantic';
       readonly action: 'tap';
+      readonly x?: number;
+      readonly y?: number;
       readonly timeStamp: number;
       readonly isTrusted: boolean;
     }
@@ -228,6 +226,8 @@ export type SemanticActionFrame =
       readonly kind: 'semantic';
       readonly action: 'rotate';
       readonly deltaRotationRad: number;
+      readonly x?: number;
+      readonly y?: number;
       readonly timeStamp: number;
       readonly isTrusted: boolean;
     }
@@ -261,6 +261,8 @@ export type RecognizerState =
   | 'cancelled'
   | 'failed';
 
+export type GestureEmitState = 'began' | 'changed' | 'ended';
+
 export type CancelReason =
   | 'platform-cancel'
   | 'lost-capture'
@@ -270,6 +272,7 @@ export type CancelReason =
   | 'arbitration-denied'
   | 'escalated'
   | 'yielded'
+  | 'reconfigured'
   | 'disposed'
   | 'ime-composition';
 
@@ -279,7 +282,7 @@ export interface SurfacePolicyRequirements {
   readonly claimPinchZoom?: boolean;
   readonly preservePinchZoom?: boolean;
   readonly suppressDoubleTapZoom?: boolean;
-  readonly suppressSelection?: 'never' | 'while-active' | 'surface';
+  readonly suppressSelection?: 'none' | 'while-active' | 'surface';
   readonly suppressCallout?: boolean;
   readonly suppressNativeDrag?: 'none' | 'surface' | 'all';
   readonly suppressTouchContextMenu?: boolean;
@@ -304,22 +307,21 @@ export interface RecognizerContext {
   yieldBoundary(unconsumedDx: number, unconsumedDy: number): boolean;
   requestCapture(epoch: ContactEpoch): void;
   projectLogical(dx: number, dy: number): LogicalDeltas;
+  emit(payload: unknown, isTrusted?: boolean): void;
 }
 
-export interface RecognizerResult<TPayload = unknown> {
-  readonly state: RecognizerState;
-  readonly payload?: TPayload;
-  readonly cancelReason?: CancelReason;
-  readonly wheelDecision?: 'intercept' | 'passthrough';
-}
+export type RecognizerResult<TPayload = unknown> =
+  | { readonly state: 'idle' | 'possible' | 'failed' | 'unchanged' }
+  | { readonly state: 'began' | 'changed' | 'ended'; readonly payload: TPayload }
+  | { readonly state: 'cancelled'; readonly cancelReason?: CancelReason };
 
 export interface GestureHandlers<TPayload = unknown> {
   onStart?(payload: TPayload): void;
-  onMove?(payload: TPayload): void;
+  onChange?(payload: TPayload): void;
   onEnd?(payload: TPayload): void;
   onCancel?(payload: { readonly reason: CancelReason }): void;
   onRecognize?(payload: TPayload): void;
-  onSync?(payload: TPayload, state: RecognizerState): void;
+  onSync?(payload: TPayload, state: GestureEmitState): void;
 }
 
 export interface Recognizer<TPayload = unknown> {
@@ -352,7 +354,7 @@ export type GestureNode = Recognizer<unknown> | GestureCombinatorNode;
 
 /**
  * Shared monotonic rank table covering both suppression enums:
- * - suppressSelection: 'never' (0) < 'while-active' (1) < 'surface' (2)
+ * - suppressSelection: 'none' (0) < 'while-active' (1) < 'surface' (2)
  * - suppressNativeDrag: 'none' (0) < 'surface' (2) < 'all' (3)
  */
 const POLICY_RANK: Record<string, number> = {
@@ -370,7 +372,7 @@ const policyRankOf = (value: unknown): number =>
  */
 export function mergePolicies(policies: readonly SurfacePolicyRequirements[]): SurfacePolicyRequirements {
   const merged: Record<string, unknown> = {
-    suppressSelection: 'never',
+    suppressSelection: 'none',
     suppressNativeDrag: 'none',
     minContacts: 1,
   };
@@ -395,6 +397,13 @@ export interface VelocityEstimate {
 export interface VelocityStrategy {
   readonly name: string;
   compute(times: Float64Array, values: Float64Array, count: number, now: number): number;
+  compute2D?(
+    times: Float64Array,
+    xs: Float64Array,
+    ys: Float64Array,
+    count: number,
+    now: number,
+  ): { readonly vx: number; readonly vy: number };
 }
 
 export interface AbortSignalLike {
@@ -421,6 +430,7 @@ export interface ProjectedDelta {
 export interface CoordinateProjector {
   readonly id: string;
   invalidate(): void;
+  sync?(): void;
   projectPoint(clientX: number, clientY: number, clamp?: boolean): ProjectedPoint | null;
   projectDelta(
     prevClientX: number,

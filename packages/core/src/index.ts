@@ -1,4 +1,70 @@
-export * from './types.js';
-export * from './clock.js';
-export * from './algebra.js';
-export * from './session.js';
+export {
+  MOD_ALT,
+  MOD_CTRL,
+  MOD_META,
+  MOD_SHIFT,
+  asContactEpoch,
+  asRecognizerId,
+  mergePolicies,
+  type AbortSignalLike,
+  type ActivationSeed,
+  type CancelReason,
+  type CombinatorKind,
+  type ContactEpoch,
+  type CoordinateProjector,
+  type CustomSensorFrame,
+  type DeviceKind,
+  type DirectContact,
+  type DirectContactFrame,
+  type GestureCombinatorNode,
+  type GestureEmitState,
+  type GestureHandlers,
+  type GestureNode,
+  type IndirectDeltaFrame,
+  type IndirectForceFrame,
+  type IndirectManipulationFrame,
+  type IndirectPinchFrame,
+  type IndirectRotateFrame,
+  type IndirectScrollFrame,
+  type InputFrame,
+  type KnownDeviceKind,
+  type LogicalDeltas,
+  type ModifierMask,
+  type ProjectedDelta,
+  type ProjectedPoint,
+  type Recognizer,
+  type RecognizerContext,
+  type RecognizerId,
+  type RecognizerResult,
+  type RecognizerState,
+  type SafeInsets,
+  type SemanticActionFrame,
+  type Sensor,
+  type SurfaceId,
+  type SurfaceMetrics,
+  type SurfacePolicyRequirements,
+  type TextDirection,
+  type TimerId,
+  type VelocityEstimate,
+  type VelocityStrategy,
+  type WritingMode,
+} from './types.js';
+
+export type { ClockScheduler } from './clock.js';
+
+export {
+  DuplicateRecognizerError,
+  GestureGraphCycleError,
+  exclusive,
+  race,
+  sequence,
+  simultaneous,
+} from './algebra.js';
+
+export {
+  GestureSession,
+  type ChangeDeferrer,
+  type GestureSessionOptions,
+  type GestureSessionUpdateOptions,
+  type GestureSnapshot,
+} from './session.js';

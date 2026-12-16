@@ -86,7 +86,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
         pan({
           slopPx: 4,
           onStart: () => events.push('start'),
-          onMove: (p) => events.push(`move:${Math.round(p.totalX)}`),
+          onChange: (p) => events.push(`change:${Math.round(p.totalX)}`),
           onEnd: () => events.push('end'),
           onCancel: () => events.push('cancel'),
         }),
@@ -129,7 +129,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
         pan({
           slopPx: 0,
           onStart: () => events.push('pan:start'),
-          onMove: () => events.push('pan:move'),
+          onChange: () => events.push('pan:change'),
           onEnd: () => events.push('pan:end'),
           onCancel: () => events.push('pan:cancel'),
         }),
@@ -150,9 +150,9 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     s.dispatch(df('move', 216, [pt(130, 100, 216, 2)]));
     expect(events).toEqual([]);
     clock.advance(45);
-    expect(events).toEqual(['pan:start']);
+    expect(events).toEqual(['pan:start', 'pan:change']);
     s.dispatch(df('up', 260, [], [pt(130, 100, 260, 2)]));
-    expect(events).toEqual(['pan:start', 'pan:end']);
+    expect(events).toEqual(['pan:start', 'pan:change', 'pan:end']);
 
     // 3. Crisp <40ms intentional tap commits cleanly on up
     const taps: number[] = [];
@@ -175,7 +175,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     s.dispatch(df('down', 620, [pt(220, 200, 620, 4), penDown], [penDown]));
     s.dispatch(df('move', 636, [pt(220, 200, 636, 4), penMove], [penMove]));
     s.dispatch(df('up', 650, [pt(220, 200, 650, 4)], [penMove]));
-    expect(events).toEqual(['pan:start', 'pan:end']);
+    expect(events).toEqual(['pan:start', 'pan:change', 'pan:end']);
   });
 
   it('W99 / T65 / T61: filters non-primary mouse buttons & macOS Ctrl+Left-Drag, applies per-device slop (4/6/10) & double-tap windows (500/400/300), and exposes deviceKind', () => {
@@ -281,7 +281,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     // 1. suppressVelocity: true flushes VelocityEngine so mid-drag viewport shift produces speed === 0
     const panMoves: PanPayload[] = [];
     const sPan = new GestureSession({
-      gestures: pan({ axis: 'lock', slopPx: 0, onStart: (p) => panMoves.push(p), onMove: (p) => panMoves.push(p) }),
+      gestures: pan({ axis: 'lock', slopPx: 0, onChange: (p) => panMoves.push(p) }),
     });
     // W124: stationary dist === 0 must not lock axis to 'x'
     sPan.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
@@ -293,9 +293,9 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     sPan.dispatch(df('move', 48, [pt(100, 260, 48, 1)], undefined, { suppressVelocity: true }));
     expect(panMoves.at(-1)?.speed).toBe(0);
 
-    // W107: orthogonal semantic nudge on axis: 'x' pan emits 0 events (no bogus 0,0 onMove)
+    // W107: orthogonal semantic nudge on axis: 'x' pan emits 0 events (no bogus 0,0 onChange)
     const semMoves: PanPayload[] = [];
-    const sSem = new GestureSession({ gestures: pan({ axis: 'x', onMove: (p) => semMoves.push(p) }) });
+    const sSem = new GestureSession({ gestures: pan({ axis: 'x', onChange: (p) => semMoves.push(p) }) });
     sSem.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: 10, isTrusted: true });
     expect(semMoves).toHaveLength(0);
 
@@ -308,7 +308,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
           stroke = pts;
           return 'ok';
         },
-        onResult: () => {},
+        onRecognize: () => {},
       }),
     });
     sAsync.dispatch(df('down', 0, [pt(0, 0, 0, 1, { deviceKind: 'pen' })]));

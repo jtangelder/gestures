@@ -25,7 +25,7 @@ export function createRuntimeClock(): ClockScheduler {
     now: () => host.performance?.now() ?? Date.now(),
     schedule(delayMs, callback) {
       const id = nextId++ as TimerId;
-      if (activeTimers && delayMs < Infinity) {
+      if (activeTimers && Number.isFinite(delayMs)) {
         activeTimers.set(
           id,
           host.setTimeout(

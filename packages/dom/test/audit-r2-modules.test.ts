@@ -2,19 +2,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DirectContact, DirectContactFrame } from '@gestures/core';
 import { asContactEpoch } from '@gestures/core';
+import { normalizeStylusContact } from '@gestures/core/geometry';
 import { hold, pan, tap } from '@gestures/recognizers';
 import {
-  applySurfacePolicy,
   attach,
-  computeContentRect,
-  contentRectProjector,
-  createDelegatedInkBridge,
-  createViewportKeyboardStabilizer,
-  dismissKeyboardWithoutJump,
-  focusInputSynchronously,
   inputGuardsPlugin,
-  isPointInOrNearActiveSelection,
-  normalizeStylusTelemetry,
   pointerSensor,
   rafSchedulePlugin,
   selectionArbiterPlugin,
@@ -24,7 +16,16 @@ import {
   viewportMetricsPlugin,
   viewportStabilizerPlugin,
 } from '../src/index.js';
+import {
+  createDelegatedInkBridge,
+  dismissKeyboardWithoutJump,
+  focusInputSynchronously,
+  isPointInOrNearActiveSelection,
+} from '../src/helpers.js';
+import { applySurfacePolicy } from '../src/policy.js';
+import { computeContentRect, contentRectProjector } from '../src/projectors.js';
 import { getElementState } from '../src/sensor-state.js';
+import { createViewportKeyboardStabilizer } from '../src/viewport-stabilizer.js';
 
 function pe(type: string, init: PointerEventInit & { timeStamp?: number } = {}): PointerEvent {
   const { timeStamp, ...rest } = init;
@@ -250,7 +251,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     const handle = attach(el, {
       sensors: [pointerSensor()],
       plugins: [rafSchedulePlugin()],
-      gestures: pan({ axis: 'both', slopPx: 0, onMove: (p) => moves.push(p.deltaX) }),
+      gestures: pan({ axis: 'both', slopPx: 0, onChange: (p) => moves.push(p.deltaX) }),
     });
 
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
@@ -314,7 +315,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('viewport-stabilizer.ts: compensates mid-gesture visualViewport shift with suppressVelocity & provides focus/dismiss helpers (W111/W112/W113/T73/T74)', () => {
+  it('viewport-stabilizer.ts: compensates mid-gesture visualViewport shift with suppressVelocity, removes signal listener on dispose, & provides focus/dismiss helpers', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -331,6 +332,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
 
     const snapshots: number[] = [];
     const ac = new AbortController();
+    const removeSpy = vi.spyOn(ac.signal, 'removeEventListener');
     const stab = createViewportKeyboardStabilizer(window, {
       onChange: (st) => snapshots.push(st.keyboardHeight),
       signal: ac.signal,
@@ -349,7 +351,8 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     vv.scale = 2;
     vv.dispatchEvent(new Event('resize'));
     expect(stab.state.keyboardHeight).toBe(300); // unchanged during pinch zoom!
-    ac.abort();
+    stab.dispose();
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
 
     // Plugin shifts coordinates & sets suppressVelocity when viewport shifts mid-drag
     vv.height = 844;
@@ -393,7 +396,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     else delete (window as { visualViewport?: unknown }).visualViewport;
   });
 
-  it('content-rect.ts: letterboxed object-fit contain/cover/fill projection and clamping (T82)', () => {
+  it('content-rect.ts: letterboxed object-fit contain/cover/fill projection, clamping, and zero hot-path reflows (T82)', () => {
     // 16:9 video (1920x1080) inside 800x600 container -> contain fits 800x450 centered at y=75
     const rect = computeContentRect(800, 600, 1920, 1080, 'contain');
     expect(rect.x).toBeCloseTo(0, 5);
@@ -404,7 +407,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     const video = document.createElement('video');
     Object.defineProperty(video, 'videoWidth', { value: 1920, configurable: true });
     Object.defineProperty(video, 'videoHeight', { value: 1080, configurable: true });
-    vi.spyOn(video, 'getBoundingClientRect').mockReturnValue({
+    const rectSpy = vi.spyOn(video, 'getBoundingClientRect').mockReturnValue({
       left: 100,
       top: 50,
       width: 800,
@@ -417,6 +420,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     });
 
     const proj = contentRectProjector(video, { fit: 'contain' });
+    expect(rectSpy).toHaveBeenCalledTimes(1);
     // Inside top letterbox bar (y = 50 + 20 = 70 < 50 + 75 = 125): returns null when clamp=false, clamps to y=0 when clamp=true
     expect(proj.projectPoint(500, 70, false)).toBeNull();
     expect(proj.projectPoint(500, 70, true)).toEqual({ x: 960, y: 0 });
@@ -424,9 +428,15 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(proj.projectPoint(500, 350, false)).toEqual({ x: 960, y: 540 });
     // Delta scaling: 100 CSS px -> 240 intrinsic px
     expect(proj.projectDelta(500, 350, 600, 450)).toEqual({ dx: 240, dy: 240 });
+    // Invalidate + hot-path projectPoint NEVER triggers layout reflow; sync() refreshes cache
+    proj.invalidate();
+    expect(proj.projectPoint(500, 350, false)).toEqual({ x: 960, y: 540 });
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+    proj.sync?.();
+    expect(rectSpy).toHaveBeenCalledTimes(2);
   });
 
-  it('ink.ts: normalizeStylusTelemetry cross-derives spherical/tilt and createDelegatedInkBridge enforces diameter>=1 & guards (W115/W117/T75)', async () => {
+  it('ink.ts: normalizeStylusContact cross-derives spherical/tilt and createDelegatedInkBridge enforces diameter>=1 & guards async dispose race', async () => {
     const sample: DirectContact = {
       epoch: asContactEpoch(1),
       pointerId: 1,
@@ -450,7 +460,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
       timeStamp: 100,
       isTrusted: true,
     };
-    const normalized = normalizeStylusTelemetry(sample);
+    const normalized = normalizeStylusContact(sample);
     expect(normalized.altitudeAngle).toBeCloseTo(Math.PI / 3, 2);
 
     const canvas = document.createElement('canvas');
@@ -477,6 +487,22 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
 
     bridge.dispose();
     expect(bridge.isActive).toBe(false);
+
+    // Async dispose race: disposing while requestPresenter() is in flight MUST NOT resurrect presenter
+    let resolvePresenter!: (p: { updateInkTrailStartPoint: typeof updateTrail }) => void;
+    const raceBridge = createDelegatedInkBridge(canvas, {
+      inkApi: {
+        requestPresenter: () =>
+          new Promise((res) => {
+            resolvePresenter = res;
+          }),
+      },
+    });
+    const pending = raceBridge.attach();
+    raceBridge.dispose();
+    resolvePresenter({ updateInkTrailStartPoint: updateTrail });
+    expect(await pending).toBe(false);
+    expect(raceBridge.isActive).toBe(false);
     canvas.remove();
   });
 });

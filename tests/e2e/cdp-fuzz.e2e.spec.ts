@@ -101,7 +101,7 @@ const HARNESS_STAGE_SCRIPT = `
           ),
           core.simultaneous(
             recognizers.pan({ id: 'pan', axis: 'both', slopPx: 10 }),
-            recognizers.pinch({ id: 'pinch', scaleThreshold: 0.06 }),
+            recognizers.pinch({ id: 'pinch', scaleSlop: 0.06 }),
             recognizers.rotate({ id: 'rotate', minAngleDeg: 6 }),
           ),
           recognizers.swipe({ id: 'swipe' }),
@@ -220,7 +220,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             await page.evaluate(() =>
               (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({
                 preset: 'pinch',
-                opts: { scaleThreshold: 0.08, slopPx: 8 },
+                opts: { scaleSlop: 0.08, slopPx: 8 },
               }),
             );
           } else if (scenario.kind === 'rotate') {

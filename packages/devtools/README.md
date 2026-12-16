@@ -1,6 +1,6 @@
 # @gestures/devtools
 
-Deterministic JSONL `TraceLog` serialization and replay, passive `DomTraceRecorder`, and WCAG / `touch-action` `auditSurface()` diagnostics for `@gestures`.
+Deterministic JSONL `TraceLog` serialization and replay, passive `DomTraceRecorder` with 13 cross-browser anomaly detectors (`parseDomTrace`, `analyzeAnomalies`), and WCAG / `touch-action` `auditSurface()` diagnostics for `@gestures`.
 
 ## Install
 
@@ -8,14 +8,24 @@ Deterministic JSONL `TraceLog` serialization and replay, passive `DomTraceRecord
 pnpm add -D @gestures/devtools
 ```
 
+## Subpaths
+
+- `@gestures/devtools` — `DomTraceRecorder`, `auditSurface`, plus all trace replay and anomaly analysis helpers
+- `@gestures/devtools/trace` — Pure ES2022 zero-DOM Node/CI entrypoint (`serializeTrace`, `parseTrace`, `replayTrace`, `TraceParseError`, `parseDomTrace`, `analyzeAnomalies`)
+
 ## Example
 
 ```ts
-import { auditSurface, DomTraceRecorder, serializeTrace } from '@gestures/devtools';
+import { auditSurface, DomTraceRecorder } from '@gestures/devtools';
+import { analyzeAnomalies, parseDomTrace } from '@gestures/devtools/trace';
 
 const warnings = auditSurface(stageEl);
-const recorder = new DomTraceRecorder();
-recorder.start(stageEl);
+const recorder = new DomTraceRecorder({ maxEntries: 5000 });
+const stop = recorder.start(stageEl);
+// ... later:
+stop();
+const { entries } = parseDomTrace(recorder.exportJsonl());
+const anomalies = analyzeAnomalies(entries);
 ```
 
 ## Links

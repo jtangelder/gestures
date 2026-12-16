@@ -215,7 +215,7 @@ importers:
   packages/core: {}
 
   packages/devtools:
-    dependencies:
+    devDependencies:
       '@gestures/core':
         specifier: workspace:*
         version: link:../core

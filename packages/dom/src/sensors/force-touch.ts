@@ -1,5 +1,5 @@
-import { readModifiers, type AbortSignalLike, type IndirectForceFrame, type InputFrame, type Sensor } from '@gestures/core';
-import { getElementState } from '../sensor-state.js';
+import type { AbortSignalLike, IndirectForceFrame, InputFrame, Sensor } from '@gestures/core';
+import { bindPageVisibilityCancel, getElementState, readModifiers } from '../sensor-state.js';
 
 interface WebKitForceEvent extends MouseEvent {
   readonly webkitForce?: number;
@@ -81,16 +81,8 @@ export function forceTouchSensor(): Sensor<Element> {
           win.addEventListener('pointerup', (ev) => finish('end', ev), { passive: true, signal: sig });
           win.addEventListener('mouseup', (ev) => finish('end', ev), { passive: true, signal: sig });
           win.addEventListener('pointercancel', (ev) => finish('cancel', ev), { passive: true, signal: sig });
-          win.addEventListener('blur', (ev) => finish('cancel', ev), { passive: true, signal: sig });
-          win.addEventListener('pagehide', (ev) => finish('cancel', ev), { passive: true, signal: sig });
         }
-        doc.addEventListener(
-          'visibilitychange',
-          (ev) => {
-            if (doc.visibilityState === 'hidden') finish('cancel', ev);
-          },
-          { passive: true, signal: sig },
-        );
+        bindPageVisibilityCancel(doc, (ev) => finish('cancel', ev), sig);
       };
 
       target.addEventListener(

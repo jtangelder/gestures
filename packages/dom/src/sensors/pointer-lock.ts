@@ -1,4 +1,5 @@
-import { readModifiers, type AbortSignalLike, type IndirectDeltaFrame, type InputFrame, type Sensor } from '@gestures/core';
+import type { AbortSignalLike, IndirectDeltaFrame, InputFrame, Sensor } from '@gestures/core';
+import { bindPageVisibilityCancel, readModifiers } from '../sensor-state.js';
 
 const WARP_WINDOW_MS = 50;
 const WARP_SPIKE_PX = 300;
@@ -48,6 +49,7 @@ export function pointerLockSensor(): Sensor<Element> {
       let locked = false;
       let lockedAt = -Infinity;
       let seenFirstMove = false;
+      let emittedFirstMove = false;
       let sessionTrusted = true;
 
       const disarmLockListeners = () => {
@@ -58,6 +60,7 @@ export function pointerLockSensor(): Sensor<Element> {
       const terminateLock = (phase: 'end' | 'cancel', timeStamp: number, ev?: Event) => {
         if (!locked) return;
         locked = false;
+        emittedFirstMove = false;
         disarmLockListeners();
         const frame: IndirectDeltaFrame = {
           kind: 'indirect',
@@ -99,11 +102,13 @@ export function pointerLockSensor(): Sensor<Element> {
             if ((isFirst || ev.timeStamp - lockedAt < WARP_WINDOW_MS) && Math.hypot(dx, dy) > WARP_SPIKE_PX) {
               return;
             }
+            const phase: 'start' | 'move' = emittedFirstMove ? 'move' : 'start';
+            emittedFirstMove = true;
             sessionTrusted = sessionTrusted && ev.isTrusted;
             const frame: IndirectDeltaFrame = {
               kind: 'indirect',
               modality: 'delta',
-              phase: 'move',
+              phase,
               timeStamp: ev.timeStamp,
               deltaX: dx,
               deltaY: dy,
@@ -118,17 +123,7 @@ export function pointerLockSensor(): Sensor<Element> {
 
         // W125: Focus loss / pagehide / tab hide / pointerlockerror cancel active relative streams
         const onCancel = (ev: Event) => terminateLock('cancel', ev.timeStamp, ev);
-        if (win && typeof win.addEventListener === 'function') {
-          win.addEventListener('blur', onCancel, { passive: true, signal: sig });
-          win.addEventListener('pagehide', onCancel, { passive: true, signal: sig });
-        }
-        doc.addEventListener(
-          'visibilitychange',
-          (ev) => {
-            if (doc.visibilityState === 'hidden') onCancel(ev);
-          },
-          { passive: true, signal: sig },
-        );
+        bindPageVisibilityCancel(doc, onCancel, sig);
         doc.addEventListener('pointerlockerror', onCancel, { passive: true, signal: sig });
       };
 
@@ -137,6 +132,7 @@ export function pointerLockSensor(): Sensor<Element> {
         locked = true;
         lockedAt = now();
         seenFirstMove = false;
+        emittedFirstMove = false;
         armLockListeners();
       }
 
@@ -148,6 +144,7 @@ export function pointerLockSensor(): Sensor<Element> {
             locked = true;
             lockedAt = ev.timeStamp;
             seenFirstMove = false;
+            emittedFirstMove = false;
             sessionTrusted = ev.isTrusted;
             armLockListeners();
           } else if (!nowLocked && locked) {

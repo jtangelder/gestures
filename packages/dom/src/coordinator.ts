@@ -28,7 +28,6 @@ interface EpochRecord {
   barriers: Set<SurfaceId>;
 }
 
-const COORD_SYMBOL = Symbol.for('@gestures/coord:v1');
 const MAX_EPOCHS = 64;
 
 /** Per-ownerDocument Transferable Ownership Coordinator (zero stopPropagation, GC-safe WeakRef surfaces, 64-epoch LRU). */
@@ -213,11 +212,12 @@ export class DocumentCoordinator {
 }
 
 export function getDocumentCoordinator(doc: Document): DocumentCoordinator {
+  const key = Symbol.for('@gestures/coord:v1');
   const host = doc as unknown as Record<symbol, DocumentCoordinator | undefined>;
-  let coord = host[COORD_SYMBOL];
+  let coord = host[key];
   if (!coord) {
     coord = new DocumentCoordinator();
-    host[COORD_SYMBOL] = coord;
+    host[key] = coord;
   }
   return coord;
 }

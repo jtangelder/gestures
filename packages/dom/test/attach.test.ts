@@ -1,7 +1,15 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import { pan, tap } from '@gestures/recognizers';
-import { attach, pointerSensor, rafSchedulePlugin, scrubAnimation, releaseAnimation, regrabAnimation } from '../src/index.js';
+import {
+  attach,
+  attachSurface,
+  exclusive,
+  pointerSensor,
+  rafSchedulePlugin,
+  type AttachPlugin,
+} from '../src/index.js';
+import { regrabAnimation, releaseAnimation, scrubAnimation } from '../src/helpers.js';
 
 function pe(type: string, x: number, y: number, t: number, id = 1): PointerEvent {
   const ev = new PointerEvent(type, {
@@ -18,7 +26,7 @@ function pe(type: string, x: number, y: number, t: number, id = 1): PointerEvent
   return ev;
 }
 
-describe('attach(), GestureHandle, rAF scheduling, and WAAPI motion (Task 15)', () => {
+describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI motion', () => {
   it('handles pre-aborted AbortSignal with zero DOM mutations and zero listeners', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
@@ -26,7 +34,6 @@ describe('attach(), GestureHandle, rAF scheduling, and WAAPI motion (Task 15)', 
     ac.abort();
 
     const handle = attach(el, {
-      sensors: [pointerSensor()],
       gestures: [pan({ axis: 'x' })],
       signal: ac.signal,
     });
@@ -36,7 +43,75 @@ describe('attach(), GestureHandle, rAF scheduling, and WAAPI motion (Task 15)', 
     el.remove();
   });
 
-  it('supports handle.update() mid-drag without tearing down active drag, handle.trigger(), and clean dispose()', () => {
+  it('defaults sensors to [pointerSensor()], supports sensors: [] for headless surfaces, and deduplicates sensors/plugins by id (last-wins)', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const log: string[] = [];
+    // Default sensors connects pointerSensor automatically
+    const hDefault = attach(el, {
+      gestures: tap({ onRecognize: () => log.push('default-tap') }),
+    });
+    el.dispatchEvent(pe('pointerdown', 10, 10, 0));
+    document.dispatchEvent(pe('pointerup', 10, 10, 20));
+    expect(log).toEqual(['default-tap']);
+    hDefault.dispose();
+
+    // sensors: [] connects zero pointer listeners (trigger-only headless surface)
+    log.length = 0;
+    const hHeadless = attach(el, {
+      sensors: [],
+      gestures: tap({ onRecognize: () => log.push('headless-tap') }),
+    });
+    el.dispatchEvent(pe('pointerdown', 10, 10, 40));
+    document.dispatchEvent(pe('pointerup', 10, 10, 60));
+    expect(log).toEqual([]);
+    expect(hHeadless.trigger({ action: 'tap' })).toBe(true);
+    expect(log).toEqual(['headless-tap']);
+    hHeadless.dispose();
+    expect(hHeadless.trigger({ action: 'tap' })).toBe(false);
+
+    // Last-wins ID deduplication for plugins and sensors
+    const order: string[] = [];
+    const p1: AttachPlugin = Object.assign(() => order.push('p1'), { id: 'custom' });
+    const p2: AttachPlugin = Object.assign(() => order.push('p2'), { id: 'other' });
+    const p3: AttachPlugin = Object.assign(() => order.push('p3'), { id: 'custom' });
+    const hDedup = attach(el, {
+      sensors: [
+        { id: 's', connect: () => order.push('s1') },
+        { id: 's', connect: () => order.push('s2') },
+      ],
+      plugins: [p1, p2, p3],
+      gestures: tap(),
+    });
+    expect(order).toEqual(['p3', 'p2', 's2']);
+    hDedup.dispose();
+    el.remove();
+  });
+
+  it('attachSurface() provides batteries-included sensors/plugins and re-exported combinators', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const log: string[] = [];
+    const handle = attachSurface(el, {
+      gestures: exclusive(
+        pan({ axis: 'x', slopPx: 5, catchUpDistancePx: 0, onChange: (p) => log.push(`pan:${Math.round(p.deltaX)}`) }),
+        tap({ onRecognize: () => log.push('tap') }),
+      ),
+    });
+
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+    expect(handle.trigger({ action: 'nudge', deltaX: 15 })).toBe(true);
+    expect(log).toEqual(['pan:15']);
+    // Unmatched semantic action returns false
+    expect(handle.trigger({ action: 'zoom', scaleFactor: 2 })).toBe(false);
+
+    handle.dispose();
+    el.remove();
+  });
+
+  it('supports handle.update() mid-drag without tearing down active drag, ergonomic trigger(), re-entrant adopt() dispose, and clean dispose()', () => {
     const el = document.createElement('div');
     el.style.touchAction = 'auto';
     document.body.appendChild(el);
@@ -45,40 +120,79 @@ describe('attach(), GestureHandle, rAF scheduling, and WAAPI motion (Task 15)', 
     const handle = attach(el, {
       sensors: [pointerSensor()],
       gestures: [
-        pan({ axis: 'x', slopPx: 5, catchUpDistancePx: 0, onStart: () => log.push('v1-start'), onMove: () => log.push('v1-move') }),
+        pan({
+          axis: 'x',
+          slopPx: 5,
+          catchUpDistancePx: 0,
+          onStart: () => log.push('v1-start'),
+          onChange: () => log.push('v1-change'),
+        }),
         tap({ onRecognize: () => log.push('tap') }),
       ],
     });
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
 
-    // Start dragging
+    // Start dragging: onStart AND onChange both fire synchronously on 'began'
     el.dispatchEvent(pe('pointerdown', 0, 0, 0));
     document.dispatchEvent(pe('pointermove', 20, 0, 16));
-    expect(log).toEqual(['v1-start']);
+    expect(log).toEqual(['v1-start', 'v1-change']);
 
-    // React/Vue style in-place callback update MID-DRAG (must NOT cancel or drop drag!)
+    // In-place callback update MID-DRAG (must NOT cancel or drop drag!)
     handle.update({
       gestures: [
-        pan({ axis: 'x', slopPx: 5, catchUpDistancePx: 0, onStart: () => log.push('v2-start'), onMove: () => log.push('v2-move') }),
+        pan({
+          axis: 'x',
+          slopPx: 5,
+          catchUpDistancePx: 0,
+          onStart: () => log.push('v2-start'),
+          onChange: () => log.push('v2-change'),
+        }),
         tap({ onRecognize: () => log.push('tap-v2') }),
       ],
     });
     document.dispatchEvent(pe('pointermove', 45, 0, 32));
-    expect(log).toEqual(['v1-start', 'v2-move']);
+    expect(log).toEqual(['v1-start', 'v1-change', 'v2-change']);
     document.dispatchEvent(pe('pointerup', 45, 0, 48));
 
-    // Programmatic semantic trigger
-    handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 100, isTrusted: false });
-    expect(log).toContain('tap-v2');
+    // Programmatic semantic trigger (full frame and ergonomic shorthand)
+    expect(handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 100, isTrusted: false })).toBe(true);
+    expect(handle.trigger({ action: 'tap' })).toBe(true);
+    expect(log.filter((x) => x === 'tap-v2')).toHaveLength(2);
 
     // Dispose restores exact prior style
     handle.dispose();
     expect(handle.isDisposed).toBe(true);
     expect(el.style.getPropertyValue('touch-action')).toBe('auto');
+
+    // Re-entrant dispose() inside onCancel during adopt() MUST NOT re-bind sensors or styles
+    let connectCount = 0;
+    const hAdopt = attach(el, {
+      sensors: [
+        pointerSensor(),
+        {
+          id: 'probe',
+          connect: () => {
+            connectCount++;
+          },
+        },
+      ],
+      gestures: pan({
+        axis: 'x',
+        slopPx: 0,
+        onCancel: () => hAdopt.dispose(),
+      }),
+    });
+    expect(connectCount).toBe(1);
+    el.dispatchEvent(pe('pointerdown', 0, 0, 200));
+    document.dispatchEvent(pe('pointermove', 20, 0, 216));
+    hAdopt.adopt();
+    expect(hAdopt.isDisposed).toBe(true);
+    expect(connectCount).toBe(1);
+    expect(el.style.getPropertyValue('touch-action')).toBe('auto');
     el.remove();
   });
 
-  it('coalesces ONLY continuous onMove under schedule: raf while keeping onStart/onEnd/onSync synchronous', () => {
+  it('coalesces ONLY continuous changed onChange under rafSchedulePlugin while keeping began/start/end/sync synchronous', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -102,26 +216,26 @@ describe('attach(), GestureHandle, rAF scheduling, and WAAPI motion (Task 15)', 
           catchUpDistancePx: 0,
           onSync: (_p, s) => events.push(`sync:${s}`),
           onStart: () => events.push('start'),
-          onMove: (p) => events.push(`move:${Math.round(p.totalX)}`),
+          onChange: (p) => events.push(`change:${Math.round(p.totalX)}`),
           onEnd: () => events.push('end'),
         }),
       ],
     });
 
     el.dispatchEvent(pe('pointerdown', 0, 0, 0));
-    document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync!
-    expect(events).toEqual(['sync:began', 'start']);
+    document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync onSync, onStart, AND initial onChange!
+    expect(events).toEqual(['sync:began', 'start', 'change:10']);
 
-    // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onMove!
+    // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onChange!
     document.dispatchEvent(pe('pointermove', 25, 0, 20));
     document.dispatchEvent(pe('pointermove', 35, 0, 24));
     document.dispatchEvent(pe('pointermove', 50, 0, 28));
-    expect(events.filter((e) => e.startsWith('move:'))).toHaveLength(0);
+    expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10']);
     expect(rafQueue).toHaveLength(1);
 
-    // Flush rAF -> delivers ONLY latest coalesced move!
+    // Flush rAF -> delivers ONLY latest coalesced change!
     rafQueue[0]?.(32);
-    expect(events.filter((e) => e.startsWith('move:'))).toEqual(['move:45']);
+    expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10', 'change:45']);
 
     // End fires synchronously
     document.dispatchEvent(pe('pointerup', 50, 0, 40));

@@ -2,7 +2,12 @@ import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, Writing
 export type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode };
 
 const CROSS_EPS = 1e-6;
-const byEpoch = (a: DirectContact, b: DirectContact) => (a.epoch as number) - (b.epoch as number);
+const HALF_PI = Math.PI / 2;
+const ANGLE_EPS = 1e-6;
+
+export type ContactPosition = Pick<DirectContact, 'epoch' | 'x' | 'y'>;
+
+const byEpoch = (a: ContactPosition, b: ContactPosition) => (a.epoch as number) - (b.epoch as number);
 
 /** Projects physical CSS-px deltas into all 10 CSS direction x writing-mode logical axes. */
 export function projectLogicalAxes(
@@ -24,8 +29,9 @@ export function projectLogicalAxes(
   };
 }
 
-/** Branch-free shortest signed angular delta mapped into (-pi, pi]. */
+/** Branch-free shortest signed angular delta mapped into (-pi, pi]; returns 0 for non-finite input. */
 export function shortestAngleDelta(deltaRad: number): number {
+  if (!Number.isFinite(deltaRad)) return 0;
   const twoPi = Math.PI * 2;
   const r = (((deltaRad + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
   return r === -Math.PI ? Math.PI : r;
@@ -41,8 +47,7 @@ export function tiltToSpherical(
   const tx = Number.isFinite(tiltX) ? Math.max(-90, Math.min(90, tiltX)) : 0;
   const ty = Number.isFinite(tiltY) ? Math.max(-90, Math.min(90, tiltY)) : 0;
   if (Math.abs(tx) >= 90 || Math.abs(ty) >= 90) {
-    const az =
-      tx === 0 && ty === 0 ? 0 : (Math.atan2(ty, tx) + twoPi) % twoPi;
+    const az = tx === 0 && ty === 0 ? 0 : (Math.atan2(ty, tx) + twoPi) % twoPi;
     return { altitudeAngle: 0, azimuthAngle: az };
   }
   const tanX = Math.tan(tx * d2r);
@@ -57,11 +62,10 @@ export function sphericalToTilt(
   altitudeAngle: number,
   azimuthAngle: number,
 ): { readonly tiltX: number; readonly tiltY: number } {
-  const halfPi = Math.PI / 2;
   const r2d = 180 / Math.PI;
-  const alt = Number.isFinite(altitudeAngle) ? Math.max(0, Math.min(halfPi, altitudeAngle)) : halfPi;
+  const alt = Number.isFinite(altitudeAngle) ? Math.max(0, Math.min(HALF_PI, altitudeAngle)) : HALF_PI;
   const az = Number.isFinite(azimuthAngle) ? azimuthAngle : 0;
-  if (alt >= halfPi - 1e-6) return { tiltX: 0, tiltY: 0 };
+  if (alt >= HALF_PI - 1e-6) return { tiltX: 0, tiltY: 0 };
   const tanAlt = Math.tan(alt);
   const c = Math.cos(az);
   const s = Math.sin(az);
@@ -74,6 +78,24 @@ export function sphericalToTilt(
   return { tiltX: clamp(rawX), tiltY: clamp(rawY) };
 }
 
+/**
+ * Pure ES2022 W3C Pointer Events L3 stylus contact normalizer cross-deriving `(tiltX, tiltY)`
+ * and `(altitudeAngle, azimuthAngle)` when a browser or driver supplies only one pair.
+ */
+export function normalizeStylusContact(contact: DirectContact): DirectContact {
+  const hasTilt = Math.abs(contact.tiltX) > ANGLE_EPS || Math.abs(contact.tiltY) > ANGLE_EPS;
+  const hasSpherical = Math.abs(contact.altitudeAngle - HALF_PI) > ANGLE_EPS || Math.abs(contact.azimuthAngle) > ANGLE_EPS;
+  if (hasTilt && !hasSpherical) {
+    const derived = tiltToSpherical(contact.tiltX, contact.tiltY);
+    return { ...contact, altitudeAngle: derived.altitudeAngle, azimuthAngle: derived.azimuthAngle };
+  }
+  if (!hasTilt && hasSpherical) {
+    const derived = sphericalToTilt(contact.altitudeAngle, contact.azimuthAngle);
+    return { ...contact, tiltX: derived.tiltX, tiltY: derived.tiltY };
+  }
+  return contact;
+}
+
 export interface GeometrySnapshot {
   readonly contactCount: number;
   readonly centroidX: number;
@@ -83,8 +105,10 @@ export interface GeometrySnapshot {
   readonly totalX: number;
   readonly totalY: number;
   readonly span: number;
+  /** Procrustes optimal similarity scale (coupled with rotation fit). */
   readonly scale: number;
   readonly deltaScale: number;
+  /** Isotropic RMS span ratio (decoupled from angular noise; used by pinch/transform recognizers). */
   readonly rmsScale: number;
   readonly deltaRmsScale: number;
   readonly rotationRad: number;
@@ -124,6 +148,8 @@ function stats(pts: readonly { readonly x: number; readonly y: number }[]) {
   return { cx, cy, span: n >= 2 ? 2 * Math.sqrt(spp / n) : 0, spp };
 }
 
+const safeMinSpan = (v: number | undefined): number => (v !== undefined && Number.isFinite(v) && v >= 0 ? v : 16);
+
 /** Anchor-rebased multi-touch kinematics using O(N) 2D Procrustes + isotropic RMS span. */
 export class MultiTouchGeometry {
   #minSpan: number;
@@ -146,14 +172,14 @@ export class MultiTouchGeometry {
   #ua = 0;
 
   constructor(options: MultiTouchGeometryOptions = {}) {
-    this.#minSpan = options.minSpanPx ?? 16;
+    this.#minSpan = safeMinSpan(options.minSpanPx);
   }
 
-  setMinSpan(minSpanPx: number): void {
-    this.#minSpan = minSpanPx;
+  setMinSpanPx(minSpanPx: number): void {
+    this.#minSpan = safeMinSpan(minSpanPx);
   }
 
-  #rebase(sorted: readonly DirectContact[], c: { cx: number; cy: number; span: number; spp: number }): void {
+  #rebase(sorted: readonly ContactPosition[], c: { cx: number; cy: number; span: number; spp: number }): void {
     this.#bx = this.#lx;
     this.#by = this.#ly;
     this.#bs = this.#ls;
@@ -168,11 +194,11 @@ export class MultiTouchGeometry {
     this.#ua = 0;
   }
 
-  update(contacts: readonly DirectContact[]): GeometrySnapshot {
+  update(contacts: readonly ContactPosition[]): GeometrySnapshot {
     const n = contacts.length;
     if (n === 0) return this.#snap(0, this.#acx, this.#acy, 0, 0, 0, 1, 1, 0);
 
-    const sorted = n === 1 ? [contacts[0] as DirectContact] : [...contacts].sort(byEpoch);
+    const sorted = n === 1 ? [contacts[0] as ContactPosition] : [...contacts].sort(byEpoch);
 
     let same = sorted.length === this.#anchors.length;
     for (let i = 0; same && i < n; i++) {
@@ -190,7 +216,7 @@ export class MultiTouchGeometry {
       let survDy = 0;
       let survCount = 0;
       for (let i = 0; i < n; i++) {
-        const pt = sorted[i] as DirectContact;
+        const pt = sorted[i] as ContactPosition;
         for (let j = 0; j < this.#anchors.length; j++) {
           const an = this.#anchors[j] as Anchor;
           if (an.epoch === pt.epoch) {
@@ -222,7 +248,7 @@ export class MultiTouchGeometry {
     // Update last-frame positions for surviving-finger tracking
     for (let i = 0; i < n; i++) {
       const an = this.#anchors[i] as Anchor;
-      const pt = sorted[i] as DirectContact;
+      const pt = sorted[i] as ContactPosition;
       an.lx = pt.x;
       an.ly = pt.y;
     }
@@ -249,7 +275,7 @@ export class MultiTouchGeometry {
       let crossSum = 0;
       for (let i = 0; i < n; i++) {
         const an = this.#anchors[i] as Anchor;
-        const pt = sorted[i] as DirectContact;
+        const pt = sorted[i] as ContactPosition;
         const px = an.x - this.#acx;
         const py = an.y - this.#acy;
         const qx = pt.x - c.cx;
@@ -258,33 +284,26 @@ export class MultiTouchGeometry {
         crossSum += px * qy - py * qx;
       }
       const norm = Math.hypot(dotSum, crossSum);
+      const stepScale = norm / this.#aSpp;
+      if (Number.isFinite(stepScale) && stepScale > 0) {
+        const nextScale = this.#bs * stepScale;
+        ds = this.#ls > 0 ? nextScale / this.#ls : 1;
+        this.#ls = nextScale;
+      }
       if (norm > CROSS_EPS * this.#aSpp) {
-        const sStep = norm / this.#aSpp;
-        if (Number.isFinite(sStep) && sStep > 0) {
-          const next = this.#bs * sStep;
-          ds = this.#ls > 0 ? next / this.#ls : 1;
-          this.#ls = next;
-        }
-        // Unwrap angle smoothly across the +/-pi branch cut
-        const ang = Math.atan2(crossSum, dotSum);
-        this.#ua += shortestAngleDelta(ang - this.#la);
-        this.#la = ang;
-        const nextR = this.#br + this.#ua;
-        dr = nextR - this.#lr;
-        this.#lr = nextR;
+        const rawAngle = Math.atan2(crossSum, dotSum);
+        const unwrappedDelta = shortestAngleDelta(rawAngle - this.#la);
+        this.#la = rawAngle;
+        this.#ua += unwrappedDelta;
+        const nextRot = this.#br + this.#ua;
+        dr = nextRot - this.#lr;
+        this.#lr = nextRot;
       }
     }
 
     this.#lx = tx;
     this.#ly = ty;
     return this.#snap(n, c.cx, c.cy, dx, dy, c.span, ds, drms, dr);
-  }
-
-  reset(): void {
-    this.#anchors = [];
-    this.#acx = this.#acy = this.#aSpan = this.#aSpp = 0;
-    this.#bx = this.#by = this.#br = this.#lx = this.#ly = this.#lr = this.#la = this.#ua = 0;
-    this.#bs = this.#brms = this.#ls = this.#lrms = 1;
   }
 
   #snap(
@@ -314,5 +333,25 @@ export class MultiTouchGeometry {
       rotationRad: this.#lr,
       deltaRotationRad,
     };
+  }
+
+  reset(): void {
+    this.#anchors = [];
+    this.#acx = 0;
+    this.#acy = 0;
+    this.#aSpan = 0;
+    this.#aSpp = 0;
+    this.#bx = 0;
+    this.#by = 0;
+    this.#bs = 1;
+    this.#brms = 1;
+    this.#br = 0;
+    this.#lx = 0;
+    this.#ly = 0;
+    this.#ls = 1;
+    this.#lrms = 1;
+    this.#lr = 0;
+    this.#la = 0;
+    this.#ua = 0;
   }
 }

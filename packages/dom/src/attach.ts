@@ -2,43 +2,57 @@ import {
   GestureSession,
   mergePolicies,
   type CoordinateProjector,
-  type GestureEmitEvent,
   type GestureNode,
+  type GestureSnapshot,
   type InputFrame,
   type SemanticActionFrame,
   type Sensor,
-  type TextDirection,
-  type WritingMode,
 } from '@gestures/core';
 import type { TouchActionMode } from './policy.js';
-import { getElementState, isEditableElement } from './sensor-state.js';
+import { docNow, getElementState, isEditableElement } from './sensor-state.js';
+import { pointerSensor } from './sensors/pointer.js';
 import { computeTouchAction } from './touch-action.js';
 
 /**
  * Middleware context passed to opt-in AttachPlugins.
- * Plugins can wrap `dispatch`, `emit`, or `update`, adjust `touchActionMode`,
+ * Plugins can wrap `dispatch`, `emit`, or `update`, claim `touch-action` ownership,
  * and register teardown cleanup on `signal` (`abort`).
  */
 export interface AttachPluginContext {
   readonly target: Element;
   readonly session: GestureSession;
   readonly signal: AbortSignal;
-  touchActionMode: TouchActionMode;
-  dispatch: (frame: InputFrame) => void;
-  emit: (event: GestureEmitEvent) => void;
+  readonly touchActionMode: TouchActionMode;
+  /** Claims exclusive `touch-action` management for this realm binding so base `attach()` does not touch inline styles. */
+  claimTouchActionOwnership(): void;
+  dispatch: (frame: InputFrame) => boolean;
+  emit: (snapshot: GestureSnapshot) => void;
   update: (patch: UpdateAttachOptions) => void;
 }
 
-export type AttachPlugin = (context: AttachPluginContext) => void;
+export interface AttachPlugin {
+  (context: AttachPluginContext): void;
+  readonly id?: string;
+}
+
+/** Full SemanticActionFrame or ergonomic shorthand accepted by `handle.trigger()`. */
+export type SemanticActionInput =
+  | SemanticActionFrame
+  | { readonly action: 'nudge'; readonly deltaX?: number; readonly deltaY?: number; readonly boundary?: 'min' | 'max' }
+  | { readonly action: 'zoom'; readonly scaleFactor: number; readonly x?: number; readonly y?: number }
+  | { readonly action: 'rotate'; readonly deltaRotationRad: number; readonly x?: number; readonly y?: number }
+  | { readonly action: 'tap'; readonly x?: number; readonly y?: number }
+  | { readonly action: 'cancel' };
 
 export interface AttachOptions {
   readonly gestures: GestureNode | readonly GestureNode[];
+  /** Defaults to `[pointerSensor()]`. Pass `[]` for headless/trigger-only surfaces. */
   readonly sensors?: readonly Sensor<Element>[];
   readonly plugins?: readonly AttachPlugin[];
   readonly projector?: CoordinateProjector | undefined;
   readonly touchActionMode?: TouchActionMode;
   readonly signal?: AbortSignal;
-  readonly onEmit?: ((event: GestureEmitEvent) => void) | undefined;
+  readonly onEmit?: ((snapshot: GestureSnapshot) => void) | undefined;
   readonly onFrame?: ((frame: InputFrame) => void) | undefined;
 }
 
@@ -46,7 +60,7 @@ export interface UpdateAttachOptions {
   readonly gestures?: GestureNode | readonly GestureNode[];
   readonly touchActionMode?: TouchActionMode;
   readonly projector?: CoordinateProjector | undefined;
-  readonly onEmit?: ((event: GestureEmitEvent) => void) | undefined;
+  readonly onEmit?: ((snapshot: GestureSnapshot) => void) | undefined;
   readonly onFrame?: ((frame: InputFrame) => void) | undefined;
 }
 
@@ -55,16 +69,30 @@ export interface GestureHandle {
   readonly session: GestureSession;
   readonly isDisposed: boolean;
   update(patch: UpdateAttachOptions): void;
-  trigger(action: SemanticActionFrame): void;
+  trigger(
+    action: SemanticActionInput,
+    sourceEvent?: { readonly isTrusted?: boolean; readonly timeStamp?: number },
+  ): boolean;
   /** Rebinds sensors and plugins after cross-document adoption (iframe / Document PiP, W119 / T78). */
   adopt(): void;
   dispose(): void;
 }
 
+/** Deduplicates sensors or plugins by optional `.id` (last-wins, preserving first-seen slot order). */
+function dedupeById<T extends { readonly id?: string }>(items: readonly T[]): T[] {
+  const out: T[] = [];
+  for (const item of items) {
+    const idx = item.id !== undefined ? out.findIndex((existing) => existing.id === item.id) : -1;
+    if (idx >= 0) out[idx] = item;
+    else out.push(item);
+  }
+  return out;
+}
+
 /**
  * Attaches composable gestures, pluggable sensors, and opt-in middleware AttachPlugins to a DOM element.
- * Base attach() derives and restores inline `touch-action` (including `!important`);
- * attach `surfacePolicyPlugin()` (or `standardPlugins()`) for full ref-counted CSS/drag/contextmenu policy.
+ * Defaults to `[pointerSensor()]` and manages inline `touch-action` (including `!important`);
+ * use `attachSurface()` or `standardPlugins()` for full ref-counted CSS/drag/contextmenu policy and cross-tree arbitration.
  */
 export function attach(target: Element, options: AttachOptions): GestureHandle {
   let disposed = Boolean(options.signal?.aborted);
@@ -72,6 +100,10 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   let userOnFrame = options.onFrame;
   let activeProjector = options.projector;
   let userTouchActionMode: TouchActionMode = options.touchActionMode ?? 'auto';
+  let touchActionOwnedByPlugin = false;
+
+  const plugins = dedupeById(options.plugins ?? []);
+  const sensors = dedupeById(options.sensors ?? [pointerSensor()]);
 
   const elState = getElementState(target);
   // Per-realm controller aborted & recreated on adopt() without AbortSignal.any() (baseline 114 / W120)
@@ -83,94 +115,63 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   const session = new GestureSession({
     gestures: options.gestures,
     invokeHandlers: !disposed,
-    onRequestCapture: (epoch) => {
-      if (elState.captureCallbacks?.size) {
-        for (const cb of elState.captureCallbacks) cb(epoch);
-      } else {
-        elState.captureEpoch?.(epoch);
-      }
-    },
-    onEmit: (event) => ctx.emit(event),
+    onRequestCapture: (epoch) => elState.captureCallbacks?.forEach((cb) => cb(epoch)),
+    onEmit: (snapshot) => ctx.emit(snapshot),
   });
 
-  /** Writes a computed touch-action value (skipping redundant writes) or restores the original inline value/priority. */
-  const applyBaseTouchAction = (value: string) => {
-    const saved = elState.savedTouchAction;
-    if (!style || !saved) return;
-    const nextValue = value || saved[0];
-    const nextPrio = value ? '' : saved[1];
-    if (style.getPropertyValue('touch-action') === nextValue && style.getPropertyPriority('touch-action') === nextPrio) {
-      return;
-    }
-    if (nextValue) style.setProperty('touch-action', nextValue, nextPrio);
-    else style.removeProperty('touch-action');
+  const setProjector = (next?: CoordinateProjector) => {
+    if (activeProjector && elState.projector === activeProjector) elState.projector = null;
+    activeProjector = next;
+    if (next) (elState.projector = next).sync?.();
   };
 
-  const computeElementTouchAction = (): string => {
-    if (isEditableElement(target)) return '';
-    const policies = elState.sessions ? [...elState.sessions].map((s) => s.policy) : [session.policy];
-    return computeTouchAction(mergePolicies(policies));
-  };
-
+  /** Manages ref-counted inline `touch-action` (including `!important` restoration) when no policy plugin owns it. */
   const syncAutoTouchAction = (enabled: boolean) => {
-    if (!style) return;
+    if (!style || (!enabled && !holdsAutoTouchAction)) return;
+    const prop = 'touch-action';
+    let count = elState.autoTouchActionCount ?? 0;
     if (enabled) {
       if (!holdsAutoTouchAction) {
         holdsAutoTouchAction = true;
-        if ((elState.autoTouchActionCount ?? 0) === 0) {
-          elState.savedTouchAction = [style.getPropertyValue('touch-action'), style.getPropertyPriority('touch-action')];
-        }
-        elState.autoTouchActionCount = (elState.autoTouchActionCount ?? 0) + 1;
+        if (!count) elState.savedTouchAction = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+        elState.autoTouchActionCount = ++count;
       }
-      applyBaseTouchAction(computeElementTouchAction());
-    } else if (holdsAutoTouchAction) {
+    } else {
       holdsAutoTouchAction = false;
-      const nextCount = Math.max(0, (elState.autoTouchActionCount ?? 1) - 1);
-      elState.autoTouchActionCount = nextCount;
-      if (nextCount === 0) {
-        applyBaseTouchAction('');
-        elState.savedTouchAction = null;
-      } else {
-        applyBaseTouchAction(computeElementTouchAction());
-      }
+      elState.autoTouchActionCount = count = Math.max(0, count - 1);
     }
+    const saved = elState.savedTouchAction;
+    if (!saved) return;
+    const computed =
+      count && elState.sessions && !isEditableElement(target)
+        ? computeTouchAction(mergePolicies([...elState.sessions].map((s) => s.policy)))
+        : '';
+    const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
+    if (style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio) {
+      if (nextValue) style.setProperty(prop, nextValue, nextPrio);
+      else style.removeProperty(prop);
+    }
+    if (!count) elState.savedTouchAction = null;
   };
 
-  const syncProjectorMetrics = (proj: CoordinateProjector | undefined) => {
-    if (proj && 'writingMode' in proj && 'direction' in proj) {
-      const wm = proj as CoordinateProjector & { readonly writingMode: WritingMode; readonly direction: TextDirection };
-      session.updateMetrics({ writingMode: wm.writingMode, direction: wm.direction });
-    }
-  };
-
-  const baseDispatch = (frame: InputFrame) => {
-    if (disposed) return;
+  const baseDispatch = (frame: InputFrame): boolean => {
+    if (disposed) return false;
     userOnFrame?.(frame);
-    session.dispatch(frame);
+    return session.dispatch(frame);
   };
 
-  const baseEmit = (event: GestureEmitEvent) => {
-    userOnEmit?.(event);
+  const baseEmit = (snapshot: GestureSnapshot) => {
+    userOnEmit?.(snapshot);
   };
 
   const baseUpdate = (patch: UpdateAttachOptions) => {
     if (disposed) return;
     if ('onEmit' in patch) userOnEmit = patch.onEmit;
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
-    if ('projector' in patch) {
-      if (activeProjector && elState.projector === activeProjector) elState.projector = null;
-      activeProjector = patch.projector;
-      if (activeProjector) {
-        elState.projector = activeProjector;
-        syncProjectorMetrics(activeProjector);
-      }
-    }
+    if ('projector' in patch) setProjector(patch.projector);
     if (patch.gestures !== undefined) session.updateOptions({ gestures: patch.gestures });
-    if (patch.touchActionMode) {
-      userTouchActionMode = patch.touchActionMode;
-      ctx.touchActionMode = patch.touchActionMode;
-    }
-    syncAutoTouchAction(ctx.touchActionMode === 'auto');
+    if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
+    syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode === 'auto');
   };
 
   // Middleware pipeline object: plugins wrap dispatch / emit / update cleanly in place
@@ -180,7 +181,12 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     get signal() {
       return bindingController.signal;
     },
-    touchActionMode: userTouchActionMode,
+    get touchActionMode() {
+      return userTouchActionMode;
+    },
+    claimTouchActionOwnership() {
+      touchActionOwnedByPlugin = true;
+    },
     dispatch: baseDispatch,
     emit: baseEmit,
     update: baseUpdate,
@@ -188,21 +194,18 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
   const bindRealm = () => {
     bindingController = new AbortController();
-    ctx.touchActionMode = userTouchActionMode;
+    touchActionOwnedByPlugin = false;
     ctx.dispatch = baseDispatch;
     ctx.emit = baseEmit;
     ctx.update = baseUpdate;
-    if (activeProjector) {
-      elState.projector = activeProjector;
-      syncProjectorMetrics(activeProjector);
-    }
+    if (activeProjector) setProjector(activeProjector);
 
     // Run opt-in plugins before base touch-action and sensors so plugins see untouched styles and frame #1
-    for (const plugin of options.plugins ?? []) plugin(ctx);
+    for (const plugin of plugins) plugin(ctx);
 
-    syncAutoTouchAction(ctx.touchActionMode === 'auto');
+    syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode === 'auto');
 
-    for (const sensor of options.sensors ?? []) {
+    for (const sensor of sensors) {
       sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
     }
   };
@@ -218,12 +221,28 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     options.signal?.addEventListener('abort', dispose, { once: true });
   }
 
+  function trigger(
+    action: SemanticActionInput,
+    sourceEvent?: { readonly isTrusted?: boolean; readonly timeStamp?: number },
+  ): boolean {
+    if (disposed) return false;
+    if ('kind' in action) return ctx.dispatch(action);
+    return ctx.dispatch({
+      kind: 'semantic',
+      ...(action.action === 'nudge' ? { deltaX: 0, deltaY: 0 } : undefined),
+      ...action,
+      timeStamp: sourceEvent?.timeStamp ?? docNow(target.ownerDocument),
+      isTrusted: sourceEvent?.isTrusted ?? false,
+    } as SemanticActionFrame);
+  }
+
   function adopt(): void {
     if (disposed) return;
     session.cancelAll('environment-change');
-    bindingController.abort();
+    if (!disposed) bindingController.abort();
+    if (disposed) return;
     syncAutoTouchAction(false);
-    activeProjector?.invalidate?.();
+    activeProjector?.invalidate();
     bindRealm();
   }
 
@@ -234,7 +253,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     bindingController.abort();
     elState.sessions?.delete(session);
     syncAutoTouchAction(false);
-    if (activeProjector && elState.projector === activeProjector) elState.projector = null;
+    setProjector(undefined);
     session.dispose();
   }
 
@@ -245,7 +264,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
       return disposed;
     },
     update: (patch) => ctx.update(patch),
-    trigger: (action) => ctx.dispatch(action),
+    trigger,
     adopt,
     dispose,
   };

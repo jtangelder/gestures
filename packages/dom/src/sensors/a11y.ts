@@ -59,8 +59,9 @@ function hasNativeActivatableAncestor(origin: EventTarget | null, stopAt: Elemen
 export function bindDismiss(
   win: Window | null | undefined,
   onDismiss: () => void,
-  signal?: AbortSignalLike,
+  options: { readonly signal?: AbortSignalLike } = {},
 ): () => void {
+  const signal = options.signal;
   if (!win || signal?.aborted) return () => {};
   const ac = new AbortController();
   const CW = (win as Window & { CloseWatcher?: new (opts?: { signal?: AbortSignal }) => CloseWatcherLike }).CloseWatcher;
@@ -85,7 +86,11 @@ export function bindDismiss(
     );
   }
 
+  let disposed = false;
   const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    signal?.removeEventListener('abort', cleanup);
     watcher?.destroy?.();
     watcher = null;
     ac.abort();
@@ -94,14 +99,21 @@ export function bindDismiss(
   return cleanup;
 }
 
+const positiveFinite = (v: number | undefined, fallback: number): number =>
+  v !== undefined && Number.isFinite(v) && v > 0 ? v : fallback;
+
 /** WCAG 2.2 AA accessibility sensor: deduplicates AT synthetic clicks and maps keyboard/slider shortcuts to SemanticActionFrame. */
 export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
   const enableKb = options.enableKeyboard !== false;
-  const stepPx = options.stepPx ?? 24;
-  const shiftMult = options.shiftMultiplier ?? 4;
-  const zoomFactor = options.zoomFactor ?? 1.2;
-  const rotStep = (options.rotateStepDeg ?? 15) * DEG_TO_RAD;
-  const clickWindowMs = options.pointerClickWindowMs ?? 600;
+  const stepPx = positiveFinite(options.stepPx, 24);
+  const shiftMult = positiveFinite(options.shiftMultiplier, 4);
+  const zoomFactor = positiveFinite(options.zoomFactor, 1.2);
+  const rotDeg = options.rotateStepDeg !== undefined && Number.isFinite(options.rotateStepDeg) ? options.rotateStepDeg : 15;
+  const rotStep = rotDeg * DEG_TO_RAD;
+  const clickWindowMs =
+    options.pointerClickWindowMs !== undefined && Number.isFinite(options.pointerClickWindowMs) && options.pointerClickWindowMs >= 0
+      ? options.pointerClickWindowMs
+      : 600;
 
   return {
     id: 'a11y',
@@ -186,6 +198,19 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         { passive: true, signal: ac.signal },
       );
 
+      const sessionClaims = (check: (policy: {
+        readonly claimPanX?: boolean;
+        readonly claimPanY?: boolean;
+        readonly claimPinchZoom?: boolean;
+        readonly requireSafariGesture?: boolean;
+      }) => boolean): boolean => {
+        if (!elState.sessions?.size) return true;
+        for (const s of elState.sessions) {
+          if (check(s.policy)) return true;
+        }
+        return false;
+      };
+
       if (enableKb) {
         target.addEventListener(
           'compositionstart',
@@ -238,15 +263,19 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             switch (ev.key) {
               case 'ArrowLeft':
                 frame = { kind: 'semantic', action: 'nudge', deltaX: -step * rtlSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = (isSlider && !isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanX));
                 break;
               case 'ArrowRight':
                 frame = { kind: 'semantic', action: 'nudge', deltaX: step * rtlSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = (isSlider && !isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanX));
                 break;
               case 'ArrowUp':
                 frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = (isSlider && isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanY));
                 break;
               case 'ArrowDown':
                 frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = (isSlider && isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanY));
                 break;
               case 'PageUp':
                 if (isSlider) {
@@ -285,16 +314,20 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               case '+':
               case '=':
                 frame = { kind: 'semantic', action: 'zoom', scaleFactor: zoomFactor, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = sessionClaims((p) => Boolean(p.claimPinchZoom));
                 break;
               case '-':
               case '_':
                 frame = { kind: 'semantic', action: 'zoom', scaleFactor: 1 / zoomFactor, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = sessionClaims((p) => Boolean(p.claimPinchZoom));
                 break;
               case '[':
                 frame = { kind: 'semantic', action: 'rotate', deltaRotationRad: -rotStep, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom));
                 break;
               case ']':
                 frame = { kind: 'semantic', action: 'rotate', deltaRotationRad: rotStep, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom));
                 break;
               case 'Enter':
               case ' ': {

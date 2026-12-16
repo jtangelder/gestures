@@ -12,8 +12,9 @@ test.beforeAll(async () => {
         import * as core from '@gestures/core';
         import * as recognizers from '@gestures/recognizers';
         import * as dom from '@gestures/dom';
+        import * as projectors from '@gestures/dom/projectors';
         import * as devtools from '@gestures/devtools';
-        window.__G = { core, recognizers, dom, devtools };
+        window.__G = { core, recognizers, dom, projectors, devtools };
       `,
       resolveDir: root,
       loader: 'ts',
@@ -28,7 +29,10 @@ test.beforeAll(async () => {
       '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),
       '@gestures/core': resolve(root, 'packages/core/src/index.ts'),
       '@gestures/recognizers': resolve(root, 'packages/recognizers/src/index.ts'),
+      '@gestures/dom/projectors': resolve(root, 'packages/dom/src/projectors.ts'),
+      '@gestures/dom/helpers': resolve(root, 'packages/dom/src/helpers.ts'),
       '@gestures/dom': resolve(root, 'packages/dom/src/index.ts'),
+      '@gestures/devtools/trace': resolve(root, 'packages/devtools/src/trace.ts'),
       '@gestures/devtools': resolve(root, 'packages/devtools/src/index.ts'),
     },
   });
@@ -51,8 +55,7 @@ test('CDP multi-touch pinch recognizes real trusted 2-finger spread with touch-a
       sensors: [g['dom']?.['pointerSensor']?.()],
       gestures: [
         g['recognizers']?.['pinch']?.({
-          onStart: (p: { scale: number; isTrusted: boolean }) => { w.__scales.push(p.scale); w.__trusted.push(p.isTrusted); },
-          onMove: (p: { scale: number; isTrusted: boolean }) => { w.__scales.push(p.scale); w.__trusted.push(p.isTrusted); },
+          onChange: (p: { scale: number; isTrusted: boolean }) => { w.__scales.push(p.scale); w.__trusted.push(p.isTrusted); },
         }),
       ],
     });
@@ -144,14 +147,14 @@ test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom an
     const inner = document.createElement('div');
     inner.style.cssText = 'width:100px;height:100px;';
     sr.appendChild(inner);
-    const zoomProj = g['dom']?.['planarHomographyProjector']?.(inner, {
+    const zoomProj = g['projectors']?.['planarHomographyProjector']?.(inner, {
       getMatrix: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     }) as { projectDelta(a: number, b: number, c: number, d: number): { dx: number; dy: number } };
 
     // Real planarHomographyProjector(el) WITHOUT mocked getMatrix on a CSS 3D perspective + rotateY + scale element
     const stage3d = document.getElementById('stage3d') as HTMLElement;
     const rect3d = stage3d.getBoundingClientRect();
-    const realProj = g['dom']?.['planarHomographyProjector']?.(stage3d) as {
+    const realProj = g['projectors']?.['planarHomographyProjector']?.(stage3d) as {
       projectPoint(x: number, y: number): { x: number; y: number } | null;
     };
     const center = realProj.projectPoint(rect3d.left + rect3d.width / 2, rect3d.top + rect3d.height / 2);
@@ -198,7 +201,7 @@ test('T46: popover drag-out light-dismiss & cross-iframe pointer capture continu
         g['recognizers']?.['pan']?.({
           axis: 'both',
           slopPx: 5,
-          onMove: (p: { totalX: number }) => {
+          onChange: (p: { totalX: number }) => {
             w.__panMaxX = Math.max(w.__panMaxX, p.totalX);
           },
           onEnd: () => {
@@ -269,7 +272,7 @@ test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and
     const handle = g['dom']?.['attach']?.(el, {
       sensors: [g['dom']?.['pointerSensor']?.()],
       plugins: g['dom']?.['standardPlugins']?.(),
-      gestures: [g['recognizers']?.['pan']?.({ axis: 'both', slopPx: 4, onMove: () => { moveCount++; } })],
+      gestures: [g['recognizers']?.['pan']?.({ axis: 'both', slopPx: 4, onChange: () => { moveCount++; } })],
     }) as { dispose(): void };
 
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1 }));

@@ -1,5 +1,4 @@
-import type { GestureSession, InputFrame } from '@gestures/core';
-import type { ManualClock } from '@gestures/core/testing';
+import type { InputFrame } from '@gestures/core';
 
 export const TRACE_SCHEMA_VERSION = 1;
 
@@ -8,14 +7,79 @@ export interface TraceRecord {
   readonly frame: InputFrame;
 }
 
-const VALID_FRAME_KINDS = new Set(['direct', 'indirect', 'semantic']);
+export interface ParseTraceOptions {
+  /** `'strict'` throws `TraceParseError` on any invalid line; `'lenient'` (default) skips invalid lines. */
+  readonly mode?: 'strict' | 'lenient';
+}
 
-function isValidInputFrame(value: unknown): value is InputFrame {
-  if (!value || typeof value !== 'object') return false;
+export interface ReplayTarget {
+  dispatch(frame: InputFrame): unknown;
+}
+
+export interface ReplayClock {
+  set(nowMs: number): void;
+  advance?(deltaMs: number): void;
+}
+
+export interface ReplayTraceOptions {
+  /** Optional trailing clock advance in milliseconds after the final frame to flush pending timers. */
+  readonly flushMs?: number;
+}
+
+/** Error raised by `parseTrace(jsonl, { mode: 'strict' })` when a trace line fails schema validation. */
+export class TraceParseError extends Error {
+  readonly line: number;
+  readonly reason: string;
+
+  constructor(line: number, reason: string) {
+    super(`Trace parse error on line ${line}: ${reason}`);
+    this.name = 'TraceParseError';
+    this.line = line;
+    this.reason = reason;
+  }
+}
+
+const VALID_FRAME_KINDS = new Set(['direct', 'indirect', 'semantic', 'custom']);
+
+function validateInputFrame(value: unknown): string | null {
+  if (value === null || typeof value !== 'object') return 'frame must be an object';
   const f = value as Record<string, unknown>;
-  if (typeof f['kind'] !== 'string' || !VALID_FRAME_KINDS.has(f['kind'])) return false;
-  if (typeof f['timeStamp'] !== 'number' || !Number.isFinite(f['timeStamp'])) return false;
-  return true;
+  const kind = f['kind'];
+  if (typeof kind !== 'string' || !VALID_FRAME_KINDS.has(kind)) {
+    return `unsupported frame kind "${String(kind)}"`;
+  }
+  if (typeof f['timeStamp'] !== 'number' || !Number.isFinite(f['timeStamp'])) {
+    return 'frame.timeStamp must be a finite number';
+  }
+  if (typeof f['isTrusted'] !== 'boolean') {
+    return 'frame.isTrusted must be a boolean';
+  }
+  if (kind === 'direct') {
+    if (typeof f['phase'] !== 'string') return 'direct frame requires string phase';
+    if (
+      !Array.isArray(f['changed']) ||
+      !Array.isArray(f['active']) ||
+      !Array.isArray(f['coalesced']) ||
+      !Array.isArray(f['predicted'])
+    ) {
+      return 'direct frame requires changed, active, coalesced, and predicted arrays';
+    }
+    if (typeof f['modifiers'] !== 'number' || !Number.isFinite(f['modifiers'])) {
+      return 'direct frame requires finite numeric modifiers';
+    }
+  } else if (kind === 'indirect') {
+    if (typeof f['modality'] !== 'string' || typeof f['phase'] !== 'string') {
+      return 'indirect frame requires string modality and phase';
+    }
+    if (typeof f['modifiers'] !== 'number' || !Number.isFinite(f['modifiers'])) {
+      return 'indirect frame requires finite numeric modifiers';
+    }
+  } else if (kind === 'semantic') {
+    if (typeof f['action'] !== 'string') return 'semantic frame requires string action';
+  } else if (kind === 'custom') {
+    if (typeof f['sensorId'] !== 'string') return 'custom frame requires string sensorId';
+  }
+  return null;
 }
 
 function stripPii(frame: InputFrame): InputFrame {
@@ -38,31 +102,60 @@ export function serializeTrace(frames: readonly InputFrame[]): string {
   return lines.join('\n');
 }
 
-/** Parses JSONL trace text back into canonical InputFrames for deterministic replay, validating schema version, kind, and finite timestamps. */
-export function parseTrace(jsonl: string): InputFrame[] {
+/**
+ * Parses JSONL trace text back into canonical InputFrames for deterministic replay.
+ * Validates schema version, frame kind (`direct`, `indirect`, `semantic`, `custom`),
+ * finite timestamps, and per-kind required fields.
+ */
+export function parseTrace(jsonl: string, options: ParseTraceOptions = {}): InputFrame[] {
+  const strict = options.mode === 'strict';
   const out: InputFrame[] = [];
   const lines = jsonl.split(/\r?\n/);
-  for (const raw of lines) {
-    const line = raw.trim();
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] ?? '').trim();
     if (!line) continue;
-    const parsed = JSON.parse(line) as Partial<TraceRecord>;
-    if (parsed.v === TRACE_SCHEMA_VERSION && isValidInputFrame(parsed.frame)) {
-      out.push(parsed.frame);
+    const lineNum = i + 1;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch (err) {
+      if (strict) throw new TraceParseError(lineNum, err instanceof Error ? err.message : 'invalid JSON');
+      continue;
     }
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (strict) throw new TraceParseError(lineNum, 'record must be a JSON object');
+      continue;
+    }
+    const rec = parsed as Partial<TraceRecord>;
+    if (rec.v !== TRACE_SCHEMA_VERSION) {
+      if (strict) throw new TraceParseError(lineNum, `unsupported schema version ${String(rec.v)}`);
+      continue;
+    }
+    const frameError = validateInputFrame(rec.frame);
+    if (frameError !== null) {
+      if (strict) throw new TraceParseError(lineNum, frameError);
+      continue;
+    }
+    out.push(rec.frame as InputFrame);
   }
   return out;
 }
 
-/** Deterministically replays recorded InputFrames against a GestureSession + optional ManualClock. */
+/** Deterministically replays recorded InputFrames against a session/target and optional manual clock. */
 export function replayTrace(
   frames: readonly InputFrame[],
-  session: GestureSession,
-  clock?: ManualClock,
+  target: ReplayTarget,
+  clock?: ReplayClock,
+  options?: ReplayTraceOptions,
 ): void {
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i];
     if (!frame) continue;
     clock?.set(frame.timeStamp);
-    session.dispatch(frame);
+    target.dispatch(frame);
+  }
+  const flushMs = options?.flushMs;
+  if (flushMs !== undefined && Number.isFinite(flushMs) && flushMs > 0) {
+    clock?.advance?.(flushMs);
   }
 }

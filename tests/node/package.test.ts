@@ -139,14 +139,17 @@ const coreVelocity = await import('@gestures/core/velocity');
 const physics = await import('@gestures/physics');
 const recognizers = await import('@gestures/recognizers');
 const dom = await import('@gestures/dom');
+const domProjectors = await import('@gestures/dom/projectors');
+const domHelpers = await import('@gestures/dom/helpers');
 const devtools = await import('@gestures/devtools');
+const devtoolsTrace = await import('@gestures/devtools/trace');
 
 const globalsAfter = Object.keys(globalThis).filter((k) => !globalsBefore.has(k));
 if (globalsAfter.length > 0) {
   throw new Error('Unexpected global pollution on import: ' + globalsAfter.join(', '));
 }
 
-// Verify key exports exist across all 5 packages and core subpaths (incl. Round 2 opt-in modules)
+// Verify curated exports exist across all 5 packages and subpaths
 const checks = [
   ['core.GestureSession', typeof core.GestureSession === 'function'],
   ['core.simultaneous', typeof core.simultaneous === 'function'],
@@ -154,10 +157,12 @@ const checks = [
   ['core.sequence', typeof core.sequence === 'function'],
   ['core.race', typeof core.race === 'function'],
   ['core/testing.createManualClock', typeof coreTesting.createManualClock === 'function'],
+  ['core/testing.createDirectContact', typeof coreTesting.createDirectContact === 'function'],
   ['core/geometry.MultiTouchGeometry', typeof coreGeometry.MultiTouchGeometry === 'function'],
   ['core/geometry.projectLogicalAxes', typeof coreGeometry.projectLogicalAxes === 'function'],
   ['core/geometry.tiltToSpherical', typeof coreGeometry.tiltToSpherical === 'function'],
   ['core/geometry.sphericalToTilt', typeof coreGeometry.sphericalToTilt === 'function'],
+  ['core/geometry.normalizeStylusContact', typeof coreGeometry.normalizeStylusContact === 'function'],
   ['core/velocity.VelocityEngine', typeof coreVelocity.VelocityEngine === 'function'],
   ['physics.projectDecay', typeof physics.projectDecay === 'function'],
   ['physics.rubberBand', typeof physics.rubberBand === 'function'],
@@ -175,6 +180,11 @@ const checks = [
   ['recognizers.PalmGuard', typeof recognizers.PalmGuard === 'function'],
   ['recognizers.asyncRecognizer', typeof recognizers.asyncRecognizer === 'function'],
   ['dom.attach', typeof dom.attach === 'function'],
+  ['dom.attachSurface', typeof dom.attachSurface === 'function'],
+  ['dom.simultaneous', typeof dom.simultaneous === 'function'],
+  ['dom.exclusive', typeof dom.exclusive === 'function'],
+  ['dom.sequence', typeof dom.sequence === 'function'],
+  ['dom.race', typeof dom.race === 'function'],
   ['dom.standardSensors', typeof dom.standardSensors === 'function'],
   ['dom.standardPlugins', typeof dom.standardPlugins === 'function'],
   ['dom.rafSchedulePlugin', typeof dom.rafSchedulePlugin === 'function'],
@@ -182,15 +192,17 @@ const checks = [
   ['dom.pointerSensor', typeof dom.pointerSensor === 'function'],
   ['dom.selectionArbiterPlugin', typeof dom.selectionArbiterPlugin === 'function'],
   ['dom.viewportStabilizerPlugin', typeof dom.viewportStabilizerPlugin === 'function'],
-  ['dom.contentRectProjector', typeof dom.contentRectProjector === 'function'],
-  ['dom.createDelegatedInkBridge', typeof dom.createDelegatedInkBridge === 'function'],
-  ['dom.normalizeStylusTelemetry', typeof dom.normalizeStylusTelemetry === 'function'],
-  ['dom.bindDismiss', typeof dom.bindDismiss === 'function'],
-  ['dom.observeDevicePixelRatio', typeof dom.observeDevicePixelRatio === 'function'],
-  ['dom.DocumentCoordinator', typeof dom.DocumentCoordinator === 'function'],
+  ['dom/projectors.elementProjector', typeof domProjectors.elementProjector === 'function'],
+  ['dom/projectors.contentRectProjector', typeof domProjectors.contentRectProjector === 'function'],
+  ['dom/projectors.planarHomographyProjector', typeof domProjectors.planarHomographyProjector === 'function'],
+  ['dom/helpers.createDelegatedInkBridge', typeof domHelpers.createDelegatedInkBridge === 'function'],
+  ['dom/helpers.bindDismiss', typeof domHelpers.bindDismiss === 'function'],
+  ['dom/helpers.observeDevicePixelRatio', typeof domHelpers.observeDevicePixelRatio === 'function'],
   ['devtools.serializeTrace', typeof devtools.serializeTrace === 'function'],
   ['devtools.DomTraceRecorder', typeof devtools.DomTraceRecorder === 'function'],
   ['devtools.auditSurface', typeof devtools.auditSurface === 'function'],
+  ['devtools/trace.parseTrace', typeof devtoolsTrace.parseTrace === 'function'],
+  ['devtools/trace.analyzeAnomalies', typeof devtoolsTrace.analyzeAnomalies === 'function'],
 ];
 const missing = checks.filter(([, ok]) => !ok).map(([name]) => name);
 if (missing.length > 0) {
@@ -207,24 +219,7 @@ const session = new core.GestureSession({
     recognizers.pan({ axis: 'both', onStart: () => events.push('pan:start'), onEnd: () => events.push('pan:end') }),
   ),
 });
-const contact = (x, y, t) => ({
-  epoch: core.asContactEpoch(1),
-  pointerId: 1,
-  deviceKind: 'touch',
-  isPrimary: true,
-  x, y,
-  width: 10, height: 10,
-  pressure: 0.5,
-  hasPressure: true,
-  altitudeAngle: Math.PI / 2,
-  azimuthAngle: 0,
-  tiltX: 0, tiltY: 0, twist: 0,
-  tangentialPressure: 0,
-  button: 0, buttons: 1,
-  isEraser: false,
-  timeStamp: t,
-  isTrusted: true,
-});
+const contact = (x, y, t) => coreTesting.createDirectContact({ x, y, timeStamp: t });
 const frame = (phase, active, changed, timeStamp) => ({
   kind: 'direct',
   phase,
@@ -280,17 +275,16 @@ export * from '@gestures/recognizers';
       });
       const fullCode = fullBuild.outputFiles[0]?.text ?? '';
 
-      // Case 1: Consumer imports ONLY attach + pointerSensor + pan
+      // Case 1: Consumer imports ONLY attach + pan (attach defaults to pointerSensor)
       const panEntry = path.join(consumerDir, 'entry-pan.mjs');
       writeFileSync(
         panEntry,
         `
-import { attach, pointerSensor } from '@gestures/dom';
+import { attach } from '@gestures/dom';
 import { pan } from '@gestures/recognizers';
 export function mount(el) {
   return attach(el, {
-    sensors: [pointerSensor()],
-    gestures: [pan({ axis: 'x', onMove: (e) => { el.dataset.x = String(e.totalX); } })],
+    gestures: [pan({ axis: 'x', onChange: (e) => { el.dataset.x = String(e.totalX); } })],
   });
 }
 `,
@@ -363,21 +357,19 @@ export function makeTapSession(cb) {
 
   it('compiles external TypeScript consumers under NodeNext, Bundler, and pure ES2022 zero-DOM modes, and rejects invalid types', async () => {
     await withExternalConsumer((consumerDir) => {
-      // 1. Valid full-stack consumer exercising all 5 core/browser packages + combinators + Round 2 modules
+      // 1. Valid full-stack consumer exercising all 5 core/browser packages + subpaths + combinators
       writeFileSync(
         path.join(consumerDir, 'valid-full.ts'),
         `
 import {
   GestureSession,
-  exclusive,
-  race,
-  sequence,
-  simultaneous,
   type DirectContact,
+  type GestureSnapshot,
   type InputFrame,
 } from '@gestures/core';
 import {
   MultiTouchGeometry,
+  normalizeStylusContact,
   projectLogicalAxes,
   sphericalToTilt,
   tiltToSpherical,
@@ -407,21 +399,26 @@ import {
   type PanPayload,
 } from '@gestures/recognizers';
 import {
-  attach,
-  bindDismiss,
-  contentRectProjector,
-  createDelegatedInkBridge,
-  getDocumentCoordinator,
+  attachSurface,
+  exclusive,
   hoverSensor,
-  normalizeStylusTelemetry,
-  observeDevicePixelRatio,
-  pointerSensor,
+  race,
   rafSchedulePlugin,
   selectionArbiterPlugin,
-  standardPlugins,
-  standardSensors,
+  sequence,
+  simultaneous,
   viewportStabilizerPlugin,
 } from '@gestures/dom';
+import {
+  contentRectProjector,
+  elementProjector,
+  planarHomographyProjector,
+} from '@gestures/dom/projectors';
+import {
+  bindDismiss,
+  createDelegatedInkBridge,
+  observeDevicePixelRatio,
+} from '@gestures/dom/helpers';
 import {
   DomTraceRecorder,
   auditSurface,
@@ -431,9 +428,8 @@ import {
 } from '@gestures/devtools';
 
 export function wireConsumer(el: HTMLElement): () => void {
-  const coordinator = getDocumentCoordinator(el.ownerDocument);
   const filter = new OneEuroFilter2D({ minCutoff: 1.0, beta: 0.05 });
-  const spring = new Spring({ from: 0, to: 100, duration: 0.4, bounce: 0.1 });
+  const spring = new Spring({ from: 0, to: 100, durationMs: 400, bounce: 0.1 });
   const guard = new PalmGuard();
   const geometry = new MultiTouchGeometry();
   const velocity = new VelocityEngine();
@@ -442,44 +438,42 @@ export function wireConsumer(el: HTMLElement): () => void {
   void projectLogicalAxes(10, 5, 'vertical-rl', 'ltr');
   const ac = new AbortController();
   const projector = contentRectProjector(el);
+  void elementProjector(el);
+  void planarHomographyProjector(el);
   const ink = createDelegatedInkBridge(el);
   const stopDpr = observeDevicePixelRatio(el.ownerDocument.defaultView, () => {});
-  const stopDismiss = bindDismiss(el.ownerDocument.defaultView, () => {}, ac.signal);
-  const normStylus: (c: DirectContact) => DirectContact = normalizeStylusTelemetry;
+  const stopDismiss = bindDismiss(el.ownerDocument.defaultView, () => {}, { signal: ac.signal });
+  const normStylus: (c: DirectContact) => DirectContact = normalizeStylusContact;
   void normStylus;
-  const handle = attach(el, {
+  const handle = attachSurface(el, {
     signal: ac.signal,
     projector,
-    sensors: [...standardSensors(), pointerSensor(), hoverSensor()],
+    sensors: [hoverSensor()],
     plugins: [
-      ...standardPlugins(),
       rafSchedulePlugin(),
       selectionArbiterPlugin({ allowTouchSwipeOnText: true }),
       viewportStabilizerPlugin(),
     ],
+    onEmit: (snap: GestureSnapshot) => {
+      if (snap.state === 'cancelled') void snap.payload.reason;
+    },
     gestures: [
       simultaneous(
         pan({
           axis: 'both',
-          onMove: (p: PanPayload) => {
-            const pt = filter.filter(p.x, p.y, p.timeStamp);
+          onChange: (p: PanPayload) => {
+            const pt = filter.filter(p);
             void rubberBand(pt.x, 200);
             void projectDecay(pt.x, p.vx);
-            void spring.evaluate(0.1);
+            void spring.evaluate(100);
           },
         }),
         pinch({
-          onMove: (p) => {
+          scaleSlop: 0.04,
+          onChange: (p) => {
             void applyFocalTransform(
               { x: 0, y: 0, scale: 1, rotationRad: 0 },
-              {
-                prevFocalX: p.focalX,
-                prevFocalY: p.focalY,
-                focalX: p.focalX,
-                focalY: p.focalY,
-                deltaScale: p.deltaScale,
-                deltaRotationRad: 0,
-              },
+              p,
               { minScale: 0.5, maxScale: 4 },
             );
           },
@@ -488,32 +482,33 @@ export function wireConsumer(el: HTMLElement): () => void {
       ),
       exclusive(tap({ taps: 2 }), tap({ taps: 1 })),
       sequence(
-        hold({ delayMs: 300, onStart: (h: HoldPayload) => void h.durationMs }),
+        hold({ delayMs: { touch: 300, mouse: 200 }, onStart: (h: HoldPayload) => void h.durationMs }),
         pan({ axis: 'y' }),
       ),
-      race(swipe(), transform(), quickScale(), edge({ edge: 'left' })),
+      race(swipe({ mode: 'fling' }), transform(), quickScale(), edge({ edge: 'left', edgeWidthPx: 24 })),
       asyncRecognizer({
         id: 'custom-async',
         classify: async (pts) => (pts.length > 0 ? 'stroke' : null),
-        onResult: (result) => void result.length,
+        onRecognize: (result) => void result.length,
       }),
     ],
   });
 
+  handle.trigger({ action: 'nudge', deltaX: 10 });
+
   const clock = createManualClock(0);
   const session = new GestureSession({ clock, gestures: [tap()] });
   const frames: readonly InputFrame[] = parseTrace(serializeTrace([]));
-  replayTrace(frames, session, clock);
-  void coordinator;
+  replayTrace(frames, session, clock, { flushMs: 50 });
   void guard;
   void geometry;
   void velocity;
-  const recorder = new DomTraceRecorder();
-  recorder.start(el);
+  const recorder = new DomTraceRecorder({ maxEntries: 128 });
+  const stopRec = recorder.start(el, { signal: ac.signal });
   void auditSurface(el);
   handle.adopt();
   return () => {
-    recorder.stop();
+    stopRec();
     ink.dispose();
     stopDpr();
     stopDismiss();
@@ -525,14 +520,15 @@ export function wireConsumer(el: HTMLElement): () => void {
 `,
       );
 
-      // 2. Valid pure zero-DOM consumer (no DOM lib, no @types/node!)
+      // 2. Valid pure zero-DOM consumer (no DOM lib, no @types/node!) including @gestures/devtools/trace
       writeFileSync(
         path.join(consumerDir, 'valid-pure.ts'),
         `
 import { GestureSession, sequence } from '@gestures/core';
-import { MultiTouchGeometry, projectLogicalAxes } from '@gestures/core/geometry';
-import { createManualClock } from '@gestures/core/testing';
+import { MultiTouchGeometry, normalizeStylusContact, projectLogicalAxes } from '@gestures/core/geometry';
+import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
+import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
 import { OneEuroFilter2D, projectDecay } from '@gestures/physics';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
 
@@ -543,10 +539,14 @@ export function runPure(): number {
     gestures: [sequence(hold({ delayMs: 250 }), pan({ axis: 'both' })), pinch(), tap()],
   });
   const f = new OneEuroFilter2D();
-  const pt = f.filter(10, 20, 16);
+  const pt = f.filter({ x: 10, y: 20, timeStamp: 16 });
+  void normalizeStylusContact(createDirectContact({ x: pt.x, y: pt.y, timeStamp: 16 }));
   void new MultiTouchGeometry();
   void new VelocityEngine();
   void projectLogicalAxes(pt.x, pt.y, 'horizontal-tb', 'ltr');
+  const frames = parseTrace(serializeTrace([]));
+  replayTrace(frames, s, clock, { flushMs: 20 });
+  void analyzeAnomalies(parseDomTrace('').entries);
   s.dispose();
   return projectDecay(pt.x, 250);
 }
@@ -599,7 +599,7 @@ export function runPure(): number {
       const resBundler = runTsc(bundlerCfg);
       expect(resBundler.status, `Bundler tsc failed:\n${resBundler.stdout}\n${resBundler.stderr}`).toBe(0);
 
-      // Mode C: Pure ES2022 zero-DOM consumer for @gestures/{core,physics,recognizers}
+      // Mode C: Pure ES2022 zero-DOM consumer for @gestures/{core,physics,recognizers} and @gestures/devtools/trace
       const pureCfg = path.join(consumerDir, 'tsconfig.pure.json');
       writeFileSync(
         pureCfg,
@@ -620,7 +620,7 @@ export function runPure(): number {
       const resPure = runTsc(pureCfg);
       expect(resPure.status, `Pure ES2022 zero-DOM consumer tsc failed:\n${resPure.stdout}\n${resPure.stderr}`).toBe(0);
 
-      // Negative type checks (verify published .d.ts catches all 4 invalid consumer patterns in one tsc run)
+      // Negative type checks (verify published .d.ts catches all 5 invalid consumer patterns in one tsc run)
       const negativeCases: ReadonlyArray<{ name: string; code: string; expectedCode: string }> = [
         {
           name: 'invalid-option.ts',
@@ -629,18 +629,23 @@ export function runPure(): number {
         },
         {
           name: 'invalid-payload.ts',
-          code: `import { pan } from '@gestures/recognizers';\npan({ onMove: (e) => { const n: number = e.modality; void n; } });\n`,
+          code: `import { pan } from '@gestures/recognizers';\npan({ onChange: (e) => { const n: number = e.modality; void n; } });\n`,
           expectedCode: 'TS2322',
         },
         {
           name: 'invalid-readonly.ts',
-          code: `import { pan } from '@gestures/recognizers';\npan({ onMove: (e) => { e.deltaX = 5; } });\n`,
+          code: `import { pan } from '@gestures/recognizers';\npan({ onChange: (e) => { e.deltaX = 5; } });\n`,
           expectedCode: 'TS2540',
         },
         {
           name: 'invalid-combinator.ts',
           code: `import { sequence } from '@gestures/core';\nimport { hold } from '@gestures/recognizers';\nsequence(hold(), 'not-a-recognizer');\n`,
           expectedCode: 'TS2345',
+        },
+        {
+          name: 'invalid-device-typo.ts',
+          code: `import { hold } from '@gestures/recognizers';\nhold({ delayMs: { tuch: 400 } });\n`,
+          expectedCode: 'TS2561',
         },
       ];
 

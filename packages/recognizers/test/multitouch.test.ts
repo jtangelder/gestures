@@ -69,7 +69,7 @@ describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
   it('T25: pinch promotes staggered 1F->2F cleanly using RMS span and supports indirect + semantic zoom', () => {
     const events: PinchPayload[] = [];
     const session = new GestureSession({
-      gestures: pinch({ onStart: (p) => events.push(p), onMove: (p) => events.push(p) }),
+      gestures: pinch({ onChange: (p) => events.push(p) }),
     });
 
     // Staggered 1F down + small drift, then 2nd finger lands at t=80
@@ -117,7 +117,7 @@ describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
   it('rotate uses clamped [6deg, 45deg] circumference arc threshold on direct touch and direct angle on Safari/semantic', () => {
     const events: RotatePayload[] = [];
     const session = new GestureSession({
-      gestures: rotate({ arcSlopPx: 20, onStart: (p) => events.push(p), onMove: (p) => events.push(p) }),
+      gestures: rotate({ arcSlopPx: 20, onChange: (p) => events.push(p) }),
     });
 
     // Wide span = 400px (radius 200): 20/200 = 0.1 rad (~5.73deg), clamped up to 6deg (0.1047 rad)
@@ -160,8 +160,7 @@ describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
         initial: { x: 0, y: 0, scale: 4, rotationRad: 0 },
         minScale: 0.5,
         maxScale: 4,
-        onStart: (p) => out.push(p),
-        onMove: (p) => out.push(p),
+        onChange: (p) => out.push(p),
       }),
     });
 
@@ -189,7 +188,7 @@ describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
     const out: QuickScalePayload[] = [];
     const session = new GestureSession({
       clock,
-      gestures: quickScale({ dragSlopPx: 8, onStart: (p) => out.push(p), onMove: (p) => out.push(p) }),
+      gestures: quickScale({ dragSlopPx: 8, onChange: (p) => out.push(p) }),
     });
 
     // Tap 1 + Tap 2 release WITHOUT drag -> aborts (zero scale events)

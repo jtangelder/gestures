@@ -107,7 +107,7 @@ describe('@gestures/recognizers audit regressions', () => {
         axis: 'y',
         acceptMomentum: false,
         onStart: (p) => wheelEvs.push({ state: 'start', p }),
-        onMove: (p) => wheelEvs.push({ state: 'move', p }),
+        onChange: (p) => wheelEvs.push({ state: 'change', p }),
         onEnd: (p) => wheelEvs.push({ state: 'end', p }),
       }),
     });
@@ -144,8 +144,7 @@ describe('@gestures/recognizers audit regressions', () => {
         slopPx: 0,
         catchUpDistancePx: 0,
         canConsume: (dx) => (clamped && dx > 0 ? { consumedX: 0, consumedY: 0 } : { consumedX: dx, consumedY: 0 }),
-        onStart: (p) => moves.push(p),
-        onMove: (p) => moves.push(p),
+        onChange: (p) => moves.push(p),
       }),
     });
     sClamp.dispatch(df('down', 0, [pt(0, 0, 0)]));
@@ -165,12 +164,11 @@ describe('@gestures/recognizers audit regressions', () => {
         pointers: 1,
         slopPx: 10,
         catchUpDistancePx: 30,
-        onStart: (p) => {
+        onStart: () => {
           events.push('start');
-          pMoves.push(p);
         },
-        onMove: (p) => {
-          events.push('move');
+        onChange: (p) => {
+          events.push('change');
           pMoves.push(p);
         },
         onCancel: () => events.push('cancel'),
@@ -318,7 +316,7 @@ describe('@gestures/recognizers audit regressions', () => {
     // 2. transform negates wheel scroll deltas and ignores momentum scroll when acceptMomentum is false
     const tOut: TransformPayload[] = [];
     const sTrans = new GestureSession({
-      gestures: transform({ onStart: (p) => tOut.push(p), onMove: (p) => tOut.push(p), onEnd: (p) => tOut.push(p) }),
+      gestures: transform({ onChange: (p) => tOut.push(p), onEnd: (p) => tOut.push(p) }),
     });
     const wScroll: IndirectScrollFrame = {
       kind: 'indirect',
@@ -341,25 +339,26 @@ describe('@gestures/recognizers audit regressions', () => {
     expect(sTrans.isActive).toBe(false);
   });
 
-  it('edge supports logical inline-start, excludeSafeArea=false, slop-free start, and quickScale enforces vertical cone + final deltaY', () => {
+  it('edge supports logical inline-start, excludeSafeArea=false, slop-free start, and quickScale enforces vertical cone + incremental deltaY / cumulative totalY', () => {
     // 1. RTL inline-start resolves to physical right edge, and excludeSafeArea=false ignores safeInsets
     const edgeEvs: EdgePayload[] = [];
     const sEdge = new GestureSession({
       metrics: { width: 400, height: 800, direction: 'rtl', safeInsets: { top: 0, right: 40, bottom: 0, left: 40 } },
-      gestures: edge({ edge: 'inline-start', thresholdPx: 24, slopPx: 10, excludeSafeArea: false, onStart: (p) => edgeEvs.push(p) }),
+      gestures: edge({ edge: 'inline-start', edgeWidthPx: 24, slopPx: 10, excludeSafeArea: false, onStart: (p) => edgeEvs.push(p) }),
     });
     // With excludeSafeArea=false, right edge zone is [376..400], NOT [336..400]!
     sEdge.dispatch(df('down', 0, [pt(390, 200, 0)]));
     sEdge.dispatch(df('move', 16, [pt(375, 200, 16)])); // 15px inward, slop 10px -> began deltaX = -5 (not -15 jump!)
     expect(edgeEvs).toHaveLength(1);
+    expect(edgeEvs[0]?.resolvedEdge).toBe('right');
     expect(edgeEvs[0]?.deltaX).toBeCloseTo(-5, 3);
 
-    // 2. quickScale rejects horizontal drag on tap-2 and emits non-zero final deltaY on end
+    // 2. quickScale rejects horizontal drag on tap-2 and separates incremental deltaY from cumulative totalY
     const clock = createManualClock(0);
     const qs: QuickScalePayload[] = [];
     const sQs = new GestureSession({
       clock,
-      gestures: quickScale({ dragSlopPx: 8, onStart: (p) => qs.push(p), onMove: (p) => qs.push(p), onEnd: (p) => qs.push(p) }),
+      gestures: quickScale({ dragSlopPx: 8, onChange: (p) => qs.push(p), onEnd: (p) => qs.push(p) }),
     });
     // Horizontal drag fails vertical cone
     sQs.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
@@ -368,15 +367,20 @@ describe('@gestures/recognizers audit regressions', () => {
     sQs.dispatch(df('move', 140, [pt(140, 110, 140, 2)])); // dx=40 > dy=10 -> fails!
     expect(qs).toHaveLength(0);
 
-    // Vertical drag starts smoothly without slop jump and reports final deltaY on up
+    // Vertical drag starts smoothly without slop jump; deltaY is per-frame step, totalY is cumulative
     clock.set(500);
     sQs.dispatch(df('down', 500, [pt(100, 100, 500, 3)]));
     sQs.dispatch(df('up', 540, [], [pt(100, 100, 540, 3)]));
     sQs.dispatch(df('down', 620, [pt(100, 100, 620, 4)]));
-    sQs.dispatch(df('move', 650, [pt(100, 118, 650, 4)])); // dy=18, slop=8 -> effective dy=10
-    sQs.dispatch(df('up', 680, [], [pt(100, 118, 680, 4)]));
+    sQs.dispatch(df('move', 650, [pt(100, 118, 650, 4)])); // dy=18, slop=8 -> effective totalY=10, deltaY=10
+    sQs.dispatch(df('move', 666, [pt(100, 128, 666, 4)])); // +10 -> totalY=20, deltaY=10
+    sQs.dispatch(df('up', 680, [], [pt(100, 128, 680, 4)])); // end -> deltaY=0, totalY=20
     expect(qs[0]?.deltaY).toBeCloseTo(10, 4);
-    expect(qs.at(-1)?.deltaY).toBeCloseTo(10, 4);
+    expect(qs[0]?.totalY).toBeCloseTo(10, 4);
+    expect(qs[1]?.deltaY).toBeCloseTo(10, 4);
+    expect(qs[1]?.totalY).toBeCloseTo(20, 4);
+    expect(qs.at(-1)?.deltaY).toBeCloseTo(0, 4);
+    expect(qs.at(-1)?.totalY).toBeCloseTo(20, 4);
   });
 
   it('PalmGuard preserves pen cooldown across reset, cancels mid-stroke palm expansion, and asyncRecognizer ignores 2nd finger & catches sync throws', async () => {
@@ -408,7 +412,7 @@ describe('@gestures/recognizers audit regressions', () => {
           captured = pts;
           throw new Error('sync boom');
         },
-        onResult: () => {},
+        onRecognize: () => {},
         onError: (e) => {
           caughtErr = e;
         },
@@ -484,7 +488,7 @@ describe('@gestures/recognizers audit regressions', () => {
     const log: string[] = [];
     const s = new GestureSession({
       gestures: exclusive(
-        pinch({ id: 'z', scaleThreshold: 0.05, onStart: () => log.push('pinch:start'), onEnd: () => log.push('pinch:end') }),
+        pinch({ id: 'z', scaleSlop: 0.05, onStart: () => log.push('pinch:start'), onEnd: () => log.push('pinch:end') }),
         pan({ id: 'p', axis: 'both', slopPx: 8, onStart: () => log.push('pan:start'), onCancel: ({ reason }) => log.push(`pan:cancel:${reason}`) }),
       ),
     });
@@ -494,7 +498,7 @@ describe('@gestures/recognizers audit regressions', () => {
     s.dispatch(df('move', 16, [pt(15, 25, 16, 1)]));
     expect(log).toEqual(['pan:start']);
 
-    // 2nd finger joins (pinch enters possible while pan is live), then fingers spread past scaleThreshold
+    // 2nd finger joins (pinch enters possible while pan is live), then fingers spread past scaleSlop
     s.dispatch(df('down', 32, [pt(15, 25, 32, 1), pt(15, 15, 32, 2)], [pt(15, 15, 32, 2)]));
     s.dispatch(df('move', 48, [pt(15, 25, 48, 1), pt(15, 45, 48, 2)], [pt(15, 45, 48, 2)]));
     s.dispatch(df('move', 64, [pt(15, 25, 64, 1), pt(15, 85, 64, 2)], [pt(15, 85, 64, 2)]));

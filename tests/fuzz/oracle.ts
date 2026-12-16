@@ -1,17 +1,16 @@
-import {
-  compileGestureTree,
-  type CompiledGesturePlan,
-  type GestureEmitEvent,
-  type GestureNode,
-  type GestureSession,
-  type RecognizerId,
+import type {
+  GestureNode,
+  GestureSession,
+  GestureSnapshot,
+  RecognizerId,
 } from '@gestures/core';
 import type { ManualClock } from '@gestures/core/testing';
 import { expect } from 'vitest';
+import { compileGestureTree, type CompiledGesturePlan } from '../../packages/core/src/algebra.js';
 import { runCoreTrace } from '../harness/trace.js';
 
 export interface RecordedEmit {
-  readonly event: GestureEmitEvent;
+  readonly event: GestureSnapshot;
   readonly snapshot: Record<string, unknown>;
 }
 
@@ -100,7 +99,7 @@ export class GestureOracle {
   }
 
   /** Pass as `onEmit` (or invoke from `onEmit`) on `GestureSession`. */
-  readonly onEmit = (ev: GestureEmitEvent): void => {
+  readonly onEmit = (ev: GestureSnapshot): void => {
     const label = `${ev.kind}[${ev.recognizerId}]:${ev.state}`;
     const snap = cloneFlatSnapshot(ev.payload);
     this.records.push({ event: ev, snapshot: snap });
@@ -293,7 +292,7 @@ export class GestureOracle {
     this.#lastActiveCoords.clear();
   }
 
-  ofKind(kind: string, state?: GestureEmitEvent['state']): RecordedEmit[] {
+  ofKind(kind: string, state?: GestureSnapshot['state']): RecordedEmit[] {
     return this.records.filter((r) => r.event.kind === kind && (state === undefined || r.event.state === state));
   }
 

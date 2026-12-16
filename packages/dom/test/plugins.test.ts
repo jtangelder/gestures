@@ -65,7 +65,7 @@ describe('AttachPlugins and hoverSensor', () => {
           slopPx: 5,
           catchUpDistancePx: 0,
           onStart: () => log.push('parent:start'),
-          onMove: (p) => log.push(`parent:move:${p.modality}`),
+          onChange: (p) => log.push(`parent:change:${p.modality}`),
           onCancel: () => log.push('parent:cancel'),
         }),
       ],
@@ -79,7 +79,7 @@ describe('AttachPlugins and hoverSensor', () => {
           slopPx: 5,
           catchUpDistancePx: 0,
           onStart: () => log.push('child:start'),
-          onMove: () => log.push('child:move'),
+          onChange: () => log.push('child:change'),
           onCancel: () => log.push('child:cancel'),
         }),
         yieldHelper,
@@ -100,7 +100,7 @@ describe('AttachPlugins and hoverSensor', () => {
     document.dispatchEvent(pe('pointermove', 20, 0, 116));
     const yielded = childYield?.(12, 0);
     expect(yielded).toBe(true);
-    expect(log).toContain('parent:move:semantic');
+    expect(log).toContain('parent:change:semantic');
 
     document.dispatchEvent(pe('pointerup', 20, 0, 132));
     childHandle.dispose();
@@ -158,7 +158,7 @@ describe('AttachPlugins and hoverSensor', () => {
     parent.remove();
   });
 
-  it('surfacePolicyPlugin owns ref-counted styles, suppresses dragstart, respects update(), and restores inline styles', () => {
+  it('surfacePolicyPlugin owns ref-counted styles exclusively, suppresses dragstart, respects update(), and restores inline styles', () => {
     const el = document.createElement('div');
     el.style.touchAction = 'manipulation';
     document.body.appendChild(el);
@@ -188,8 +188,11 @@ describe('AttachPlugins and hoverSensor', () => {
     handle.update({ gestures: [pan({ axis: 'y', slopPx: 5 })] });
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-x');
 
-    // Respects touchActionMode: 'manual' on update
+    // Toggling manual -> auto -> dispose must not leak base attach() touch-action ownership
     handle.update({ touchActionMode: 'manual' });
+    expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+    handle.update({ touchActionMode: 'auto' });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-x');
     handle.dispose();
     expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
     el.remove();
@@ -223,6 +226,7 @@ describe('AttachPlugins and hoverSensor', () => {
     };
 
     const handle = attach(el, {
+      sensors: [],
       plugins: [reducedMotionPlugin()],
       gestures: [probe],
     });
@@ -238,7 +242,7 @@ describe('AttachPlugins and hoverSensor', () => {
     el.remove();
   });
 
-  it('viewportMetricsPlugin tracks ResizeObserver, visualViewport, and vertical-rl writing-mode projection', () => {
+  it('viewportMetricsPlugin tracks ResizeObserver, visualViewport, vertical-rl writing-mode projection, and avoids scroll-tick sync reflows', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -263,10 +267,12 @@ describe('AttachPlugins and hoverSensor', () => {
     } as unknown as typeof ResizeObserver;
 
     const invalidateSpy = vi.fn();
+    const syncSpy = vi.fn();
     const projector: CoordinateProjector = {
       projectPoint: (x, y) => ({ x, y }),
       projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
       invalidate: invalidateSpy,
+      sync: syncSpy,
     };
 
     const seenSizes: Array<[number, number]> = [];
@@ -292,12 +298,13 @@ describe('AttachPlugins and hoverSensor', () => {
           axis: 'both',
           slopPx: 5,
           catchUpDistancePx: 0,
-          onMove: (p) => inlineDeltas.push(p.logical.inlineHandle),
+          onChange: (p) => inlineDeltas.push(p.logical.inlineHandle),
         }),
       ],
     });
 
-    // ResizeObserver updates session dimensions and invalidates projector
+    // ResizeObserver updates session dimensions and invalidates + syncs projector when idle
+    syncSpy.mockClear();
     roCb?.(
       [{ contentRect: { width: 320, height: 180 } } as ResizeObserverEntry],
       {} as ResizeObserver,
@@ -305,6 +312,16 @@ describe('AttachPlugins and hoverSensor', () => {
     handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: false });
     expect(seenSizes.at(-1)).toEqual([320, 180]);
     expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+
+    // Hot scroll ticks ONLY call cheap invalidate() (zero sync() layout reads); scrollend syncs once idle
+    syncSpy.mockClear();
+    invalidateSpy.mockClear();
+    document.dispatchEvent(new Event('scroll'));
+    expect(invalidateSpy).toHaveBeenCalledTimes(1);
+    expect(syncSpy).not.toHaveBeenCalled();
+    document.dispatchEvent(new Event('scrollend'));
+    expect(syncSpy).toHaveBeenCalledTimes(1);
 
     // Under vertical-rl, downward physical Y maps to positive logical inline delta
     el.dispatchEvent(pe('pointerdown', 0, 0, 0));
@@ -320,7 +337,7 @@ describe('AttachPlugins and hoverSensor', () => {
     el.remove();
   });
 
-  it('inputGuardsPlugin blocks IME composition and cancels active gestures on environment changes and unprevented dragstart', () => {
+  it('inputGuardsPlugin blocks IME composition, ignores <details> toggle, and cancels on dialog/popover toggle, fullscreenchange, and unprevented dragstart', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -346,6 +363,20 @@ describe('AttachPlugins and hoverSensor', () => {
     expect(events).toEqual(['start']);
     window.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
     expect(events).toEqual(['start', 'cancel:drag-start']);
+
+    // <details> toggle MUST NOT cancel an active gesture, while <dialog> toggle MUST cancel
+    events.length = 0;
+    const details = document.createElement('details');
+    const dialog = document.createElement('dialog');
+    document.body.append(details, dialog);
+    el.dispatchEvent(pe('pointerdown', 0, 0, 150));
+    document.dispatchEvent(pe('pointermove', 20, 0, 166));
+    details.dispatchEvent(new Event('toggle', { bubbles: false }));
+    expect(events).toEqual(['start']);
+    dialog.dispatchEvent(new Event('toggle', { bubbles: false }));
+    expect(events).toEqual(['start', 'cancel:environment-change']);
+    details.remove();
+    dialog.remove();
 
     // Environment change (fullscreenchange) cancels active pan
     events.length = 0;
@@ -375,14 +406,14 @@ describe('AttachPlugins and hoverSensor', () => {
     el.remove();
   });
 
-  it('standardPlugins() composes all 5 browser plugins cleanly on attach()', () => {
+  it('standardPlugins() composes all 5 browser plugins cleanly on attach() and supports options', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
     const log: string[] = [];
     const handle = attach(el, {
       sensors: [pointerSensor()],
-      plugins: standardPlugins(),
+      plugins: standardPlugins({ policy: { suppressRightDragContextMenu: false } }),
       gestures: [pan({ axis: 'x', slopPx: 5, onStart: () => log.push('pan') })],
     });
 

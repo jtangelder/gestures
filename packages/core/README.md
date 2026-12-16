@@ -10,10 +10,10 @@ pnpm add @gestures/core
 
 ## Subpaths
 
-- `@gestures/core` — `GestureSession`, `simultaneous`, `exclusive`, `sequence`, `race`, `compileGestureTree`, canonical `InputFrame` types
+- `@gestures/core` — `GestureSession`, `GestureSnapshot`, `simultaneous`, `exclusive`, `sequence`, `race`, canonical `InputFrame` types
 - `@gestures/core/velocity` — `VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`
-- `@gestures/core/geometry` — `MultiTouchGeometry`, `projectLogicalAxes`, `shortestAngleDelta`
-- `@gestures/core/testing` — `createManualClock`
+- `@gestures/core/geometry` — `MultiTouchGeometry`, `projectLogicalAxes`, `shortestAngleDelta`, `normalizeStylusContact`
+- `@gestures/core/testing` — `createManualClock`, `createDirectContact`, `compileGestureTree`
 
 ## Links
 

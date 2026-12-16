@@ -1,22 +1,25 @@
 import type {
   CancelReason,
   DeviceKind,
+  GestureEmitState,
   InputFrame,
+  LogicalDeltas,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   SurfaceMetrics,
   SurfacePolicyRequirements,
+  VelocityStrategy,
 } from '@gestures/core';
 import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
-import { defaultSlop, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
+import { defaultSlop, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
 
 export type PhysicalEdgeSide = 'left' | 'right' | 'top' | 'bottom';
 export type EdgeSide = PhysicalEdgeSide | 'inline-start' | 'inline-end' | 'block-start' | 'block-end';
 
 export interface EdgePayload {
   readonly edge: EdgeSide;
+  readonly resolvedEdge: PhysicalEdgeSide;
   readonly x: number;
   readonly y: number;
   readonly deltaX: number;
@@ -26,7 +29,10 @@ export interface EdgePayload {
   readonly progress: number;
   readonly vx: number;
   readonly vy: number;
+  readonly speed: number;
+  readonly logical: LogicalDeltas;
   readonly deviceKind: DeviceKind | 'semantic';
+  readonly boundary?: 'min' | 'max';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -34,14 +40,19 @@ export interface EdgePayload {
 export interface EdgeOptions {
   readonly id?: string;
   readonly edge: EdgeSide;
-  readonly thresholdPx?: number;
+  /** Width of the edge activation zone in CSS px (default: 24). */
+  readonly edgeWidthPx?: number;
   readonly slopPx?: number;
   readonly excludeSafeArea?: boolean;
+  readonly buttons?: readonly number[];
+  readonly allowCtrlPrimary?: boolean;
+  readonly acceptSemantic?: boolean;
+  readonly velocityStrategy?: VelocityStrategy;
   readonly onStart?: (payload: EdgePayload) => void;
-  readonly onMove?: (payload: EdgePayload) => void;
+  readonly onChange?: (payload: EdgePayload) => void;
   readonly onEnd?: (payload: EdgePayload) => void;
   readonly onCancel?: (payload: { readonly reason: CancelReason }) => void;
-  readonly onSync?: (payload: EdgePayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: EdgePayload, state: GestureEmitState) => void;
 }
 
 /** Resolves logical edge names (`inline-start`, `block-end`, etc.) against writing-mode and direction. */
@@ -65,7 +76,9 @@ function resolvePhysicalEdge(side: EdgeSide, metrics: SurfaceMetrics): PhysicalE
 export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   const { id, explicitId } = makeRecognizerId(`edge-${options.edge}`, options.id);
   let cfg: EdgeOptions = { ...options };
-  const vel = new VelocityEngine({ strategy: lsq2Restricted(), mouseLiftGapToleranceMs: 80 });
+  const makeVel = (strategy?: VelocityStrategy) =>
+    new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
+  let vel = makeVel(cfg.velocityStrategy);
 
   let phase: 'idle' | 'possible' | 'active' = 'idle';
   let startX = 0;
@@ -88,25 +101,25 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     const w = ctx.metrics.width;
     const h = ctx.metrics.height;
     if (w <= 0 || h <= 0) return false;
-    const thr = cfg.thresholdPx ?? 24;
+    const zone = Math.max(0, cfg.edgeWidthPx ?? 24);
     const safe = ctx.metrics.safeInsets;
     const excl = cfg.excludeSafeArea !== false;
     switch (phys) {
       case 'left': {
         const inset = excl ? safe.left : 0;
-        return x >= inset && x <= inset + thr;
+        return x >= inset && x <= inset + zone;
       }
       case 'right': {
         const inset = excl ? safe.right : 0;
-        return x <= w - inset && x >= w - inset - thr;
+        return x <= w - inset && x >= w - inset - zone;
       }
       case 'top': {
         const inset = excl ? safe.top : 0;
-        return y >= inset && y <= inset + thr;
+        return y >= inset && y <= inset + zone;
       }
       case 'bottom': {
         const inset = excl ? safe.bottom : 0;
-        return y <= h - inset && y >= h - inset - thr;
+        return y <= h - inset && y >= h - inset - zone;
       }
     }
   };
@@ -136,6 +149,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     const v = vel.compute(t, deviceKind === 'mouse');
     return {
       edge: cfg.edge,
+      resolvedEdge: phys,
       x,
       y,
       deltaX: dx,
@@ -145,13 +159,13 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       progress: Math.max(0, Math.min(1, inwardDelta(phys, tx, ty) / span)),
       vx: v.vx,
       vy: v.vy,
+      speed: v.speed,
+      logical: ctx.projectLogical(dx, dy),
       deviceKind,
       timeStamp: t,
       isTrusted: trusted,
     };
   };
-
-  const handlers = makeHandlers<EdgePayload>(() => cfg);
 
   return {
     id,
@@ -169,46 +183,59 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         minContacts: 1,
       };
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as unknown as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as Partial<EdgeOptions>) };
+      const nextCfg: EdgeOptions = { ...(next as unknown as EdgeOptions) };
+      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
+      cfg = nextCfg;
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<EdgePayload> {
       const phys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
+      const holdState = (): RecognizerResult<EdgePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
 
       if (frame.kind === 'semantic') {
-        if (frame.action === 'nudge' && inwardDelta(phys, frame.deltaX, frame.deltaY) > 0) {
-          const span = phys === 'left' || phys === 'right' ? Math.max(1, ctx.metrics.width) : Math.max(1, ctx.metrics.height);
+        if (frame.action === 'nudge' && cfg.acceptSemantic !== false) {
           const inward = inwardDelta(phys, frame.deltaX, frame.deltaY);
-          return {
-            state: 'changed',
-            payload: {
-              edge: cfg.edge,
-              x: 0,
-              y: 0,
-              deltaX: frame.deltaX,
-              deltaY: frame.deltaY,
-              totalX: frame.deltaX,
-              totalY: frame.deltaY,
-              progress: Math.max(0, Math.min(1, inward / span)),
-              vx: 0,
-              vy: 0,
-              deviceKind: 'semantic',
-              timeStamp: frame.timeStamp,
-              isTrusted: frame.isTrusted,
-            },
-          };
+          if (inward > 0 || frame.boundary !== undefined) {
+            const span = phys === 'left' || phys === 'right' ? Math.max(1, ctx.metrics.width) : Math.max(1, ctx.metrics.height);
+            return {
+              state: 'changed',
+              payload: {
+                edge: cfg.edge,
+                resolvedEdge: phys,
+                x: 0,
+                y: 0,
+                deltaX: frame.deltaX,
+                deltaY: frame.deltaY,
+                totalX: frame.deltaX,
+                totalY: frame.deltaY,
+                progress: frame.boundary === 'max' ? 1 : frame.boundary === 'min' ? 0 : Math.max(0, Math.min(1, inward / span)),
+                vx: 0,
+                vy: 0,
+                speed: 0,
+                logical: ctx.projectLogical(frame.deltaX, frame.deltaY),
+                deviceKind: 'semantic',
+                ...(frame.boundary !== undefined ? { boundary: frame.boundary } : {}),
+                timeStamp: frame.timeStamp,
+                isTrusted: frame.isTrusted,
+              },
+            };
+          }
         }
-        return { state: phase === 'active' ? 'changed' : phase };
+        return holdState();
       }
 
-      if (frame.kind !== 'direct') return { state: phase === 'active' ? 'changed' : phase };
+      if (frame.kind !== 'direct') return holdState();
 
       if (frame.phase === 'down') {
-        if (isMouseBlocked(frame)) return { state: phase === 'active' ? 'changed' : 'failed' };
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+          return { state: phase === 'active' ? 'unchanged' : 'failed' };
+        }
         if (frame.active.length !== 1 || phase === 'active') {
           const was = phase === 'active';
           reset();
@@ -245,7 +272,6 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
             reset();
             return { state: 'failed' };
           }
-          // Subtract slop along displacement vector for zero jump-cut at activation
           const ratio = dist > 0 ? slop / dist : 0;
           originX = startX + tx * ratio;
           originY = startY + ty * ratio;
@@ -280,14 +306,14 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
 
       if (frame.phase === 'cancel') {
         if (phase !== 'idle' && frame.active.length > 0) {
-          return { state: phase === 'active' ? 'changed' : 'possible' };
+          return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
         const was = phase === 'active';
         reset();
         return { state: was ? 'cancelled' : 'failed' };
       }
 
-      return { state: phase === 'active' ? 'changed' : phase };
+      return holdState();
     },
     onCancel() {
       reset();

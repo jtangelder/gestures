@@ -140,7 +140,7 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
           cfg.schedule,
           [
             ['sync', 'sync (immediate)'],
-            ['raf', 'raf (coalesce onMove)'],
+            ['raf', 'raf (coalesce onChange)'],
           ],
           (v) => onPatch({ schedule: v }),
         ),

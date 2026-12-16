@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
-import { asContactEpoch, asSurfaceId } from '@gestures/core';
+import { describe, expect, it, vi } from 'vitest';
+import { asContactEpoch, type SurfaceId } from '@gestures/core';
 import { getDocumentCoordinator } from '../src/coordinator.js';
 import { applySurfacePolicy, computeTouchAction } from '../src/policy.js';
 import { getElementState } from '../src/sensor-state.js';
+
+const sid = (n: number): SurfaceId => n as SurfaceId;
 
 describe('Document Coordinator (Task 12: T51)', () => {
   it('shares singleton per ownerDocument, caps epochs at 64, yields boundary to ancestor, and releases barriers on dispose', () => {
@@ -16,44 +18,44 @@ describe('Document Coordinator (Task 12: T51)', () => {
     document.body.appendChild(parent);
 
     const log: string[] = [];
-    const unregParent = coord.registerSurface(parent, asSurfaceId(1), {
+    const unregParent = coord.registerSurface(parent, sid(1), {
       onDeny: () => log.push('parent:deny'),
       onPreempt: () => log.push('parent:preempt'),
       onYieldReceive: (dx, dy) => log.push(`parent:yield:${dx},${dy}`),
     });
-    const unregChild = coord.registerSurface(child, asSurfaceId(2), {
+    const unregChild = coord.registerSurface(child, sid(2), {
       onDeny: () => log.push('child:deny'),
       onPreempt: () => log.push('child:preempt'),
       onYieldReceive: () => log.push('child:yield'),
     });
 
     const ep1 = asContactEpoch(1);
-    coord.observe(ep1, asSurfaceId(1));
-    coord.observe(ep1, asSurfaceId(2));
+    coord.observe(ep1, sid(1));
+    coord.observe(ep1, sid(2));
 
     // Child claims 1F drag, then yields unconsumed delta at boundary to observing parent
-    expect(coord.claim(ep1, asSurfaceId(2), { minContacts: 1 })).toBe('claimed');
+    expect(coord.claim(ep1, sid(2), { minContacts: 1 })).toBe('claimed');
     expect(coord.yieldBoundary(ep1, child, 25, 0)).toBe(true);
     expect(log).toContain('parent:yield:25,0');
 
     // 1F -> 2F escalation: child holds 1F claim, parent escalates with minContacts=2 -> preempts child!
     const ep2 = asContactEpoch(2);
-    coord.observe(ep2, asSurfaceId(1));
-    coord.observe(ep2, asSurfaceId(2));
-    expect(coord.claim(ep2, asSurfaceId(2), { minContacts: 1 })).toBe('claimed');
-    expect(coord.claim(ep2, asSurfaceId(1), { minContacts: 2 })).toBe('claimed');
+    coord.observe(ep2, sid(1));
+    coord.observe(ep2, sid(2));
+    expect(coord.claim(ep2, sid(2), { minContacts: 1 })).toBe('claimed');
+    expect(coord.claim(ep2, sid(1), { minContacts: 2 })).toBe('claimed');
     expect(log).toContain('child:preempt');
 
     // T51: Barrier auto-releases when peer disposes mid-gesture
     const ep3 = asContactEpoch(3);
-    coord.registerBarrier(ep3, asSurfaceId(1));
-    expect(coord.claim(ep3, asSurfaceId(2))).toBe('waiting-barrier');
+    coord.registerBarrier(ep3, sid(1));
+    expect(coord.claim(ep3, sid(2))).toBe('waiting-barrier');
     unregParent(); // peer disposes -> barrier released!
-    expect(coord.claim(ep3, asSurfaceId(2))).toBe('claimed');
+    expect(coord.claim(ep3, sid(2))).toBe('claimed');
 
     // Bounded 64-epoch LRU eviction
     for (let i = 10; i < 90; i++) {
-      coord.observe(asContactEpoch(i), asSurfaceId(2));
+      coord.observe(asContactEpoch(i), sid(2));
     }
     expect(coord.activeEpochCount).toBeLessThanOrEqual(64);
 
@@ -125,6 +127,43 @@ describe('Ref-Counted SurfacePolicy (Task 13: T36, T37, T47, T53)', () => {
 
     lease.release();
     input.remove();
+  });
+
+  it('suppressRightDragContextMenu only arms on mouse button 2 drag and disarms 50ms after release', () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const lease = applySurfacePolicy(el, { claimPanX: true }, { suppressRightDragContextMenu: true });
+
+    // Primary left-button drag (button 0) MUST NOT arm right-drag suppression
+    const st = getElementState(el);
+    st.lastPointerType = 'mouse';
+    st.lastMouseButton = 0;
+    lease.setActive(true);
+    lease.setActive(false);
+    const leftCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    el.dispatchEvent(leftCtx);
+    expect(leftCtx.defaultPrevented).toBe(false);
+
+    // Secondary right-button drag (button 2) suppresses release contextmenu, then disarms after 50ms
+    st.lastMouseButton = 2;
+    lease.setActive(true);
+    lease.setActive(false);
+    const rightReleaseCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    el.dispatchEvent(rightReleaseCtx);
+    expect(rightReleaseCtx.defaultPrevented).toBe(true);
+
+    // Fresh right-drag followed by 50ms timeout disarms so subsequent stationary right-click works
+    lease.setActive(true);
+    lease.setActive(false);
+    vi.advanceTimersByTime(60);
+    const laterCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    el.dispatchEvent(laterCtx);
+    expect(laterCtx.defaultPrevented).toBe(false);
+
+    lease.release();
+    el.remove();
+    vi.useRealTimers();
   });
 
   it('suppresses native HTML5 dragstart when policy requests suppressNativeDrag and cleans up on release', () => {

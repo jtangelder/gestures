@@ -1,28 +1,4 @@
-import type { DirectContact } from '@gestures/core';
-import { sphericalToTilt, tiltToSpherical } from '@gestures/core/geometry';
-
-const HALF_PI = Math.PI / 2;
-const ANGLE_EPS = 1e-6;
-
-/**
- * Opt-in W3C Pointer Events L3 stylus telemetry normalizer cross-deriving `(tiltX, tiltY)`
- * and `(altitudeAngle, azimuthAngle)` when a browser or synthetic driver supplies only one pair (W115).
- */
-export function normalizeStylusTelemetry(contact: DirectContact): DirectContact {
-  const hasTilt = Math.abs(contact.tiltX) > ANGLE_EPS || Math.abs(contact.tiltY) > ANGLE_EPS;
-  const hasSpherical = Math.abs(contact.altitudeAngle - HALF_PI) > ANGLE_EPS || Math.abs(contact.azimuthAngle) > ANGLE_EPS;
-  if (hasTilt && !hasSpherical) {
-    const derived = tiltToSpherical(contact.tiltX, contact.tiltY);
-    return { ...contact, altitudeAngle: derived.altitudeAngle, azimuthAngle: derived.azimuthAngle };
-  }
-  if (!hasTilt && hasSpherical) {
-    const derived = sphericalToTilt(contact.altitudeAngle, contact.azimuthAngle);
-    return { ...contact, tiltX: derived.tiltX, tiltY: derived.tiltY };
-  }
-  return contact;
-}
-
-export interface DelegatedInkTrailPresenterLike {
+interface DelegatedInkTrailPresenterLike {
   updateInkTrailStartPoint(event: PointerEvent, style: { readonly color: string; readonly diameter: number }): void;
 }
 
@@ -43,7 +19,7 @@ export interface DelegatedInkBridge {
 
 /**
  * Progressive Web Ink API (`navigator.ink.requestPresenter`) bridge for OS-composited wet-ink trails
- * on Chrome/Edge (W117 / T75), enforcing `diameter >= 1`, `isTrusted`, and `isConnected` guards.
+ * on Chrome/Edge (W117 / T75), enforcing `diameter >= 1`, `isTrusted`, `isConnected`, and async-dispose safety.
  */
 export function createDelegatedInkBridge(
   presentationArea: Element | null,
@@ -51,20 +27,23 @@ export function createDelegatedInkBridge(
 ): DelegatedInkBridge {
   let presenter: DelegatedInkTrailPresenterLike | null = null;
   let disabled = false;
+  let disposed = false;
 
   return {
     get isActive() {
-      return presenter !== null && !disabled;
+      return presenter !== null && !disabled && !disposed;
     },
     async attach(): Promise<boolean> {
-      const api =
-        options.inkApi ??
-        (typeof window !== 'undefined' && typeof navigator !== 'undefined'
-          ? (navigator as Navigator & { readonly ink?: NavigatorInkLike }).ink
-          : undefined);
+      if (disposed) return false;
+      const realmNav = presentationArea?.ownerDocument?.defaultView?.navigator;
+      const nav = realmNav ?? (typeof window !== 'undefined' && typeof navigator !== 'undefined' ? navigator : undefined);
+      const api = options.inkApi ?? (nav as (Navigator & { readonly ink?: NavigatorInkLike }) | undefined)?.ink;
       if (!api || typeof api.requestPresenter !== 'function') return false;
       try {
-        presenter = await api.requestPresenter(presentationArea ? { presentationArea } : undefined);
+        const next = await api.requestPresenter(presentationArea ? { presentationArea } : undefined);
+        // Prevent async resurrection if dispose() ran while requestPresenter() was in flight
+        if (disposed) return false;
+        presenter = next;
         disabled = false;
         return true;
       } catch {
@@ -73,7 +52,7 @@ export function createDelegatedInkBridge(
       }
     },
     update(event: PointerEvent, color: string, diameterPx: number): boolean {
-      if (!presenter || disabled) return false;
+      if (!presenter || disabled || disposed) return false;
       if (!event.isTrusted) return false;
       if (presentationArea && !presentationArea.isConnected) return false;
       // W117: Chromium throws RangeError if diameter <= 0 or non-finite
@@ -87,6 +66,7 @@ export function createDelegatedInkBridge(
       }
     },
     dispose(): void {
+      disposed = true;
       presenter = null;
       disabled = true;
     },

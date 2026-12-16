@@ -1,13 +1,15 @@
 import type {
   ContactEpoch,
   DirectContact,
+  GestureEmitState,
   InputFrame,
   Recognizer,
+  RecognizerContext,
   RecognizerResult,
 } from '@gestures/core';
-import { makeRecognizerId } from './shared.js';
+import { isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
 
-export const MAX_STROKE_POINTS = 1024;
+const MAX_STROKE_POINTS = 1024;
 
 export interface StrokePoint {
   readonly x: number;
@@ -24,22 +26,25 @@ export interface StrokePoint {
 export interface AsyncRecognizerOptions<TResult> {
   readonly id?: string;
   readonly minPoints?: number;
+  readonly buttons?: readonly number[];
+  readonly allowCtrlPrimary?: boolean;
   readonly classify: (points: readonly StrokePoint[]) => Promise<TResult | null>;
-  readonly onResult: (result: TResult) => void;
+  readonly onRecognize?: (result: TResult) => void;
+  readonly onSync?: (result: TResult, state: GestureEmitState) => void;
   readonly onError?: (error: unknown) => void;
 }
 
 /** Bounded (1024-point) generation-guarded async recognizer adapter for off-main-thread ML/template matching. */
 export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult>): Recognizer<TResult> {
   const { id, explicitId } = makeRecognizerId('async', options.id);
-  let cfg = options;
+  let cfg: AsyncRecognizerOptions<TResult> = { ...options };
   let points: StrokePoint[] = [];
   let activeEpoch: ContactEpoch | undefined;
+  let streamTrusted = true;
   let generation = 0;
 
   const pushPoint = (c: DirectContact, timeStamp: number, frameTrusted: boolean) => {
     if (points.length >= MAX_STROKE_POINTS) {
-      // Stride-2 uniform decimation keeps the entire stroke silhouette bounded under MAX_STROKE_POINTS
       const next: StrokePoint[] = [];
       for (let i = 0; i < points.length; i += 2) {
         const p = points[i];
@@ -60,9 +65,10 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
     });
   };
 
-  const reset = () => {
+  const clearStroke = () => {
     activeEpoch = undefined;
     points = [];
+    streamTrusted = true;
   };
 
   return {
@@ -70,28 +76,33 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
     explicitId,
     kind: 'async',
     policy: { minContacts: 1 },
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as unknown as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as Partial<AsyncRecognizerOptions<TResult>>) };
+      cfg = { ...(next as unknown as AsyncRecognizerOptions<TResult>) };
     },
-    onFrame(frame: InputFrame): RecognizerResult<TResult> {
+    onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TResult> {
       if (frame.kind !== 'direct') return { state: activeEpoch !== undefined ? 'possible' : 'idle' };
 
       if (frame.phase === 'down') {
-        // Ignore stray 2nd finger down while actively recording a single-stroke template
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return { state: 'failed' };
         if (activeEpoch !== undefined) return { state: 'possible' };
         generation++;
         points = [];
         const pt = frame.active[0];
         if (!pt) return { state: 'idle' };
         activeEpoch = pt.epoch;
+        streamTrusted = isDirectFrameTrusted(frame);
         pushPoint(pt, frame.timeStamp, frame.isTrusted);
         return { state: 'possible' };
       }
 
       if ((frame.phase === 'move' || frame.phase === 'chord') && activeEpoch !== undefined) {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const samples = frame.coalesced.length > 0 ? frame.coalesced : frame.active;
         for (let i = 0; i < samples.length; i++) {
           const s = samples[i];
@@ -102,12 +113,13 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
 
       if (frame.phase === 'up' && activeEpoch !== undefined) {
         const pt = frame.changed.find((c) => c.epoch === activeEpoch);
-        // Ignore lift of an unrelated secondary contact
         if (!pt) return { state: 'possible' };
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         pushPoint(pt, frame.timeStamp, frame.isTrusted);
         const snapshot = points;
+        const trusted = streamTrusted;
         const myGen = generation;
-        reset();
+        clearStroke();
         if (snapshot.length >= (cfg.minPoints ?? 4)) {
           let pending: Promise<TResult | null>;
           try {
@@ -117,7 +129,7 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
           }
           void pending.then(
             (res) => {
-              if (myGen === generation && res !== null) cfg.onResult(res);
+              if (myGen === generation && res !== null) ctx.emit(res, trusted);
             },
             (err) => {
               if (myGen === generation) cfg.onError?.(err);
@@ -132,7 +144,7 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
           return { state: 'possible' };
         }
         generation++;
-        reset();
+        clearStroke();
         return { state: 'failed' };
       }
 
@@ -140,8 +152,8 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
     },
     onCancel() {
       generation++;
-      reset();
+      clearStroke();
     },
-    reset,
+    reset: clearStroke,
   };
 }

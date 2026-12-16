@@ -5,25 +5,24 @@ import { pan, tap, type PanPayload } from '@gestures/recognizers';
 import {
   a11ySensor,
   attach,
-  computeTouchAction,
   coordinatorPlugin,
   forceTouchSensor,
-  getDocumentCoordinator,
   hoverSensor,
   inputGuardsPlugin,
-  planarHomographyProjector,
   pointerLockSensor,
   pointerSensor,
   rafSchedulePlugin,
-  requestSmartPointerLock,
   standardPlugins,
   surfacePolicyPlugin,
   trackpadSensor,
   viewportMetricsPlugin,
   webkitGestureSensor,
-  writingModeProjector,
 } from '../src/index.js';
-import { getElementState } from '../src/sensor-state.js';
+import { getDocumentCoordinator } from '../src/coordinator.js';
+import { requestSmartPointerLock } from '../src/helpers.js';
+import { planarHomographyProjector } from '../src/projectors.js';
+import { getElementState, normalizeWritingMode } from '../src/sensor-state.js';
+import { computeTouchAction } from '../src/touch-action.js';
 
 function pe(type: string, init: PointerEventInit & { timeStamp?: number } = {}): PointerEvent {
   const { timeStamp, ...rest } = init;
@@ -62,7 +61,7 @@ describe('@gestures/dom audit regressions', () => {
         axis: 'both',
         slopPx: 0,
         onStart: () => phases.push('start'),
-        onMove: () => phases.push('move'),
+        onChange: () => phases.push('change'),
         onEnd: () => phases.push('end'),
         onCancel: (c) => phases.push(`cancel:${c.reason}`),
       }),
@@ -71,14 +70,14 @@ describe('@gestures/dom audit regressions', () => {
     child.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
     child.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 1, timeStamp: 26 }));
     child.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 0, timeStamp: 42 }));
-    expect(phases).toEqual(['start', 'end']);
+    expect(phases).toEqual(['start', 'change', 'end']);
 
     // Unprevented mouse contextmenu cancels active drag (W9/W92)
     phases.length = 0;
     parent.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 100 }));
     parent.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 0, buttons: 1, timeStamp: 116 }));
     parent.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
-    expect(phases).toEqual(['start', 'cancel:platform-cancel']);
+    expect(phases).toEqual(['start', 'change', 'cancel:platform-cancel']);
 
     handle.dispose();
     parent.remove();
@@ -303,7 +302,7 @@ describe('@gestures/dom audit regressions', () => {
     el.remove();
   });
 
-  it('rafSchedulePlugin accumulates deltaX/deltaY across coalesced ticks and flushes before end; policy isolates manual leases and skips editable touch-action', () => {
+  it('rafSchedulePlugin accumulates deltaX/deltaY + logical deltas across coalesced ticks and flushes before end; policy isolates manual leases and skips editable touch-action', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const rafQueue: FrameRequestCallback[] = [];
@@ -316,7 +315,7 @@ describe('@gestures/dom audit regressions', () => {
     window.cancelAnimationFrame = () => {};
 
     const events: string[] = [];
-    const moves: PanPayload[] = [];
+    const changes: PanPayload[] = [];
     const h = attach(el, {
       sensors: [pointerSensor()],
       plugins: [rafSchedulePlugin()],
@@ -325,9 +324,9 @@ describe('@gestures/dom audit regressions', () => {
         slopPx: 0,
         catchUpDistancePx: 0,
         onStart: (p) => events.push(`start:${p.deltaX}`),
-        onMove: (p) => {
-          events.push(`move:${p.deltaX}`);
-          moves.push(p);
+        onChange: (p) => {
+          events.push(`change:${p.deltaX}`);
+          changes.push(p);
         },
         onEnd: () => events.push('end'),
       }),
@@ -335,13 +334,15 @@ describe('@gestures/dom audit regressions', () => {
 
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 0 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 4 }));
-    // Two moves before rAF fires: +5 then +7 -> accumulated deltaX MUST be 12 (not dropped to 7!)
+    // Two moves before rAF fires: +5 then +7 -> accumulated deltaX and logical.inlineHandle MUST be 12!
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 15, clientY: 0, buttons: 1, timeStamp: 8 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 1, timeStamp: 12 }));
-    // Lifting before rAF MUST flush pending move BEFORE onEnd!
+    // Lifting before rAF MUST flush pending change BEFORE onEnd!
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 0, timeStamp: 16 }));
-    expect(moves.at(-1)?.deltaX).toBeCloseTo(12, 4);
-    expect(events).toEqual(['start:10', 'move:12', 'end']);
+    expect(changes.at(-1)?.deltaX).toBeCloseTo(12, 4);
+    expect(changes.at(-1)?.logical.inlineHandle).toBeCloseTo(12, 4);
+    expect(changes.at(-1)?.logical.inlineAdvance).toBeCloseTo(-12, 4);
+    expect(events).toEqual(['start:10', 'change:10', 'change:12', 'end']);
 
     h.dispose();
     window.requestAnimationFrame = origRaf;
@@ -365,7 +366,7 @@ describe('@gestures/dom audit regressions', () => {
     nonEdit.remove();
   });
 
-  it('standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin, coordinatorPlugin uses leaveEpoch, and writingModeProjector normalizes legacy SVG modes', () => {
+  it('standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin, coordinatorPlugin uses leaveEpoch, and normalizeWritingMode normalizes legacy SVG modes', () => {
     const parent = document.createElement('div');
     const child = document.createElement('div');
     parent.appendChild(child);
@@ -377,12 +378,12 @@ describe('@gestures/dom audit regressions', () => {
     const hChild = attach(child, { sensors: [pointerSensor()], plugins: [coordinatorPlugin()], gestures: tap() });
     expect(coord).toBeDefined();
 
-    // standardPlugins initializes cleanly with viewportMetrics + surfacePolicy + inputGuards
+    // Legacy SVG writing-mode normalization
+    expect(normalizeWritingMode('tb-rl')).toBe('vertical-rl');
+
     const host = document.createElement('div');
     host.style.writingMode = 'tb-rl';
     document.body.appendChild(host);
-    const wm = writingModeProjector(host);
-    expect(wm.writingMode).toBe('vertical-rl');
 
     const hStd = attach(host, {
       sensors: [pointerSensor()],

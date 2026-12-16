@@ -8,6 +8,27 @@ import type {
   WritingMode,
 } from '@gestures/core';
 
+// Bitmask flags matching @gestures/core MOD_SHIFT | MOD_CTRL | MOD_ALT | MOD_META
+const SHIFT_BIT = 1;
+const CTRL_BIT = 2;
+const ALT_BIT = 4;
+const META_BIT = 8;
+
+/** Reads standard DOM modifier keys into the core MOD_* bitmask (keeps DOM-shaped event fields out of pure core). */
+export function readModifiers(ev: {
+  readonly shiftKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly altKey?: boolean;
+  readonly metaKey?: boolean;
+}): number {
+  return (
+    (ev.shiftKey ? SHIFT_BIT : 0) |
+    (ev.ctrlKey ? CTRL_BIT : 0) |
+    (ev.altKey ? ALT_BIT : 0) |
+    (ev.metaKey ? META_BIT : 0)
+  );
+}
+
 /** Internal cross-sensor state shared per DOM Element (never exported from @gestures/dom public barrel). */
 export interface ElementSensorState {
   projector?: CoordinateProjector | null;
@@ -16,12 +37,10 @@ export interface ElementSensorState {
   safariGestureActive?: boolean;
   lastSafariGestureEndTime?: number;
   lastPointerType?: DeviceKind | '';
+  lastMouseButton?: number;
   lastPointerDownTime?: number;
   lastPointerUpTime?: number;
-  pendingPointerClickTime?: number | undefined;
-  pendingPointerWasVirtual?: boolean;
   selectionYielded?: boolean;
-  captureEpoch?: ((epoch: ContactEpoch) => void) | null;
   captureCallbacks?: Set<(epoch: ContactEpoch) => void>;
   sessions?: Set<GestureSession>;
   shouldInterceptWheel?: ((frame: IndirectScrollFrame | IndirectPinchFrame) => 'intercept' | 'passthrough') | null;
@@ -61,6 +80,26 @@ export function getOwnerWindow(target: EventTarget | null | undefined): Window |
   return getOwnerDocument(target)?.defaultView ?? null;
 }
 
+/** Cross-realm monotonic clock lookup safe across iframes and detached documents. */
+export function docNow(doc: Document | null | undefined): number {
+  return (doc?.defaultView?.performance ?? performance)?.now() ?? 0;
+}
+
+/** Binds cross-realm blur, pagehide, and visibilitychange (hidden) listeners cleanly under one AbortSignal (W119 / W125). */
+export function bindPageVisibilityCancel(doc: Document, onCancel: (ev: Event) => void, signal: AbortSignal): void {
+  const opts: AddEventListenerOptions = { passive: true, signal };
+  const win = doc.defaultView;
+  win?.addEventListener?.('blur', onCancel, opts);
+  win?.addEventListener?.('pagehide', onCancel, opts);
+  doc.addEventListener(
+    'visibilitychange',
+    (ev) => {
+      if (doc.visibilityState === 'hidden') onCancel(ev);
+    },
+    opts,
+  );
+}
+
 /** Tracks document-wide active touch count so Safari GestureEvent rejects touches anywhere in the subtree. */
 export function adjustDocumentTouchCount(doc: Document | null | undefined, delta: number): void {
   if (!doc || delta === 0) return;
@@ -88,18 +127,14 @@ export function flatParent(el: Element): Element | null {
   const slot = (el as Element & { readonly assignedSlot?: Element | null }).assignedSlot;
   if (slot) return slot;
   if (el.parentElement) return el.parentElement;
-  const root = el.getRootNode?.();
-  return root && typeof root === 'object' && (root as Node).nodeType === 11 && 'host' in root
-    ? ((root as ShadowRoot).host ?? null)
-    : null;
+  const root = el.getRootNode?.() as Partial<ShadowRoot> | undefined;
+  return root?.nodeType === 11 ? (root.host ?? null) : null;
 }
 
 function resolveElement(target: EventTarget | null | undefined): Element | null {
   if (!target || typeof target !== 'object') return null;
-  if ('nodeType' in target && (target as Node).nodeType === 3) {
-    return (target as Node).parentElement;
-  }
-  return 'tagName' in target ? (target as Element) : null;
+  if ((target as Node).nodeType === 3) return (target as Node).parentElement;
+  return (target as Element).tagName ? (target as Element) : null;
 }
 
 /**
@@ -109,13 +144,12 @@ function resolveElement(target: EventTarget | null | undefined): Element | null 
 export function isEditableElement(target: EventTarget | null | undefined): boolean {
   let cur = resolveElement(target);
   while (cur) {
-    const tag = cur.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(cur.tagName)) return true;
     const attr = cur.getAttribute?.('contenteditable');
-    if (attr !== null && attr !== undefined) {
+    if (attr != null) {
       const low = attr.toLowerCase();
       if (low === 'false') return false;
-      if (low === '' || low === 'true' || low === 'plaintext-only') return true;
+      if (!low || low === 'true' || low === 'plaintext-only') return true;
     } else if ((cur as HTMLElement).isContentEditable === true) {
       return true;
     }

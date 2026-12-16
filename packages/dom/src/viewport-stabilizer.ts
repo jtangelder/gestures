@@ -147,7 +147,11 @@ export function createViewportKeyboardStabilizer(
     );
   }
 
+  let disposed = false;
   const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    options.signal?.removeEventListener('abort', dispose);
     ac.abort();
   };
   options.signal?.addEventListener('abort', dispose, { once: true });
@@ -169,66 +173,68 @@ function shiftContacts(contacts: readonly DirectContact[], dx: number, dy: numbe
  * and setting `suppressVelocity: true` on shifted frames so velocity estimators never spike (W113 / T73).
  */
 export function viewportStabilizerPlugin(options: Omit<ViewportStabilizerOptions, 'signal'> = {}): AttachPlugin {
-  return (ctx) => {
-    const win = ctx.target.ownerDocument.defaultView;
-    let baseOffsetX = 0;
-    let baseOffsetY = 0;
-    let activeShiftX = 0;
-    let activeShiftY = 0;
-    let shiftDirty = false;
-    let tracking = false;
+  return Object.assign(
+    ((ctx) => {
+      const win = ctx.target.ownerDocument.defaultView;
+      let baseOffsetX = 0;
+      let baseOffsetY = 0;
+      let activeShiftX = 0;
+      let activeShiftY = 0;
+      let shiftDirty = false;
+      let tracking = false;
 
-    const stabilizer = createViewportKeyboardStabilizer(win, {
-      ...options,
-      signal: ctx.signal,
-      onChange(next) {
-        if (tracking) {
-          const nextShiftX = next.offsetX - baseOffsetX;
-          const nextShiftY = next.offsetY - baseOffsetY;
-          if (nextShiftX !== activeShiftX || nextShiftY !== activeShiftY) {
-            activeShiftX = nextShiftX;
-            activeShiftY = nextShiftY;
-            shiftDirty = true;
+      const stabilizer = createViewportKeyboardStabilizer(win, {
+        ...options,
+        signal: ctx.signal,
+        onChange(next) {
+          if (tracking) {
+            const nextShiftX = next.offsetX - baseOffsetX;
+            const nextShiftY = next.offsetY - baseOffsetY;
+            if (nextShiftX !== activeShiftX || nextShiftY !== activeShiftY) {
+              activeShiftX = nextShiftX;
+              activeShiftY = nextShiftY;
+              shiftDirty = true;
+            }
           }
-        }
-        options.onChange?.(next);
-      },
-    });
+          options.onChange?.(next);
+        },
+      });
 
-    const nextDispatch = ctx.dispatch;
-    ctx.dispatch = (frame) => {
-      if (frame.kind === 'direct') {
-        if (frame.phase === 'down' && frame.active.length === frame.changed.length) {
-          tracking = true;
-          baseOffsetX = stabilizer.state.offsetX;
-          baseOffsetY = stabilizer.state.offsetY;
-          activeShiftX = 0;
-          activeShiftY = 0;
-          shiftDirty = false;
+      const nextDispatch = ctx.dispatch;
+      ctx.dispatch = (frame) => {
+        if (frame.kind === 'direct') {
+          if (frame.phase === 'down' && frame.active.length === frame.changed.length) {
+            tracking = true;
+            baseOffsetX = stabilizer.state.offsetX;
+            baseOffsetY = stabilizer.state.offsetY;
+            activeShiftX = 0;
+            activeShiftY = 0;
+            shiftDirty = false;
+          }
+          let outgoing: DirectContactFrame = frame;
+          if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
+            outgoing = {
+              ...frame,
+              changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
+              active: shiftContacts(frame.active, activeShiftX, activeShiftY),
+              coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
+              ...(shiftDirty ? { suppressVelocity: true } : {}),
+            };
+            shiftDirty = false;
+          }
+          if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
+            tracking = false;
+            activeShiftX = 0;
+            activeShiftY = 0;
+            shiftDirty = false;
+          }
+          return nextDispatch(outgoing);
         }
-        let outgoing: DirectContactFrame = frame;
-        if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
-          outgoing = {
-            ...frame,
-            changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
-            active: shiftContacts(frame.active, activeShiftX, activeShiftY),
-            coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
-            ...(shiftDirty ? { suppressVelocity: true } : {}),
-          };
-          shiftDirty = false;
-        }
-        if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
-          tracking = false;
-          activeShiftX = 0;
-          activeShiftY = 0;
-          shiftDirty = false;
-        }
-        nextDispatch(outgoing);
-        return;
-      }
-      nextDispatch(frame);
-    };
-  };
+        return nextDispatch(frame);
+      };
+    }) as AttachPlugin,
+    { id: 'viewport-stabilizer' },
+  );
 }
 
 /**

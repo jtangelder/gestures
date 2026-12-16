@@ -158,88 +158,91 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
   const allowTouchSwipeOnText = Boolean(options.allowTouchSwipeOnText);
   const glyphPaddingPx = options.glyphPaddingPx ?? 2;
 
-  return (ctx) => {
-    const target = ctx.target;
-    const doc = target.ownerDocument;
-    const elState = getElementState(target);
-    let yielded = false;
+  return Object.assign(
+    ((ctx) => {
+      const target = ctx.target;
+      const doc = target.ownerDocument;
+      const elState = getElementState(target);
+      let yielded = false;
 
-    const setYielded = (value: boolean) => {
-      yielded = value;
-      elState.selectionYielded = value;
-    };
+      const setYielded = (value: boolean) => {
+        yielded = value;
+        elState.selectionYielded = value;
+      };
 
-    target.addEventListener(
-      'pointerdown',
-      (raw) => {
-        const ev = raw as PointerEvent;
-        const origin = (ev.composedPath?.()[0] ?? ev.target) as EventTarget | null;
-        const originEl =
-          origin && typeof origin === 'object'
-            ? 'nodeType' in origin && (origin as Node).nodeType === 3
-              ? (origin as Node).parentElement
-              : 'tagName' in origin
-                ? (origin as Element)
-                : null
-            : null;
+      target.addEventListener(
+        'pointerdown',
+        (raw) => {
+          const ev = raw as PointerEvent;
+          const origin = (ev.composedPath?.()[0] ?? ev.target) as EventTarget | null;
+          const originEl =
+            origin && typeof origin === 'object'
+              ? 'nodeType' in origin && (origin as Node).nodeType === 3
+                ? (origin as Node).parentElement
+                : 'tagName' in origin
+                  ? (origin as Element)
+                  : null
+              : null;
 
-        // 1. Always yield inside editable descendants
-        if (origin && origin !== target && isEditableElement(origin)) {
-          setYielded(true);
-          return;
-        }
-        // 2. Yield when touching/clicking inside or near an active selection (touch handles / text drag)
-        if (isPointInOrNearActiveSelection(doc, ev.clientX, ev.clientY, options)) {
-          setYielded(true);
-          return;
-        }
-        // 3. Explicit drag handles override static text glyph checks
-        if (handleSelector && originEl && typeof originEl.closest === 'function' && originEl.closest(handleSelector)) {
+          // 1. Always yield inside editable descendants
+          if (origin && origin !== target && isEditableElement(origin)) {
+            setYielded(true);
+            return;
+          }
+          // 2. Yield when touching/clicking inside or near an active selection (touch handles / text drag)
+          if (isPointInOrNearActiveSelection(doc, ev.clientX, ev.clientY, options)) {
+            setYielded(true);
+            return;
+          }
+          // 3. Explicit drag handles override static text glyph checks
+          if (handleSelector && originEl && typeof originEl.closest === 'function' && originEl.closest(handleSelector)) {
+            setYielded(false);
+            return;
+          }
+          // 4. For mouse/pen (or touch when allowTouchSwipeOnText is false), yield when landing directly on text glyphs
+          const isTouch = ev.pointerType === 'touch';
+          if ((!isTouch || !allowTouchSwipeOnText) && isPointDirectlyOnTextGlyph(doc, ev.clientX, ev.clientY, glyphPaddingPx, options.shadowRoots)) {
+            setYielded(true);
+            return;
+          }
           setYielded(false);
-          return;
-        }
-        // 4. For mouse/pen (or touch when allowTouchSwipeOnText is false), yield when landing directly on text glyphs
-        const isTouch = ev.pointerType === 'touch';
-        if ((!isTouch || !allowTouchSwipeOnText) && isPointDirectlyOnTextGlyph(doc, ev.clientX, ev.clientY, glyphPaddingPx, options.shadowRoots)) {
-          setYielded(true);
-          return;
-        }
-        setYielded(false);
-      },
-      { capture: true, passive: true, signal: ctx.signal },
-    );
+        },
+        { capture: true, passive: true, signal: ctx.signal },
+      );
 
-    // Yield immediately if native selection starts expanding before a gesture commits (e.g. touch long-press selection)
-    doc.addEventListener(
-      'selectionchange',
-      () => {
-        if (ctx.session.isActive) return;
-        const sel = doc.defaultView?.getSelection?.() ?? doc.getSelection?.();
-        if (sel && !sel.isCollapsed) {
-          setYielded(true);
-          ctx.session.cancelAll('yielded');
-        }
-      },
-      { passive: true, signal: ctx.signal },
-    );
+      // Yield immediately if native selection starts expanding before a gesture commits (e.g. touch long-press selection)
+      doc.addEventListener(
+        'selectionchange',
+        () => {
+          if (ctx.session.isActive) return;
+          const sel = doc.defaultView?.getSelection?.() ?? doc.getSelection?.();
+          if (sel && !sel.isCollapsed) {
+            setYielded(true);
+            ctx.session.cancelAll('yielded');
+          }
+        },
+        { passive: true, signal: ctx.signal },
+      );
 
-    const nextDispatch = ctx.dispatch;
-    ctx.dispatch = (frame) => {
-      if (yielded && frame.kind === 'direct') {
-        if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
+      const nextDispatch = ctx.dispatch;
+      ctx.dispatch = (frame) => {
+        if (yielded && frame.kind === 'direct') {
+          if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
+            setYielded(false);
+          }
+          return false;
+        }
+        return nextDispatch(frame);
+      };
+
+      ctx.signal.addEventListener(
+        'abort',
+        () => {
           setYielded(false);
-        }
-        return;
-      }
-      nextDispatch(frame);
-    };
-
-    ctx.signal.addEventListener(
-      'abort',
-      () => {
-        setYielded(false);
-      },
-      { once: true },
-    );
-  };
+        },
+        { once: true },
+      );
+    }) as AttachPlugin,
+    { id: 'selection-arbiter' },
+  );
 }

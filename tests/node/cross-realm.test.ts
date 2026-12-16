@@ -317,11 +317,11 @@ describe('T78 / W119: Cross-Realm node:vm Isolation & adoptNode() Verification',
     const handle = attach(el, {
       sensors: [pointerSensor(), trackpadSensor()],
       plugins: [surfacePolicyPlugin(), rafSchedulePlugin()],
-      gestures: [pan({ axis: 'both', slopPx: 6, onMove: (p) => moves.push(p.totalX) }), tap()],
+      gestures: [pan({ axis: 'both', slopPx: 6, onChange: (p) => moves.push(p.totalX) }), tap()],
       onEmit: (ev) => events.push(`${ev.kind}:${ev.state}`),
     });
 
-    // 1. Start a drag in realmA (opener window) and trigger a deferred onMove in realmA's rAF
+    // 1. Start a drag in realmA (opener window) and trigger a deferred onChange in realmA's rAF
     el.dispatchEvent(
       realmA.createPointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 40, clientY: 80, buttons: 1, timeStamp: 10 }),
     );

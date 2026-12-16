@@ -1,20 +1,15 @@
+import type { DirectContact, GestureNode } from '@gestures/core';
 import {
+  attachSurface,
   exclusive,
   race,
+  rafSchedulePlugin,
   sequence,
   simultaneous,
-  type CoordinateProjector,
-  type DirectContact,
-  type GestureNode,
-} from '@gestures/core';
-import {
-  attach,
-  observeReducedMotion,
-  rafSchedulePlugin,
-  standardPlugins,
-  standardSensors,
   type GestureHandle,
 } from '@gestures/dom';
+import { observeReducedMotion } from '@gestures/dom/helpers';
+import { elementProjector } from '@gestures/dom/projectors';
 import { Spring } from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
 import { renderPointerOverlay } from '../playground/overlay.js';
@@ -76,11 +71,23 @@ function mountHeroDemo(): () => void {
   let handle: GestureHandle | null = null;
   let announcerSlot = 0;
 
+  // Cached stage dimensions refreshed only on cold mount/resize (zero layout reads during pointermove)
+  let stageWidth = stage.clientWidth;
+  let stageHeight = stage.clientHeight;
+  const onResize = () => {
+    if (activeContacts.length === 0) {
+      stageWidth = stage.clientWidth;
+      stageHeight = stage.clientHeight;
+    }
+  };
+  window.addEventListener('resize', onResize, { passive: true });
+  const stageProjector = elementProjector(stage);
+
   const unsubMotion = observeReducedMotion(window, (rm) => {
     reducedMotion = rm;
   });
 
-  // TAT08: Progressive ariaNotify with dual-slot polite live regions so identical actions always re-announce
+  // Progressive ariaNotify with dual-slot polite live regions so identical actions always re-announce
   const announcePolite = (message: string) => {
     const docNotify = document as Document & { ariaNotify?: (msg: string, opts?: { priority?: string }) => void };
     if (typeof docNotify.ariaNotify === 'function') {
@@ -129,18 +136,18 @@ function mountHeroDemo(): () => void {
       renderPose();
       return;
     }
-    const sx = new Spring({ from: pose.x, to: 0, velocity: vx, duration: 0.36, bounce: 0.14 });
-    const sy = new Spring({ from: pose.y, to: 0, velocity: vy, duration: 0.36, bounce: 0.14 });
-    const ss = new Spring({ from: pose.scale, to: 1, duration: 0.36, bounce: 0.12 });
-    const sr = new Spring({ from: pose.rotDeg, to: 0, duration: 0.36, bounce: 0.12 });
+    const sx = new Spring({ from: pose.x, to: 0, velocity: vx, durationMs: 360, bounce: 0.14 });
+    const sy = new Spring({ from: pose.y, to: 0, velocity: vy, durationMs: 360, bounce: 0.14 });
+    const ss = new Spring({ from: pose.scale, to: 1, durationMs: 360, bounce: 0.12 });
+    const sr = new Spring({ from: pose.rotDeg, to: 0, durationMs: 360, bounce: 0.12 });
     const t0 = performance.now();
 
     const step = (now: number) => {
-      const dtSec = (now - t0) * 0.001;
-      const ex = sx.evaluate(dtSec);
-      const ey = sy.evaluate(dtSec);
-      const es = ss.evaluate(dtSec);
-      const er = sr.evaluate(dtSec);
+      const elapsedMs = Math.max(0, now - t0);
+      const ex = sx.evaluate(elapsedMs);
+      const ey = sy.evaluate(elapsedMs);
+      const es = ss.evaluate(elapsedMs);
+      const er = sr.evaluate(elapsedMs);
       pose = { x: ex.value, y: ey.value, scale: es.value, rotDeg: er.value };
       renderPose();
       if (ex.done && ey.done && es.done && er.done) {
@@ -209,13 +216,8 @@ function mountHeroDemo(): () => void {
           simultaneous(
             pan({
               axis: 'both',
-              onStart: (e) => {
-                cancelSpring();
-                pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
-                renderPose();
-                setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
-              },
-              onMove: (e) => {
+              onStart: cancelSpring,
+              onChange: (e) => {
                 pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
                 renderPose();
                 setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
@@ -234,9 +236,7 @@ function mountHeroDemo(): () => void {
               },
             }),
             swipe({
-              maxDurationMs: Infinity,
-              maxAngleDeg: 45,
-              requireDisplacementAlignment: false,
+              mode: 'fling',
               onRecognize: (e) => {
                 clearHoldStyles();
                 cardTitle.textContent = `Swipe ${e.direction}`;
@@ -277,14 +277,8 @@ function mountHeroDemo(): () => void {
           pan({
             axis: 'both',
             slopPx: 8,
-            onStart: (e) => {
-              cancelSpring();
-              pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
-              renderPose();
-              cardTitle.textContent = `Pan (${e.modality})`;
-              setHud(`Pan (${e.modality})`, 'began', 'active');
-            },
-            onMove: (e) => {
+            onStart: cancelSpring,
+            onChange: (e) => {
               pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
               renderPose();
               cardTitle.textContent = `Pan (${e.modality})`;
@@ -306,9 +300,7 @@ function mountHeroDemo(): () => void {
             },
           }),
           swipe({
-            maxDurationMs: Infinity,
-            maxAngleDeg: 45,
-            requireDisplacementAlignment: false,
+            mode: 'fling',
             onRecognize: (e) => {
               cardTitle.textContent = `Swipe ${e.direction}`;
               setHud(`Swipe ${e.direction} (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
@@ -319,15 +311,9 @@ function mountHeroDemo(): () => void {
             },
           }),
           pinch({
-            scaleThreshold: 0.04,
-            onStart: (e) => {
-              cancelSpring();
-              pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
-              renderPose();
-              cardTitle.textContent = `Pinch ${pose.scale.toFixed(2)}×`;
-              setHud(`Pinch (${e.modality}) ${pose.scale.toFixed(2)}×`, 'began', 'active');
-            },
-            onMove: (e) => {
+            scaleSlop: 0.04,
+            onStart: cancelSpring,
+            onChange: (e) => {
               pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
               renderPose();
               cardTitle.textContent = `Pinch ${pose.scale.toFixed(2)}×`;
@@ -341,14 +327,8 @@ function mountHeroDemo(): () => void {
           }),
           rotate({
             minAngleDeg: 5,
-            onStart: (e) => {
-              cancelSpring();
-              pose = { ...pose, rotDeg: pose.rotDeg + e.deltaRotationRad * RAD_TO_DEG };
-              renderPose();
-              cardTitle.textContent = `Rotate ${pose.rotDeg.toFixed(1)}°`;
-              setHud(`Rotate ${pose.rotDeg.toFixed(1)}°`, 'began', 'active');
-            },
-            onMove: (e) => {
+            onStart: cancelSpring,
+            onChange: (e) => {
               pose = { ...pose, rotDeg: pose.rotDeg + e.deltaRotationRad * RAD_TO_DEG };
               renderPose();
               cardTitle.textContent = `Rotate ${pose.rotDeg.toFixed(1)}°`;
@@ -362,14 +342,8 @@ function mountHeroDemo(): () => void {
           }),
         ),
         quickScale({
-          onStart: (e) => {
-            cancelSpring();
-            pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
-            renderPose();
-            cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
-            setHud(`Quick Scale ${pose.scale.toFixed(2)}×`, 'began', 'active');
-          },
-          onMove: (e) => {
+          onStart: cancelSpring,
+          onChange: (e) => {
             pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
             renderPose();
             cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
@@ -399,20 +373,6 @@ function mountHeroDemo(): () => void {
         }),
       ),
     ];
-  };
-
-  // Cached stage-local projector (viewportMetricsPlugin triggers invalidate() on scroll/resize/DPR; never reflow mid-drag)
-  let stageRect = stage.getBoundingClientRect();
-  const refreshRect = () => {
-    if (activeContacts.length > 0) return;
-    stageRect = stage.getBoundingClientRect();
-  };
-
-  const stageProjector: CoordinateProjector = {
-    id: 'hero-stage-local',
-    invalidate: refreshRect,
-    projectPoint: (clientX, clientY) => ({ x: clientX - stageRect.left, y: clientY - stageRect.top }),
-    projectDelta: (px, py, cx, cy) => ({ dx: cx - px, dy: cy - py }),
   };
 
   const mountMode = (nextMode: DemoMode) => {
@@ -452,16 +412,16 @@ function mountHeroDemo(): () => void {
     );
 
     handle?.dispose();
-    stageRect = stage.getBoundingClientRect();
-    handle = attach(stage, {
-      sensors: standardSensors(),
-      plugins: [...standardPlugins(), rafSchedulePlugin()],
+    stageWidth = stage.clientWidth;
+    stageHeight = stage.clientHeight;
+    handle = attachSurface(stage, {
+      plugins: [rafSchedulePlugin()],
       projector: stageProjector,
       gestures: buildGestures(),
       onFrame: (frame) => {
         if (frame.kind === 'direct') {
           activeContacts = frame.active;
-          renderPointerOverlay(overlay, stageRect.width, stageRect.height, activeContacts);
+          renderPointerOverlay(overlay, stageWidth, stageHeight, activeContacts);
         }
       },
     });
@@ -477,44 +437,44 @@ function mountHeroDemo(): () => void {
     springToRest();
   });
 
-  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents work in BOTH canvas and sequence modes (WAT01 / TAT08)
+  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed synchronously via handle.trigger()
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-hero-action]')) {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (ev) => {
       if (!handle) return;
       const action = btn.dataset['heroAction'];
-      const t = performance.now();
-      if (mode === 'sequence') {
+      let handled = false;
+      if (action === 'pan-left') handled = handle.trigger({ action: 'nudge', deltaX: -24 }, ev);
+      else if (action === 'pan-right') handled = handle.trigger({ action: 'nudge', deltaX: 24 }, ev);
+      else if (action === 'pan-up') handled = handle.trigger({ action: 'nudge', deltaY: -24 }, ev);
+      else if (action === 'pan-down') handled = handle.trigger({ action: 'nudge', deltaY: 24 }, ev);
+      else if (action === 'zoom-in') handled = handle.trigger({ action: 'zoom', scaleFactor: 1.2 }, ev);
+      else if (action === 'zoom-out') handled = handle.trigger({ action: 'zoom', scaleFactor: 1 / 1.2 }, ev);
+      else if (action === 'rot-cw') handled = handle.trigger({ action: 'rotate', deltaRotationRad: Math.PI / 12 }, ev);
+      else if (action === 'rot-ccw') handled = handle.trigger({ action: 'rotate', deltaRotationRad: -Math.PI / 12 }, ev);
+
+      // Sequence mode omits pinch/rotate recognizers, so apply zoom/rotate directly when trigger() reports unhandled
+      if (!handled) {
         cancelSpring();
-        if (action === 'pan-left') pose = { ...pose, x: pose.x - 24 };
-        else if (action === 'pan-right') pose = { ...pose, x: pose.x + 24 };
-        else if (action === 'pan-up') pose = { ...pose, y: pose.y - 24 };
-        else if (action === 'pan-down') pose = { ...pose, y: pose.y + 24 };
-        else if (action === 'zoom-in') pose = { ...pose, scale: Math.min(3, pose.scale * 1.2) };
+        if (action === 'zoom-in') pose = { ...pose, scale: Math.min(3, pose.scale * 1.2) };
         else if (action === 'zoom-out') pose = { ...pose, scale: Math.max(0.4, pose.scale / 1.2) };
         else if (action === 'rot-cw') pose = { ...pose, rotDeg: pose.rotDeg + 15 };
         else if (action === 'rot-ccw') pose = { ...pose, rotDeg: pose.rotDeg - 15 };
         renderPose();
-        const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
+      }
+      const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
+      if (!handled) {
         cardTitle.textContent = label;
         setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)}) px`, 'changed', 'recognized');
-        return;
+      } else {
+        announcePolite(`${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}) px, ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`);
       }
-      if (action === 'pan-left') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: t, isTrusted: true });
-      else if (action === 'pan-right') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 24, deltaY: 0, timeStamp: t, isTrusted: true });
-      else if (action === 'pan-up') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -24, timeStamp: t, isTrusted: true });
-      else if (action === 'pan-down') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: t, isTrusted: true });
-      else if (action === 'zoom-in') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: t, isTrusted: true });
-      else if (action === 'zoom-out') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1 / 1.2, timeStamp: t, isTrusted: true });
-      else if (action === 'rot-cw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: Math.PI / 12, timeStamp: t, isTrusted: true });
-      else if (action === 'rot-ccw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: -Math.PI / 12, timeStamp: t, isTrusted: true });
-      const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
-      announcePolite(`${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}) px, ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`);
     });
   }
 
   mountMode('canvas');
 
   return () => {
+    window.removeEventListener('resize', onResize);
     cancelSpring();
     if (idleResetTimer) clearTimeout(idleResetTimer);
     handle?.dispose();

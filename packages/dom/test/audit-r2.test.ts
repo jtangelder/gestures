@@ -5,16 +5,14 @@ import { pan, pinch, tap } from '@gestures/recognizers';
 import {
   a11ySensor,
   attach,
-  bindDismiss,
   forceTouchSensor,
   hoverSensor,
-  observeDevicePixelRatio,
-  onScrollEnd,
   pointerLockSensor,
   pointerSensor,
   trackpadSensor,
   webkitGestureSensor,
 } from '../src/index.js';
+import { bindDismiss, observeDevicePixelRatio, onScrollEnd } from '../src/helpers.js';
 import {
   getDocumentTouchCount,
   getElementState,
@@ -130,7 +128,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
         axis: 'both',
         slopPx: 0,
         onStart: () => events.push('start'),
-        onMove: () => events.push('move'),
+        onChange: () => events.push('change'),
         onEnd: () => events.push('end'),
         onCancel: (c) => events.push(`cancel:${c.reason}`),
       }),
@@ -140,7 +138,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
     el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 0, buttons: 1, timeStamp: 20 }));
     document.dispatchEvent(new Event('pointerlockchange'));
-    expect(events).toEqual(['start', 'cancel:environment-change']);
+    expect(events).toEqual(['start', 'change', 'cancel:environment-change']);
 
     // Adopt element into a second HTMLDocument
     events.length = 0;
@@ -152,7 +150,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     doc2.body.appendChild(el);
     handle.adopt();
 
-    expect(events).toEqual(['start', 'cancel:environment-change']);
+    expect(events).toEqual(['start', 'change', 'cancel:environment-change']);
     expect(invalidate).toHaveBeenCalled();
 
     // Pointer events in the new document are now tracked seamlessly
@@ -160,7 +158,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 80 }));
     doc2.dispatchEvent(pe('pointermove', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 96 }));
     doc2.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 0, timeStamp: 112 }));
-    expect(events).toEqual(['start', 'end']);
+    expect(events).toEqual(['start', 'change', 'end']);
     handle.dispose();
 
     // Silent adoption without explicit adopt() recovers on next pointerdown (fresh element avoids happy-dom double-adoptNode limitation)
@@ -527,13 +525,15 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el.dispatchEvent(prevented);
     expect(semanticFrames.length).toBe(countBefore);
 
-    // bindDismiss falls back to Escape when CloseWatcher is unavailable
+    // bindDismiss falls back to Escape when CloseWatcher is unavailable and removes signal listener on cleanup
     const dismissed = vi.fn();
     const ac = new AbortController();
-    bindDismiss(window, dismissed, ac.signal);
+    const dismissRemoveSpy = vi.spyOn(ac.signal, 'removeEventListener');
+    const stopDismiss = bindDismiss(window, dismissed, { signal: ac.signal });
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(dismissed).toHaveBeenCalledTimes(1);
-    ac.abort();
+    stopDismiss();
+    expect(dismissRemoveSpy).toHaveBeenCalledWith('abort', expect.any(Function));
 
     handle.dispose();
     el.remove();
@@ -561,13 +561,15 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     else delete (window as { visualViewport?: unknown }).visualViewport;
     vi.useRealTimers();
 
-    // observeDevicePixelRatio reports current DPR and unsubscribes cleanly
+    // observeDevicePixelRatio reports current DPR, cleans up signal listener, and unsubscribes cleanly
     const dprs: number[] = [];
     const ac = new AbortController();
-    observeDevicePixelRatio(window, (dpr) => dprs.push(dpr), ac.signal);
+    const dprRemoveSpy = vi.spyOn(ac.signal, 'removeEventListener');
+    const stopDpr = observeDevicePixelRatio(window, (dpr) => dprs.push(dpr), { signal: ac.signal });
     expect(dprs.length).toBe(1);
     expect(dprs[0]).toBe(window.devicePixelRatio || 1);
-    ac.abort();
+    stopDpr();
+    expect(dprRemoveSpy).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 
   it('webkitGestureSensor rejects null projection before preventDefault (T82)', () => {

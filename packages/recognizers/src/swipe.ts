@@ -2,17 +2,17 @@ import type {
   ActivationSeed,
   DeviceKind,
   DirectContact,
+  GestureEmitState,
   InputFrame,
   LogicalDeltas,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   SurfacePolicyRequirements,
   VelocityStrategy,
 } from '@gestures/core';
 import { impulse, VelocityEngine } from '@gestures/core/velocity';
-import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
+import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
 
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
@@ -24,6 +24,7 @@ export interface SwipePayload {
   readonly vy: number;
   readonly speed: number;
   readonly durationMs: number;
+  readonly pointers: number;
   readonly logical: LogicalDeltas;
   readonly deviceKind: DeviceKind;
   readonly timeStamp: number;
@@ -34,31 +35,33 @@ export interface SwipeOptions {
   readonly id?: string;
   readonly directions?: readonly SwipeDirection[];
   readonly pointers?: number;
+  /**
+   * `'strict'` (default) enforces 4-gate displacement alignment, 500ms duration, and 35deg cone.
+   * `'fling'` sets pan-friendly defaults (`maxDurationMs: Infinity`, `maxAngleDeg: 45`, `requireDisplacementAlignment: false`)
+   * so `simultaneous(pan(), swipe({ mode: 'fling' }))` works without extra overrides.
+   */
+  readonly mode?: 'strict' | 'fling';
   readonly minDistancePx?: number;
   readonly minVelocityPxPerSec?: number;
   readonly maxDurationMs?: number;
   readonly maxAngleDeg?: number;
-  /**
-   * When `true` (default), enforces 4-gate start-to-end displacement alignment and T26 reversal abort.
-   * Set to `false` when composing `simultaneous(pan, swipe)` so a fast release at the end of a curved
-   * or direction-changing pan still recognizes in the release velocity direction.
-   */
   readonly requireDisplacementAlignment?: boolean;
+  readonly buttons?: readonly number[];
+  readonly allowCtrlPrimary?: boolean;
   readonly velocityStrategy?: VelocityStrategy;
   readonly onRecognize?: (payload: SwipePayload) => void;
-  readonly onSync?: (payload: SwipePayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: SwipePayload, state: GestureEmitState) => void;
 }
 
-/** 4-gate swipe recognizer (distance, velocity, duration, cone + velocity-displacement reversal abort). */
+/** 4-gate swipe recognizer (distance, velocity, duration, cone + reversal abort), with `mode: 'fling'` preset for pan composition. */
 export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   const { id, explicitId } = makeRecognizerId('swipe', options.id);
   let cfg: SwipeOptions = { ...options };
-  // Align mouse button release gap tolerance with pan's 80ms window while keeping crisp 40ms touch stop detection
   const makeVel = (strategy?: VelocityStrategy) =>
     new VelocityEngine({
       strategy: strategy ?? impulse(),
-      minSpeed: 0,
-      mouseLiftGapToleranceMs: 80,
+      minSpeedPxPerSec: 0,
+      mouseLiftGapMs: 80,
     });
   let vel = makeVel(cfg.velocityStrategy);
 
@@ -98,8 +101,6 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     vel.addSample(timeStamp, pos.x, pos.y);
   };
 
-  const handlers = makeHandlers<SwipePayload>(() => cfg);
-
   return {
     id,
     explicitId,
@@ -116,27 +117,31 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
         minContacts: cfg.pointers ?? 1,
       };
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      const nextCfg = { ...cfg, ...(next as SwipeOptions) };
+      const nextCfg: SwipeOptions = { ...(next as SwipeOptions) };
       if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
       cfg = nextCfg;
     },
     onActivate(seed: ActivationSeed) {
       reset();
-      if (seed.activeContacts.length === (cfg.pointers ?? 1)) {
+      if (seed.activeContacts.length === Math.max(1, cfg.pointers ?? 1)) {
         startTracking(seed.activeContacts, seed.timeStamp, seed.activeContacts.every((c) => c.isTrusted));
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<SwipePayload> {
       if (frame.kind !== 'direct') return { state: tracking ? 'possible' : 'idle' };
-      const targetPtrs = cfg.pointers ?? 1;
+      const targetPtrs = Math.max(1, cfg.pointers ?? 1);
+      const isFling = cfg.mode === 'fling';
+      const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
 
       if (frame.phase === 'down') {
-        if (isMouseBlocked(frame)) return { state: 'failed' };
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return { state: 'failed' };
         if (frame.active.length > targetPtrs) {
           reset();
           return { state: 'failed' };
@@ -150,7 +155,6 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       if (frame.phase === 'move' || frame.phase === 'chord') {
         if (!tracking) return { state: 'idle' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        // Freeze centroid/velocity once a multi-finger swipe starts lifting off so remaining finger doesn't shift centroid
         if (frozen || frame.active.length !== targetPtrs) return { state: 'possible' };
         const pos = centroidOf(frame.active);
         pathDist += Math.hypot(pos.x - lastX, pos.y - lastY);
@@ -158,7 +162,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
         lastY = pos.y;
         moved = true;
         feedVelocity(vel, frame, pos.x, pos.y);
-        if (frame.timeStamp - startTime > (cfg.maxDurationMs ?? 500)) {
+        if (frame.timeStamp - startTime > maxDur) {
           reset();
           return { state: 'failed' };
         }
@@ -167,7 +171,6 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
 
       if (frame.phase === 'up') {
         if (!tracking) {
-          // Unblock exclusive(swipe({ pointers: 2 }), tap()) when a 1F stroke ends
           return { state: frame.active.length === 0 ? 'failed' : 'idle' };
         }
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -177,11 +180,9 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
             pathDist += Math.hypot(up.x - lastX, up.y - lastY);
             lastX = up.x;
             lastY = up.y;
-            // Discard capacitive lift-off peel on pointerup when move samples exist (T31)
             if (!moved) vel.addSample(frame.timeStamp, up.x, up.y);
           }
         } else {
-          // Multi-finger staggered release: freeze at last full-chord centroid to prevent span-jump false swipes
           frozen = true;
         }
         if (frame.active.length > 0) return { state: 'possible' };
@@ -199,11 +200,10 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
 
         const minDist = cfg.minDistancePx ?? 30;
         const minVel = cfg.minVelocityPxPerSec ?? 300;
-        const maxDur = cfg.maxDurationMs ?? 500;
-        const maxDeg = cfg.maxAngleDeg ?? 35;
+        const maxDeg = cfg.maxAngleDeg ?? (isFling ? 45 : 35);
         const tanMax = maxDeg >= 45 ? Infinity : Math.tan((maxDeg * Math.PI) / 180);
         const dirs = cfg.directions ?? ['left', 'right', 'up', 'down'];
-        const alignDisplacement = cfg.requireDisplacementAlignment ?? true;
+        const alignDisplacement = cfg.requireDisplacementAlignment ?? !isFling;
 
         if (dur > maxDur || (alignDisplacement ? dist : travelled) < minDist) return { state: 'failed' };
 
@@ -214,12 +214,10 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
           const perpDisp = horiz ? dy : dx;
           const primaryVel = horiz ? v.vx : v.vy;
 
-          // Cone gate + T26 velocity-displacement reversal abort + speed gate
           if (Math.abs(perpDisp) > Math.abs(primaryDisp) * tanMax) return { state: 'failed' };
           if (primaryVel * primaryDisp <= 0 || Math.abs(primaryVel) < minVel) return { state: 'failed' };
           direction = horiz ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
         } else {
-          // Release-velocity evaluation: allows a swipe/fling at the end of any freeform or curved pan
           const horiz = Math.abs(v.vx) >= Math.abs(v.vy);
           const primaryVel = horiz ? v.vx : v.vy;
           const perpVel = horiz ? v.vy : v.vx;
@@ -238,6 +236,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
             vy: v.vy,
             speed: v.speed,
             durationMs: dur,
+            pointers: targetPtrs,
             logical: ctx.projectLogical(dx, dy),
             deviceKind: kind,
             timeStamp: frame.timeStamp,

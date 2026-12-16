@@ -33,6 +33,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs"
+    },
+    "./trace": {
+      "types": "./dist/trace.d.ts",
+      "import": "./dist/trace.mjs"
     }
   },
   "files": [
@@ -43,7 +47,15 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
+  "peerDependencies": {
+    "@gestures/core": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@gestures/core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
     "@gestures/core": "workspace:*"
   }
 }

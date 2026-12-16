@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { GestureSession, sequence, simultaneous, type GestureEmitEvent } from '@gestures/core';
+import { GestureSession, sequence, simultaneous, type GestureSnapshot } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
-import { parseTrace, replayTrace } from '@gestures/devtools';
+import { parseTrace, replayTrace } from '@gestures/devtools/trace';
 import { hold, pan, pinch, rotate, swipe } from '@gestures/recognizers';
 import { GestureOracle } from '../fuzz/oracle.js';
 
@@ -22,7 +22,7 @@ export interface SnapshotDiffTolerance {
 
 export interface GestureSnapshotRow {
   readonly kind: string;
-  readonly state: GestureEmitEvent['state'];
+  readonly state: GestureSnapshot['state'];
   readonly totalX?: number;
   readonly totalY?: number;
   readonly vx?: number;

@@ -1,30 +1,30 @@
-import {
-  exclusive,
-  race,
-  sequence,
-  simultaneous,
-  type CoordinateProjector,
-  type DeviceKind,
-  type DirectContact,
-  type GestureNode,
-  type InputFrame,
-  type RecognizerState,
-  type Sensor,
+import type {
+  DeviceKind,
+  DirectContact,
+  GestureNode,
+  InputFrame,
+  RecognizerState,
+  Sensor,
 } from '@gestures/core';
 import { auditSurface, DomTraceRecorder, serializeTrace } from '@gestures/devtools';
 import {
   a11ySensor,
   attach,
+  exclusive,
   forceTouchSensor,
   hoverSensor,
-  observeReducedMotion,
   pointerSensor,
+  race,
   rafSchedulePlugin,
+  sequence,
+  simultaneous,
   standardPlugins,
   trackpadSensor,
   webkitGestureSensor,
   type GestureHandle,
 } from '@gestures/dom';
+import { observeReducedMotion } from '@gestures/dom/helpers';
+import { elementProjector } from '@gestures/dom/projectors';
 import {
   edge,
   hold,
@@ -65,35 +65,6 @@ const byId = <T extends HTMLElement | SVGSVGElement>(id: string): T => {
 };
 
 const round = (n: number, d = 1): number => Math.round(n * 10 ** d) / 10 ** d;
-
-function createStageProjector(
-  stage: HTMLElement,
-  isBusy: () => boolean,
-): {
-  readonly projector: CoordinateProjector;
-  readonly getSize: () => { readonly width: number; readonly height: number };
-} {
-  let rect = stage.getBoundingClientRect();
-  // viewportMetricsPlugin triggers invalidate() on scroll/resize/DPR; never force layout reflow mid-drag (W113)
-  const refresh = () => {
-    if (isBusy()) return;
-    rect = stage.getBoundingClientRect();
-  };
-
-  return {
-    projector: {
-      id: 'playground-stage-local',
-      invalidate: refresh,
-      projectPoint(clientX: number, clientY: number) {
-        return { x: clientX - rect.left, y: clientY - rect.top };
-      },
-      projectDelta(px: number, py: number, cx: number, cy: number) {
-        return { dx: cx - px, dy: cy - py };
-      },
-    },
-    getSize: () => ({ width: rect.width, height: rect.height }),
-  };
-}
 
 function boot(): void {
   const pageAc = new AbortController();
@@ -149,7 +120,20 @@ function boot(): void {
   const unsubMotion = observeReducedMotion(window, (reduced) => stageCtrl.setReducedMotion(reduced));
 
   let activeContacts: readonly DirectContact[] = [];
-  const { projector, getSize } = createStageProjector(stage, () => activeContacts.length > 0);
+  const projector = elementProjector(stage);
+  let stageWidth = stage.clientWidth;
+  let stageHeight = stage.clientHeight;
+  window.addEventListener(
+    'resize',
+    () => {
+      if (activeContacts.length === 0) {
+        stageWidth = stage.clientWidth;
+        stageHeight = stage.clientHeight;
+      }
+    },
+    { passive: true, signal: pageAc.signal },
+  );
+  const getSize = () => ({ width: stageWidth, height: stageHeight });
   const recorder = new DomTraceRecorder();
   recorder.start(stage);
 
@@ -345,7 +329,7 @@ function boot(): void {
       : null;
 
     if (dbl && sgl) {
-      nodes.push(cfg.exclusiveDoubleTap ? exclusive(dbl, sgl) : race(dbl, sgl));
+      nodes.push(cfg.exclusiveDoubleTap ? exclusive(dbl, sgl) : simultaneous(dbl, sgl));
     } else {
       if (dbl) nodes.push(dbl);
       if (sgl) nodes.push(sgl);
@@ -367,14 +351,9 @@ function boot(): void {
           onStart: (p: PanPayload) => {
             originTx = stageCtrl.current.tx;
             originTy = stageCtrl.current.ty;
-            showDetected(`Pan (${p.lockedAxis ?? cfg.panAxis})`, 'began', p.modality, p, {
-              delta: `dx=${round(p.totalX)} dy=${round(p.totalY)} px`,
-              velocity: `${Math.round(p.speed)} px/s`,
-              pointers: `${p.pointers} active`,
-            });
             pushLog('lifecycle', 'Pan:start', `axis=${p.lockedAxis ?? cfg.panAxis} modality=${p.modality}`);
           },
-          onMove: (p: PanPayload) => {
+          onChange: (p: PanPayload) => {
             if (p.modality === 'wheel' || p.modality === 'semantic' || p.modality === 'delta') {
               stageCtrl.apply({ tx: stageCtrl.current.tx + p.deltaX, ty: stageCtrl.current.ty + p.deltaY });
             } else {
@@ -385,7 +364,7 @@ function boot(): void {
               velocity: `${Math.round(p.speed)} px/s`,
               pointers: `${p.pointers} active`,
             });
-            pushLog('move', 'Pan:move', `dx=${round(p.deltaX)} dy=${round(p.deltaY)} v=${Math.round(p.speed)}`);
+            pushLog('move', 'Pan:change', `dx=${round(p.deltaX)} dy=${round(p.deltaY)} v=${Math.round(p.speed)}`);
           },
           onEnd: (p: PanPayload) => {
             showDetected(`Pan (${p.lockedAxis ?? cfg.panAxis})`, 'ended', p.modality, p, {
@@ -407,8 +386,7 @@ function boot(): void {
     const seqPanActive = cfg.enableHold && cfg.sequenceHoldToPan;
     const hasAnyPan = Boolean(panRec || seqPanActive || cfg.enableTransform);
 
-    // 3. Swipe recognizer — when composed alongside pan/transform, stays armed across the entire pan
-    // and recognizes on release whenever velocity meets the threshold; standalone keeps 4-gate defaults.
+    // 3. Swipe recognizer — when composed alongside pan/transform, uses fling mode so fast release always flicks
     const swipeRec = cfg.enableSwipe
       ? wrapPalm(
           swipe({
@@ -422,9 +400,8 @@ function boot(): void {
                   : (['left', 'right', 'up', 'down'] as const),
             ...(hasAnyPan
               ? {
-                  maxDurationMs: Infinity,
+                  mode: 'fling' as const,
                   maxAngleDeg: cfg.panAxis === 'x' || cfg.panAxis === 'y' ? 35 : 45,
-                  requireDisplacementAlignment: false,
                 }
               : {}),
             onRecognize: (p: SwipePayload) => {
@@ -492,18 +469,15 @@ function boot(): void {
             id: 'pinch',
             onStart: (p: PinchPayload) => {
               originScale = stageCtrl.current.scale;
-              showDetected('Pinch', 'began', p.modality, p, {
-                scaleRot: `${p.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
-              });
               pushLog('lifecycle', 'Pinch:start', `modality=${p.modality} span=${round(p.span)}px`);
             },
-            onMove: (p: PinchPayload) => {
+            onChange: (p: PinchPayload) => {
               const nextScale = p.modality === 'direct' ? originScale * p.scale : stageCtrl.current.scale * p.deltaScale;
               stageCtrl.apply({ scale: nextScale });
               showDetected('Pinch', 'changed', p.modality, p, {
                 scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
               });
-              pushLog('move', 'Pinch:move', `scale=${p.scale.toFixed(2)}× Δ=${p.deltaScale.toFixed(3)}`);
+              pushLog('move', 'Pinch:change', `scale=${p.scale.toFixed(2)}× Δ=${p.deltaScale.toFixed(3)}`);
             },
             onEnd: (p: PinchPayload) => {
               showDetected('Pinch', 'ended', p.modality, p);
@@ -520,18 +494,15 @@ function boot(): void {
             id: 'rotate',
             onStart: (p: RotatePayload) => {
               originRot = stageCtrl.current.rotDeg;
-              showDetected('Rotate', 'began', p.modality, p, {
-                scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${p.rotationDeg.toFixed(1)}°`,
-              });
               pushLog('lifecycle', 'Rotate:start', `deg=${p.rotationDeg.toFixed(1)}°`);
             },
-            onMove: (p: RotatePayload) => {
+            onChange: (p: RotatePayload) => {
               const nextDeg = p.modality === 'direct' ? originRot + p.rotationDeg : stageCtrl.current.rotDeg + (p.deltaRotationRad * 180) / Math.PI;
               stageCtrl.apply({ rotDeg: nextDeg });
               showDetected('Rotate', 'changed', p.modality, p, {
                 scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
               });
-              pushLog('move', 'Rotate:move', `rot=${p.rotationDeg.toFixed(1)}°`);
+              pushLog('move', 'Rotate:change', `rot=${p.rotationDeg.toFixed(1)}°`);
             },
             onEnd: (p: RotatePayload) => {
               showDetected('Rotate', 'ended', p.modality, p);
@@ -576,10 +547,9 @@ function boot(): void {
           minScale: 0.35,
           maxScale: 4,
           onStart: (p: TransformPayload) => {
-            showDetected('Transform (2D Camera)', 'began', p.modality, p);
             pushLog('lifecycle', 'Transform:start', `modality=${p.modality}`);
           },
-          onMove: (p: TransformPayload) => {
+          onChange: (p: TransformPayload) => {
             stageCtrl.apply({
               tx: stageCtrl.current.tx + p.deltaX,
               ty: stageCtrl.current.ty + p.deltaY,
@@ -588,9 +558,9 @@ function boot(): void {
             });
             showDetected('Transform (2D Camera)', 'changed', p.modality, p, {
               delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
-              scaleRot: `${p.scale.toFixed(2)}× · ${((p.rotationRad * 180) / Math.PI).toFixed(1)}°`,
+              scaleRot: `${p.scale.toFixed(2)}× · ${p.rotationDeg.toFixed(1)}°`,
             });
-            pushLog('move', 'Transform:move', `s=${p.scale.toFixed(2)}× r=${((p.rotationRad * 180) / Math.PI).toFixed(1)}°`);
+            pushLog('move', 'Transform:change', `s=${p.scale.toFixed(2)}× r=${p.rotationDeg.toFixed(1)}°`);
           },
           onEnd: (p: TransformPayload) => {
             showDetected('Transform (2D Camera)', 'ended', p.modality, p);
@@ -619,17 +589,14 @@ function boot(): void {
             id: 'quick-scale',
             onStart: (p: QuickScalePayload) => {
               originScale = stageCtrl.current.scale;
-              showDetected('QuickScale', 'began', 'direct', p, {
-                scaleRot: `${p.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
-              });
               pushLog('lifecycle', 'QuickScale:start', `focal=(${Math.round(p.focalX)},${Math.round(p.focalY)})`);
             },
-            onMove: (p: QuickScalePayload) => {
+            onChange: (p: QuickScalePayload) => {
               stageCtrl.apply({ scale: originScale * p.scale });
               showDetected('QuickScale', 'changed', 'direct', p, {
                 scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
               });
-              pushLog('move', 'QuickScale:move', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
+              pushLog('move', 'QuickScale:change', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
             },
             onEnd: (p: QuickScalePayload) => {
               showDetected('QuickScale', 'ended', 'direct', p);
@@ -648,19 +615,16 @@ function boot(): void {
           edge({
             id: 'edge',
             edge: cfg.edgeSide,
-            thresholdPx: 36,
+            edgeWidthPx: 36,
             onStart: (p: EdgePayload) => {
-              showDetected(`Edge (${p.edge})`, 'began', 'direct', p, {
-                delta: `progress=${Math.round(p.progress * 100)}%`,
-              });
               pushLog('lifecycle', `Edge:${p.edge}:start`, `x=${round(p.x)} y=${round(p.y)}`);
             },
-            onMove: (p: EdgePayload) => {
+            onChange: (p: EdgePayload) => {
               stageCtrl.apply({ tx: p.totalX, ty: p.totalY });
               showDetected(`Edge (${p.edge})`, 'changed', 'direct', p, {
                 delta: `progress=${Math.round(p.progress * 100)}%`,
               });
-              pushLog('move', `Edge:${p.edge}:move`, `progress=${Math.round(p.progress * 100)}%`);
+              pushLog('move', `Edge:${p.edge}:change`, `progress=${Math.round(p.progress * 100)}%`);
             },
             onEnd: (p: EdgePayload) => {
               showDetected(`Edge (${p.edge})`, 'ended', 'direct', p);
@@ -827,31 +791,26 @@ function boot(): void {
 
   centerBtn.addEventListener('click', () => stageCtrl.reset(true));
 
-  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed through handle.trigger() + polite announcement (WAT01 / TAT08)
+  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed synchronously via handle.trigger()
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-stage-action]')) {
     btn.addEventListener(
       'click',
-      () => {
+      (ev) => {
         if (!handle) return;
         const action = btn.dataset['stageAction'];
-        const t = performance.now();
         const before = { ...stageCtrl.current };
-        if (action === 'pan-left') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: t, isTrusted: true });
-        else if (action === 'pan-right') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 24, deltaY: 0, timeStamp: t, isTrusted: true });
-        else if (action === 'pan-up') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -24, timeStamp: t, isTrusted: true });
-        else if (action === 'pan-down') handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: t, isTrusted: true });
-        else if (action === 'zoom-in') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: t, isTrusted: true });
-        else if (action === 'zoom-out') handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1 / 1.2, timeStamp: t, isTrusted: true });
-        else if (action === 'rot-cw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: Math.PI / 12, timeStamp: t, isTrusted: true });
-        else if (action === 'rot-ccw') handle.trigger({ kind: 'semantic', action: 'rotate', deltaRotationRad: -Math.PI / 12, timeStamp: t, isTrusted: true });
+        let handled = false;
+        if (action === 'pan-left') handled = handle.trigger({ action: 'nudge', deltaX: -24 }, ev);
+        else if (action === 'pan-right') handled = handle.trigger({ action: 'nudge', deltaX: 24 }, ev);
+        else if (action === 'pan-up') handled = handle.trigger({ action: 'nudge', deltaY: -24 }, ev);
+        else if (action === 'pan-down') handled = handle.trigger({ action: 'nudge', deltaY: 24 }, ev);
+        else if (action === 'zoom-in') handled = handle.trigger({ action: 'zoom', scaleFactor: 1.2 }, ev);
+        else if (action === 'zoom-out') handled = handle.trigger({ action: 'zoom', scaleFactor: 1 / 1.2 }, ev);
+        else if (action === 'rot-cw') handled = handle.trigger({ action: 'rotate', deltaRotationRad: Math.PI / 12 }, ev);
+        else if (action === 'rot-ccw') handled = handle.trigger({ action: 'rotate', deltaRotationRad: -Math.PI / 12 }, ev);
 
-        // Fallback when preset gates pan behind sequence(hold, pan) so toolbar controls never silently no-op (WAT01)
-        const unchanged =
-          stageCtrl.current.tx === before.tx &&
-          stageCtrl.current.ty === before.ty &&
-          stageCtrl.current.scale === before.scale &&
-          stageCtrl.current.rotDeg === before.rotDeg;
-        if (unchanged && config.sequenceHoldToPan) {
+        // Apply directly when active preset disables that recognizer so toolbar controls stay responsive
+        if (!handled) {
           if (action === 'pan-left') stageCtrl.apply({ tx: before.tx - 24 });
           else if (action === 'pan-right') stageCtrl.apply({ tx: before.tx + 24 });
           else if (action === 'pan-up') stageCtrl.apply({ ty: before.ty - 24 });

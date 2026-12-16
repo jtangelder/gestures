@@ -67,7 +67,7 @@ describe('pan recognizer (Task 6)', () => {
   it('applies smoothstep slop catch-up with zero threshold snap and 1:1 tracking after catch-up', () => {
     const moves: PanPayload[] = [];
     const session = new GestureSession({
-      gestures: pan({ axis: 'x', slopPx: 10, catchUpDistancePx: 30, onStart: (p) => moves.push(p), onMove: (p) => moves.push(p) }),
+      gestures: pan({ axis: 'x', slopPx: 10, catchUpDistancePx: 30, onChange: (p) => moves.push(p) }),
     });
 
     session.dispatch(df('down', 0, [c(0, 0, 0)]));
@@ -97,8 +97,7 @@ describe('pan recognizer (Task 6)', () => {
         slopPx: 10,
         catchUpDistancePx: 0,
         breakoutDistancePx: 30,
-        onStart: (p) => moves.push(p),
-        onMove: (p) => moves.push(p),
+        onChange: (p) => moves.push(p),
       }),
     });
 
@@ -129,7 +128,7 @@ describe('pan recognizer (Task 6)', () => {
     const p = pan({
       axis: 'x',
       canConsume: (dx) => (dx > 0 ? { consumedX: 0, consumedY: 0 } : { consumedX: dx, consumedY: 0 }),
-      onMove: (ev) => moves.push(ev),
+      onChange: (ev) => moves.push(ev),
       onCancel: (ev) => cancels.push(ev.reason),
     });
 
@@ -161,11 +160,14 @@ describe('pan recognizer (Task 6)', () => {
     expect(session.shouldInterceptWheel({ ...hWheel, deltaX: -20 })).toBe('passthrough');
     expect(session.shouldInterceptWheel(vWheel)).toBe('passthrough');
 
-    // Semantic nudge bypasses slop
+    // Semantic nudge bypasses slop and carries boundary metadata when present
     const nudge: SemanticActionFrame = { kind: 'semantic', action: 'nudge', deltaX: -24, deltaY: 0, timeStamp: 20, isTrusted: true };
     session.dispatch(nudge);
     expect(moves.at(-1)?.modality).toBe('semantic');
     expect(moves.at(-1)?.deltaX).toBe(-24);
+
+    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, boundary: 'min', timeStamp: 25, isTrusted: true });
+    expect(moves.at(-1)?.boundary).toBe('min');
 
     // Boundary yield when dragging right (unconsumed dx > 0)
     session.dispatch(df('down', 100, [c(0, 0, 100)]));
@@ -180,14 +182,14 @@ describe('pan recognizer (Task 6)', () => {
       clock,
       gestures: sequence(
         hold({ delayMs: 400, onStart: () => seqEvents.push('hold') }),
-        pan({ axis: 'both', onStart: () => seqEvents.push('pan-start'), onMove: () => seqEvents.push('pan-move') }),
+        pan({ axis: 'both', onStart: () => seqEvents.push('pan-start'), onChange: () => seqEvents.push('pan-change') }),
       ),
     });
     clock.set(0);
     seqSession.dispatch(df('down', 0, [c(50, 50, 0)]));
     clock.advance(400);
     seqSession.dispatch(df('move', 416, [c(54, 50, 416)]));
-    expect(seqEvents).toEqual(['hold', 'pan-start']);
+    expect(seqEvents).toEqual(['hold', 'pan-start', 'pan-change']);
   });
 });
 
@@ -387,5 +389,36 @@ describe('swipe recognizer (Task 6: T26, T31, T32)', () => {
     session.dispatch(df('move', 532, [c(80, 0, 532, 2, 'mouse')]));
     session.dispatch(df('up', 652, [c(80, 0, 652, 2, 'mouse')]));
     expect(swipes).toHaveLength(0);
+  });
+
+  it('supports mode: "fling" preset and full option replacement clearing removed callbacks/options', () => {
+    const swipes: SwipePayload[] = [];
+    const session = new GestureSession({
+      gestures: swipe({ mode: 'fling', onRecognize: (p) => swipes.push(p) }),
+    });
+    // Long drag left then fast flick right triggers fling without manual maxDurationMs/requireDisplacementAlignment flags
+    session.dispatch(df('down', 0, [c(200, 200, 0)]));
+    session.dispatch(df('move', 450, [c(60, 200, 450)]));
+    session.dispatch(df('move', 466, [c(110, 200, 466)]));
+    session.dispatch(df('move', 482, [c(160, 200, 482)]));
+    session.dispatch(df('up', 490, [c(175, 200, 490)]));
+    expect(swipes).toHaveLength(1);
+    expect(swipes[0]?.direction).toBe('right');
+    expect(swipes[0]?.pointers).toBe(1);
+
+    // Full option replacement via updateOptions clears removed callbacks & options cleanly
+    const oldCb: number[] = [];
+    const newCb: number[] = [];
+    const panSession = new GestureSession({
+      gestures: pan({ slopPx: 50, onStart: () => oldCb.push(1), onChange: () => oldCb.push(2) }),
+    });
+    // Replace with default slopPx (10 for touch) and only onChange (old onStart must NOT fire!)
+    panSession.updateOptions({
+      gestures: pan({ onChange: (p) => newCb.push(p.totalX) }),
+    });
+    panSession.dispatch(df('down', 0, [c(0, 0, 0)]));
+    panSession.dispatch(df('move', 16, [c(20, 0, 16)]));
+    expect(oldCb).toEqual([]);
+    expect(newCb).toHaveLength(1);
   });
 });

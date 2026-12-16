@@ -283,7 +283,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
           gestures: core['race']?.(
             recognizers['pan']?.({ axis: 'both', slopPx: 6, maxPointers: 1 }),
             recognizers['hold']?.({ delayMs: 90 }),
-            recognizers['pinch']?.({ scaleThreshold: 0.06 }),
+            recognizers['pinch']?.({ scaleSlop: 0.06 }),
             recognizers['tap']?.({}),
           ),
           onEmit: (ev: { kind: string; state: string }) => log.push(`${ev.kind}:${ev.state}`),
@@ -643,7 +643,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
             axis: 'x',
             slopPx: 8,
             onStart: () => { w.__panStarts++; },
-            onMove: () => {
+            onChange: () => {
               if (document.documentElement.style.getPropertyValue('user-select') === 'none') {
                 w.__rootLockedDuringMove = true;
               }

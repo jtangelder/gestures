@@ -3,15 +3,19 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 
 const root = process.cwd();
+// Measure built dist/ bundles (what npm consumers actually tree-shake), never unbundled src/
 const alias = {
-  '@gestures/core/testing': resolve(root, 'packages/core/src/testing.ts'),
-  '@gestures/core/geometry': resolve(root, 'packages/core/src/geometry.ts'),
-  '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),
-  '@gestures/core': resolve(root, 'packages/core/src/index.ts'),
-  '@gestures/physics': resolve(root, 'packages/physics/src/index.ts'),
-  '@gestures/recognizers': resolve(root, 'packages/recognizers/src/index.ts'),
-  '@gestures/dom': resolve(root, 'packages/dom/src/index.ts'),
-  '@gestures/devtools': resolve(root, 'packages/devtools/src/index.ts'),
+  '@gestures/core/testing': resolve(root, 'packages/core/dist/testing.mjs'),
+  '@gestures/core/geometry': resolve(root, 'packages/core/dist/geometry.mjs'),
+  '@gestures/core/velocity': resolve(root, 'packages/core/dist/velocity.mjs'),
+  '@gestures/core': resolve(root, 'packages/core/dist/index.mjs'),
+  '@gestures/physics': resolve(root, 'packages/physics/dist/index.mjs'),
+  '@gestures/recognizers': resolve(root, 'packages/recognizers/dist/index.mjs'),
+  '@gestures/dom/projectors': resolve(root, 'packages/dom/dist/projectors.mjs'),
+  '@gestures/dom/helpers': resolve(root, 'packages/dom/dist/helpers.mjs'),
+  '@gestures/dom': resolve(root, 'packages/dom/dist/index.mjs'),
+  '@gestures/devtools/trace': resolve(root, 'packages/devtools/dist/trace.mjs'),
+  '@gestures/devtools': resolve(root, 'packages/devtools/dist/index.mjs'),
 };
 
 const BUDGETS = [
@@ -40,11 +44,10 @@ const BUDGETS = [
   {
     name: 'Minimal app (core + pointer + pan + tap)',
     stdin: `
-      import { attach, pointerSensor } from '@gestures/dom';
+      import { attach } from '@gestures/dom';
       import { pan, tap } from '@gestures/recognizers';
       export const boot = (el) => attach(el, {
-        sensors: [pointerSensor()],
-        gestures: [pan({ axis: 'x', onMove: () => {} }), tap({ onRecognize: () => {} })],
+        gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
     limitBytes: 11469, // 11.2 KB total brotli

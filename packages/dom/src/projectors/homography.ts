@@ -1,7 +1,7 @@
 import type { CoordinateProjector, ProjectedDelta, ProjectedPoint } from '@gestures/core';
 import { flatParent } from '../sensor-state.js';
 
-export interface PlanarHomographyOptions {
+export interface PlanarHomographyProjectorOptions {
   /** Optional custom 4x4 column-major DOMMatrix values (m11..m44) for testing or external camera transforms. */
   readonly getMatrix?: () => readonly number[];
   /** Optional override for CSS zoom scale factor. */
@@ -149,7 +149,7 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
  */
 export function planarHomographyProjector(
   el: Element,
-  options: PlanarHomographyOptions = {},
+  options: PlanarHomographyProjectorOptions = {},
 ): CoordinateProjector {
   const inv = new Float64Array(9);
   let h20 = 0;
@@ -157,8 +157,11 @@ export function planarHomographyProjector(
   let h22 = 1;
   let zoom = 1;
   let singular = false;
+  let dirty = true;
 
-  const recompute = () => {
+  const sync = () => {
+    if (!dirty) return;
+    dirty = false;
     zoom = options.getZoom ? options.getZoom() : readEffectiveZoom(el);
     if (!Number.isFinite(zoom) || zoom <= 0) zoom = 1;
     const m = options.getMatrix ? options.getMatrix() : readElementMatrix(el, zoom);
@@ -203,7 +206,7 @@ export function planarHomographyProjector(
     inv[8] = a22 * invDet;
   };
 
-  recompute();
+  sync();
 
   const projectPoint = (clientX: number, clientY: number): ProjectedPoint | null => {
     if (singular || !Number.isFinite(clientX) || !Number.isFinite(clientY)) return null;
@@ -222,7 +225,10 @@ export function planarHomographyProjector(
 
   return {
     id: 'planar-homography',
-    invalidate: recompute,
+    invalidate() {
+      dirty = true;
+    },
+    sync,
     projectPoint,
     projectDelta(prevClientX: number, prevClientY: number, currClientX: number, currClientY: number): ProjectedDelta {
       const p0 = projectPoint(prevClientX, prevClientY);

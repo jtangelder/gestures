@@ -1,13 +1,19 @@
-import type { ContactEpoch, RecognizerId, TextDirection, WritingMode } from '@gestures/core';
+import type { ContactEpoch, LogicalDeltas, RecognizerId, TextDirection, WritingMode } from '@gestures/core';
 import { projectLogicalAxes } from '@gestures/core/geometry';
 import type { AttachPlugin } from './attach.js';
 import { getDocumentCoordinator } from './coordinator.js';
 import { getDocumentDispatcher } from './dispatcher.js';
 import { observeDevicePixelRatio, observeReducedMotion } from './motion.js';
 import { applySurfacePolicy, type StyleableElement, type SurfacePolicyOptions } from './policy.js';
+import { selectionArbiterPlugin, type SelectionArbiterOptions } from './selection.js';
 import { flatParent, getElementState, isEditableElement, normalizeWritingMode } from './sensor-state.js';
+import { viewportStabilizerPlugin, type ViewportStabilizerOptions } from './viewport-stabilizer.js';
 
 const IME_POST_GUARD_MS = 100;
+
+function tagPlugin(id: string, fn: AttachPlugin): AttachPlugin {
+  return Object.assign(fn, { id });
+}
 
 function flatContains(container: Element, node: Node | null): boolean {
   if (!node) return false;
@@ -25,7 +31,7 @@ function flatContains(container: Element, node: Node | null): boolean {
  * arbitrates nested/overlapping gesture surfaces, 1F->2F subtree escalation, and voluntary boundary yields.
  */
 export function coordinatorPlugin(): AttachPlugin {
-  return (ctx) => {
+  return tagPlugin('coordinator', (ctx) => {
     const coordinator = getDocumentCoordinator(ctx.target.ownerDocument);
     let currentEpoch: ContactEpoch | null = null;
 
@@ -62,7 +68,7 @@ export function coordinatorPlugin(): AttachPlugin {
           coordinator.observe(epoch, surfaceId);
         }
       }
-      nextDispatch(frame);
+      const committed = nextDispatch(frame);
       if (
         frame.kind === 'direct' &&
         (frame.phase === 'up' || frame.phase === 'cancel') &&
@@ -72,13 +78,14 @@ export function coordinatorPlugin(): AttachPlugin {
         coordinator.leaveEpoch(currentEpoch, surfaceId);
         currentEpoch = null;
       }
+      return committed;
     };
 
     const nextEmit = ctx.emit;
-    ctx.emit = (event) => {
+    ctx.emit = (snapshot) => {
       // Claim ownership on continuous 'began' and discrete 'ended' (e.g. nested tap/swipe) using the winning recognizer's minContacts
-      if ((event.state === 'began' || event.state === 'ended') && currentEpoch !== null) {
-        const minContacts = ctx.session.getRecognizer(event.recognizerId)?.policy.minContacts ?? 1;
+      if ((snapshot.state === 'began' || snapshot.state === 'ended') && currentEpoch !== null) {
+        const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
         const outcome = coordinator.claim(currentEpoch, surfaceId, { minContacts });
         if (outcome === 'denied') {
           ctx.session.cancelAll('arbitration-denied');
@@ -86,13 +93,13 @@ export function coordinatorPlugin(): AttachPlugin {
         }
         if (outcome === 'waiting-barrier') return;
       }
-      nextEmit(event);
+      nextEmit(snapshot);
     };
-  };
+  });
 }
 
-/** Accumulates incremental deltas when coalescing multiple continuous move payloads into one rAF tick. */
-function mergeMovePayload(prev: unknown, next: unknown): unknown {
+/** Accumulates incremental deltas (including logical axes) when coalescing multiple continuous change payloads into one rAF tick. */
+function mergeChangePayload(prev: unknown, next: unknown): unknown {
   if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return next;
   const p = prev as Record<string, unknown>;
   const n = next as Record<string, unknown>;
@@ -109,16 +116,28 @@ function mergeMovePayload(prev: unknown, next: unknown): unknown {
   if (typeof p['deltaRotationRad'] === 'number' && typeof n['deltaRotationRad'] === 'number') {
     merged['deltaRotationRad'] = p['deltaRotationRad'] + n['deltaRotationRad'];
   }
+  const pLog = p['logical'] as LogicalDeltas | undefined;
+  const nLog = n['logical'] as LogicalDeltas | undefined;
+  if (pLog && nLog && typeof pLog === 'object' && typeof nLog === 'object') {
+    merged['logical'] = {
+      ...nLog,
+      inlineHandle: pLog.inlineHandle + nLog.inlineHandle,
+      blockHandle: pLog.blockHandle + nLog.blockHandle,
+      inlineAdvance: pLog.inlineAdvance + nLog.inlineAdvance,
+      blockAdvance: pLog.blockAdvance + nLog.blockAdvance,
+    };
+  }
   return merged;
 }
 
 /**
- * Coalesces continuous onMove callbacks into a single requestAnimationFrame tick (accumulating incremental
- * deltas and flushing before onEnd) while binding rAF/cAF dynamically to the active owner window (W119).
+ * Coalesces continuous `onChange` callbacks (on `'changed'` frames) into a single requestAnimationFrame tick
+ * while keeping `'began'` and semantic frames synchronous, accumulating incremental & logical deltas,
+ * and flushing before `onEnd` only after coordinator arbitration succeeds.
  */
 export function rafSchedulePlugin(): AttachPlugin {
-  return (ctx) => {
-    const pendingMoves = new Map<RecognizerId, readonly [payload: unknown, invoke: (p: unknown) => void]>();
+  return tagPlugin('raf-schedule', (ctx) => {
+    const pendingChanges = new Map<RecognizerId, readonly [payload: unknown, invoke: (p: unknown) => void]>();
     let rafId: number | null = null;
     let rafWin: Window | null = null;
     let disposed = false;
@@ -126,10 +145,10 @@ export function rafSchedulePlugin(): AttachPlugin {
     const flush = () => {
       rafId = null;
       rafWin = null;
-      if (disposed || pendingMoves.size === 0) return;
-      // Snapshot and clear before invoking so re-entrant moves scheduled inside onMove are preserved
-      const batch = [...pendingMoves.values()];
-      pendingMoves.clear();
+      if (disposed || pendingChanges.size === 0) return;
+      // Snapshot and clear before invoking so re-entrant changes scheduled inside onChange are preserved
+      const batch = [...pendingChanges.values()];
+      pendingChanges.clear();
       for (const [payload, invoke] of batch) {
         if (!disposed) invoke(payload);
       }
@@ -151,27 +170,31 @@ export function rafSchedulePlugin(): AttachPlugin {
     };
 
     ctx.session.updateOptions({
-      deferMove(id, payload, invoke) {
-        const existing = pendingMoves.get(id);
-        pendingMoves.set(id, [existing ? mergeMovePayload(existing[0], payload) : payload, invoke]);
+      deferChange(id, payload, invoke) {
+        const existing = pendingChanges.get(id);
+        pendingChanges.set(id, [existing ? mergeChangePayload(existing[0], payload) : payload, invoke]);
         schedule();
         return true;
       },
     });
 
     const nextEmit = ctx.emit;
-    ctx.emit = (event) => {
-      if (event.state === 'ended') {
-        // Flush any buffered move for this recognizer synchronously BEFORE onEnd runs
-        const queued = pendingMoves.get(event.recognizerId);
+    ctx.emit = (snapshot) => {
+      if (snapshot.state === 'cancelled') {
+        pendingChanges.delete(snapshot.recognizerId);
+        nextEmit(snapshot);
+        return;
+      }
+      // Run inner emit wrappers (e.g. coordinatorPlugin) BEFORE flushing queued onChange on 'ended'
+      // so denied arbitration clears pendingChanges before any callback fires, while accepted ends flush before onEnd.
+      nextEmit(snapshot);
+      if (snapshot.state === 'ended' && !disposed) {
+        const queued = pendingChanges.get(snapshot.recognizerId);
         if (queued) {
-          pendingMoves.delete(event.recognizerId);
+          pendingChanges.delete(snapshot.recognizerId);
           queued[1](queued[0]);
         }
-      } else if (event.state === 'cancelled') {
-        pendingMoves.delete(event.recognizerId);
       }
-      nextEmit(event);
     };
 
     ctx.signal.addEventListener(
@@ -187,30 +210,30 @@ export function rafSchedulePlugin(): AttachPlugin {
           rafId = null;
           rafWin = null;
         }
-        pendingMoves.clear();
+        pendingChanges.clear();
       },
       { once: true },
     );
-  };
+  });
 }
 
 /** Observes prefers-reduced-motion: reduce and keeps GestureSession surface metrics synced. */
 export function reducedMotionPlugin(): AttachPlugin {
-  return (ctx) => {
+  return tagPlugin('reduced-motion', (ctx) => {
     const unsub = observeReducedMotion(ctx.target.ownerDocument.defaultView, (reducedMotion) => {
       ctx.session.updateMetrics({ reducedMotion });
     });
     ctx.signal.addEventListener('abort', unsub, { once: true });
-  };
+  });
 }
 
 /**
  * Tracks ResizeObserver bounds, visualViewport.scale, initial writing-mode/direction,
- * DPR transitions (W119), `<video>` intrinsic resizes (T82), and mid-gesture deferred
- * projector invalidation (W113 / T73) with zero pointermove reflows.
+ * DPR transitions (W119), `<video>` intrinsic resizes (T82), and cold-boundary projector
+ * syncing (W113 / T73) with zero pointermove, wheel, or scroll-tick reflows.
  */
 export function viewportMetricsPlugin(): AttachPlugin {
-  return (ctx) => {
+  return tagPlugin('viewport-metrics', (ctx) => {
     const doc = ctx.target.ownerDocument;
     const win = doc.defaultView;
     const elState = getElementState(ctx.target);
@@ -233,21 +256,27 @@ export function viewportMetricsPlugin(): AttachPlugin {
     // Upgrade GestureSession from horizontal LTR/RTL default to full 10-combo CSS writing-mode projection
     ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
 
-    // W113 / T73: Defer projector invalidation while a gesture is actively dragging; flush on idle/pointerdown/scrollend
-    let pendingInvalidate = false;
-    const flushInvalidate = () => {
-      pendingInvalidate = false;
-      elState.projector?.invalidate();
+    // W113 / T73: Defer projector invalidation & sync while a gesture is actively dragging; scroll ticks only mark dirty (zero layout reads)
+    let pendingSync = false;
+    const markScrollDirty = () => {
+      pendingSync = true;
+      if (!ctx.session.isActive) elState.projector?.invalidate();
     };
-    const invalidateWhenIdle = () => {
-      if (ctx.session.isActive) pendingInvalidate = true;
-      else flushInvalidate();
+    const syncNow = () => {
+      pendingSync = false;
+      elState.projector?.invalidate();
+      elState.projector?.sync?.();
+    };
+    const syncWhenIdle = () => {
+      if (ctx.session.isActive) pendingSync = true;
+      else syncNow();
     };
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
-      nextDispatch(frame);
-      if (pendingInvalidate && !ctx.session.isActive) flushInvalidate();
+      const committed = nextDispatch(frame);
+      if (pendingSync && !ctx.session.isActive) syncNow();
+      return committed;
     };
 
     let resizeObserver: ResizeObserver | null = null;
@@ -260,30 +289,31 @@ export function viewportMetricsPlugin(): AttachPlugin {
         const width = border ? border.inlineSize : rect?.width;
         const height = border ? border.blockSize : rect?.height;
         if (width !== undefined && height !== undefined) ctx.session.updateMetrics({ width, height });
-        invalidateWhenIdle();
+        syncWhenIdle();
       });
       resizeObserver.observe(ctx.target);
     }
 
     const onViewportChange = () => {
       ctx.session.updateMetrics({ visualScale: win?.visualViewport?.scale ?? 1 });
-      invalidateWhenIdle();
+      syncWhenIdle();
     };
     win?.visualViewport?.addEventListener?.('resize', onViewportChange, { passive: true, signal: ctx.signal });
-    win?.visualViewport?.addEventListener?.('scroll', invalidateWhenIdle, { passive: true, signal: ctx.signal });
+    win?.visualViewport?.addEventListener?.('scroll', markScrollDirty, { passive: true, signal: ctx.signal });
     win?.addEventListener?.('resize', onViewportChange, { passive: true, signal: ctx.signal });
     win?.addEventListener?.('orientationchange', onViewportChange, { passive: true, signal: ctx.signal });
-    doc.addEventListener('scroll', invalidateWhenIdle, { capture: true, passive: true, signal: ctx.signal });
-    doc.addEventListener('scrollend', flushInvalidate, { capture: true, passive: true, signal: ctx.signal });
-    doc.addEventListener('fullscreenchange', invalidateWhenIdle, { passive: true, signal: ctx.signal });
+    // Scroll ticks only mark dirty (zero layout thrash); scrollend syncs once idle
+    doc.addEventListener('scroll', markScrollDirty, { capture: true, passive: true, signal: ctx.signal });
+    doc.addEventListener('scrollend', syncWhenIdle, { capture: true, passive: true, signal: ctx.signal });
+    doc.addEventListener('fullscreenchange', syncWhenIdle, { passive: true, signal: ctx.signal });
 
-    // T82: Invalidate content-rect projectors when `<video>` intrinsic stream dimensions arrive or change
+    // T82: Re-sync content-rect projectors when `<video>` intrinsic stream dimensions arrive or change
     if (ctx.target.tagName === 'VIDEO') {
-      ctx.target.addEventListener('resize', invalidateWhenIdle, { passive: true, signal: ctx.signal });
-      ctx.target.addEventListener('loadedmetadata', invalidateWhenIdle, { passive: true, signal: ctx.signal });
+      ctx.target.addEventListener('resize', syncWhenIdle, { passive: true, signal: ctx.signal });
+      ctx.target.addEventListener('loadedmetadata', syncWhenIdle, { passive: true, signal: ctx.signal });
     }
 
-    // W119 / TCR04: Re-invalidate cached metrics when moving windows across HiDPI displays or zooming
+    // W119 / TCR04: Re-sync cached metrics when moving windows across HiDPI displays or zooming
     let firstDpr = true;
     observeDevicePixelRatio(
       win,
@@ -292,13 +322,13 @@ export function viewportMetricsPlugin(): AttachPlugin {
           firstDpr = false;
           return;
         }
-        invalidateWhenIdle();
+        syncWhenIdle();
       },
-      ctx.signal,
+      { signal: ctx.signal },
     );
 
     // Re-sync cached projector once on stroke start (pointerdown) — zero layout reads during pointermove
-    ctx.target.addEventListener('pointerdown', flushInvalidate, { capture: true, passive: true, signal: ctx.signal });
+    ctx.target.addEventListener('pointerdown', syncNow, { capture: true, passive: true, signal: ctx.signal });
 
     ctx.signal.addEventListener(
       'abort',
@@ -308,7 +338,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
       },
       { once: true },
     );
-  };
+  });
 }
 
 interface SharedInputGuards {
@@ -319,9 +349,9 @@ interface SharedInputGuards {
 const DOC_INPUT_GUARDS = /* @__PURE__ */ new WeakMap<Document, SharedInputGuards>();
 
 /**
- * Ref-counted per-Document IME composition blocking (+ detached-target recovery & 100ms post-guard),
+ * Internal ref-counted per-Document IME composition blocking (+ detached-target recovery & 100ms post-guard),
  * editable-descendant yield (W108), stacked top-layer dialog:modal blocking (Shadow DOM safe),
- * and environment/dragstart/popover cancel guards (W119).
+ * and environment/dragstart/top-layer-toggle cancel guards (W119).
  */
 export function bindInputGuards(doc: Document, signal: AbortSignal): () => void {
   if (signal.aborted) return () => {};
@@ -386,7 +416,15 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
     const onEnvironmentChange = (event: Event) => dispatcher.broadcastCancel('environment-change', event.timeStamp);
     doc.addEventListener('fullscreenchange', onEnvironmentChange, passiveOpts);
     doc.addEventListener('pointerlockchange', onEnvironmentChange, passiveOpts);
-    doc.addEventListener('toggle', onEnvironmentChange, captureOpts);
+    // Only cancel on top-layer popover/dialog toggles, never unrelated <details> accordions
+    doc.addEventListener(
+      'toggle',
+      (event) => {
+        const el = event.target as Element | null;
+        if (el && (el.tagName === 'DIALOG' || el.hasAttribute?.('popover'))) onEnvironmentChange(event);
+      },
+      captureOpts,
+    );
     const screenOrient = (win as (Window & { screen?: { orientation?: EventTarget } }) | null)?.screen?.orientation;
     screenOrient?.addEventListener?.('change', onEnvironmentChange, passiveOpts);
 
@@ -445,16 +483,16 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
  * touch/pen contextmenu suppression, TS04 micro-selection cleanup, and W96 post-drag mouse click suppression).
  */
 export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachPlugin {
-  return (ctx) => {
+  return tagPlugin('surface-policy', (ctx) => {
     const target = ctx.target;
     if (!('style' in target)) return;
     const elState = getElementState(target);
-    const initialMode = options.touchActionMode ?? ctx.touchActionMode;
-    // Claim touch-action ownership so base attach() does not clobber the ref-counted lease
-    ctx.touchActionMode = 'manual';
+    let activeMode = options.touchActionMode ?? ctx.touchActionMode;
+    // Claim exclusive touch-action ownership so base attach() never writes inline touch-action alongside this lease
+    ctx.claimTouchActionOwnership();
     const lease = applySurfacePolicy(target as StyleableElement, ctx.session.policy, {
       ...options,
-      touchActionMode: initialMode,
+      touchActionMode: activeMode,
     });
 
     // W96 / T62: One-shot post-drag desktop mouse click suppressor (preserves keyboard & AT clicks, auto-disarms next macrotask)
@@ -531,7 +569,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
         const first = frame.changed[0] ?? frame.active[0];
         if (activeBefore && first && first.deviceKind !== 'touch') wasActiveNonTouch = true;
 
-        nextDispatch(frame);
+        const committed = nextDispatch(frame);
         syncActiveState();
 
         if (frame.phase === 'up' && frame.active.length === 0 && wasActiveNonTouch && first?.button === 0) {
@@ -540,42 +578,66 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
         } else if (frame.phase === 'cancel' && frame.active.length === 0) {
           wasActiveNonTouch = false;
         }
-        return;
+        return committed;
       }
-      nextDispatch(frame);
+      const committed = nextDispatch(frame);
       syncActiveState();
+      return committed;
     };
 
     const nextEmit = ctx.emit;
-    ctx.emit = (event) => {
-      nextEmit(event);
+    ctx.emit = (snapshot) => {
+      nextEmit(snapshot);
       syncActiveState();
     };
 
     const nextUpdate = ctx.update;
     ctx.update = (patch) => {
+      if (patch.touchActionMode) activeMode = patch.touchActionMode;
       nextUpdate(patch);
-      ctx.touchActionMode = 'manual';
-      lease.update(ctx.session.policy, patch.touchActionMode ? { touchActionMode: patch.touchActionMode } : undefined);
+      lease.update(ctx.session.policy, { touchActionMode: activeMode });
       syncActiveState();
     };
-  };
+  });
 }
 
 /** Attaches IME, editable-descendant, top-layer dialog:modal, and environment/dragstart input guards as an AttachPlugin. */
 export function inputGuardsPlugin(): AttachPlugin {
-  return (ctx) => {
+  return tagPlugin('input-guards', (ctx) => {
     bindInputGuards(ctx.target.ownerDocument, ctx.signal);
-  };
+  });
 }
 
-/** Standard full-featured browser plugin preset (reads computed styles via viewportMetrics before surfacePolicy writes inline styles). */
-export function standardPlugins(): readonly AttachPlugin[] {
-  return [
-    coordinatorPlugin(),
-    viewportMetricsPlugin(),
-    surfacePolicyPlugin(),
-    reducedMotionPlugin(),
-    inputGuardsPlugin(),
-  ];
+export interface StandardPluginsOptions {
+  readonly coordinator?: boolean;
+  readonly viewportMetrics?: boolean;
+  readonly surfacePolicy?: boolean | SurfacePolicyOptions;
+  readonly reducedMotion?: boolean;
+  readonly inputGuards?: boolean;
+  readonly selectionArbiter?: boolean | SelectionArbiterOptions;
+  readonly viewportStabilizer?: boolean | Omit<ViewportStabilizerOptions, 'signal'>;
+  readonly rafSchedule?: boolean;
+}
+
+/**
+ * Standard full-featured browser plugin preset (reads computed styles via viewportMetrics before surfacePolicy writes inline styles).
+ * Pass options to customize or toggle individual plugins without manual spreading.
+ */
+export function standardPlugins(options: StandardPluginsOptions = {}): readonly AttachPlugin[] {
+  const list: AttachPlugin[] = [];
+  if (options.coordinator !== false) list.push(coordinatorPlugin());
+  if (options.viewportMetrics !== false) list.push(viewportMetricsPlugin());
+  if (options.surfacePolicy !== false) {
+    list.push(surfacePolicyPlugin(typeof options.surfacePolicy === 'object' ? options.surfacePolicy : undefined));
+  }
+  if (options.reducedMotion !== false) list.push(reducedMotionPlugin());
+  if (options.inputGuards !== false) list.push(inputGuardsPlugin());
+  if (options.selectionArbiter) {
+    list.push(selectionArbiterPlugin(typeof options.selectionArbiter === 'object' ? options.selectionArbiter : undefined));
+  }
+  if (options.viewportStabilizer) {
+    list.push(viewportStabilizerPlugin(typeof options.viewportStabilizer === 'object' ? options.viewportStabilizer : undefined));
+  }
+  if (options.rafSchedule) list.push(rafSchedulePlugin());
+  return list;
 }

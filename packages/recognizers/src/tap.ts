@@ -1,11 +1,11 @@
 import type {
   DeviceKind,
   DirectContact,
+  GestureEmitState,
   InputFrame,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   TimerId,
 } from '@gestures/core';
 import {
@@ -13,7 +13,6 @@ import {
   defaultSlop,
   isDirectFrameTrusted,
   isMouseBlocked,
-  makeHandlers,
   makeRecognizerId,
   pickByDevice,
 } from './shared.js';
@@ -46,8 +45,11 @@ export interface TapOptions {
   readonly interTapSlopPx?: number;
   readonly bounds?: TapBounds;
   readonly boundsHysteresisPx?: number;
+  readonly buttons?: readonly number[];
+  readonly allowCtrlPrimary?: boolean;
+  readonly acceptSemantic?: boolean;
   readonly onRecognize?: (payload: TapPayload) => void;
-  readonly onSync?: (payload: TapPayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: TapPayload, state: GestureEmitState) => void;
 }
 
 /** Multi-tap recognizer with touch bounce minIntervalMs, SC 2.5.2 bounds abort, and semantic tap support. */
@@ -57,8 +59,6 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
   let tapCount = 0;
   let downActive = false;
   let downTime = 0;
-  let downX = 0;
-  let downY = 0;
   let lastX = 0;
   let lastY = 0;
   let lastUpTime = -Infinity;
@@ -70,7 +70,6 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
   let streamTrusted = true;
   let durTimer: TimerId | undefined;
   let itiTimer: TimerId | undefined;
-  // Key origins by ContactEpoch (never recycled pointerId, W4)
   const downByEpoch = new Map<number, readonly [x: number, y: number]>();
 
   const clearTimers = (ctx?: RecognizerContext) => {
@@ -82,21 +81,19 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     itiTimer = undefined;
   };
 
-  const reset = () => {
+  const reset = (ctx?: RecognizerContext) => {
+    clearTimers(ctx);
     tapCount = 0;
     downActive = false;
     pendingInterCheck = false;
-    downTime = downX = downY = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
+    downTime = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
     lastUpTime = -Infinity;
     streamTrusted = true;
-    durTimer = undefined;
-    itiTimer = undefined;
     downByEpoch.clear();
   };
 
   const fail = (ctx?: RecognizerContext): RecognizerResult<TapPayload> => {
-    clearTimers(ctx);
-    reset();
+    reset(ctx);
     return { state: 'failed' };
   };
 
@@ -107,8 +104,6 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     }
     return false;
   };
-
-  const handlers = makeHandlers<TapPayload>(() => cfg);
 
   return {
     id,
@@ -123,28 +118,29 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         suppressDoubleTapZoom: taps > 1,
       };
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as TapOptions) };
+      cfg = { ...(next as TapOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TapPayload> {
-      const targetTaps = cfg.taps ?? 1;
-      const targetPtrs = cfg.pointers ?? 1;
+      const targetTaps = Math.max(1, cfg.taps ?? 1);
+      const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const idleOrPossible = (): RecognizerResult<TapPayload> => ({ state: tapCount > 0 || downActive ? 'possible' : 'idle' });
 
       if (frame.kind === 'semantic') {
-        if (frame.action === 'tap') {
+        if (frame.action === 'tap' && cfg.acceptSemantic !== false) {
           if (targetTaps !== 1) return fail(ctx);
-          clearTimers(ctx);
-          reset();
+          reset(ctx);
           return {
             state: 'ended',
             payload: {
-              x: ctx.metrics.width * 0.5,
-              y: ctx.metrics.height * 0.5,
+              x: frame.x ?? ctx.metrics.width * 0.5,
+              y: frame.y ?? ctx.metrics.height * 0.5,
               taps: 1,
               pointers: 1,
               deviceKind: 'semantic',
@@ -163,26 +159,23 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       const maxIti = cfg.maxIntervalMs ?? pickByDevice(deviceKind, 500, 400, 300);
 
       if (frame.phase === 'down') {
-        if (isMouseBlocked(frame)) return fail(ctx);
-        if (downActive && frame.active.length === frame.changed.length) {
-          clearTimers(ctx);
-          reset();
-        }
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return fail(ctx);
+        if (downActive && frame.active.length === frame.changed.length) reset(ctx);
         if (frame.active.length > targetPtrs) return fail(ctx);
         const first = frame.active[0];
         if (!first) return { state: 'idle' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const pos = centroidOf(frame.active);
         const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
+        const tooFarFromLastTap = () => Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop;
         if (!downActive) {
           if (tapCount > 0) {
             if (first.deviceKind !== deviceKind) return fail(ctx);
             const iti = frame.timeStamp - lastUpTime;
             const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
             if (iti < minIti || iti > maxIti) return fail(ctx);
-            // For multi-finger double-tap, wait until all targetPtrs land before comparing centroids
             if (targetPtrs === 1 || frame.active.length === targetPtrs) {
-              if (Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop) return fail(ctx);
+              if (tooFarFromLastTap()) return fail(ctx);
             } else {
               pendingInterCheck = true;
             }
@@ -199,11 +192,11 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
           maxPtrs = Math.max(maxPtrs, frame.active.length);
           if (pendingInterCheck && frame.active.length === targetPtrs) {
             pendingInterCheck = false;
-            if (Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop) return fail(ctx);
+            if (tooFarFromLastTap()) return fail(ctx);
           }
         }
-        downX = lastX = pos.x;
-        downY = lastY = pos.y;
+        lastX = pos.x;
+        lastY = pos.y;
         for (const contact of frame.changed) downByEpoch.set(contact.epoch, [contact.x, contact.y]);
         return { state: 'possible' };
       }
@@ -218,10 +211,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
           lastY = pos.y;
         }
         const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
-        // For multi-finger tap, check per-finger slop so staggered finger lift never shifts centroid into a false fail
-        if (exceedsSlop(frame.active, slop) || (targetPtrs === 1 && Math.hypot(pos.x - downX, pos.y - downY) > slop)) {
-          return fail(ctx);
-        }
+        if (exceedsSlop(frame.active, slop)) return fail(ctx);
         return { state: 'possible' };
       }
 
@@ -229,11 +219,13 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         if (!downActive) return idleOrPossible();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
-        // Skip lift-off peel slop check for multi-finger taps (iOS 26.2 W10 staggered peel)
-        if (targetPtrs === 1 && exceedsSlop(frame.changed, slop)) return fail(ctx);
-        if (targetPtrs === 1 && frame.changed[0]) {
-          lastX = frame.changed[0].x;
-          lastY = frame.changed[0].y;
+        if (targetPtrs === 1) {
+          if (exceedsSlop(frame.changed, slop)) return fail(ctx);
+          const lifted = frame.changed[0];
+          if (lifted) {
+            lastX = lifted.x;
+            lastY = lifted.y;
+          }
         }
         if (frame.active.length > 0) return { state: 'possible' };
 
@@ -242,18 +234,20 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         pendingInterCheck = false;
         downByEpoch.clear();
         if (frame.timeStamp - downTime > maxDur || maxPtrs !== targetPtrs) return fail();
-        if (cfg.bounds) {
+        const b = cfg.bounds;
+        if (b) {
           const pad = cfg.boundsHysteresisPx ?? 0;
-          const b = cfg.bounds;
           if (lastX < b.minX - pad || lastX > b.maxX + pad || lastY < b.minY - pad || lastY > b.maxY + pad) {
             return fail();
           }
         }
+
         tapCount++;
         lastUpTime = frame.timeStamp;
         lastTapX = lastX;
         lastTapY = lastY;
-        if (tapCount === targetTaps) {
+
+        if (tapCount >= targetTaps) {
           const payload: TapPayload = {
             x: lastX,
             y: lastY,
@@ -271,21 +265,19 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       }
 
       if (frame.phase === 'cancel') {
-        if (downActive && frame.active.length > 0 && frame.active.some((c) => downByEpoch.has(c.epoch))) {
-          return { state: 'possible' };
-        }
+        if (downActive && frame.active.length > 0) return { state: 'possible' };
         return fail(ctx);
       }
+
       return idleOrPossible();
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<TapPayload> {
       if (tid === durTimer || tid === itiTimer) return fail(ctx);
-      return { state: tapCount > 0 || downActive ? 'possible' : 'idle' };
+      return { state: 'possible' };
     },
     onCancel(_reason, ctx) {
-      clearTimers(ctx);
-      reset();
+      reset(ctx);
     },
-    reset,
+    reset: () => reset(),
   };
 }

@@ -232,11 +232,11 @@ describe('T41: 10,000-run fast-check property fuzzing (Zero NaN, Zero Stuck Stat
           expect(Number.isFinite(rubberBandInverse(hostile, dim, 0.55))).toBe(true);
 
           // 2. Spring stability across regular and hostile params
-          const sp = new Spring({ duration, bounce, from: 0, to: 100, velocity: offset });
-          const sample = sp.evaluate(t);
+          const sp = new Spring({ durationMs: duration * 1000, bounce, from: 0, to: 100, velocity: offset });
+          const sample = sp.evaluate(t * 1000);
           expect(Number.isFinite(sample.value)).toBe(true);
           expect(Number.isFinite(sample.velocity)).toBe(true);
-          const spHostile = new Spring({ duration: hostile, bounce: hostile, from: hostile, to: 0, velocity: hostile });
+          const spHostile = new Spring({ durationMs: hostile, bounce: hostile, from: hostile, to: 0, velocity: hostile });
           const hs = spHostile.evaluate(hostile);
           expect(Number.isFinite(hs.value) && Number.isFinite(hs.velocity)).toBe(true);
 
@@ -273,16 +273,16 @@ describe('T41: 10,000-run fast-check property fuzzing (Zero NaN, Zero Stuck Stat
           expect(Number.isFinite(projectDecay(hostile, offset))).toBe(true);
           const hit = decayHitBoundary(0, offset, dim);
           if (hit.hit) {
-            expect(Number.isFinite(hit.timeSec) && Number.isFinite(hit.velocity)).toBe(true);
+            expect(Number.isFinite(hit.timeMs) && Number.isFinite(hit.velocity)).toBe(true);
           }
           const spl = projectAndroidSpline(hostile);
           expect(Number.isFinite(spl.distance) && Number.isFinite(spl.durationMs)).toBe(true);
 
           // 5. OneEuroFilter2D duplicate timestamp & hostile input guards
           const f = new OneEuroFilter2D();
-          const p1 = f.filter(t * 100, offset, dim);
-          const p2 = f.filter(t * 100, offset + 10, dim + 10);
-          const p3 = f.filter(hostile, hostile, hostile);
+          const p1 = f.filter({ x: offset, y: dim, timeStamp: t * 100 });
+          const p2 = f.filter({ x: offset + 10, y: dim + 10, timeStamp: t * 100 });
+          const p3 = f.filter({ x: hostile, y: hostile, timeStamp: hostile });
           expect(Number.isFinite(p1.x) && Number.isFinite(p2.x) && Number.isFinite(p3.x)).toBe(true);
         },
       ),

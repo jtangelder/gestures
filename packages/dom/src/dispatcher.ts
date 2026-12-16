@@ -1,4 +1,5 @@
 import type { CancelReason } from '@gestures/core';
+import { bindPageVisibilityCancel } from './sensor-state.js';
 
 /**
  * Unified callback registered on DocumentDispatcher while a sensor has active contacts:
@@ -27,20 +28,18 @@ export interface DocumentDispatcher {
   setActive(listener: DispatcherListener, active: boolean, target?: Element): void;
 }
 
-const DISPATCHERS = new WeakMap<Document, DocumentDispatcher>();
+const DISPATCHERS = /* @__PURE__ */ new WeakMap<Document, DocumentDispatcher>();
 const DOC_POINTER_EVENTS = ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const;
+const POS_CONTAINS = 8; // Node.DOCUMENT_POSITION_CONTAINS
 const POS_CONTAINED_BY = 16; // Node.DOCUMENT_POSITION_CONTAINED_BY
 
 function sortListeners(entries: Map<DispatcherListener, Element | undefined>): DispatcherListener[] {
   if (entries.size <= 1) return [...entries.keys()];
-  return [...entries.entries()]
+  return [...entries]
     .sort(([, a], [, b]) => {
-      if (!a || !b || a === b || typeof a.compareDocumentPosition !== 'function') return 0;
-      const pos = a.compareDocumentPosition(b);
+      const pos = a && b && a !== b ? (a.compareDocumentPosition?.(b) ?? 0) : 0;
       // Dispatch descendants before ancestors so inner surfaces arbitrate first
-      if (pos & POS_CONTAINED_BY) return 1;
-      if (pos & 8) return -1;
-      return 0;
+      return pos & POS_CONTAINED_BY ? 1 : pos & POS_CONTAINS ? -1 : 0;
     })
     .map(([fn]) => fn);
 }
@@ -77,35 +76,24 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
 
       if (activeListeners.size > 0 && !armedController) {
         armedController = new AbortController();
-        const win = doc.defaultView;
         const signal = armedController.signal;
-        const listen = (host: EventTarget | null | undefined, type: string, handler: EventListener, capture = false) => {
-          if (host && typeof host.addEventListener === 'function') {
-            host.addEventListener(type, handler, { passive: true, capture, signal });
-          }
+        const listen = (type: string, handler: EventListener, capture = false) => {
+          doc.addEventListener(type, handler, { passive: true, capture, signal });
         };
 
         const onDocumentPointer = (event: Event) => {
           for (const sub of sortListeners(activeListeners)) sub(event as PointerEvent);
         };
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
-        for (const eventType of DOC_POINTER_EVENTS) {
-          listen(doc, eventType, onDocumentPointer, true);
-        }
+        for (const eventType of DOC_POINTER_EVENTS) listen(eventType, onDocumentPointer, true);
 
         // W9 / W92: Cancel non-touch active drags if an unprevented native contextmenu opens
-        listen(doc, 'contextmenu', (event) => {
+        listen('contextmenu', (event) => {
           if (!event.defaultPrevented) broadcastCancel('platform-cancel', event.timeStamp, true);
         });
         // W125: Entering or exiting pointer lock invalidates in-flight direct contacts
-        listen(doc, 'pointerlockchange', (event) => broadcastCancel('environment-change', event.timeStamp));
-
-        const onWindowBlur = (event: Event) => broadcastCancel('window-blur', event.timeStamp);
-        listen(win, 'blur', onWindowBlur);
-        listen(win, 'pagehide', onWindowBlur);
-        listen(doc, 'visibilitychange', (event) => {
-          if (doc.visibilityState === 'hidden') onWindowBlur(event);
-        });
+        listen('pointerlockchange', (event) => broadcastCancel('environment-change', event.timeStamp));
+        bindPageVisibilityCancel(doc, (event) => broadcastCancel('window-blur', event.timeStamp), signal);
       } else if (activeListeners.size === 0 && armedController) {
         armedController.abort();
         armedController = null;

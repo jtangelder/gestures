@@ -12,24 +12,19 @@ export const QUICK_START_EXAMPLES: readonly ExampleTab[] = [
   {
     id: 'vanilla',
     label: 'Vanilla TS',
-    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
-    code: `import { exclusive, simultaneous } from '@gestures/core';
-import { attach, rafSchedulePlugin, standardPlugins, standardSensors } from '@gestures/dom';
+    install: 'pnpm add @gestures/dom @gestures/recognizers',
+    code: `import { attachSurface, exclusive, rafSchedulePlugin, simultaneous } from '@gestures/dom';
 import { pan, pinch, tap } from '@gestures/recognizers';
 
 const ac = new AbortController();
 
-const handle = attach(canvasEl, {
-  sensors: standardSensors(),
-  plugins: [
-    ...standardPlugins(), // coordinator, surface policy, reduced motion, viewport, guards
-    rafSchedulePlugin(),  // coalesces continuous onMove to same-frame rAF
-  ],
+const handle = attachSurface(canvasEl, {
+  plugins: [rafSchedulePlugin()], // merges with standardPlugins() and coalesces onChange to rAF
   signal: ac.signal,
   gestures: [
     simultaneous(
-      pan({ axis: 'both', onMove: (e) => camera.pan(e.deltaX, e.deltaY) }),
-      pinch({ onMove: (e) => camera.zoomAt(e.deltaScale, e.focalX, e.focalY) }),
+      pan({ axis: 'both', onChange: (e) => camera.pan(e.deltaX, e.deltaY) }),
+      pinch({ onChange: (e) => camera.zoomAt(e.deltaScale, e.focalX, e.focalY) }),
     ),
     exclusive(
       tap({ taps: 2, onRecognize: () => camera.reset() }),
@@ -44,9 +39,8 @@ handle.update({ gestures: nextGestures });`,
   {
     id: 'sequence',
     label: 'Sequence (Hold → Pan)',
-    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
-    code: `import { sequence } from '@gestures/core';
-import { attach, standardPlugins, standardSensors } from '@gestures/dom';
+    install: 'pnpm add @gestures/dom @gestures/recognizers',
+    code: `import { attachSurface, sequence } from '@gestures/dom';
 import { hold, pan } from '@gestures/recognizers';
 
 const clearState = () => cardEl.classList.remove('pressing', 'lifted');
@@ -54,9 +48,7 @@ const clearState = () => cardEl.classList.remove('pressing', 'lifted');
 // Hold 300ms to lift a card, then hand the active contact straight to pan()
 // without lifting the finger (use axis: 'x' or touchActionMode: 'manual' if
 // native vertical page scroll must remain active on touchscreens):
-attach(cardEl, {
-  sensors: standardSensors(),
-  plugins: standardPlugins(),
+attachSurface(cardEl, {
   gestures: [
     sequence(
       hold({
@@ -68,7 +60,7 @@ attach(cardEl, {
       }),
       pan({
         axis: 'both',
-        onMove: (e) => cardEl.style.setProperty('--drag', \`\${e.totalX}px, \${e.totalY}px\`),
+        onChange: (e) => cardEl.style.setProperty('--drag', \`\${e.totalX}px, \${e.totalY}px\`),
         onEnd: clearState,
         onCancel: clearState,
       }),
@@ -79,10 +71,9 @@ attach(cardEl, {
   {
     id: 'react',
     label: 'React',
-    install: 'pnpm add @gestures/core @gestures/dom @gestures/recognizers',
+    install: 'pnpm add @gestures/dom @gestures/recognizers',
     code: `import { useEffect, useRef } from 'react';
-import { simultaneous } from '@gestures/core';
-import { attach, standardPlugins, standardSensors } from '@gestures/dom';
+import { attachSurface, simultaneous } from '@gestures/dom';
 import { pan, pinch } from '@gestures/recognizers';
 
 export function Canvas() {
@@ -91,12 +82,10 @@ export function Canvas() {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const handle = attach(el, {
-      sensors: standardSensors(),
-      plugins: standardPlugins(),
+    const handle = attachSurface(el, {
       gestures: simultaneous(
-        pan({ axis: 'both', onMove: (e) => console.log('pan', e.deltaX, e.deltaY) }),
-        pinch({ onMove: (e) => console.log('scale', e.scale) }),
+        pan({ axis: 'both', onChange: (e) => console.log('pan', e.deltaX, e.deltaY) }),
+        pinch({ onChange: (e) => console.log('scale', e.scale) }),
       ),
     });
     return () => handle.dispose();

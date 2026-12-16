@@ -1,3 +1,5 @@
+import { finiteOr, isFin } from './shared.js';
+
 export const IOS_DECEL_NORMAL = 0.998;
 export const IOS_DECEL_FAST = 0.99;
 
@@ -6,11 +8,9 @@ export interface DecaySample {
   readonly velocity: number;
 }
 
-export interface DecayBoundaryHit {
-  readonly hit: boolean;
-  readonly timeSec: number;
-  readonly velocity: number;
-}
+export type DecayBoundaryHit =
+  | { readonly hit: true; readonly timeMs: number; readonly velocity: number }
+  | { readonly hit: false };
 
 export interface AndroidSplineResult {
   readonly distance: number;
@@ -22,79 +22,64 @@ const INFLEXION = 0.35;
 
 const rateK = (d: number): number => -1000 * Math.log(Math.min(1 - 1e-6, Math.max(1e-6, d)));
 
-/** Analytical landing position for continuous iOS exponential decay. */
+/** Analytical landing position for continuous iOS exponential decay (velocity in px/s). */
 export function projectDecay(position: number, velocity: number, decelRate = IOS_DECEL_NORMAL): number {
-  if (!Number.isFinite(position) || !Number.isFinite(velocity) || !Number.isFinite(decelRate)) {
-    return Number.isFinite(position) ? position : 0;
-  }
+  if (!isFin(position) || !isFin(velocity) || !isFin(decelRate)) return finiteOr(position, 0);
   const out = position + velocity / rateK(decelRate);
-  return Number.isFinite(out) ? out : position;
+  return isFin(out) ? out : position;
 }
 
-/** Evaluates position and velocity at timeSec >= 0 under continuous iOS decay. */
+/** Evaluates position and velocity (px/s) at elapsed `timeMs >= 0` under continuous iOS decay. */
 export function sampleDecay(
   position: number,
   velocity: number,
-  timeSec: number,
+  timeMs: number,
   decelRate = IOS_DECEL_NORMAL,
 ): DecaySample {
-  if (!Number.isFinite(position) || !Number.isFinite(velocity) || !Number.isFinite(timeSec) || !Number.isFinite(decelRate)) {
-    return { value: Number.isFinite(position) ? position : 0, velocity: 0 };
+  if (!isFin(position) || !isFin(velocity) || !isFin(decelRate) || Number.isNaN(timeMs)) {
+    return { value: finiteOr(position, 0), velocity: 0 };
   }
-  if (timeSec <= 0) return { value: position, velocity };
+  if (timeMs <= 0) return { value: position, velocity };
+  // For timeMs === Infinity, Math.exp(-Infinity) === 0 converges naturally to asymptotic landing
   const k = rateK(decelRate);
-  const e = Math.exp(-k * timeSec);
-  return { value: position + (velocity / k) * (1 - e), velocity: velocity * e };
+  const e = Math.exp(-k * timeMs * 0.001);
+  const value = position + (velocity / k) * (1 - e);
+  return { value: isFin(value) ? value : position, velocity: velocity * e };
 }
 
-/** Exact time and impact velocity when an exponential decay trajectory reaches boundary. */
+/** Exact impact time (ms) and velocity (px/s) when an exponential decay trajectory reaches `boundary`. */
 export function decayHitBoundary(
   position: number,
   velocity: number,
   boundary: number,
   decelRate = IOS_DECEL_NORMAL,
 ): DecayBoundaryHit {
-  if (
-    !Number.isFinite(position) ||
-    !Number.isFinite(velocity) ||
-    !Number.isFinite(boundary) ||
-    !Number.isFinite(decelRate)
-  ) {
-    return { hit: false, timeSec: Infinity, velocity: 0 };
+  if (isFin(position) && isFin(velocity) && isFin(boundary) && isFin(decelRate)) {
+    const delta = boundary - position;
+    if (delta === 0) return { hit: true, timeMs: 0, velocity };
+    if (velocity !== 0 && delta * velocity > 0) {
+      const k = rateK(decelRate);
+      const rem = 1 - (k * delta) / velocity;
+      if (rem > 0) return { hit: true, timeMs: (-Math.log(rem) / k) * 1000, velocity: velocity * rem };
+    }
   }
-  const delta = boundary - position;
-  if (delta === 0) return { hit: true, timeSec: 0, velocity };
-  if (velocity === 0 || delta * velocity < 0) return { hit: false, timeSec: Infinity, velocity: 0 };
-  const k = rateK(decelRate);
-  const rem = 1 - (k * delta) / velocity;
-  if (!(rem > 0)) return { hit: false, timeSec: Infinity, velocity: 0 };
-  return { hit: true, timeSec: -Math.log(rem) / k, velocity: velocity * rem };
+  return { hit: false };
 }
 
-/** AOSP OverScroller super-linear power-law fling spline (distance ~ |v|^1.7363). */
+/** AOSP OverScroller super-linear power-law fling spline (distance ~ |v|^1.7363); defaults to CSS 96 ppi. */
 export function projectAndroidSpline(
   velocity: number,
   friction = 0.015,
-  ppi = 160,
+  ppi = 96,
 ): AndroidSplineResult {
-  if (
-    !Number.isFinite(velocity) ||
-    velocity === 0 ||
-    !Number.isFinite(friction) ||
-    !(friction > 0) ||
-    !Number.isFinite(ppi) ||
-    !(ppi > 0)
-  ) {
-    return { distance: 0, durationMs: 0 };
+  const fPhys = friction * ppi * (9.80665 * 39.37 * 0.84);
+  if (isFin(velocity) && velocity !== 0 && friction > 0 && ppi > 0 && isFin(fPhys) && fPhys > 0) {
+    const clamped = Math.max(1e-6, fPhys);
+    const l = Math.log((INFLEXION * Math.min(1e12, Math.abs(velocity))) / clamped);
+    const dm1 = DECEL_RATE - 1;
+    const distance = Math.sign(velocity) * clamped * Math.exp((DECEL_RATE / dm1) * l);
+    const durationMs = 1000 * Math.exp(l / dm1);
+    if (isFin(distance) && isFin(durationMs)) return { distance, durationMs };
   }
-  const phys = 9.80665 * 39.37 * ppi * 0.84;
-  const fPhys = Math.max(1e-6, friction * phys);
-  // Clamp extreme synthetic velocities so exp((DECEL_RATE / (DECEL_RATE - 1)) * l) stays finite
-  const vAbs = Math.min(1e12, Math.abs(velocity));
-  const l = Math.log((INFLEXION * vAbs) / fPhys);
-  const dm1 = DECEL_RATE - 1;
-  return {
-    distance: Math.sign(velocity) * fPhys * Math.exp((DECEL_RATE / dm1) * l),
-    durationMs: 1000 * Math.exp(l / dm1),
-  };
+  return { distance: 0, durationMs: 0 };
 }

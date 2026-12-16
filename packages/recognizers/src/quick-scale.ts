@@ -1,20 +1,23 @@
 import type {
   CancelReason,
+  GestureEmitState,
   InputFrame,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   TimerId,
 } from '@gestures/core';
-import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
+import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
 
 export interface QuickScalePayload {
   readonly scale: number;
   readonly deltaScale: number;
   readonly focalX: number;
   readonly focalY: number;
+  /** Per-frame vertical step delta in CSS px (0 on ended). */
   readonly deltaY: number;
+  /** Cumulative vertical drag displacement since activation in CSS px. */
+  readonly totalY: number;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -30,11 +33,13 @@ export interface QuickScaleOptions {
   readonly maxAngleDeg?: number;
   readonly sensitivity?: number;
   readonly invertY?: boolean;
+  readonly buttons?: readonly number[];
+  readonly allowCtrlPrimary?: boolean;
   readonly onStart?: (payload: QuickScalePayload) => void;
-  readonly onMove?: (payload: QuickScalePayload) => void;
+  readonly onChange?: (payload: QuickScalePayload) => void;
   readonly onEnd?: (payload: QuickScalePayload) => void;
   readonly onCancel?: (payload: { readonly reason: CancelReason }) => void;
-  readonly onSync?: (payload: QuickScalePayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: QuickScalePayload, state: GestureEmitState) => void;
 }
 
 /** One-handed tap-and-a-half vertical zoom (40..300ms ITI); aborts cleanly if released without dragging. */
@@ -50,7 +55,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   let dragStartX = 0;
   let dragStartY = 0;
   let dragOriginY = 0;
-  let lastDeltaY = 0;
+  let lastTotalY = 0;
   let lastScale = 1;
   let deviceKind = 'touch';
   let streamTrusted = true;
@@ -63,13 +68,11 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
 
   const reset = () => {
     stage = 'idle';
-    downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastDeltaY = 0;
+    downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastTotalY = 0;
     lastScale = 1;
     streamTrusted = true;
     timer = undefined;
   };
-
-  const handlers = makeHandlers<QuickScalePayload>(() => cfg);
 
   return {
     id,
@@ -82,15 +85,20 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       suppressNativeDrag: 'surface',
       minContacts: 1,
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as QuickScaleOptions) };
+      cfg = { ...(next as QuickScaleOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
-      if (frame.kind !== 'direct') return { state: stage === 'scaling' ? 'changed' : stage === 'idle' ? 'idle' : 'possible' };
+      const holdState = (): RecognizerResult<QuickScalePayload> => ({
+        state: stage === 'scaling' ? 'unchanged' : stage === 'idle' ? 'idle' : 'possible',
+      });
+      if (frame.kind !== 'direct') return holdState();
 
       const maxTapDur = cfg.maxTapDurationMs ?? 500;
       const maxIti = cfg.maxIntervalMs ?? 300;
@@ -100,7 +108,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       const sens = (cfg.sensitivity ?? 0.008) * (cfg.invertY ? -1 : 1);
 
       if (frame.phase === 'down') {
-        if (isMouseBlocked(frame)) return { state: stage === 'scaling' ? 'changed' : 'failed' };
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+          return { state: stage === 'scaling' ? 'unchanged' : 'failed' };
+        }
         if (frame.active.length > 1 || stage === 'scaling') {
           const was = stage === 'scaling';
           clearTimer(ctx);
@@ -137,7 +147,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           stage = 'tap2-down';
           focalX = dragStartX = pt.x;
           focalY = dragStartY = dragOriginY = pt.y;
-          lastDeltaY = 0;
+          lastTotalY = 0;
           lastScale = 1;
           return { state: 'possible' };
         }
@@ -168,29 +178,30 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             reset();
             return { state: 'failed' };
           }
-          // Subtract dragSlop along Y so scale starts smoothly from 1.0 with zero jump
           dragOriginY = dragStartY + Math.sign(dy) * dragSlop;
           stage = 'scaling';
           ctx.requestCapture(pt.epoch);
-          const effDy = pt.y - dragOriginY;
-          lastDeltaY = effDy;
-          const scale = Math.exp(effDy * sens);
+          const totalY = pt.y - dragOriginY;
+          const stepY = totalY - lastTotalY;
+          lastTotalY = totalY;
+          const scale = Math.exp(totalY * sens);
           const deltaScale = scale / lastScale;
           lastScale = scale;
           return {
             state: 'began',
-            payload: { scale, deltaScale, focalX, focalY, deltaY: effDy, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
+            payload: { scale, deltaScale, focalX, focalY, deltaY: stepY, totalY, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
           };
         }
         if (stage === 'scaling') {
-          const effDy = pt.y - dragOriginY;
-          lastDeltaY = effDy;
-          const scale = Math.exp(effDy * sens);
+          const totalY = pt.y - dragOriginY;
+          const stepY = totalY - lastTotalY;
+          lastTotalY = totalY;
+          const scale = Math.exp(totalY * sens);
           const deltaScale = scale / lastScale;
           lastScale = scale;
           return {
             state: 'changed',
-            payload: { scale, deltaScale, focalX, focalY, deltaY: effDy, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
+            payload: { scale, deltaScale, focalX, focalY, deltaY: stepY, totalY, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
           };
         }
         return { state: 'possible' };
@@ -215,7 +226,6 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           return { state: 'possible' };
         }
         if (stage === 'tap2-down') {
-          // Released without dragging -> abort cleanly!
           clearTimer(ctx);
           reset();
           return { state: 'failed' };
@@ -226,7 +236,8 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             deltaScale: 1,
             focalX,
             focalY,
-            deltaY: lastDeltaY,
+            deltaY: 0,
+            totalY: lastTotalY,
             timeStamp: frame.timeStamp,
             isTrusted: streamTrusted,
           };
@@ -238,7 +249,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
 
       if (frame.phase === 'cancel') {
         if (stage !== 'idle' && frame.active.length > 0) {
-          return { state: stage === 'scaling' ? 'changed' : 'possible' };
+          return { state: stage === 'scaling' ? 'unchanged' : 'possible' };
         }
         const was = stage === 'scaling';
         clearTimer(ctx);
@@ -246,7 +257,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         return { state: was ? 'cancelled' : 'failed' };
       }
 
-      return { state: stage === 'scaling' ? 'changed' : stage === 'idle' ? 'idle' : 'possible' };
+      return holdState();
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
       if (tid === timer) {
@@ -254,7 +265,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         reset();
         return { state: 'failed' };
       }
-      return { state: stage === 'scaling' ? 'changed' : 'possible' };
+      return { state: stage === 'scaling' ? 'unchanged' : 'possible' };
     },
     onCancel(_reason, ctx) {
       clearTimer(ctx);

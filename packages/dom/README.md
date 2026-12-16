@@ -1,24 +1,29 @@
 # @gestures/dom
 
-Browser ingestion, `attach()` host, opt-in `AttachPlugin` middleware (`coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `inputGuardsPlugin`, `rafSchedulePlugin`), unified sensors (`pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `forceTouchSensor`, `hoverSensor`, `pointerLockSensor`, `a11ySensor`), and CSS transform/zoom/writing-mode projectors.
+Browser ingestion, lean `attach()` (defaults to `[pointerSensor()]`), batteries-included `attachSurface()`, re-exported DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), opt-in `AttachPlugin` middleware (`standardPlugins`, `coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `inputGuardsPlugin`, `selectionArbiterPlugin`, `viewportStabilizerPlugin`, `rafSchedulePlugin`), unified sensors (`standardSensors`, `pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `forceTouchSensor`, `hoverSensor`, `pointerLockSensor`, `a11ySensor`), plus tree-shakeable subpaths `@gestures/dom/projectors` and `@gestures/dom/helpers`.
 
 ## Install
 
 ```bash
-pnpm add @gestures/core @gestures/dom @gestures/recognizers
+pnpm add @gestures/dom @gestures/recognizers
 ```
+
+## Subpaths
+
+- `@gestures/dom` — `attach`, `attachSurface`, `standardSensors`, `standardPlugins`, re-exported combinators, sensors, and plugins
+- `@gestures/dom/projectors` — `viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`, `computeContentRect`
+- `@gestures/dom/helpers` — `observeReducedMotion`, `observeDevicePixelRatio`, `onScrollEnd`, `scrubAnimation`, `releaseAnimation`, `regrabAnimation`, `bindDismiss`, `requestSmartPointerLock`, `focusInputSynchronously`, `dismissKeyboardWithoutJump`, `createDelegatedInkBridge`, `isPointInOrNearActiveSelection`
 
 ## Example
 
 ```ts
-import { attach, rafSchedulePlugin, standardPlugins, standardSensors } from '@gestures/dom';
+import { attachSurface, rafSchedulePlugin } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
 
-const handle = attach(el, {
-  sensors: standardSensors(),
-  plugins: [...standardPlugins(), rafSchedulePlugin()],
+const handle = attachSurface(el, {
+  plugins: [rafSchedulePlugin()],
   gestures: [
-    pan({ axis: 'x', onMove: (e) => console.log(e.deltaX) }),
+    pan({ axis: 'x', onChange: (e) => console.log(e.deltaX) }),
     tap({ onRecognize: () => console.log('tap') }),
   ],
 });

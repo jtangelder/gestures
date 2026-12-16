@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   asContactEpoch,
   asRecognizerId,
+  DuplicateRecognizerError,
   exclusive,
-  GestureGraphCycleError,
   GestureSession,
   race,
   sequence,
@@ -77,9 +77,9 @@ function makeStubRecognizer(
 }
 
 describe('Algebra & GestureSession (T10, T22–T24)', () => {
-  it('rejects cyclic / duplicate recognizer references in combinator trees', () => {
+  it('rejects duplicate recognizer references with DuplicateRecognizerError', () => {
     const a = makeStubRecognizer('dup');
-    expect(() => new GestureSession({ gestures: exclusive(a, a) })).toThrow(GestureGraphCycleError);
+    expect(() => new GestureSession({ gestures: exclusive(a, a) })).toThrow(DuplicateRecognizerError);
   });
 
   it('T22 & T24: exclusive(doubleTap, singleTap) defers dependent until blocker fails or cancels it on commit', () => {
@@ -189,7 +189,7 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     expect(emitted).toEqual(['hold:ended', 'pan:changed']);
   });
 
-  it('T10: calling dispose() inside onEmit does not throw or dispatch to remaining recognizers', () => {
+  it('T10: calling dispose() inside onEmit cancels live slot cleanly without dispatching to remaining recognizers', () => {
     const seen: string[] = [];
     const a = makeStubRecognizer('a', {
       onFrame: () => ({ state: 'began', payload: 'A' }),
@@ -201,16 +201,16 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     const session = new GestureSession({
       gestures: simultaneous(a, b),
       onEmit: (ev) => {
-        seen.push(ev.recognizerId);
-        if (ev.recognizerId === 'a') session.dispose();
+        seen.push(`${ev.recognizerId}:${ev.state}`);
+        if (ev.recognizerId === 'a' && ev.state === 'began') session.dispose();
       },
     });
 
     expect(() => session.dispatch(makeDownFrame(0))).not.toThrow();
-    expect(seen).toEqual(['a']);
+    expect(seen).toEqual(['a:began', 'a:cancelled']);
     // Subsequent dispatches after dispose are clean no-ops
     expect(() => session.dispatch(makeDownFrame(16))).not.toThrow();
-    expect(seen).toEqual(['a']);
+    expect(seen).toEqual(['a:began', 'a:cancelled']);
   });
 
   it('does not let a pending multi-tap ITI timer block immediate fresh drags or consecutive semantic actions', () => {
@@ -485,5 +485,124 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     s.dispatch(makeDownFrame(0));
     s.dispatch({ ...makeDownFrame(16), phase: 'move' });
     expect(fired).toEqual(['b:began']);
+  });
+
+  it('invokes onChange on both began and changed (synchronous for semantic), and fires onCancel on mid-drag dispose()', () => {
+    const log: string[] = [];
+    const deferred: unknown[] = [];
+    const rec: Recognizer<string> = {
+      id: asRecognizerId('drag'),
+      kind: 'drag',
+      policy: {},
+      handlers: {
+        onStart: (p) => log.push(`start:${p}`),
+        onChange: (p) => log.push(`change:${p}`),
+        onCancel: ({ reason }) => log.push(`cancel:${reason}`),
+      },
+      onFrame(f) {
+        if (f.kind === 'semantic' && f.action === 'nudge') return { state: 'changed', payload: 'nudge' };
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'p1' };
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'changed', payload: 'p2' };
+        return { state: 'unchanged' };
+      },
+      onCancel() {},
+      reset() {},
+    };
+    const s = new GestureSession({
+      gestures: [rec],
+      deferChange: (_id, payload) => {
+        deferred.push(payload);
+        return true;
+      },
+    });
+    expect(s.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 5, isTrusted: true })).toBe(true);
+    expect(log).toEqual(['change:nudge']);
+    expect(deferred).toEqual([]);
+
+    s.dispatch(makeDownFrame(10));
+    expect(log).toEqual(['change:nudge', 'start:p1', 'change:p1']);
+    s.dispatch({ ...makeDownFrame(26), phase: 'move' });
+    expect(deferred).toEqual(['p2']);
+
+    // Mid-drag dispose must fire onCancel({ reason: 'disposed' })
+    s.dispose();
+    expect(log).toEqual(['change:nudge', 'start:p1', 'change:p1', 'cancel:disposed']);
+  });
+
+  it('checks frame.changed trust on up, cancels with reconfigured on topology swap, and locks completed discrete sequence predecessor', () => {
+    const trustedFlags: boolean[] = [];
+    const tapRec = makeStubRecognizer('step1', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 't1' } : { state: 'possible' }),
+    });
+    const dragRec = makeStubRecognizer('step2', {
+      onFrame: (f) =>
+        f.kind === 'semantic' && f.action === 'nudge'
+          ? { state: 'changed', payload: 'sem' }
+          : f.kind === 'direct' && f.phase === 'down'
+            ? { state: 'began', payload: 'd2' }
+            : { state: 'possible' },
+    });
+    const emitted: string[] = [];
+    const s = new GestureSession({
+      gestures: sequence(tapRec, dragRec),
+      onEmit: (ev) => {
+        emitted.push(`${ev.recognizerId}:${ev.state}`);
+        trustedFlags.push(ev.isTrusted);
+      },
+    });
+    // Semantic action bypasses locked sequence step
+    expect(s.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 5, deltaY: 0, timeStamp: 1, isTrusted: true })).toBe(true);
+    expect(emitted).toEqual(['step2:changed']);
+
+    // Untrusted changed contact on phase: 'up' taints GestureSnapshot.isTrusted
+    const down = makeDownFrame(10);
+    s.dispatch(down);
+    const c0 = down.active[0];
+    if (!c0) throw new Error('contact');
+    s.dispatch({ ...down, phase: 'up', timeStamp: 20, active: [], changed: [{ ...c0, isTrusted: false }] });
+    expect(emitted).toEqual(['step2:changed', 'step1:ended']);
+    expect(trustedFlags[1]).toBe(false);
+
+    // Next stroke must run ONLY unlocked step2 (step1 locked)
+    s.dispatch(makeDownFrame(40));
+    expect(emitted).toEqual(['step2:changed', 'step1:ended', 'step2:began']);
+
+    // Topology swap cancels live step2 with 'reconfigured'
+    const reasons: CancelReason[] = [];
+    s.updateOptions({
+      onEmit: (ev) => {
+        if (ev.state === 'cancelled') reasons.push(ev.payload.reason);
+      },
+      gestures: [tapRec],
+    });
+    expect(reasons).toEqual(['reconfigured']);
+  });
+
+  it('handles re-entrant dispose() inside onStart and onCancel without duplicate cancels or re-entry', () => {
+    const events: string[] = [];
+    const drag: Recognizer<string> = {
+      ...makeStubRecognizer('drag', {
+        onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'go' } : { state: 'idle' }),
+      }),
+      handlers: {
+        onStart: () => {
+          events.push('onStart');
+          s.dispose();
+        },
+        onChange: () => events.push('onChange'),
+        onCancel: ({ reason }) => {
+          events.push(`onCancel:${reason}`);
+          s.dispose();
+        },
+      },
+    };
+    const s = new GestureSession({
+      gestures: drag,
+      onEmit: (ev) => events.push(`emit:${ev.state}`),
+    });
+
+    s.dispatch(makeDownFrame(0));
+    expect(s.isDisposed).toBe(true);
+    expect(events).toEqual(['emit:began', 'onStart', 'emit:cancelled', 'onCancel:disposed']);
   });
 });

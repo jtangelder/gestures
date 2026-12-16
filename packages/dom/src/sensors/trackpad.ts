@@ -1,12 +1,11 @@
-import {
-  readModifiers,
-  type AbortSignalLike,
-  type IndirectPinchFrame,
-  type IndirectScrollFrame,
-  type InputFrame,
-  type Sensor,
+import type {
+  AbortSignalLike,
+  IndirectPinchFrame,
+  IndirectScrollFrame,
+  InputFrame,
+  Sensor,
 } from '@gestures/core';
-import { claimedIndirect, getElementState } from '../sensor-state.js';
+import { bindPageVisibilityCancel, claimedIndirect, getElementState, readModifiers } from '../sensor-state.js';
 
 export interface TrackpadSensorOptions {
   readonly pixelsPerLine?: number;
@@ -24,7 +23,7 @@ interface DocCtrlTracker {
   ac: AbortController;
 }
 
-const CTRL_TRACKERS = new WeakMap<Document, DocCtrlTracker>();
+const CTRL_TRACKERS = /* @__PURE__ */ new WeakMap<Document, DocCtrlTracker>();
 
 function acquireCtrlTracker(doc: Document): { readonly isDown: () => boolean; release: () => void } {
   let tracker = CTRL_TRACKERS.get(doc);
@@ -36,22 +35,11 @@ function acquireCtrlTracker(doc: Document): { readonly isDown: () => boolean; re
     const onKey = (ev: Event) => {
       if ((ev as KeyboardEvent).key === 'Control') t.down = ev.type === 'keydown';
     };
-    const clear = () => {
-      t.down = false;
-    };
     if (win && typeof win.addEventListener === 'function') {
       win.addEventListener('keydown', onKey, { capture: true, passive: true, signal: ac.signal });
       win.addEventListener('keyup', onKey, { capture: true, passive: true, signal: ac.signal });
-      win.addEventListener('blur', clear, { passive: true, signal: ac.signal });
-      win.addEventListener('pagehide', clear, { passive: true, signal: ac.signal });
     }
-    doc.addEventListener(
-      'visibilitychange',
-      () => {
-        if (doc.visibilityState === 'hidden') clear();
-      },
-      { passive: true, signal: ac.signal },
-    );
+    bindPageVisibilityCancel(doc, () => { t.down = false; }, ac.signal);
     CTRL_TRACKERS.set(doc, (tracker = t));
   }
   tracker.refs++;
@@ -69,15 +57,18 @@ function acquireCtrlTracker(doc: Document): { readonly isDown: () => boolean; re
   };
 }
 
+const numOr = (v: number | undefined, fallback: number, allowZero?: boolean): number =>
+  v !== undefined && Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) ? v : fallback;
+
 /**
  * Hardened trackpad & mouse wheel sensor with W48 deltaMode-first read, W98 Shift+Wheel horizontal
  * mapping, Tick-#1 synchronous wheel interception + W89 passthrough latch, W50/W51 momentum classification,
  * W125 blur/pagehide/visibility cancel, and T82 null-projection rejection.
  */
 export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Element> {
-  const pxPerLine = options.pixelsPerLine ?? 40;
-  const idleMs = options.idleTimeoutMs ?? 150;
-  const discreteFactor = options.discreteZoomFactor ?? 1.12;
+  const pxPerLine = numOr(options.pixelsPerLine, 40);
+  const idleMs = numOr(options.idleTimeoutMs, 150, true);
+  const discreteFactor = numOr(options.discreteZoomFactor, 1.12);
 
   return {
     id: 'trackpad',
@@ -315,18 +306,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       target.addEventListener('wheel', onWheel, { passive: false, signal: controller.signal });
 
       // W125: Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
-      const onDrop = (ev: Event) => finishSession('cancel', ev.timeStamp);
-      if (win && typeof win.addEventListener === 'function') {
-        win.addEventListener('blur', onDrop, { passive: true, signal: controller.signal });
-        win.addEventListener('pagehide', onDrop, { passive: true, signal: controller.signal });
-      }
-      doc.addEventListener(
-        'visibilitychange',
-        (ev) => {
-          if (doc.visibilityState === 'hidden') onDrop(ev);
-        },
-        { passive: true, signal: controller.signal },
-      );
+      bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), controller.signal);
 
       signal.addEventListener(
         'abort',

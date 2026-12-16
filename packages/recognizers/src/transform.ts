@@ -2,17 +2,17 @@ import type {
   ActivationSeed,
   CancelReason,
   DeviceKind,
+  GestureEmitState,
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { isDirectFrameTrusted, isMouseBlocked, makeHandlers, makeRecognizerId } from './shared.js';
+import { isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
 
 export interface TransformState {
   readonly x: number;
@@ -31,6 +31,7 @@ export interface TransformPayload extends TransformState {
   readonly pointers: number;
   readonly modality: 'direct' | 'indirect' | 'semantic';
   readonly deviceKind: DeviceKind | 'indirect' | 'semantic';
+  readonly boundary?: 'min' | 'max';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -43,20 +44,22 @@ export interface TransformOptions {
   readonly allowRotate?: boolean;
   readonly allowSinglePointerPan?: boolean;
   readonly minSpanPx?: number;
-  /** Allowed mouse button indices for single-pointer pan (default: [0] primary only; W99). */
+  /** Allowed mouse button indices for single-pointer pan (default: [0] primary only). */
   readonly buttons?: readonly number[];
-  /** Allow macOS Ctrl + Left-Drag to pan (default: false; W99). */
+  /** Allow macOS Ctrl + Left-Drag to pan (default: false). */
   readonly allowCtrlPrimary?: boolean;
   readonly acceptWheel?: boolean;
   readonly acceptMomentum?: boolean;
   readonly acceptIndirect?: boolean;
   readonly acceptSemantic?: boolean;
   readonly onStart?: (payload: TransformPayload) => void;
-  readonly onMove?: (payload: TransformPayload) => void;
+  readonly onChange?: (payload: TransformPayload) => void;
   readonly onEnd?: (payload: TransformPayload) => void;
   readonly onCancel?: (payload: { readonly reason: CancelReason }) => void;
-  readonly onSync?: (payload: TransformPayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: TransformPayload, state: GestureEmitState) => void;
 }
+
+const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
 
 /** Unified 2D affine pan+pinch+rotate camera manipulator with pre-clamped focal math (zero zoom-limit drift). */
 export function transform(options: TransformOptions = {}): Recognizer<TransformPayload> {
@@ -64,10 +67,10 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   let cfg: TransformOptions = { ...options };
   const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
 
-  let camX = cfg.initial?.x ?? 0;
-  let camY = cfg.initial?.y ?? 0;
-  let camScale = cfg.initial?.scale ?? 1;
-  let camRot = cfg.initial?.rotationRad ?? 0;
+  let camX = finiteOr(cfg.initial?.x, 0);
+  let camY = finiteOr(cfg.initial?.y, 0);
+  let camScale = cfg.initial?.scale !== undefined && Number.isFinite(cfg.initial.scale) && cfg.initial.scale > 0 ? cfg.initial.scale : 1;
+  let camRot = finiteOr(cfg.initial?.rotationRad, 0);
 
   let activeMode: 'none' | 'direct' | 'indirect' = 'none';
   let hasPrevFocal = false;
@@ -84,7 +87,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     dScaleRaw: number,
     dRotRaw: number,
   ): { readonly dx: number; readonly dy: number; readonly effScale: number; readonly effRot: number } => {
-    const minS = Math.max(1e-4, cfg.minScale ?? 1e-4);
+    const minS = Math.max(1e-4, finiteOr(cfg.minScale, 1e-4));
     const maxS = cfg.maxScale !== undefined && Number.isFinite(cfg.maxScale) ? Math.max(minS, cfg.maxScale) : Infinity;
     const dScale = Number.isFinite(dScaleRaw) && dScaleRaw > 0 ? dScaleRaw : 1;
     const dRot = cfg.allowRotate === false || !Number.isFinite(dRotRaw) ? 0 : dRotRaw;
@@ -123,6 +126,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     modality: TransformPayload['modality'],
     timeStamp: number,
     isTrusted: boolean,
+    boundary?: 'min' | 'max',
   ): TransformPayload => ({
     x: camX,
     y: camY,
@@ -137,11 +141,10 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     pointers,
     modality,
     deviceKind: modality === 'direct' ? deviceKind : modality,
+    ...(boundary !== undefined ? { boundary } : {}),
     timeStamp,
     isTrusted,
   });
-
-  const handlers = makeHandlers<TransformPayload>(() => cfg);
 
   return {
     id,
@@ -155,23 +158,25 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
         ...(cfg.buttons?.includes(1) ? { suppressMiddleClickAutoscroll: true } : {}),
-        requireTick1Wheel: cfg.acceptIndirect !== false && cfg.acceptWheel !== false,
+        requireTick1Wheel: cfg.acceptWheel ?? cfg.acceptIndirect !== false,
         requireSafariGesture: cfg.acceptIndirect !== false,
         minContacts: cfg.allowSinglePointerPan === false ? 2 : 1,
       };
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as TransformOptions) };
-      if (cfg.minSpanPx !== undefined) geom.setMinSpan(cfg.minSpanPx);
+      cfg = { ...(next as TransformOptions) };
+      geom.setMinSpanPx(cfg.minSpanPx ?? 16);
     },
     shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {
-      if (cfg.acceptIndirect === false) return 'passthrough';
-      if (frame.modality === 'pinch') return 'intercept';
-      if (frame.modality === 'scroll' && cfg.acceptWheel !== false && (!frame.isMomentum || Boolean(cfg.acceptMomentum))) {
+      if (frame.modality === 'pinch' && cfg.acceptIndirect !== false) return 'intercept';
+      const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
+      if (frame.modality === 'scroll' && wheelAllowed && (!frame.isMomentum || Boolean(cfg.acceptMomentum))) {
         return 'intercept';
       }
       return 'passthrough';
@@ -188,15 +193,18 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
-      const isActive = activeMode !== 'none';
+      const holdState = (): RecognizerResult<TransformPayload> => ({ state: activeMode !== 'none' ? 'unchanged' : 'idle' });
       if (frame.kind === 'semantic') {
-        if (cfg.acceptSemantic === false) return { state: isActive ? 'changed' : 'idle' };
+        if (cfg.acceptSemantic === false) return holdState();
         const cx = ctx.metrics.width * 0.5;
         const cy = ctx.metrics.height * 0.5;
         if (frame.action === 'nudge') {
           camX += frame.deltaX;
           camY += frame.deltaY;
-          return { state: 'changed', payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, cx, cy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
+          return {
+            state: 'changed',
+            payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, cx, cy, 0, 'semantic', frame.timeStamp, frame.isTrusted, frame.boundary),
+          };
         }
         if (frame.action === 'zoom') {
           const fx = frame.x ?? cx;
@@ -205,15 +213,16 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           return { state: 'changed', payload: makePayload(s.dx, s.dy, s.effScale, 0, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
         }
         if (frame.action === 'rotate') {
-          const s = applyStep(cx, cy, cx, cy, 1, frame.deltaRotationRad);
-          return { state: 'changed', payload: makePayload(s.dx, s.dy, 1, s.effRot, cx, cy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
+          const fx = frame.x ?? cx;
+          const fy = frame.y ?? cy;
+          const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad);
+          return { state: 'changed', payload: makePayload(s.dx, s.dy, 1, s.effRot, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
         }
-        return { state: isActive ? 'changed' : 'idle' };
+        return holdState();
       }
 
       if (frame.kind === 'indirect') {
-        if (cfg.acceptIndirect === false) return { state: isActive ? 'changed' : 'idle' };
-        if (activeMode === 'direct') return { state: 'changed' };
+        if (activeMode === 'direct') return { state: 'unchanged' };
         if (frame.phase === 'cancel' || frame.phase === 'end') {
           if (activeMode !== 'indirect') return { state: 'idle' };
           const fx = 'x' in frame ? frame.x : 0;
@@ -221,10 +230,10 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           const trusted = streamTrusted && frame.isTrusted;
           const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, trusted);
           resetGesture();
-          return { state: frame.phase === 'cancel' ? 'cancelled' : 'ended', payload };
+          return frame.phase === 'cancel' ? { state: 'cancelled' } : { state: 'ended', payload };
         }
         const first = activeMode === 'none';
-        if (frame.modality === 'pinch') {
+        if (frame.modality === 'pinch' && cfg.acceptIndirect !== false) {
           streamTrusted = streamTrusted && frame.isTrusted;
           if (first && Math.abs(frame.deltaScale - 1) < 1e-6 && Math.abs(frame.deltaRotationRad ?? 0) < 1e-6) {
             return { state: 'possible' };
@@ -236,7 +245,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
           };
         }
-        if (frame.modality === 'rotate') {
+        if (frame.modality === 'rotate' && cfg.acceptIndirect !== false) {
           streamTrusted = streamTrusted && frame.isTrusted;
           if (first && Math.abs(frame.deltaRotationRad) < 1e-6) return { state: 'possible' };
           activeMode = 'indirect';
@@ -246,7 +255,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             payload: makePayload(s.dx, s.dy, 1, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
           };
         }
-        if (frame.modality === 'scroll' && cfg.acceptWheel !== false) {
+        const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
+        if (frame.modality === 'scroll' && wheelAllowed) {
           if (frame.isMomentum && !cfg.acceptMomentum) {
             if (activeMode === 'indirect') {
               const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted);
@@ -258,7 +268,6 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           if (first && frame.deltaX === 0 && frame.deltaY === 0) return { state: 'idle' };
           streamTrusted = streamTrusted && frame.isTrusted;
           activeMode = 'indirect';
-          // Negate W3C wheel scroll delta into handle/camera displacement to match direct-touch polarity
           const dx = -frame.deltaX;
           const dy = -frame.deltaY;
           camX += dx;
@@ -268,16 +277,16 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             payload: makePayload(dx, dy, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
           };
         }
-        return { state: isActive ? 'changed' : 'idle' };
+        return holdState();
       }
 
-      if (frame.kind !== 'direct') return { state: isActive ? 'changed' : 'idle' };
-      if (activeMode === 'indirect') return { state: 'changed' };
+      if (frame.kind !== 'direct') return holdState();
+      if (activeMode === 'indirect') return { state: 'unchanged' };
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
 
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          return { state: activeMode === 'direct' ? 'changed' : 'failed' };
+          return { state: activeMode === 'direct' ? 'unchanged' : 'failed' };
         }
         if (frame.active.length >= minPtrs) {
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -287,11 +296,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           prevFY = snap.centroidY;
           hasPrevFocal = true;
         }
-        return { state: activeMode === 'direct' ? 'changed' : 'possible' };
+        return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (frame.active.length < minPtrs) return { state: activeMode === 'direct' ? 'changed' : 'possible' };
+        if (frame.active.length < minPtrs) return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
         if (!hasPrevFocal) {
@@ -319,7 +328,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           const snap = geom.update(frame.active);
           prevFX = snap.centroidX;
           prevFY = snap.centroidY;
-          return { state: activeMode === 'direct' ? 'changed' : 'possible' };
+          return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         }
         if (activeMode === 'direct') {
           const trusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -336,14 +345,14 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           const snap = geom.update(frame.active);
           prevFX = snap.centroidX;
           prevFY = snap.centroidY;
-          return { state: activeMode === 'direct' ? 'changed' : 'possible' };
+          return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         }
         const was = activeMode === 'direct';
         resetGesture();
         return { state: was ? 'cancelled' : 'failed' };
       }
 
-      return { state: activeMode === 'direct' ? 'changed' : 'idle' };
+      return holdState();
     },
     onCancel() {
       resetGesture();

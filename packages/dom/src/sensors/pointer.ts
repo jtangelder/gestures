@@ -1,6 +1,5 @@
 import {
   asContactEpoch,
-  readModifiers,
   type AbortSignalLike,
   type CancelReason,
   type ContactEpoch,
@@ -11,16 +10,22 @@ import {
   type Sensor,
 } from '@gestures/core';
 import { getDocumentDispatcher, type DispatcherListener } from '../dispatcher.js';
-import { adjustDocumentTouchCount, getElementState, recordDocumentTouchTime } from '../sensor-state.js';
+import {
+  adjustDocumentTouchCount,
+  docNow,
+  getElementState,
+  readModifiers,
+  recordDocumentTouchTime,
+} from '../sensor-state.js';
 
-export const MAX_ACTIVE_CONTACTS = 32;
-export const MAX_COALESCED_PER_FRAME = 32;
+const MAX_ACTIVE_CONTACTS = 32;
+const MAX_COALESCED_PER_FRAME = 32;
 // W3C Pointer Events L3 button bitmask (32) and button index (5) for active stylus eraser end
 const BUTTONS_ERASER_MASK = 32;
 const BUTTON_ERASER = 5;
 const HALF_PI = Math.PI / 2;
 const COALESCED_BUCKET_MS = 4;
-const EMPTY_CONTACTS: readonly DirectContact[] = Object.freeze([]);
+const EMPTY_CONTACTS: readonly DirectContact[] = [];
 
 export interface PointerSensorOptions {
   readonly allowedDeviceKinds?: readonly DeviceKind[];
@@ -36,7 +41,7 @@ const isMouseOrPen = (kind: DeviceKind): boolean => kind === 'mouse' || kind ===
 // E4: empty pointerType represents an unrecognized device kind, never mislabeled as mouse
 const deviceKindOf = (event: PointerEvent): DeviceKind => (event.pointerType || 'unknown') as DeviceKind;
 
-/** W01 / W115: avoids false flat-pen altitudeAngle===0 when tilt/azimuth are absent. */
+/** W01 / W115: avoids false flat-pen altitudeAngle===0 when tilt/azimuth are absent (internal to pointer/hover sensors). */
 export function normalizeAltitudeAngle(event: ExtendedPointerEvent): number {
   const raw = event.altitudeAngle;
   if (raw && raw > 0) return raw;
@@ -46,7 +51,7 @@ export function normalizeAltitudeAngle(event: ExtendedPointerEvent): number {
 
 let epochSeq = 0;
 // Share one ContactEpoch per native pointerdown event so nested surfaces arbitrate the same contact
-const eventEpochs = new WeakMap<Event, ContactEpoch>();
+const eventEpochs = /* @__PURE__ */ new WeakMap<Event, ContactEpoch>();
 
 /**
  * Hardened Pointer Events L3 sensor with W02 stale primary purge, T03 synthetic cancel coords,
@@ -101,7 +106,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         // Monotonic trust: once an epoch is untrusted, never upgrade back to trusted
         const isTrusted = (trustedOverride ?? event.isTrusted) && (prev ? prev.isTrusted : true);
 
-        return {
+        const contact: DirectContact = {
           epoch,
           pointerId: event.pointerId,
           deviceKind,
@@ -121,10 +126,11 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           button: event.button,
           buttons: event.buttons,
           isEraser,
-          ...(persistentDeviceId ? { persistentDeviceId } : {}),
           timeStamp: prev ? Math.max(prev.timeStamp, event.timeStamp) : event.timeStamp,
           isTrusted,
         };
+        if (persistentDeviceId) (contact as { persistentDeviceId?: number }).persistentDeviceId = persistentDeviceId;
+        return contact;
       };
 
       const syncCounts = () => {
@@ -134,48 +140,39 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           if (contact.deviceKind === 'touch') nextTouches++;
           else if (contact.deviceKind === 'pen') nextPens++;
         }
-        const touchDelta = nextTouches - trackedTouches;
-        if (touchDelta !== 0) {
+        if (nextTouches !== trackedTouches) {
+          const delta = nextTouches - trackedTouches;
           trackedTouches = nextTouches;
-          elState.activeTouchCount = Math.max(0, (elState.activeTouchCount ?? 0) + touchDelta);
-          adjustDocumentTouchCount(doc, touchDelta);
+          elState.activeTouchCount = Math.max(0, (elState.activeTouchCount ?? 0) + delta);
+          adjustDocumentTouchCount(doc, delta);
         }
-        const penDelta = nextPens - trackedPens;
-        if (penDelta !== 0) {
+        if (nextPens !== trackedPens) {
+          elState.activePenCount = Math.max(0, (elState.activePenCount ?? 0) + (nextPens - trackedPens));
           trackedPens = nextPens;
-          elState.activePenCount = Math.max(0, (elState.activePenCount ?? 0) + penDelta);
         }
         dispatcher.setActive(onDocumentEvent, contactsByKey.size > 0, target);
       };
 
-      const releaseCapture = (key: string, contact?: DirectContact) => {
-        if (!capturedKeys.delete(key)) return;
-        const pid = contact?.pointerId;
-        if (pid !== undefined && typeof target.releasePointerCapture === 'function') {
+      const dropContact = (key: string, contact = contactsByKey.get(key)): boolean => {
+        if (capturedKeys.delete(key) && contact) {
           try {
-            if (typeof target.hasPointerCapture !== 'function' || target.hasPointerCapture(pid)) {
-              target.releasePointerCapture(pid);
+            if (!target.hasPointerCapture || target.hasPointerCapture(contact.pointerId)) {
+              target.releasePointerCapture?.(contact.pointerId);
             }
           } catch {
             // Non-fatal if target was detached or capture already released by the UA
           }
         }
-      };
-
-      const removeKey = (key: string) => {
-        const prev = contactsByKey.get(key);
-        releaseCapture(key, prev);
         startMaskByKey.delete(key);
-        if (contactsByKey.delete(key)) syncCounts();
+        return contactsByKey.delete(key);
       };
 
       const clearAll = () => {
-        for (const [key, contact] of contactsByKey) releaseCapture(key, contact);
-        contactsByKey.clear();
-        startMaskByKey.clear();
-        capturedKeys.clear();
+        for (const [key, contact] of contactsByKey) dropContact(key, contact);
         syncCounts();
       };
+
+      const allTrusted = (list: readonly DirectContact[]): boolean => list.every((c) => c.isTrusted);
 
       const emit = (
         phase: DirectContactFrame['phase'],
@@ -184,25 +181,21 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         coalesced: DirectContact[] = changed,
         cancelReason?: CancelReason,
       ) => {
-        const first = changed[0] as DirectContact;
         const active = [...contactsByKey.values()];
-        const trusted =
-          (event ? event.isTrusted : true) &&
-          changed.every((c) => c.isTrusted) &&
-          active.every((c) => c.isTrusted);
-        sink({
+        const frame: DirectContactFrame = {
           kind: 'direct',
           phase,
-          timeStamp: first.timeStamp,
+          timeStamp: (changed[0] as DirectContact).timeStamp,
           changed,
           active,
           coalesced,
           predicted: EMPTY_CONTACTS,
-          isTrusted: trusted,
+          isTrusted: (event?.isTrusted ?? true) && allTrusted(changed) && allTrusted(active),
           modifiers: event ? readModifiers(event) : 0,
-          ...(cancelReason ? { cancelReason } : {}),
           nativeEvent: event,
-        });
+        };
+        if (cancelReason) (frame as { cancelReason?: CancelReason }).cancelReason = cancelReason;
+        sink(frame);
       };
 
       /** T03: Synthesize cancel coordinates from last valid sample (never bogus browser (0, 0)). */
@@ -217,15 +210,16 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         let hadTouch = false;
         for (const [key, contact] of entries) {
           if (contact.deviceKind === 'touch') hadTouch = true;
-          releaseCapture(key, contact);
-          startMaskByKey.delete(key);
-          contactsByKey.delete(key);
+          dropContact(key, contact);
           cancelled.push({ ...contact, buttons: 0, timeStamp: Math.max(contact.timeStamp, timeStamp) });
         }
         if (hadTouch) recordDocumentTouchTime(doc, timeStamp);
         syncCounts();
         emit('cancel', cancelled, event, cancelled, reason);
       };
+
+      const cancelOne = (key: string, contact: DirectContact, event: PointerEvent, reason: CancelReason = 'platform-cancel') =>
+        cancelEntries([[key, contact]], reason, event.timeStamp, event);
 
       /** W101 / T68: single-pass >=4ms time-bucketed coalesced downsampling preserving oldest [0] and newest [last]. */
       const extractCoalesced = (event: ExtendedPointerEvent, prev: DirectContact, next: DirectContact): DirectContact[] => {
@@ -267,24 +261,22 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         }
       };
       (elState.captureCallbacks ??= new Set()).add(captureCb);
-      elState.captureEpoch = captureCb;
 
       const onDocumentEvent: DispatcherListener = (event, cancelReason, cancelTime, onlyNonTouch) => {
         // Global cancellation (window blur, pagehide, visibilitychange, pointerlockchange, IME, unprevented contextmenu)
         if (!event) {
-          if (!contactsByKey.size) return;
-          const timeStamp = cancelTime ?? (doc.defaultView?.performance ?? globalThis.performance)?.now() ?? 0;
-          const matching = [...contactsByKey.entries()].filter(
-            ([, contact]) => !onlyNonTouch || contact.deviceKind !== 'touch',
+          cancelEntries(
+            [...contactsByKey].filter(([, contact]) => !onlyNonTouch || contact.deviceKind !== 'touch'),
+            cancelReason ?? 'platform-cancel',
+            cancelTime ?? docNow(doc),
           );
-          cancelEntries(matching, cancelReason ?? 'platform-cancel', timeStamp);
           return;
         }
 
         const eventType = event.type;
         // W5: Detaching target while multi-touch is active cancels ALL tracked contacts on this surface
-        if (eventType === 'lostpointercapture' && !target.isConnected && contactsByKey.size > 0) {
-          cancelEntries([...contactsByKey.entries()], 'lost-capture', event.timeStamp, event);
+        if (eventType === 'lostpointercapture' && !target.isConnected) {
+          cancelEntries([...contactsByKey], 'lost-capture', event.timeStamp, event);
           return;
         }
 
@@ -310,7 +302,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             ? !(canChord && buttons && (startMask === 0 || (buttons & startMask) !== 0))
             : canChord && startMask !== 0 && buttons !== 0 && (buttons & startMask) === 0;
           if (primaryReleased) {
-            removeKey(key);
+            if (dropContact(key)) syncCounts();
             elState.lastPointerUpTime = event.timeStamp;
             if (deviceKind === 'touch') recordDocumentTouchTime(doc, event.timeStamp);
             emit('up', [next], event);
@@ -318,7 +310,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           }
           if (!isUp && canChord && !buttons && prev.buttons) {
             // Mouse/pen button released outside the window while uncaptured -> cancel cleanly (W7)
-            cancelEntries([[key, prev]], 'platform-cancel', event.timeStamp, event);
+            cancelOne(key, prev, event);
             return;
           }
 
@@ -327,99 +319,95 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           const coalesced = isUp ? [next] : extractCoalesced(extEvent, prev, next);
           emit(isChord ? 'chord' : 'move', [next], event, coalesced);
         } else if (eventType === 'pointercancel') {
-          cancelEntries([[key, prev]], 'platform-cancel', event.timeStamp, event);
+          cancelOne(key, prev, event);
         } else {
           // lostpointercapture: reap detached nodes (W5), detached child target === doc, or surface capture loss
-          const rawTarget = event.target as Node | null;
-          const pathTarget = (event.composedPath?.()[0] ?? null) as Node | null;
-          const eventTarget = pathTarget && pathTarget !== doc ? pathTarget : rawTarget;
+          const pathTarget = event.composedPath?.()[0] as Node | undefined;
+          const eventTarget = pathTarget && pathTarget !== doc ? pathTarget : (event.target as Node | null);
           if (
             eventTarget?.isConnected === false ||
             eventTarget === doc ||
             (eventTarget === target && capturedKeys.has(key))
           ) {
-            cancelEntries([[key, prev]], 'lost-capture', event.timeStamp, event);
+            cancelOne(key, prev, event, 'lost-capture');
           }
         }
       };
 
-      target.addEventListener(
-        'pointerdown',
-        (raw) => {
-          const event = raw as ExtendedPointerEvent;
-          // W119 / T78: Silent cross-document adoption recovery if adoptNode() moved target without calling handle.adopt()
-          if (target.ownerDocument && target.ownerDocument !== doc) {
-            clearAll();
-            doc = target.ownerDocument;
-            dispatcher = getDocumentDispatcher(doc);
-            elState.projector?.invalidate?.();
-          }
+      const onPointerDown = (raw: Event) => {
+        const event = raw as ExtendedPointerEvent;
+        // W119 / T78: Silent cross-document adoption recovery if adoptNode() moved target without calling handle.adopt()
+        if (target.ownerDocument && target.ownerDocument !== doc) {
+          clearAll();
+          doc = target.ownerDocument;
+          dispatcher = getDocumentDispatcher(doc);
+          elState.projector?.invalidate?.();
+        }
 
-          const deviceKind = deviceKindOf(event);
-          if ((allowedKinds && !allowedKinds.includes(deviceKind)) || dispatcher.isBlocked(event, target)) return;
+        const deviceKind = deviceKindOf(event);
+        if ((allowedKinds && !allowedKinds.includes(deviceKind)) || dispatcher.isBlocked(event, target)) return;
 
-          elState.lastPointerType = deviceKind;
-          elState.lastPointerDownTime = event.timeStamp;
-          if (deviceKind === 'touch') recordDocumentTouchTime(doc, event.timeStamp);
+        // Cold-boundary projector sync before normalizing contact #1 (zero pointermove reflows)
+        elState.projector?.sync?.();
 
-          const key = `${deviceKind}:${event.pointerId}`;
-          const existing = contactsByKey.get(key);
-          if (existing) {
-            if (existing.isTrusted && !event.isTrusted) return;
-            if (isMouseOrPen(deviceKind)) {
-              const next = normalize(event, existing.epoch, existing);
-              if (next) {
-                contactsByKey.set(key, next);
-                emit('chord', [next], event);
-              }
-              return;
+        elState.lastPointerType = deviceKind;
+        elState.lastMouseButton = deviceKind === 'mouse' ? event.button : -1;
+        elState.lastPointerDownTime = event.timeStamp;
+        if (deviceKind === 'touch') recordDocumentTouchTime(doc, event.timeStamp);
+
+        const canReplace = (c: DirectContact) => event.isTrusted || !c.isTrusted;
+        const key = `${deviceKind}:${event.pointerId}`;
+        const existing = contactsByKey.get(key);
+        if (existing) {
+          if (!canReplace(existing)) return;
+          if (isMouseOrPen(deviceKind)) {
+            const next = normalize(event, existing.epoch, existing);
+            if (next) {
+              contactsByKey.set(key, next);
+              emit('chord', [next], event);
             }
-            cancelEntries([[key, existing]], 'platform-cancel', event.timeStamp, event);
+            return;
           }
+          cancelOne(key, existing, event);
+        }
 
-          // W2: A fresh primary down of a deviceKind invalidates stale stranded primary contacts of that deviceKind (preserving non-primary finger-walking)
-          if (event.isPrimary) {
-            const stale = [...contactsByKey.entries()].filter(
+        // W2: A fresh primary down of a deviceKind invalidates stale stranded primary contacts of that deviceKind (preserving non-primary finger-walking)
+        if (event.isPrimary) {
+          cancelEntries(
+            [...contactsByKey].filter(
               ([trackedKey, contact]) =>
-                trackedKey !== key &&
-                contact.isPrimary &&
-                contact.deviceKind === deviceKind &&
-                (event.isTrusted || !contact.isTrusted),
-            );
-            if (stale.length > 0) cancelEntries(stale, 'platform-cancel', event.timeStamp, event);
-          }
+                trackedKey !== key && contact.isPrimary && contact.deviceKind === deviceKind && canReplace(contact),
+            ),
+            'platform-cancel',
+            event.timeStamp,
+            event,
+          );
+        }
 
-          // W124: Evict oldest contact with explicit cancel frame when active count hits MAX_ACTIVE_CONTACTS
-          if (contactsByKey.size >= MAX_ACTIVE_CONTACTS) {
-            let victim: readonly [string, DirectContact] | undefined;
-            for (const entry of contactsByKey) {
-              if (event.isTrusted || !entry[1].isTrusted) {
-                victim = entry;
-                break;
-              }
-            }
-            if (!victim) return;
-            cancelEntries([victim], 'platform-cancel', event.timeStamp, event);
-          }
+        // W124: Evict oldest contact with explicit cancel frame when active count hits MAX_ACTIVE_CONTACTS
+        if (contactsByKey.size >= MAX_ACTIVE_CONTACTS) {
+          const victim = [...contactsByKey].find(([, c]) => canReplace(c));
+          if (!victim) return;
+          cancelOne(victim[0], victim[1], event);
+        }
 
-          let epoch = eventEpochs.get(event);
-          if (!epoch) eventEpochs.set(event, (epoch = asContactEpoch(++epochSeq)));
-          const contact = normalize(event, epoch);
-          if (!contact) return;
-          contactsByKey.set(key, contact);
-          if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, event.buttons);
-          syncCounts();
-          emit('down', [contact], event);
-        },
-        { passive: true, signal: signal as AbortSignal },
-      );
+        let epoch = eventEpochs.get(event);
+        if (!epoch) eventEpochs.set(event, (epoch = asContactEpoch(++epochSeq)));
+        const contact = normalize(event, epoch);
+        if (!contact) return;
+        contactsByKey.set(key, contact);
+        if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, event.buttons);
+        syncCounts();
+        emit('down', [contact], event);
+      };
 
+      target.addEventListener('pointerdown', onPointerDown, { passive: true });
       signal.addEventListener(
         'abort',
         () => {
+          target.removeEventListener('pointerdown', onPointerDown);
           clearAll();
           elState.captureCallbacks?.delete(captureCb);
-          if (elState.captureEpoch === captureCb) elState.captureEpoch = null;
         },
         { once: true },
       );

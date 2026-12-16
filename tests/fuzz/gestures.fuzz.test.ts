@@ -51,7 +51,7 @@ function createFullGestureTree(): GestureNode {
     exclusive(tap({ id: 'dbl', taps: 2 }), tap({ id: 'single', taps: 1 })),
     simultaneous(
       pan({ id: 'pan', axis: 'both', slopPx: 10 }),
-      pinch({ id: 'pinch', scaleThreshold: 0.05 }),
+      pinch({ id: 'pinch', scaleSlop: 0.05 }),
       rotate({ id: 'rotate', minAngleDeg: 6 }),
     ),
     swipe({ id: 'swipe' }),
@@ -247,7 +247,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
     fc.assert(
       fc.property(arbPinchIntent(), (intent) => {
         const clock = createManualClock(0);
-        const gestures = pinch({ scaleThreshold: 0.08, slopPx: 8 });
+        const gestures = pinch({ scaleSlop: 0.08, slopPx: 8 });
         const oracle = new GestureOracle(gestures);
         const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
 
@@ -305,7 +305,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
       fc.property(arbMultiPointerRebaseIntent(), (intent) => {
         const clock = createManualClock(0);
         const gestures = simultaneous(
-          pinch({ scaleThreshold: 0.05, slopPx: 4 }),
+          pinch({ scaleSlop: 0.05, slopPx: 4 }),
           rotate({ minAngleDeg: 5, arcSlopPx: 6 }),
           pan({ axis: 'both', slopPx: 6 }),
         );
@@ -404,7 +404,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
           const clock = createManualClock(0);
           const pool: GestureNode[] = [
             pan({ id: 'p', axis: 'both', slopPx: 8 }),
-            pinch({ id: 'z', scaleThreshold: 0.05 }),
+            pinch({ id: 'z', scaleSlop: 0.05 }),
             rotate({ id: 'r', minAngleDeg: 5 }),
             hold({ id: 'h', delayMs: 80 }),
           ];
@@ -454,7 +454,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
             const clock = createManualClock(0);
             const tree = simultaneous(
               pan({ id: 'p', axis: 'both', slopPx: 10 }),
-              pinch({ id: 'z', scaleThreshold: 0.06 }),
+              pinch({ id: 'z', scaleSlop: 0.06 }),
               rotate({ id: 'r', minAngleDeg: 6 }),
             );
             const oracle = new GestureOracle(tree);
@@ -513,7 +513,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
           const measure = (scaleFactor: number) => {
             const clock = createManualClock(0);
             const tree = simultaneous(
-              pinch({ scaleThreshold: 0.08, slopPx: 0 }),
+              pinch({ scaleSlop: 0.08, slopPx: 0 }),
               rotate({ minAngleDeg: 6, arcSlopPx: 0 }),
             );
             const oracle = new GestureOracle(tree);
@@ -675,10 +675,8 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
                 if (!sessionRef || !act) return;
                 if (act === 'cancelAll') {
                   sessionRef.cancelAll('arbitration-denied');
-                  oracle.notifyExternalReset();
                 } else if (act === 'dispose') {
                   sessionRef.dispose();
-                  oracle.notifyExternalReset();
                 } else if (act === 'updateOptions') {
                   sessionRef.updateOptions({ gestures: buildTree(axis === 'x' ? 'y' : 'x') });
                 }
@@ -722,7 +720,6 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
                 break;
               case 'cancelAll':
                 session.cancelAll('window-blur');
-                oracle.notifyExternalReset();
                 break;
               case 'updateMetrics':
                 session.updateMetrics({

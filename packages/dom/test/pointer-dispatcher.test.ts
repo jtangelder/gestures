@@ -157,7 +157,7 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     expect(ep).toBeDefined();
 
     // Surface calls deferred setPointerCapture -> sets tr.captured = true -> browser fires lostpointercapture on CONNECTED child!
-    if (ep !== undefined) getElementState(surface).captureEpoch?.(ep);
+    if (ep !== undefined) getElementState(surface).captureCallbacks?.forEach((cb) => cb(ep));
     const childLpc = makePointerEvent('lostpointercapture', { pointerId: 5, pointerType: 'touch', clientX: 110, clientY: 100 });
     Object.defineProperties(childLpc, { target: { value: child }, isTrusted: { value: true } });
     document.dispatchEvent(childLpc);

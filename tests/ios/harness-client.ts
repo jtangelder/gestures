@@ -1,4 +1,4 @@
-import { exclusive, race, simultaneous, type GestureEmitEvent, type GestureNode } from '@gestures/core';
+import { exclusive, race, simultaneous, type GestureNode, type GestureSnapshot } from '@gestures/core';
 import { attach, pointerSensor, standardPlugins, trackpadSensor, webkitGestureSensor, type GestureHandle } from '@gestures/dom';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
 import type {
@@ -101,7 +101,7 @@ function checkFiniteNumbers(label: string, obj: unknown): void {
   }
 }
 
-function recordEmit(ev: GestureEmitEvent): void {
+function recordEmit(ev: GestureSnapshot): void {
   const label = `${ev.kind}:${ev.state}`;
   if (!ev.isTrusted) violations.push(`${label}: expected isTrusted=true`);
   checkFiniteNumbers(label, ev.payload);
@@ -134,7 +134,7 @@ function buildGestures(cfg: IosStageConfig): GestureNode {
         exclusive(tap({ id: 'dbl', taps: 2, ...(o as Record<string, never>) }), tap({ id: 'sgl', taps: 1 })),
         simultaneous(
           pan({ id: 'pan', axis: 'both', slopPx: 10 }),
-          pinch({ id: 'pinch', scaleThreshold: 0.08 }),
+          pinch({ id: 'pinch', scaleSlop: 0.08 }),
           rotate({ id: 'rotate', minAngleDeg: 6 }),
         ),
         swipe({ id: 'swipe' }),

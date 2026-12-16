@@ -72,7 +72,7 @@
               </div>
               <div class="stat-item">
                 <dt>DOM + pointer</dt>
-                <dd>3.82 KB</dd>
+                <dd>3.89 KB</dd>
               </div>
               <div class="stat-item">
                 <dt>120 Hz pan</dt>
@@ -192,10 +192,11 @@
             <article class="card">
               <h3>Opt-In Plugins &amp; Zero <code>stopPropagation()</code></h3>
               <p>
-                Base <code>attach()</code> stays lean at 3.82 KB brotli. Add middleware
-                <code>AttachPlugin</code>s for transferable cross-surface arbitration
-                (<code>DocumentCoordinator</code>), ref-counted <code>SurfacePolicy</code>,
-                <code>rAF</code> coalescing, reduced motion, and IME/modal guards.
+                Base <code>attach()</code> stays lean at 3.89 KB brotli (defaulting to
+                <code>pointerSensor()</code>), while <code>attachSurface()</code> wires the full
+                sensor and plugin stack — transferable cross-surface arbitration, ref-counted
+                <code>SurfacePolicy</code>, <code>rAF</code> coalescing, reduced motion, and
+                IME/modal guards.
               </p>
             </article>
             <article class="card">
@@ -212,7 +213,7 @@
               <p>
                 Closed-form iOS exponential decay, Android <code>OverScroller</code> spline,
                 hyperbolic rubber-band clamping, pre-clamped focal camera transforms, WWDC23
-                <code>(duration, bounce)</code> springs, and vector-coupled 2D 1€ filtering.
+                <code>(durationMs, bounce)</code> springs, and vector-coupled 2D 1€ filtering.
               </p>
             </article>
             <article class="card">
@@ -232,8 +233,9 @@
           <div class="section-head">
             <h2>Quick Start</h2>
             <p>
-              One tiny <code>attach()</code> API — use directly in Vanilla TypeScript,
-              <code>sequence()</code> chains, or any UI framework with zero adapter packages.
+              Install two packages (<code>@gestures/dom</code> + <code>@gestures/recognizers</code>)
+              and call <code>attachSurface()</code> or lean <code>attach()</code> — directly in
+              Vanilla TypeScript, React, or any UI framework with zero adapter packages.
             </p>
           </div>
           <div id="codeTabsRoot" class="code-tabs"></div>
@@ -284,7 +286,7 @@
                     <th scope="row"><code>@gestures/physics</code></th>
                     <td>Pure ES2022</td>
                     <td>
-                      Decay &amp; spline fling, <code>rubberBand</code>,
+                      Millisecond decay &amp; spline fling, <code>rubberBand</code>,
                       <code>applyFocalTransform</code>, <code>Spring</code>,
                       <code>OneEuroFilter2D</code>
                     </td>
@@ -293,16 +295,16 @@
                     <th scope="row"><code>@gestures/dom</code></th>
                     <td>Browser DOM</td>
                     <td>
-                      <code>attach()</code>, opt-in <code>AttachPlugin</code>s, hardened sensors,
-                      3×3 homography &amp; writing-mode projectors, WAAPI helpers
+                      <code>attach()</code>, <code>attachSurface()</code>, re-exported combinators,
+                      sensors &amp; plugins, plus <code>/projectors</code> and <code>/helpers</code>
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>@gestures/devtools</code></th>
                     <td>Browser / Node</td>
                     <td>
-                      Zero-PII JSONL <code>TraceLog</code> replay, passive
-                      <code>DomTraceRecorder</code> with 13 anomaly detectors, WCAG/surface auditor
+                      Passive <code>DomTraceRecorder</code>, WCAG/surface <code>auditSurface()</code>,
+                      and pure-Node <code>/trace</code> JSONL replay &amp; anomaly analysis
                     </td>
                   </tr>
                 </tbody>

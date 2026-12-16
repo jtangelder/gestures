@@ -159,11 +159,11 @@ export class TransformStageController {
 
     const t0 = performance.now();
     const tick = (now: number) => {
-      const elapsedSec = Math.max(0, (now - t0) * 0.001);
-      const rx = sx.evaluate(elapsedSec);
-      const ry = sy.evaluate(elapsedSec);
-      const rs = ss.evaluate(elapsedSec);
-      const rr = sr.evaluate(elapsedSec);
+      const elapsedMs = Math.max(0, now - t0);
+      const rx = sx.evaluate(elapsedMs);
+      const ry = sy.evaluate(elapsedMs);
+      const rs = ss.evaluate(elapsedMs);
+      const rr = sr.evaluate(elapsedMs);
       this.#state = { tx: rx.value, ty: ry.value, scale: rs.value, rotDeg: rr.value };
       this.#paint();
       if (rx.done && ry.done && rs.done && rr.done) {

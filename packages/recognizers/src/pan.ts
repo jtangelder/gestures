@@ -3,6 +3,7 @@ import type {
   CancelReason,
   DeviceKind,
   DirectContact,
+  GestureEmitState,
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
@@ -10,7 +11,6 @@ import type {
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   SurfacePolicyRequirements,
   VelocityEstimate,
   VelocityStrategy,
@@ -22,7 +22,6 @@ import {
   feedVelocity,
   isDirectFrameTrusted,
   isMouseBlocked,
-  makeHandlers,
   makeRecognizerId,
 } from './shared.js';
 
@@ -45,6 +44,7 @@ export interface PanPayload {
   readonly pointers: number;
   readonly modality: 'direct' | 'wheel' | 'delta' | 'semantic';
   readonly deviceKind: DeviceKind | 'wheel' | 'delta' | 'semantic';
+  readonly boundary?: 'min' | 'max';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
@@ -60,9 +60,9 @@ export interface PanOptions {
   readonly physical?: boolean;
   readonly pointers?: number;
   readonly maxPointers?: number;
-  /** Allowed mouse button indices (default: [0] primary button only; W99 / T65). */
+  /** Allowed mouse button indices (default: [0] primary button only). */
   readonly buttons?: readonly number[];
-  /** Allow macOS Ctrl + Left-Drag to start pan (default: false; W99). */
+  /** Allow macOS Ctrl + Left-Drag to start pan (default: false). */
   readonly allowCtrlPrimary?: boolean;
   readonly acceptWheel?: boolean;
   readonly acceptMomentum?: boolean;
@@ -71,14 +71,15 @@ export interface PanOptions {
   readonly velocityStrategy?: VelocityStrategy;
   readonly canConsume?: (dx: number, dy: number) => { readonly consumedX: number; readonly consumedY: number };
   readonly onStart?: (payload: PanPayload) => void;
-  readonly onMove?: (payload: PanPayload) => void;
+  readonly onChange?: (payload: PanPayload) => void;
   readonly onEnd?: (payload: PanPayload) => void;
   readonly onCancel?: (payload: { readonly reason: CancelReason }) => void;
-  readonly onSync?: (payload: PanPayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: PanPayload, state: GestureEmitState) => void;
 }
 
 const ZERO_VEL: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
 const TAN_BREAKOUT_ANGLE = Math.tan((55 * Math.PI) / 180);
+const EPS = 1e-6;
 
 /**
  * Multi-modal pan recognizer with anchor-rebased multi-finger translation, smoothstep slop catch-up,
@@ -87,12 +88,10 @@ const TAN_BREAKOUT_ANGLE = Math.tan((55 * Math.PI) / 180);
 export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   const { id, explicitId } = makeRecognizerId('pan', options.id);
   let cfg: PanOptions = { ...options };
-  // Default 40ms touch stop detection + 80ms mouse lift-gap tolerance (T30)
   const makeVel = (strategy?: VelocityStrategy) =>
-    new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapToleranceMs: 80 });
+    new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
   let velocity = makeVel(cfg.velocityStrategy);
 
-  // Zero-alloc 1F epoch tracking + sorted epoch array fallback for 2+ fingers
   let singleEpoch = -1;
   let multiEpochs: number[] | null = null;
   let anchorX = 0;
@@ -125,11 +124,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   const sameContacts = (contacts: readonly DirectContact[]): boolean => {
     const n = contacts.length;
     if (n === 1) return multiEpochs === null && singleEpoch === (contacts[0] as DirectContact).epoch;
-    if (!multiEpochs || multiEpochs.length !== n) return false;
-    for (let i = 0; i < n; i++) {
-      if (!multiEpochs.includes((contacts[i] as DirectContact).epoch)) return false;
-    }
-    return true;
+    const epochs = multiEpochs;
+    return epochs !== null && epochs.length === n && contacts.every((c) => epochs.includes(c.epoch));
   };
 
   const updateCentroid = (contacts: readonly DirectContact[]) => {
@@ -142,7 +138,6 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         singleEpoch = -1;
         multiEpochs = contacts.map((c) => c.epoch);
       }
-      // Commit accumulated translation and re-anchor to the new centroid when contacts are added/removed
       baseX = rawX;
       baseY = rawY;
       anchorX = center.x;
@@ -190,13 +185,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     return mode === 'x' ? [dx, 0] : mode === 'y' ? [0, dy] : [dx, dy];
   };
 
-  const projectVel = (v: VelocityEstimate): VelocityEstimate => {
-    const [vx, vy] = projectAxis(v.vx, v.vy);
-    return { vx, vy, speed: Math.hypot(vx, vy) };
-  };
-
   const buildResult = (
-    state: RecognizerState,
+    state: GestureEmitState,
     ctx: RecognizerContext,
     frame: InputFrame,
     x: number,
@@ -207,53 +197,52 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     pointers: number,
     modality: PanPayload['modality'],
     isTrusted: boolean,
+    boundary?: 'min' | 'max',
   ): RecognizerResult<PanPayload> => {
     const physical = Boolean(cfg.physical);
-    const pv = projectVel(vel);
-    return {
-      state,
-      payload: {
-        x,
-        y,
-        deltaX,
-        deltaY,
-        totalX,
-        totalY,
-        vx: pv.vx,
-        vy: pv.vy,
-        speed: pv.speed,
-        lockedAxis,
-        logical: physical
-          ? {
-              inlineHandle: deltaX,
-              blockHandle: deltaY,
-              inlineAdvance: -deltaX,
-              blockAdvance: -deltaY,
-              writingMode: ctx.metrics.writingMode,
-              direction: ctx.metrics.direction,
-            }
-          : ctx.projectLogical(deltaX, deltaY),
-        physical,
-        reducedMotion: ctx.metrics.reducedMotion,
-        pointers,
-        modality,
-        deviceKind: modality === 'direct' ? deviceKind : modality,
-        timeStamp: frame.timeStamp,
-        isTrusted,
-      },
+    const [vx, vy] = projectAxis(vel.vx, vel.vy);
+    const payload: PanPayload = {
+      x,
+      y,
+      deltaX,
+      deltaY,
+      totalX,
+      totalY,
+      vx,
+      vy,
+      speed: Math.hypot(vx, vy),
+      lockedAxis,
+      logical: physical
+        ? {
+            inlineHandle: deltaX,
+            blockHandle: deltaY,
+            inlineAdvance: -deltaX,
+            blockAdvance: -deltaY,
+            writingMode: ctx.metrics.writingMode,
+            direction: ctx.metrics.direction,
+          }
+        : ctx.projectLogical(deltaX, deltaY),
+      physical,
+      reducedMotion: ctx.metrics.reducedMotion,
+      pointers,
+      modality,
+      deviceKind: modality === 'direct' ? deviceKind : modality,
+      timeStamp: frame.timeStamp,
+      isTrusted,
     };
+    if (boundary !== undefined) (payload as { boundary?: 'min' | 'max' }).boundary = boundary;
+    return { state, payload };
   };
 
-  /** Applies optional canConsume clamping and yields unconsumed boundary deltas to ancestor surfaces. */
-  const tryConsumeOrYield = (ctx: RecognizerContext, dx: number, dy: number): [number, number, boolean] => {
-    if (!cfg.canConsume) return [dx, dy, false];
+  const tryConsumeOrYield = (ctx: RecognizerContext, dx: number, dy: number): [number, number] | null => {
+    if (!cfg.canConsume) return [dx, dy];
     const { consumedX, consumedY } = cfg.canConsume(dx, dy);
     const remX = dx - consumedX;
     const remY = dy - consumedY;
-    if ((Math.abs(remX) > 1e-6 || Math.abs(remY) > 1e-6) && Math.abs(consumedX) < 1e-6 && Math.abs(consumedY) < 1e-6) {
-      if (ctx.yieldBoundary(remX, remY)) return [0, 0, true];
+    if ((Math.abs(remX) > EPS || Math.abs(remY) > EPS) && Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) {
+      if (ctx.yieldBoundary(remX, remY)) return null;
     }
-    return [consumedX, consumedY, false];
+    return [consumedX, consumedY];
   };
 
   const cancelOrFail = (wasActive: boolean): RecognizerResult<PanPayload> => {
@@ -266,8 +255,6 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     const absY = Math.abs(dy);
     return (axis === 'x' && absX < absY) || (axis === 'y' && absY < absX);
   };
-
-  const handlers = makeHandlers<PanPayload>(() => cfg);
 
   return {
     id,
@@ -286,12 +273,14 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         minContacts: cfg.pointers ?? 1,
       };
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      const nextCfg = { ...cfg, ...(next as PanOptions) };
+      const nextCfg: PanOptions = { ...(next as PanOptions) };
       if (nextCfg.velocityStrategy !== cfg.velocityStrategy) velocity = makeVel(nextCfg.velocityStrategy);
       cfg = nextCfg;
     },
@@ -299,16 +288,14 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       const axis = cfg.axis ?? 'both';
       if (cfg.acceptWheel === false || frame.modality !== 'scroll') return 'passthrough';
       if (frame.isMomentum && !cfg.acceptMomentum) return 'passthrough';
-      // Keep intercepting mid-pan trackpad wobble while an active wheel pan owns the stream
       if (activeModality === 'wheel') return 'intercept';
       if ((!frame.deltaX && !frame.deltaY) || isAxisMismatch(axis, frame.deltaX, frame.deltaY)) {
         return 'passthrough';
       }
       if (cfg.canConsume) {
-        // Negate W3C scroll delta into handle displacement so canConsume matches direct-touch polarity
-        const [dx, dy] = axis === 'x' ? [-frame.deltaX, 0] : axis === 'y' ? [0, -frame.deltaY] : [-frame.deltaX, -frame.deltaY];
-        const consumed = cfg.canConsume(dx, dy);
-        if (Math.abs(consumed.consumedX) < 1e-6 && Math.abs(consumed.consumedY) < 1e-6) return 'passthrough';
+        const [dx, dy] = projectAxis(-frame.deltaX, -frame.deltaY);
+        const { consumedX, consumedY } = cfg.canConsume(dx, dy);
+        if (Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) return 'passthrough';
       }
       return 'intercept';
     },
@@ -324,27 +311,25 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PanPayload> {
       const axis = cfg.axis ?? 'both';
-      const holdState = (): RecognizerResult<PanPayload> => ({ state: phase === 'active' ? 'changed' : 'idle' });
+      const holdState = (): RecognizerResult<PanPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
 
       if (frame.kind === 'semantic') {
         if (frame.action === 'nudge' && cfg.acceptSemantic !== false) {
           const [dx, dy] = projectAxis(frame.deltaX, frame.deltaY);
-          // W107: never emit a spurious zero-delta onMove when an orthogonal keyboard nudge projects to 0
-          if (dx === 0 && dy === 0) return holdState();
+          if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
           totalX += dx;
           totalY += dy;
-          return buildResult('changed', ctx, frame, 0, 0, dx, dy, ZERO_VEL, 1, 'semantic', frame.isTrusted);
+          return buildResult('changed', ctx, frame, 0, 0, dx, dy, ZERO_VEL, 1, 'semantic', frame.isTrusted, frame.boundary);
         }
         return holdState();
       }
 
-      // Unified indirect stream handler for trackpad scroll (`wheel`) and pointer-lock (`delta`)
       if (frame.kind === 'indirect') {
         const isWheel = frame.modality === 'scroll' && cfg.acceptWheel !== false;
         const isDelta = frame.modality === 'delta' && cfg.acceptDelta !== false;
         if (!isWheel && !isDelta) return holdState();
         const mode = isWheel ? 'wheel' : 'delta';
-        if (activeModality && activeModality !== mode) return { state: 'changed' };
+        if (activeModality && activeModality !== mode) return { state: 'unchanged' };
 
         const isActive = activeModality === mode;
         const px = isWheel ? frame.x : 0;
@@ -355,7 +340,6 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         if (frame.phase === 'cancel' || frame.phase === 'end' || isMomentumStop) {
           if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
           if (frame.phase === 'cancel') return cancelOrFail(true);
-          // Evaluate wheel release velocity at the last actual wheel tick (avoid +150ms idle lag decay)
           const velAt = isWheel ? lastWheelTime : frame.timeStamp;
           const result = buildResult(
             'ended',
@@ -374,7 +358,6 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
           return result;
         }
 
-        // Convert W3C wheel scroll delta into handle/camera displacement to match direct-touch polarity
         const inDx = isWheel ? -frame.deltaX : frame.deltaX;
         const inDy = isWheel ? -frame.deltaY : frame.deltaY;
 
@@ -386,11 +369,12 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
 
         streamTrusted = streamTrusted && frame.isTrusted;
         const [axisDx, axisDy] = projectAxis(inDx, inDy);
-        const [dx, dy, yielded] = isWheel ? tryConsumeOrYield(ctx, axisDx, axisDy) : [axisDx, axisDy, false];
-        if (yielded) {
+        const consumed = isWheel ? tryConsumeOrYield(ctx, axisDx, axisDy) : ([axisDx, axisDy] as const);
+        if (!consumed) {
           reset();
           return { state: 'cancelled', cancelReason: 'yielded' };
         }
+        const [dx, dy] = consumed;
         totalX += dx;
         totalY += dy;
         if (isWheel) lastWheelTime = frame.timeStamp;
@@ -401,14 +385,14 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       }
 
       if (frame.kind !== 'direct') return holdState();
-      if (activeModality && activeModality !== 'direct') return { state: 'changed' };
+      if (activeModality && activeModality !== 'direct') return { state: 'unchanged' };
 
-      const minPtrs = cfg.pointers ?? 1;
-      const maxPtrs = cfg.maxPointers ?? Infinity;
+      const minPtrs = Math.max(1, cfg.pointers ?? 1);
+      const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
 
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          return { state: phase === 'active' ? 'changed' : 'failed' };
+          return { state: phase === 'active' ? 'unchanged' : 'failed' };
         }
         if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
         if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
@@ -422,11 +406,11 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
             velocity.addSample(frame.timeStamp, rawX, rawY);
           }
         }
-        return { state: phase === 'active' ? 'changed' : phase };
+        return holdState();
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (phase === 'idle' || frame.active.length < minPtrs) return { state: phase === 'active' ? 'changed' : phase };
+        if (phase === 'idle' || frame.active.length < minPtrs) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const center = updateCentroid(frame.active);
         feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
@@ -459,7 +443,6 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
           const primary = frame.active[0];
           if (primary) ctx.requestCapture(primary.epoch);
         } else if (axis === 'lock' && lockedAxis !== 'both' && cfg.breakoutDistancePx !== undefined) {
-          // Require both breakout distance AND steep orthogonal angle (>55deg), then rebase rail offset for zero jump
           const dLockX = rawX - lockRawX;
           const dLockY = rawY - lockRawY;
           const orthogonal = lockedAxis === 'x' ? Math.abs(dLockY) : Math.abs(dLockX);
@@ -474,7 +457,6 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
           }
         }
 
-        // Monotonic smoothstep slop catch-up smoothly blends out slop without reversing on pull-back
         if (dist > catchUpMax) catchUpMax = dist;
         const catchUp = cfg.catchUpDistancePx ?? 32;
         const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
@@ -487,11 +469,12 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         const stepY = targetY - prevTargetY;
         prevTargetX = targetX;
         prevTargetY = targetY;
-        const [dx, dy, yielded] = tryConsumeOrYield(ctx, stepX, stepY);
-        if (yielded) {
+        const consumed = tryConsumeOrYield(ctx, stepX, stepY);
+        if (!consumed) {
           reset();
           return { state: 'cancelled', cancelReason: 'yielded' };
         }
+        const [dx, dy] = consumed;
         totalX += dx;
         totalY += dy;
         return buildResult(
@@ -510,21 +493,20 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       }
 
       if (frame.phase === 'up' || frame.phase === 'cancel') {
-        // W19 / T09 / W116: partial multi-touch lift or cancel rebases surviving contacts instead of aborting
         if (frame.active.length >= minPtrs && phase !== 'idle') {
           updateCentroid(frame.active);
-          return { state: phase === 'active' ? 'changed' : 'possible' };
+          return holdState();
         }
         if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
         const isMouse = deviceKind === 'mouse';
         velocity.endSample(frame.timeStamp, isMouse);
-        const up = frame.changed[0];
+        const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
         const result = buildResult(
           'ended',
           ctx,
           frame,
-          up?.x ?? 0,
-          up?.y ?? 0,
+          endCenter.x,
+          endCenter.y,
           0,
           0,
           velocity.compute(frame.timeStamp, isMouse),
@@ -535,7 +517,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         reset();
         return result;
       }
-      return { state: phase === 'active' ? 'changed' : phase };
+
+      return holdState();
     },
     onCancel() {
       reset();

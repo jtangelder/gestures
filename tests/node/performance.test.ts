@@ -98,7 +98,7 @@ describe('120 Hz Hot-Path Performance & Lifecycle Regression Guard', () => {
         gestures: [
           pan({
             axis: 'both',
-            onMove: (p) => {
+            onChange: (p) => {
               sink += p.deltaX;
             },
           }),
@@ -129,7 +129,7 @@ describe('120 Hz Hot-Path Performance & Lifecycle Regression Guard', () => {
           simultaneous(
             pan({
               axis: 'both',
-              onMove: (p) => {
+              onChange: (p) => {
                 sink += p.deltaX;
               },
             }),
@@ -165,12 +165,12 @@ describe('120 Hz Hot-Path Performance & Lifecycle Regression Guard', () => {
           simultaneous(
             pan({ axis: 'both' }),
             pinch({
-              onMove: (p) => {
+              onChange: (p) => {
                 sink += p.scale;
               },
             }),
             rotate({
-              onMove: (r) => {
+              onChange: (r) => {
                 sink += r.rotationRad;
               },
             }),

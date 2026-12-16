@@ -8,7 +8,6 @@ import {
 import {
   asyncRecognizer,
   edge,
-  MAX_STROKE_POINTS,
   PalmGuard,
   pan,
   withPalmGuard,
@@ -61,7 +60,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     const out: EdgePayload[] = [];
     const session = new GestureSession({
       metrics: { width: 400, height: 800, safeInsets: { top: 44, right: 0, bottom: 34, left: 20 } },
-      gestures: edge({ edge: 'left', thresholdPx: 24, slopPx: 10, onStart: (p) => out.push(p), onMove: (p) => out.push(p) }),
+      gestures: edge({ edge: 'left', edgeWidthPx: 24, slopPx: 10, onChange: (p) => out.push(p) }),
     });
 
     // Inside OS safeInsets.left (< 20px) -> ignored (protects iOS/Android system back gesture)
@@ -75,6 +74,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     session.dispatch(df('move', 116, [c(68, 200, 116)]));
     expect(out).toHaveLength(1);
     expect(out[0]?.edge).toBe('left');
+    expect(out[0]?.resolvedEdge).toBe('left');
     expect(out[0]?.totalX).toBeCloseTo(30, 4);
     expect(out[0]?.progress).toBeCloseTo(30 / 400, 4);
   });
@@ -100,27 +100,33 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     const touchAfterCooldown = df('down', 450, [c(80, 80, 450, { deviceKind: 'touch', epoch: asContactEpoch(4) })]);
     expect(guard.filterFrame(touchAfterCooldown)?.active).toHaveLength(1);
 
-    // Wrapper protects any recognizer transparently and preserves live policy/config getters
+    // Wrapper protects any recognizer transparently, has distinct kind, and supports live option updates
     const moves: number[] = [];
     const guarded = withPalmGuard(pan({ axis: 'x', slopPx: 5, onStart: (p) => moves.push(p.totalX) }));
+    expect(guarded.kind).toBe('palm-guard:pan');
     expect(guarded.policy.claimPanX).toBe(true);
     expect(guarded.policy.claimPanY).toBe(false);
     expect(guarded.policy.requireHoverFrames).toBe(true);
-    guarded.updateOptions?.({ axis: 'y' });
-    expect(guarded.policy.claimPanX).toBe(false);
-    expect(guarded.policy.claimPanY).toBe(true);
-    expect(guarded.config?.['axis']).toBe('y');
 
     const session = new GestureSession({ gestures: guarded });
-    session.dispatch(df('down', 0, [c(0, 0, 0, { width: 70, height: 70 })]));
-    session.dispatch(df('move', 16, [c(30, 0, 16, { width: 70, height: 70 })]));
+    session.updateOptions({
+      gestures: withPalmGuard(pan({ axis: 'y', slopPx: 5, onStart: (p) => moves.push(p.totalY) }), { penOnly: true }),
+    });
+    expect(guarded.policy.claimPanX).toBe(false);
+    expect(guarded.policy.claimPanY).toBe(true);
+    expect((guarded.config?.['innerConfig'] as Record<string, unknown> | undefined)?.['axis']).toBe('y');
+
+    // Touch is rejected because penOnly was updated to true via updateOptions
+    session.dispatch(df('down', 0, [c(0, 0, 0, { deviceKind: 'touch' })]));
+    session.dispatch(df('move', 16, [c(0, 30, 16, { deviceKind: 'touch' })]));
     expect(moves).toEqual([]);
   });
 
-  it('AsyncRecognizerAdapter caps stroke buffer at MAX_STROKE_POINTS=1024 and drops stale completions', async () => {
+  it('AsyncRecognizerAdapter caps stroke buffer at 1024 points, drops stale completions, and stays silent after dispose', async () => {
     let capturedLen = 0;
     let lastX = 0;
     const results: string[] = [];
+    const snapshots: string[] = [];
     let resolveFirst: ((v: string | null) => void) | undefined;
 
     const rec = asyncRecognizer<string>({
@@ -131,17 +137,20 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
           resolveFirst = r;
         });
       },
-      onResult: (r) => results.push(r),
+      onRecognize: (r) => results.push(r),
     });
 
-    const session = new GestureSession({ gestures: rec });
+    const session = new GestureSession({
+      gestures: rec,
+      onEmit: (snap) => snapshots.push(`${snap.state}:${String(snap.payload)}`),
+    });
     session.dispatch(df('down', 0, [c(0, 0, 0)]));
     for (let i = 1; i <= 1500; i++) {
       session.dispatch(df('move', i, [c(i, i, i)]));
     }
     session.dispatch(df('up', 1600, [c(1500, 1500, 1600)]));
     expect(capturedLen).toBeGreaterThan(512);
-    expect(capturedLen).toBeLessThanOrEqual(MAX_STROKE_POINTS);
+    expect(capturedLen).toBeLessThanOrEqual(1024);
     expect(lastX).toBe(1500);
 
     // Start a new gesture (bumps generation) before first promise resolves -> stale result ignored!
@@ -149,5 +158,26 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     resolveFirst?.('stale-circle');
     await Promise.resolve();
     expect(results).toEqual([]);
+
+    // Complete second stroke (>= default 4 points) and let it resolve -> fires both onRecognize and session onEmit
+    session.dispatch(df('move', 2016, [c(10, 10, 2016)]));
+    session.dispatch(df('move', 2024, [c(15, 15, 2024)]));
+    session.dispatch(df('up', 2032, [c(20, 20, 2032)]));
+    resolveFirst?.('fresh-circle');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(results).toEqual(['fresh-circle']);
+    expect(snapshots).toEqual(['ended:fresh-circle']);
+
+    // Dispose while a third classification is in flight -> promise resolution after dispose emits nothing
+    session.dispatch(df('down', 3000, [c(0, 0, 3000)]));
+    session.dispatch(df('move', 3016, [c(10, 10, 3016)]));
+    session.dispatch(df('move', 3024, [c(15, 15, 3024)]));
+    session.dispatch(df('up', 3032, [c(20, 20, 3032)]));
+    session.dispose();
+    resolveFirst?.('after-dispose');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(results).toEqual(['fresh-circle']);
   });
 });

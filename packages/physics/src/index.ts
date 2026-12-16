@@ -1,5 +1,33 @@
-export * from './decay.js';
-export * from './rubber-band.js';
-export * from './camera.js';
-export * from './spring.js';
-export * from './one-euro.js';
+export {
+  decayHitBoundary,
+  IOS_DECEL_FAST,
+  IOS_DECEL_NORMAL,
+  projectAndroidSpline,
+  projectDecay,
+  sampleDecay,
+  type AndroidSplineResult,
+  type DecayBoundaryHit,
+  type DecaySample,
+} from './decay.js';
+export { rubberBand, rubberBandInverse } from './rubber-band.js';
+export {
+  applyFocalTransform,
+  type CameraState,
+  type FocalBounds,
+  type FocalDelta,
+} from './camera.js';
+export {
+  Spring,
+  SPRING_BOUNCY,
+  SPRING_SMOOTH,
+  SPRING_SNAPPY,
+  type SpringOptions,
+  type SpringPreset,
+  type SpringSample,
+} from './spring.js';
+export {
+  OneEuroFilter2D,
+  type FilteredPoint,
+  type FilterSample,
+  type OneEuroFilter2DOptions,
+} from './one-euro.js';

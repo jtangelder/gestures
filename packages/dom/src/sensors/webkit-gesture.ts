@@ -1,5 +1,5 @@
-import { readModifiers, type AbortSignalLike, type IndirectPinchFrame, type InputFrame, type Sensor } from '@gestures/core';
-import { claimedIndirect, getDocumentTouchCount, getElementState } from '../sensor-state.js';
+import type { AbortSignalLike, IndirectPinchFrame, InputFrame, Sensor } from '@gestures/core';
+import { bindPageVisibilityCancel, claimedIndirect, getDocumentTouchCount, getElementState, readModifiers } from '../sensor-state.js';
 
 interface SafariGestureEvent extends UIEvent {
   readonly scale: number;
@@ -79,19 +79,7 @@ export function webkitGestureSensor(): Sensor<Element> {
       const armCleanup = () => {
         disarmCleanup();
         activeCleanup = new AbortController();
-        const sig = activeCleanup.signal;
-        const onDrop = (ev: Event) => cancelActive(ev.timeStamp);
-        if (typeof win.addEventListener === 'function') {
-          win.addEventListener('blur', onDrop, { passive: true, signal: sig });
-          win.addEventListener('pagehide', onDrop, { passive: true, signal: sig });
-        }
-        doc.addEventListener(
-          'visibilitychange',
-          (ev) => {
-            if (doc.visibilityState === 'hidden') onDrop(ev);
-          },
-          { passive: true, signal: sig },
-        );
+        bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), activeCleanup.signal);
       };
 
       const onGesture = (raw: Event) => {

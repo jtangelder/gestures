@@ -1,15 +1,15 @@
 import type {
   ActivationSeed,
   CancelReason,
+  GestureEmitState,
   InputFrame,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
-  RecognizerState,
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { isDirectFrameTrusted, makeHandlers, makeRecognizerId } from './shared.js';
+import { isDirectFrameTrusted, makeRecognizerId } from './shared.js';
 
 const RAD_TO_DEG = 180 / Math.PI;
 const DEG_TO_RAD = Math.PI / 180;
@@ -35,13 +35,13 @@ export interface RotateOptions {
   readonly acceptIndirect?: boolean;
   readonly acceptSemantic?: boolean;
   readonly onStart?: (payload: RotatePayload) => void;
-  readonly onMove?: (payload: RotatePayload) => void;
+  readonly onChange?: (payload: RotatePayload) => void;
   readonly onEnd?: (payload: RotatePayload) => void;
   readonly onCancel?: (payload: { readonly reason: CancelReason }) => void;
-  readonly onSync?: (payload: RotatePayload, state: RecognizerState) => void;
+  readonly onSync?: (payload: RotatePayload, state: GestureEmitState) => void;
 }
 
-/** Direct Procrustes rotate with [6deg, 45deg] clamped circumference arc threshold + Safari/semantic rotation. */
+/** Direct Procrustes rotate with [6deg, 45deg] clamped circumference arc slop + Safari/semantic rotation. */
 export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
   const { id, explicitId } = makeRecognizerId('rotate', options.id);
   let cfg: RotateOptions = { ...options };
@@ -64,8 +64,6 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     streamTrusted = true;
   };
 
-  const handlers = makeHandlers<RotatePayload>(() => cfg);
-
   return {
     id,
     explicitId,
@@ -79,13 +77,15 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         minContacts: 2,
       };
     },
-    handlers,
+    get handlers() {
+      return cfg;
+    },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...cfg, ...(next as RotateOptions) };
-      if (cfg.minSpanPx !== undefined) geom.setMinSpan(cfg.minSpanPx);
+      cfg = { ...(next as RotateOptions) };
+      geom.setMinSpanPx(cfg.minSpanPx ?? 16);
     },
     onActivate(seed: ActivationSeed) {
       reset();
@@ -98,6 +98,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> {
+      const holdState = (): RecognizerResult<RotatePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
+
       if (frame.kind === 'semantic') {
         if (frame.action === 'rotate' && cfg.acceptSemantic !== false) {
           const dRot = Number.isFinite(frame.deltaRotationRad) ? frame.deltaRotationRad : 0;
@@ -108,8 +110,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
               rotationRad: lastRot,
               deltaRotationRad: dRot,
               rotationDeg: lastRot * RAD_TO_DEG,
-              focalX: ctx.metrics.width * 0.5,
-              focalY: ctx.metrics.height * 0.5,
+              focalX: frame.x ?? ctx.metrics.width * 0.5,
+              focalY: frame.y ?? ctx.metrics.height * 0.5,
               pointers: 0,
               modality: 'semantic',
               timeStamp: frame.timeStamp,
@@ -117,7 +119,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
             },
           };
         }
-        return { state: phase === 'active' ? 'changed' : phase };
+        return holdState();
       }
 
       if (
@@ -125,11 +127,11 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         cfg.acceptIndirect !== false &&
         (frame.modality === 'rotate' || (frame.modality === 'pinch' && frame.deltaRotationRad !== undefined))
       ) {
-        if (phase === 'active' && !indirectActive) return { state: 'changed' };
+        if (phase === 'active' && !indirectActive) return { state: 'unchanged' };
         const dRotRaw = frame.modality === 'rotate' ? frame.deltaRotationRad : (frame.deltaRotationRad ?? 0);
         const dRot = Number.isFinite(dRotRaw) ? dRotRaw : 0;
         if (frame.phase === 'cancel') {
-          if (!indirectActive && !indirectPossible) return { state: phase === 'active' ? 'changed' : phase };
+          if (!indirectActive && !indirectPossible) return holdState();
           const was = indirectActive;
           reset();
           return { state: was ? 'cancelled' : 'failed' };
@@ -160,7 +162,6 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         streamTrusted = streamTrusted && frame.isTrusted;
         const nextRot = frame.modality === 'rotate' ? frame.rotationRad : lastRot + dRot;
         const hasRotChange = Math.abs(dRot) > 1e-6 || Math.abs(nextRot) > 1e-6;
-        // Wait for real rotation delta before entering 'began' so Safari no-op gesturestart does not cancel pinch()
         if (!indirectActive && !hasRotChange) {
           indirectPossible = true;
           phase = 'possible';
@@ -191,8 +192,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         };
       }
 
-      if (frame.kind !== 'direct') return { state: phase === 'active' ? 'changed' : phase };
-      if (indirectActive) return { state: 'changed' };
+      if (frame.kind !== 'direct') return holdState();
+      if (indirectActive) return { state: 'unchanged' };
 
       if (frame.phase === 'down') {
         if (frame.active.length >= 2) {
@@ -202,11 +203,11 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           lastFocalX = snap.centroidX;
           lastFocalY = snap.centroidY;
         }
-        return { state: phase === 'active' ? 'changed' : phase };
+        return holdState();
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (frame.active.length < 2) return { state: phase === 'active' ? 'changed' : phase };
+        if (frame.active.length < 2) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
         lastFocalX = snap.centroidX;
@@ -222,8 +223,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD;
           const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD;
           const radius = Math.max(snap.span * 0.5, 1);
-          const threshold = Math.min(maxRad, Math.max(minRad, arc / radius));
-          if (Math.abs(snap.rotationRad) < threshold) return { state: 'possible' };
+          const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
+          if (Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
           phase = 'active';
           for (const c of frame.active) ctx.requestCapture(c.epoch);
           return {
@@ -260,7 +261,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
       if (frame.phase === 'up') {
         if (frame.active.length >= 2) {
           geom.update(frame.active);
-          return { state: phase === 'active' ? 'changed' : 'possible' };
+          return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
         if (phase === 'active') {
           const trusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -285,14 +286,14 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
       if (frame.phase === 'cancel') {
         if (frame.active.length >= 2) {
           geom.update(frame.active);
-          return { state: phase === 'active' ? 'changed' : 'possible' };
+          return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
         const was = phase === 'active';
         reset();
         return { state: was ? 'cancelled' : 'failed' };
       }
 
-      return { state: phase === 'active' ? 'changed' : phase };
+      return holdState();
     },
     onCancel() {
       reset();

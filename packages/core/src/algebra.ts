@@ -1,23 +1,16 @@
-import {
-  mergePolicies,
-  type CombinatorKind,
-  type GestureCombinatorNode,
-  type GestureNode,
-  type Recognizer,
-  type SurfacePolicyRequirements,
-} from './types.js';
-
-export { mergePolicies };
+import type { CombinatorKind, GestureCombinatorNode, GestureNode, Recognizer } from './types.js';
 
 export class GestureGraphCycleError extends Error {
   override name = 'GestureGraphCycleError';
 }
 
-export const isCombinatorNode = (node: GestureNode): node is GestureCombinatorNode => 'combinator' in node;
+export class DuplicateRecognizerError extends Error {
+  override name = 'DuplicateRecognizerError';
+}
 
 const makeCombinator =
   (combinator: CombinatorKind) =>
-  (...children: GestureNode[]): GestureCombinatorNode => ({ combinator, children });
+  (...children: [GestureNode, ...GestureNode[]]): GestureCombinatorNode => ({ combinator, children });
 
 export const simultaneous = makeCombinator('simultaneous');
 export const exclusive = makeCombinator('exclusive');
@@ -28,14 +21,12 @@ export interface CompiledGesturePlan {
   readonly leaves: readonly Recognizer<unknown>[];
   readonly simultaneousWith: readonly ReadonlySet<number>[];
   readonly blockedBy: readonly ReadonlySet<number>[];
-  readonly sequencePredecessor: readonly number[];
   readonly sequencePredecessors: readonly ReadonlySet<number>[];
-  readonly mergedPolicy: SurfacePolicyRequirements;
 }
 
 /**
  * Compiles a declarative gesture combinator DAG into flat adjacency tables for O(leaves) dispatch.
- * Throws GestureGraphCycleError if a combinator cycle or duplicate recognizer instance/id is found.
+ * Throws GestureGraphCycleError on combinator cycles and DuplicateRecognizerError on duplicate instances/IDs.
  */
 export function compileGestureTree(root: GestureNode | readonly GestureNode[]): CompiledGesturePlan {
   const leaves: Recognizer<unknown>[] = [];
@@ -43,25 +34,20 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
   const registered = new Set<unknown>();
   const simultaneousWith: Set<number>[] = [];
   const blockedBy: Set<number>[] = [];
-  const sequencePredecessor: number[] = [];
   const sequencePredecessors: Set<number>[] = [];
 
   const visit = (node: GestureNode): number[] => {
-    const isCombinator = isCombinatorNode(node);
-
-    // Reject combinator cycles (currently on DFS stack) and duplicate recognizer instances or explicit IDs
-    if (visiting.has(node) || (!isCombinator && (registered.has(node) || registered.has(node.id)))) {
-      throw new GestureGraphCycleError(isCombinator ? 'Cycle' : node.id);
-    }
-
-    if (!isCombinator) {
+    if (!('combinator' in node)) {
+      if (registered.has(node) || registered.has(node.id)) {
+        throw new DuplicateRecognizerError(`Duplicate: ${node.id}`);
+      }
       registered.add(node).add(node.id);
       simultaneousWith.push(new Set());
       blockedBy.push(new Set());
-      sequencePredecessor.push(-1);
       sequencePredecessors.push(new Set());
       return [leaves.push(node) - 1];
     }
+    if (visiting.has(node)) throw new GestureGraphCycleError('Cycle');
 
     visiting.add(node);
     const childGroups = node.children.map(visit);
@@ -73,12 +59,10 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
         const groupA = childGroups[indexA] as number[];
         if (combinator === 'sequence') {
           if (prevNonEmpty) {
-            const tail = prevNonEmpty[prevNonEmpty.length - 1] as number;
             for (const leafIndex of groupA) {
               const preds = sequencePredecessors[leafIndex] as Set<number>;
               // Never overwrite a deeper nested sequence()'s inner predecessor
               if (preds.size === 0) {
-                sequencePredecessor[leafIndex] = tail;
                 for (const p of prevNonEmpty) preds.add(p);
               }
             }
@@ -107,13 +91,6 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     return childGroups.flat();
   };
 
-  visit(Array.isArray(root) ? race(...root) : (root as GestureNode));
-  return {
-    leaves,
-    simultaneousWith,
-    blockedBy,
-    sequencePredecessor,
-    sequencePredecessors,
-    mergedPolicy: mergePolicies(leaves.map((leaf) => leaf.policy)),
-  };
+  visit(Array.isArray(root) ? { combinator: 'race', children: root } : (root as GestureNode));
+  return { leaves, simultaneousWith, blockedBy, sequencePredecessors };
 }

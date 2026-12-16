@@ -30,19 +30,20 @@ pnpm run check:full      # check:fast && test:coverage && test:fuzz && build && 
 
 ## Project Structure
 
-- `packages/core` — `@gestures/core` (pure ES2022, zero DOM)
+- `packages/core` — `@gestures/core` (pure ES2022, zero DOM; subpaths `/velocity`, `/geometry`, `/testing`)
 - `packages/recognizers` — `@gestures/recognizers` (pure ES2022, zero DOM)
-- `packages/physics` — `@gestures/physics` (pure ES2022, zero DOM)
-- `packages/dom` — `@gestures/dom` (browser ingestion, coordinator, policy, sensors, projectors, `attach`, motion)
-- `packages/devtools` — `@gestures/devtools` (JSONL `TraceLog` + passive `DomTraceRecorder` & anomaly/a11y warnings)
+- `packages/physics` — `@gestures/physics` (pure ES2022, zero DOM; millisecond-standardized kinematics)
+- `packages/dom` — `@gestures/dom` (browser ingestion, coordinator, policy, sensors, `attach`/`attachSurface`, plus `/projectors` and `/helpers`)
+- `packages/devtools` — `@gestures/devtools` (passive `DomTraceRecorder`, `auditSurface`, plus pure-Node `/trace` JSONL replay & anomaly analysis)
 - `tests/{fuzz,e2e,traces}` — property fuzzers, Playwright/CDP E2E, golden traces
 - `docs/{GLOSSARY.md,adr/,real-device-matrix.md}` — domain language, ADRs, Tier-4 device protocol
 
 ## Confirmed V1 Design Decisions
 
 - Horizontal `pan` defaults to strict `touch-action: pan-y` (preserving iOS WebKit Layer 2 `== PanY` diagonal isolation `W21`), with opt-in `preservePinchZoom: true` (`pan-y pinch-zoom`).
-- All 5 V1 packages (`core`, `recognizers`, `physics`, `dom`, `devtools`) are framework-agnostic; `attach()` plugs directly into any UI framework lifecycle without wrapper packages.
-- Canonical units: CSS px, monotonic ms (`DOMHighResTimeStamp`), velocity in `px/s`, angles in CW radians from `+X`.
+- All 5 V1 packages (`core`, `recognizers`, `physics`, `dom`, `devtools`) are framework-agnostic; `attach()` (defaulting to `[pointerSensor()]`) and batteries-included `attachSurface()` plug directly into any UI framework lifecycle without wrapper packages.
+- Continuous recognizers expose `onStart`, `onChange` (fires on both `'began'` right after `onStart` and `'changed'`), `onEnd`, and `onCancel`; discrete recognizers expose `onRecognize` and `onCancel`.
+- Canonical units: CSS px, monotonic ms (`DOMHighResTimeStamp`, including `@gestures/physics` `*Ms` durations/times), velocity in `px/s`, angles in CW radians from `+X`.
 
 ## Boundaries
 

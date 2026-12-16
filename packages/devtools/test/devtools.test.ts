@@ -1,41 +1,83 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   asContactEpoch,
   GestureSession,
+  type CustomSensorFrame,
   type DirectContactFrame,
   type InputFrame,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
-import { tap } from '@gestures/recognizers';
+import { hold, tap } from '@gestures/recognizers';
 import {
   analyzeAnomalies,
   auditSurface,
   DomTraceRecorder,
-  MAX_TRACE_ENTRIES,
+  parseDomTrace,
   parseTrace,
   replayTrace,
   serializeTrace,
+  TRACE_SCHEMA_VERSION,
+  TraceParseError,
 } from '../src/index.js';
+import * as traceSubpath from '../src/trace.js';
 
-describe('@gestures/devtools (Task 18)', () => {
-  it('serializes zero-PII JSONL stripping nativeEvent and replays deterministically', () => {
+describe('@gestures/devtools', () => {
+  it('serializes zero-PII JSONL (including custom frames), validates strict/lenient modes, and replays with flushMs', () => {
     const down: DirectContactFrame = {
       kind: 'direct',
       phase: 'down',
       timeStamp: 100,
-      changed: [{
-        epoch: asContactEpoch(1), pointerId: 1, deviceKind: 'touch', isPrimary: true,
-        x: 50, y: 50, width: 10, height: 10, pressure: 0.5, hasPressure: false,
-        altitudeAngle: Math.PI / 2, azimuthAngle: 0, tiltX: 0, tiltY: 0, twist: 0,
-        tangentialPressure: 0, button: 0, buttons: 1, isEraser: false, timeStamp: 100, isTrusted: true,
-      }],
-      active: [{
-        epoch: asContactEpoch(1), pointerId: 1, deviceKind: 'touch', isPrimary: true,
-        x: 50, y: 50, width: 10, height: 10, pressure: 0.5, hasPressure: false,
-        altitudeAngle: Math.PI / 2, azimuthAngle: 0, tiltX: 0, tiltY: 0, twist: 0,
-        tangentialPressure: 0, button: 0, buttons: 1, isEraser: false, timeStamp: 100, isTrusted: true,
-      }],
+      changed: [
+        {
+          epoch: asContactEpoch(1),
+          pointerId: 1,
+          deviceKind: 'touch',
+          isPrimary: true,
+          x: 50,
+          y: 50,
+          width: 10,
+          height: 10,
+          pressure: 0.5,
+          hasPressure: false,
+          altitudeAngle: Math.PI / 2,
+          azimuthAngle: 0,
+          tiltX: 0,
+          tiltY: 0,
+          twist: 0,
+          tangentialPressure: 0,
+          button: 0,
+          buttons: 1,
+          isEraser: false,
+          timeStamp: 100,
+          isTrusted: true,
+        },
+      ],
+      active: [
+        {
+          epoch: asContactEpoch(1),
+          pointerId: 1,
+          deviceKind: 'touch',
+          isPrimary: true,
+          x: 50,
+          y: 50,
+          width: 10,
+          height: 10,
+          pressure: 0.5,
+          hasPressure: false,
+          altitudeAngle: Math.PI / 2,
+          azimuthAngle: 0,
+          tiltX: 0,
+          tiltY: 0,
+          twist: 0,
+          tangentialPressure: 0,
+          button: 0,
+          buttons: 1,
+          isEraser: false,
+          timeStamp: 100,
+          isTrusted: true,
+        },
+      ],
       coalesced: [],
       predicted: [],
       isTrusted: true,
@@ -43,40 +85,126 @@ describe('@gestures/devtools (Task 18)', () => {
       nativeEvent: { secretPii: 'must-not-serialize' },
     };
     const up: DirectContactFrame = { ...down, phase: 'up', timeStamp: 150, active: [] };
+    const custom: CustomSensorFrame = {
+      kind: 'custom',
+      sensorId: 'gamepad-stick',
+      timeStamp: 175,
+      data: { axis: 0.5 },
+      isTrusted: false,
+    };
 
-    const jsonl = serializeTrace([down, up]);
+    const jsonl = serializeTrace([down, up, custom]);
     expect(jsonl).not.toContain('secretPii');
     expect(jsonl).not.toContain('nativeEvent');
 
-    const parsed: InputFrame[] = parseTrace(jsonl);
-    expect(parsed).toHaveLength(2);
+    const parsed: InputFrame[] = parseTrace(jsonl, { mode: 'strict' });
+    expect(parsed).toHaveLength(3);
+    expect(parsed[2]?.kind).toBe('custom');
 
+    // Pure-Node trace subpath exposes identical functions
+    expect(traceSubpath.parseTrace).toBe(parseTrace);
+    expect(traceSubpath.analyzeAnomalies).toBe(analyzeAnomalies);
+
+    // Replay with tap + flushMs settling a hold timer
     const clock = createManualClock(0);
-    const hits: number[] = [];
+    const hits: string[] = [];
     const session = new GestureSession({
       clock,
-      gestures: tap({ onRecognize: (p) => hits.push(p.taps) }),
+      gestures: tap({ onRecognize: (p) => hits.push(`tap:${p.taps}`) }),
     });
     replayTrace(parsed, session, clock);
-    expect(hits).toEqual([1]);
+    expect(hits).toEqual(['tap:1']);
+
+    const holdClock = createManualClock(0);
+    const holdEvents: string[] = [];
+    const holdSession = new GestureSession({
+      clock: holdClock,
+      gestures: hold({ delayMs: 200, onStart: () => holdEvents.push('hold') }),
+    });
+    replayTrace([down], holdSession, holdClock, { flushMs: 250 });
+    expect(holdEvents).toEqual(['hold']);
+
+    // Lenient mode skips null, invalid JSON, wrong version, and malformed per-kind frames without crashing
+    const badJsonl = [
+      'null',
+      '{not-json',
+      JSON.stringify({ v: 99, frame: { kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true } }),
+      JSON.stringify({ v: 1, frame: { kind: 'bogus', timeStamp: 10, isTrusted: true } }),
+      JSON.stringify({ v: 1, frame: { kind: 'direct', phase: 'down', timeStamp: 10, isTrusted: true } }),
+      JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'tap', timeStamp: 'not-a-number', isTrusted: true } }),
+      JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'tap', timeStamp: 42, isTrusted: true } }),
+    ].join('\n');
+    const lenient = parseTrace(badJsonl);
+    expect(lenient).toHaveLength(1);
+    expect(lenient[0]?.timeStamp).toBe(42);
+
+    // Strict mode throws TraceParseError with 1-based line number
+    expect(() => parseTrace('null', { mode: 'strict' })).toThrowError(TraceParseError);
+    try {
+      parseTrace(
+        `${JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: true } })}\n${JSON.stringify({ v: 1, frame: { kind: 'direct', phase: 'down', timeStamp: 2, isTrusted: true } })}`,
+        { mode: 'strict' },
+      );
+      expect.unreachable('expected TraceParseError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(TraceParseError);
+      expect((err as TraceParseError).line).toBe(2);
+    }
   });
 
-  it('DomTraceRecorder uses bounded 4096 ring buffer and detects all 10 browser anomalies', () => {
-    const rec = new DomTraceRecorder();
-    for (let i = 0; i < MAX_TRACE_ENTRIES + 50; i++) {
-      rec.push({ type: 'pointermove', timeStamp: i, isTrusted: true, defaultPrevented: false });
-    }
-    expect(rec.entries()).toHaveLength(MAX_TRACE_ENTRIES);
-    rec.clear();
+  it('DomTraceRecorder supports configurable maxEntries, droppedCount, document/window lifecycle capture, signal cleanup, and JSONL round-trip', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
 
+    const rec = new DomTraceRecorder({ maxEntries: 3 });
+    expect(rec.isRecording).toBe(false);
+    const ac = new AbortController();
+    const removeSpy = vi.spyOn(ac.signal, 'removeEventListener');
+    const stop = rec.start(el, { signal: ac.signal, recordCoalesced: false });
+    expect(rec.isRecording).toBe(true);
+
+    // Capture events on element PLUS document visibilitychange and window blur/pagehide!
+    el.dispatchEvent(new Event('dragstart'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('blur'));
+    window.dispatchEvent(new Event('pagehide'));
+    el.dispatchEvent(new Event('selectstart'));
+
+    // Ring buffer capacity = 3 -> kept latest 3, dropped oldest 2
+    expect(rec.entries().map((e) => e.type)).toEqual(['blur', 'pagehide', 'selectstart']);
+    expect(rec.droppedCount).toBe(2);
+
+    // exportJsonl ALWAYS writes versioned header even without meta, and round-trips via parseDomTrace
+    const bareJsonl = rec.exportJsonl();
+    const bareParsed = parseDomTrace(bareJsonl, { mode: 'strict' });
+    expect(bareParsed.version).toBe(TRACE_SCHEMA_VERSION);
+    expect(bareParsed.meta).toBeUndefined();
+    expect(bareParsed.entries).toHaveLength(3);
+
+    const metaJsonl = rec.exportJsonl({ surface: 'demo' });
+    const metaParsed = parseDomTrace(metaJsonl, { mode: 'strict' });
+    expect(metaParsed.meta).toEqual({ surface: 'demo' });
+    expect(metaParsed.entries.at(-1)?.type).toBe('selectstart');
+
+    stop();
+    expect(rec.isRecording).toBe(false);
+    expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+    rec.clear();
+    expect(rec.entries()).toHaveLength(0);
+    expect(rec.droppedCount).toBe(0);
+    el.remove();
+  });
+
+  it('analyzeAnomalies detects all browser anomalies while avoiding false positives on live snapshots, out-of-order moves, distant two-hand taps, and missing cancel coords', () => {
     const anomalies = analyzeAnomalies([
       { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'touch', clientX: 100, clientY: 100, pressure: 0, isTrusted: true, defaultPrevented: false },
-      { type: 'pointermove', timeStamp: 5, pointerId: 1, pointerType: 'touch', clientX: 800, clientY: 100, coalescedCount: 40, isTrusted: false, defaultPrevented: false },
-      { type: 'dragstart', timeStamp: 12, isTrusted: true, defaultPrevented: false },
+      { type: 'pointermove', timeStamp: 5, pointerId: 1, pointerType: 'touch', clientX: 110, clientY: 100, coalescedCount: 40, isTrusted: false, defaultPrevented: false },
+      { type: 'pointermove', timeStamp: 12, pointerId: 1, pointerType: 'touch', clientX: 800, clientY: 100, isTrusted: true, defaultPrevented: false },
+      { type: 'dragstart', timeStamp: 13, isTrusted: true, defaultPrevented: false },
       { type: 'pointercancel', timeStamp: 15, pointerId: 1, pointerType: 'touch', clientX: 0, clientY: 0, isTrusted: true, defaultPrevented: false },
       { type: 'pointerdown', timeStamp: 20, pointerId: 2, pointerType: 'touch', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
       { type: 'pointerup', timeStamp: 30, pointerId: 2, pointerType: 'touch', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
-      { type: 'pointerdown', timeStamp: 45, pointerId: 3, pointerType: 'touch', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerdown', timeStamp: 45, pointerId: 3, pointerType: 'touch', clientX: 15, clientY: 12, isTrusted: true, defaultPrevented: false },
       { type: 'gesturestart', timeStamp: 50, isTrusted: true, defaultPrevented: false },
       { type: 'wheel', timeStamp: 55, ctrlKey: true, isTrusted: true, defaultPrevented: false },
       { type: 'gestureend', timeStamp: 60, isTrusted: true, defaultPrevented: false },
@@ -97,24 +225,67 @@ describe('@gestures/devtools (Task 18)', () => {
         'UNMATCHED_POINTER_DOWN',
       ]),
     );
+    // No private internal book codes leaked in messages
+    for (const a of anomalies) {
+      expect(a.message).not.toMatch(/\b(W\d{2,3}|T\d{2}|WAT\d+)\b/);
+    }
 
-    // Verify passive DOM listener attachment & stop
-    const el = document.createElement('div');
-    rec.start(el);
-    el.dispatchEvent(new Event('dragstart'));
-    expect(rec.entries()).toHaveLength(1);
-    rec.stop();
+    // False-positive guards:
+    // 1. Live snapshot (includeOpenContacts: false) does not flag active contact as leaked
+    // 2. Distant rapid two-hand taps (300px apart) do not flag TOUCH_BOUNCE_RAPID_TAP
+    // 3. pointercancel without clientX/clientY does not flag ZERO_COORDS_ON_CANCEL
+    // 4. Out-of-order move (dt < 0) flags NON_MONOTONIC_TIMESTAMP, NOT HIGH_DELTA_JUMP
+    const fpAnomalies = analyzeAnomalies(
+      [
+        { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
+        { type: 'pointerup', timeStamp: 20, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
+        { type: 'pointerdown', timeStamp: 30, pointerId: 2, pointerType: 'touch', clientX: 400, clientY: 400, isTrusted: true, defaultPrevented: false },
+        { type: 'pointermove', timeStamp: 25, pointerId: 2, pointerType: 'touch', clientX: 1000, clientY: 400, isTrusted: true, defaultPrevented: false },
+        { type: 'pointercancel', timeStamp: 40, pointerId: 2, pointerType: 'touch', isTrusted: true, defaultPrevented: false },
+        { type: 'pointerdown', timeStamp: 50, pointerId: 3, pointerType: 'mouse', clientX: 20, clientY: 20, isTrusted: true, defaultPrevented: false },
+      ],
+      { includeOpenContacts: false },
+    );
+    expect(fpAnomalies.map((a) => a.code)).toEqual(['NON_MONOTONIC_TIMESTAMP']);
+
+    // NaN timestamp reports NON_MONOTONIC_TIMESTAMP without corrupting subsequent monotonic checks
+    const nanAnomalies = analyzeAnomalies([
+      { type: 'pointermove', timeStamp: Number.NaN, isTrusted: true, defaultPrevented: false },
+      { type: 'pointermove', timeStamp: 10, isTrusted: true, defaultPrevented: false },
+    ]);
+    expect(nanAnomalies.map((a) => a.code)).toEqual(['NON_MONOTONIC_TIMESTAMP']);
+
+    // Concurrent mouse pointerId=1 and touch pointerId=1 + resting palm storm + pressure zero pen + selectstart
+    const extraAnomalies = analyzeAnomalies([
+      { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerdown', timeStamp: 12, pointerId: 1, pointerType: 'pen', clientX: 50, clientY: 50, pressure: 0, isTrusted: true, defaultPrevented: false },
+      { type: 'selectstart', timeStamp: 15, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerdown', timeStamp: 20, pointerId: 2, pointerType: 'touch', clientX: 80, clientY: 80, pressure: 0.5, isTrusted: true, defaultPrevented: false },
+      { type: 'pointercancel', timeStamp: 30, pointerId: 2, pointerType: 'touch', clientX: 80, clientY: 80, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerdown', timeStamp: 40, pointerId: 3, pointerType: 'touch', clientX: 85, clientY: 85, pressure: 0.5, isTrusted: true, defaultPrevented: false },
+      { type: 'pointercancel', timeStamp: 50, pointerId: 3, pointerType: 'touch', clientX: 85, clientY: 85, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerup', timeStamp: 60, pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
+      { type: 'pointerup', timeStamp: 80, pointerId: 1, pointerType: 'pen', clientX: 60, clientY: 60, pressure: 0, isTrusted: false, defaultPrevented: false },
+    ]);
+    const extraCodes = extraAnomalies.map((a) => a.code);
+    expect(extraCodes).not.toContain('UNMATCHED_POINTER_DOWN');
+    expect(extraCodes).toContain('UNTRUSTED_MUTATION');
+    expect(extraCodes).toContain('PRESSURE_ZERO_PEN');
+    expect(extraCodes).toContain('UNPREVENTED_SELECTSTART');
+    expect(extraCodes).toContain('RESTING_PALM_CANCEL_STORM');
   });
 
-  it('auditSurface flags WCAG 2.2 SC 2.5.8 small target, directional touch-action trap, standalone pinch-zoom, and missing tabindex', () => {
+  it('auditSurface flags WCAG/CSS/ARIA traps with severities and fixes SVG inline, input[type=range], and descendant accessible name bugs', () => {
     const el = document.createElement('div');
     el.style.setProperty('touch-action', 'pan-left');
     el.getBoundingClientRect = () => ({ width: 16, height: 16, top: 0, left: 0, right: 16, bottom: 16, x: 0, y: 0, toJSON: () => ({}) });
 
-    const w1 = auditSurface(el).map((w) => w.code);
-    expect(w1).toContain('TARGET_TOO_SMALL');
-    expect(w1).toContain('TOUCH_ACTION_DIRECTIONAL_TRAP');
-    expect(w1).toContain('NOT_KEYBOARD_FOCUSABLE');
+    const w1 = auditSurface(el);
+    expect(w1.map((w) => w.code)).toContain('TARGET_TOO_SMALL');
+    expect(w1.map((w) => w.code)).toContain('TOUCH_ACTION_DIRECTIONAL_TRAP');
+    expect(w1.map((w) => w.code)).toContain('NOT_KEYBOARD_FOCUSABLE');
+    expect(w1.find((w) => w.code === 'TARGET_TOO_SMALL')?.severity).toBe('warn');
+    expect(w1.find((w) => w.code === 'TOUCH_ACTION_DIRECTIONAL_TRAP')?.severity).toBe('error');
 
     el.style.setProperty('touch-action', 'pinch-zoom');
     el.setAttribute('tabindex', '0');
@@ -122,34 +293,8 @@ describe('@gestures/devtools (Task 18)', () => {
     expect(w2.map((w) => w.code)).toContain('TOUCH_ACTION_STANDALONE_PINCH');
     expect(w2.find((w) => w.code === 'TOUCH_ACTION_STANDALONE_PINCH')?.message).toMatch(/Firefox|Gecko/i);
     expect(w2.map((w) => w.code)).not.toContain('NOT_KEYBOARD_FOCUSABLE');
-  });
 
-  it('audit regressions: W4 composite keys, bubble dragstart defaultPrevented, all-phase UNTRUSTED_MUTATION, W24/W28/W29 warnings, A[href]/tabindex=-1, and strict parseTrace', () => {
-    // 1. W4: Concurrent mouse pointerId=1 and touch pointerId=1 must NOT trigger false UNMATCHED_POINTER_DOWN
-    const w4Anomalies = analyzeAnomalies([
-      { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
-      { type: 'pointerdown', timeStamp: 12, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50, isTrusted: true, defaultPrevented: false },
-      { type: 'pointerup', timeStamp: 20, pointerId: 1, pointerType: 'mouse', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
-      { type: 'pointerup', timeStamp: 25, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50, isTrusted: false, defaultPrevented: false },
-    ]);
-    expect(w4Anomalies.map((a) => a.code)).not.toContain('UNMATCHED_POINTER_DOWN');
-    // Untrusted pointerup targeting trusted touch pointerId=1 MUST trigger UNTRUSTED_MUTATION!
-    expect(w4Anomalies.map((a) => a.code)).toContain('UNTRUSTED_MUTATION');
-
-    // 2. DomTraceRecorder captures dragstart in bubble phase so target preventDefault() is observed
-    const host = document.createElement('div');
-    const child = document.createElement('div');
-    host.appendChild(child);
-    document.body.appendChild(host);
-    child.addEventListener('dragstart', (e) => e.preventDefault());
-    const rec = new DomTraceRecorder();
-    rec.start(host);
-    child.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
-    expect(rec.entries().at(-1)?.defaultPrevented).toBe(true);
-    rec.stop();
-    host.remove();
-
-    // 3. Warnings: W24 (non-replaced inline <span>), W28 (pointer-events: none + touch-action: none), W29 (editable pan-y), <a> without href, tabindex=-1
+    // Non-replaced inline <span> + pointer-events: none + tabindex=-1
     const span = document.createElement('span');
     span.style.display = 'inline';
     span.style.setProperty('touch-action', 'none');
@@ -160,29 +305,46 @@ describe('@gestures/devtools (Task 18)', () => {
     expect(spanCodes).toContain('POINTER_EVENTS_NONE_TOUCH_ACTION');
     expect(spanCodes).toContain('NOT_KEYBOARD_FOCUSABLE');
 
-    const input = document.createElement('input');
-    input.style.setProperty('touch-action', 'pan-y');
-    expect(auditSurface(input).map((w) => w.code)).toContain('TOUCH_ACTION_EDITABLE_STYLUS_TRAP');
+    // Root <svg> with display: inline IS a replaced element (NOT flagged), while inner <rect> IS flagged!
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.style.display = 'inline';
+    svg.style.setProperty('touch-action', 'none');
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.style.setProperty('touch-action', 'none');
+    svg.appendChild(rect);
+    expect(auditSurface(svg).map((w) => w.code)).not.toContain('TOUCH_ACTION_IGNORED_DISPLAY');
+    expect(auditSurface(rect).map((w) => w.code)).toContain('TOUCH_ACTION_IGNORED_DISPLAY');
 
-    const anchorNoHref = document.createElement('a');
-    expect(auditSurface(anchorNoHref).map((w) => w.code)).toContain('NOT_KEYBOARD_FOCUSABLE');
-    anchorNoHref.setAttribute('href', '#top');
-    expect(auditSurface(anchorNoHref).map((w) => w.code)).not.toContain('NOT_KEYBOARD_FOCUSABLE');
+    // Text <input> flags stylus trap, while <input type="range"> is NOT text-editable!
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    textInput.style.setProperty('touch-action', 'pan-y');
+    expect(auditSurface(textInput).map((w) => w.code)).toContain('TOUCH_ACTION_EDITABLE_STYLUS_TRAP');
 
-    // 4. parseTrace rejects unsupported schema versions, invalid kinds, and non-finite timestamps
-    const badJsonl = [
-      JSON.stringify({ v: 99, frame: { kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true } }),
-      JSON.stringify({ v: 1, frame: { kind: 'bogus', timeStamp: 10 } }),
-      JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'tap', timeStamp: 'not-a-number', isTrusted: true } }),
-      JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'tap', timeStamp: 42, isTrusted: true } }),
-    ].join('\n');
-    const parsed = parseTrace(badJsonl);
-    expect(parsed).toHaveLength(1);
-    expect(parsed[0]?.timeStamp).toBe(42);
-  });
+    const rangeInput = document.createElement('input');
+    rangeInput.type = 'range';
+    rangeInput.style.setProperty('touch-action', 'none');
+    rangeInput.style.setProperty('user-select', 'none');
+    const rangeCodes = auditSurface(rangeInput).map((w) => w.code);
+    expect(rangeCodes).not.toContain('TOUCH_ACTION_EDITABLE_STYLUS_TRAP');
+    expect(rangeCodes).not.toContain('USER_SELECT_NONE_ON_EDITABLE');
 
-  it('Round 2 (Ch. 33-36): flags viewport/selection/ARIA/stylus surface traps, new trace anomalies, and exports JSONL', () => {
-    // 1. Dynamic viewport, user-select prefix/contain, inline touch ancestor, aria-actions, missing name/role
+    // <a> without href vs with href
+    const anchor = document.createElement('a');
+    expect(auditSurface(anchor).map((w) => w.code)).toContain('NOT_KEYBOARD_FOCUSABLE');
+    anchor.setAttribute('href', '#top');
+    expect(auditSurface(anchor).map((w) => w.code)).not.toContain('NOT_KEYBOARD_FOCUSABLE');
+
+    // Descendant <img alt> satisfies accessible name
+    const imgCard = document.createElement('div');
+    imgCard.setAttribute('tabindex', '0');
+    imgCard.setAttribute('role', 'button');
+    const img = document.createElement('img');
+    img.setAttribute('alt', 'Zoom photo');
+    imgCard.appendChild(img);
+    expect(auditSurface(imgCard).map((w) => w.code)).not.toContain('MISSING_ACCESSIBLE_NAME');
+
+    // Viewport/selection/ARIA/stylus/inline-touch traps + no private book codes
     const wrapper = document.createElement('div');
     wrapper.setAttribute('ontouchstart', 'return false');
     const surface = document.createElement('div');
@@ -192,7 +354,8 @@ describe('@gestures/devtools (Task 18)', () => {
     wrapper.appendChild(surface);
     document.body.appendChild(wrapper);
 
-    const codes = auditSurface(surface).map((w) => w.code);
+    const surfaceWarnings = auditSurface(surface);
+    const codes = surfaceWarnings.map((w) => w.code);
     expect(codes).toContain('DYNAMIC_VIEWPORT_UNIT_THRASH');
     expect(codes).toContain('USER_SELECT_MISSING_WEBKIT_PREFIX');
     expect(codes).toContain('MISSING_ACCESSIBLE_NAME');
@@ -200,8 +363,11 @@ describe('@gestures/devtools (Task 18)', () => {
     expect(codes).toContain('OVERFLOW_HIDDEN_SCROLL_TRAP');
     expect(codes).toContain('INLINE_TOUCH_HANDLER_ANCESTOR');
     expect(codes).toContain('ARIA_ACTIONS_NO_ANDROID_FALLBACK');
+    for (const w of surfaceWarnings) {
+      expect(w.message).not.toMatch(/\b(W\d{2,3}|T\d{2}|WAT\d+)\b/);
+    }
 
-    // 2. Custom slider incomplete ARIA, user-select: contain, editable user-select: none, canvas stylus trap
+    // Custom slider, user-select: contain, keyboard-inset, editable user-select: none, canvas stylus trap
     const slider = document.createElement('div');
     slider.setAttribute('role', 'slider');
     slider.setAttribute('tabindex', '0');
@@ -220,30 +386,20 @@ describe('@gestures/devtools (Task 18)', () => {
     const canvas = document.createElement('canvas');
     expect(auditSurface(canvas).map((w) => w.code)).toContain('CANVAS_STYLUS_HANDWRITING_TRAP');
 
-    // 3. New trace anomalies: PRESSURE_ZERO_PEN, RESTING_PALM_CANCEL_STORM, UNPREVENTED_SELECTSTART + exportJsonl()
-    const anomalies = analyzeAnomalies([
-      { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'pen', clientX: 50, clientY: 50, pressure: 0, isTrusted: true, defaultPrevented: false },
-      { type: 'selectstart', timeStamp: 15, isTrusted: true, defaultPrevented: false },
-      { type: 'pointerdown', timeStamp: 20, pointerId: 2, pointerType: 'touch', clientX: 80, clientY: 80, pressure: 0.5, isTrusted: true, defaultPrevented: false },
-      { type: 'pointercancel', timeStamp: 30, pointerId: 2, pointerType: 'touch', clientX: 80, clientY: 80, isTrusted: true, defaultPrevented: false },
-      { type: 'pointerdown', timeStamp: 40, pointerId: 3, pointerType: 'touch', clientX: 85, clientY: 85, pressure: 0.5, isTrusted: true, defaultPrevented: false },
-      { type: 'pointercancel', timeStamp: 50, pointerId: 3, pointerType: 'touch', clientX: 85, clientY: 85, isTrusted: true, defaultPrevented: false },
-      { type: 'pointerup', timeStamp: 80, pointerId: 1, pointerType: 'pen', clientX: 60, clientY: 60, pressure: 0, isTrusted: true, defaultPrevented: false },
-    ]);
-    const aCodes = anomalies.map((a) => a.code);
-    expect(aCodes).toContain('PRESSURE_ZERO_PEN');
-    expect(aCodes).toContain('UNPREVENTED_SELECTSTART');
-    expect(aCodes).toContain('RESTING_PALM_CANCEL_STORM');
-
-    const rec = new DomTraceRecorder();
-    rec.start(surface);
-    surface.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
-    const jsonl = rec.exportJsonl({ surface: 'demo' });
-    const lines = jsonl.trim().split('\n');
-    expect(lines.length).toBe(2);
-    expect(JSON.parse(lines[0] ?? '{}')).toEqual({ v: 1, meta: { surface: 'demo' } });
-    expect(JSON.parse(lines[1] ?? '{}')).toMatchObject({ type: 'selectstart' });
-    rec.stop();
     wrapper.remove();
+  });
+
+  it('DomTraceRecorder captures bubble dragstart defaultPrevented from child handlers', () => {
+    const host = document.createElement('div');
+    const child = document.createElement('div');
+    host.appendChild(child);
+    document.body.appendChild(host);
+    child.addEventListener('dragstart', (e) => e.preventDefault());
+    const rec = new DomTraceRecorder();
+    const stop = rec.start(host);
+    child.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    expect(rec.entries().at(-1)?.defaultPrevented).toBe(true);
+    stop();
+    host.remove();
   });
 });

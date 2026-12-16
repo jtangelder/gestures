@@ -6,34 +6,35 @@ A greenfield, zero-legacy, modular TypeScript gesture engine for modern web devi
 
 | Package | Runtime | Description |
 | --- | --- | --- |
-| [`@gestures/core`](packages/core) | Pure ES2022 (zero DOM) | Canonical 4-variant `InputFrame`, DAG composition algebra (`simultaneous`, `exclusive`, `sequence`, `race`), `GestureSession`, plus tree-shakeable subpaths `@gestures/core/velocity` (`VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`), `@gestures/core/geometry` (`MultiTouchGeometry`, `projectLogicalAxes`), and `@gestures/core/testing` (`createManualClock`) |
-| [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (zero DOM) | Built-in `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard`, and `asyncRecognizer` |
-| [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(duration, bounce)` `Spring`, and vector-coupled 2D 1€ filter |
-| [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` with cross-realm `adopt()` and opt-in middleware `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`, `selectionArbiterPlugin()`, `viewportStabilizerPlugin()`), hardened Pointer/Hover/Trackpad/WebKit-Gesture/Force-Touch/Pointer-Lock/A11y sensors, `planarHomographyProjector()` (`currentCSSZoom`), `contentRectProjector()` (letterboxed media), `createDelegatedInkBridge()`, and WAAPI/dismiss helpers |
-| [`@gestures/devtools`](packages/devtools) | Browser / Node | Zero-PII JSONL `TraceLog` & deterministic replay, passive `DomTraceRecorder` with 13 cross-browser anomaly detectors & `exportJsonl()`, and 20-check WCAG 2.2 / `touch-action` / viewport / selection / stylus surface auditor |
+| [`@gestures/core`](packages/core) | Pure ES2022 (zero DOM) | Canonical 4-variant `InputFrame`, DAG composition algebra (`simultaneous`, `exclusive`, `sequence`, `race`), `GestureSession` (`GestureSnapshot`), plus tree-shakeable subpaths `@gestures/core/velocity` (`VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`), `@gestures/core/geometry` (`MultiTouchGeometry`, `projectLogicalAxes`, `normalizeStylusContact`), and `@gestures/core/testing` (`createManualClock`, `createDirectContact`, `compileGestureTree`) |
+| [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (zero DOM) | Built-in `tap`, `hold`, `pan`, `swipe` (`mode: 'strict' \| 'fling'`), `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard` / `withPalmGuard`, and `asyncRecognizer` |
+| [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Millisecond-standardized analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(durationMs, bounce)` `Spring`, and vector-coupled 2D 1€ filter (`OneEuroFilter2D`) |
+| [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` (defaults to `[pointerSensor()]`) & batteries-included `attachSurface()`, re-exported combinators, opt-in `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`, `selectionArbiterPlugin()`, `viewportStabilizerPlugin()`), hardened sensors, plus `@gestures/dom/projectors` (`viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`) and `@gestures/dom/helpers` (`createDelegatedInkBridge`, WAAPI/dismiss/keyboard helpers) |
+| [`@gestures/devtools`](packages/devtools) | Browser / Node | Passive `DomTraceRecorder`, 20-check WCAG 2.2 / `touch-action` / viewport / selection / stylus `auditSurface()`, and pure-Node `@gestures/devtools/trace` for zero-PII JSONL `TraceLog` replay and 13-rule DOM anomaly analysis (`parseDomTrace`, `analyzeAnomalies`) |
 
 ## Quick Start
 
-`attach()` returns a tiny handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that plugs directly into Vanilla TypeScript, React, or any UI framework lifecycle with no adapter package required.
+Install two packages for browser apps (`@gestures/dom` re-exports the combinators):
+
+```bash
+pnpm add @gestures/dom @gestures/recognizers
+```
+
+`attachSurface()` wires `standardSensors()` and `standardPlugins()` automatically and returns a tiny handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that plugs directly into Vanilla TypeScript, React, or any UI framework lifecycle with no adapter package required. For ultra-minimal pointer-only bundles, call `attach()` directly (defaults to `[pointerSensor()]`).
 
 ```ts
-import { exclusive, simultaneous } from '@gestures/core';
-import { attach, rafSchedulePlugin, standardPlugins, standardSensors } from '@gestures/dom';
+import { attachSurface, exclusive, rafSchedulePlugin, simultaneous } from '@gestures/dom';
 import { pan, pinch, tap } from '@gestures/recognizers';
 
 const ac = new AbortController();
 
-const handle = attach(canvasEl, {
-  sensors: standardSensors(),
-  plugins: [
-    ...standardPlugins(), // coordinator, full ref-counted surface policy, reduced motion, viewport/writing-mode, input guards
-    rafSchedulePlugin(),  // coalesces continuous onMove to same-frame rAF; keeps start/end/tap sync
-  ],
+const handle = attachSurface(canvasEl, {
+  plugins: [rafSchedulePlugin()], // coalesces continuous onChange to same-frame rAF; keeps start/end/tap/semantic sync
   signal: ac.signal,
   gestures: [
     simultaneous(
-      pan({ axis: 'both', onMove: (e) => camera.pan(e.deltaX, e.deltaY) }),
-      pinch({ onMove: (e) => camera.zoomAt(e.deltaScale, e.focalX, e.focalY) }),
+      pan({ axis: 'both', onChange: (e) => camera.pan(e.deltaX, e.deltaY) }),
+      pinch({ onChange: (e) => camera.zoomAt(e.deltaScale, e.focalX, e.focalY) }),
     ),
     exclusive(
       tap({ taps: 2, onRecognize: () => camera.reset() }),
@@ -45,8 +46,8 @@ const handle = attach(canvasEl, {
 // Update callbacks/options in place mid-drag without tearing down active state:
 handle.update({ gestures: nextGestures });
 
-// Programmatic WCAG 2.2 semantic control:
-handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: performance.now(), isTrusted: false });
+// Programmatic WCAG 2.2 semantic control (timeStamp & isTrusted default automatically):
+handle.trigger({ action: 'zoom', scaleFactor: 1.25 });
 ```
 
 ### Sequencing Gestures (`sequence`)
@@ -54,15 +55,12 @@ handle.trigger({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp:
 Use `sequence(...)` to chain gestures seamlessly within a single contact — for example, **long-press-to-drag**, where holding lifts a card and immediately hands the active finger over to `pan()` without lifting it (preventing accidental drags from quick taps or brushes; use `axis: 'x'` or `touchActionMode: 'manual'` if the card also needs native vertical touch scrolling):
 
 ```ts
-import { sequence } from '@gestures/core';
-import { attach, standardPlugins, standardSensors } from '@gestures/dom';
+import { attachSurface, sequence } from '@gestures/dom';
 import { hold, pan } from '@gestures/recognizers';
 
 const clearState = () => cardEl.classList.remove('pressing', 'lifted');
 
-attach(cardEl, {
-  sensors: standardSensors(),
-  plugins: standardPlugins(),
+attachSurface(cardEl, {
   gestures: [
     sequence(
       hold({
@@ -74,7 +72,7 @@ attach(cardEl, {
       }),
       pan({
         axis: 'both',
-        onMove: (e) => cardEl.style.setProperty('--drag', `${e.totalX}px, ${e.totalY}px`),
+        onChange: (e) => cardEl.style.setProperty('--drag', `${e.totalX}px, ${e.totalY}px`),
         onEnd: clearState,
         onCancel: clearState,
       }),
@@ -83,7 +81,7 @@ attach(cardEl, {
 });
 ```
 
-When `hold` activates at 300 ms, `sequence()` unlocks `pan` and seeds it with the already-down contact (bypassing drag slop), so movement begins immediately on the next frame.
+When `hold` activates at 300 ms, `sequence()` unlocks `pan` and seeds it with the already-down contact (bypassing drag slop), so movement begins immediately on the next frame. `onChange` fires on both initial activation (`'began'`) and every subsequent update (`'changed'`), so you don't need to duplicate transform code across `onStart` and a move handler.
 
 ## Architecture Highlights
 

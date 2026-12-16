@@ -15,15 +15,15 @@ A pluggable input adapter that translates a physical or platform event source (P
 _Avoid_: Input handler, listener, driver
 
 **Contact**:
-A single active direct-manipulation touchpoint (finger, stylus tip, pressed mouse button, or spatial ray) uniquely identified for its lifetime by a monotonic **Contact Epoch** and `(deviceKind, pointerId)`.
-_Avoid_: Pointer, touch, finger
+A single active direct-manipulation touchpoint (finger, stylus tip, pressed mouse button, or spatial ray) uniquely identified for its lifetime by a monotonic **Contact Epoch** and `(deviceKind, pointerId)`. Recognizer option bags expose user-facing pointer-count constraints as `pointers`, `minPointers`, and `maxPointers`, while engine internals and frames track **Contacts** (`DirectContact`).
+_Avoid_: Touch, finger
 
 **Contact Epoch**:
 A strictly monotonic integer minted when a **Contact** begins, preventing stale timers, deferred frames, or **Coordinator** records from colliding when a platform recycles a `pointerId`.
 _Avoid_: Session ID, touch index
 
 **Input Frame**:
-An immutable, timestamped, normalized unit of input emitted by a **Sensor** — discriminated into **Direct Contact**, **Indirect Manipulation** (narrowed by physical modality: scroll, pinch, rotate, force, delta), **Semantic Action**, or **Custom**.
+An immutable, timestamped, normalized unit of input emitted by a **Sensor** — discriminated into **Direct Contact**, **Indirect Manipulation** (narrowed by physical modality: scroll/wheel, pinch, rotate, force, delta), **Semantic Action**, or **Custom**.
 _Avoid_: Raw event, gesture event, input packet
 
 **Direct Contact**:
@@ -32,7 +32,7 @@ _Avoid_: Touch event, pointer event
 
 **Indirect Manipulation**:
 An **Input Frame** carrying relative or OS-synthesized manipulation deltas without raw finger positions (trackpad two-finger scroll/pinch/rotate, mouse wheel, Force Touch stage, Pointer Lock delta).
-_Avoid_: Trackpad event, wheel hack
+_Avoid_: Wheel hack
 
 **Semantic Action**:
 An **Input Frame** representing a non-path or single-pointer accessibility command (VoiceOver/TalkBack tap, keyboard nudge, zoom stepper) routed through the same **Recognizer** pipeline as physical input.
@@ -41,7 +41,7 @@ _Avoid_: Fallback handler, synthetic click
 ### Space, Time & Kinematics
 
 **Projector**:
-A pluggable spatial transform that maps raw viewport coordinates into a **Surface**'s working coordinate space (viewport, 2D/3D planar homography, or CSS `zoom`-normalized space) without altering right-handed rotation polarity.
+A pluggable spatial transform (`viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`) that maps raw viewport coordinates into a **Surface**'s working coordinate space (viewport, element-local, 2D/3D planar homography, or letterboxed content rect) without altering right-handed rotation polarity.
 _Avoid_: Coordinate helper, transformer
 
 **Logical Axes**:
@@ -49,7 +49,7 @@ An orthogonal directional mapping derived from a **Surface**'s `direction` and `
 _Avoid_: RTL flag, `isRTL`
 
 **Slop**:
-The device-specific minimum spatial displacement a **Contact** must exceed before leaving its initial rest zone, subtracted smoothly on activation so the **Surface** never jumps.
+The device-specific minimum spatial or multiplicative displacement (`slop`, `scaleSlop`, `angleSlopRad`) a **Contact** must exceed before leaving its initial rest zone, subtracted smoothly on activation so the **Surface** never jumps. (Spatial zone widths like `edgeWidthPx` use explicit geometric names rather than `threshold`.)
 _Avoid_: Threshold, deadzone, tolerance
 
 **Anchor Rebase**:
@@ -63,7 +63,7 @@ _Avoid_: Release jitter, touch noise
 ### Recognition & Arbitration
 
 **Recognizer**:
-A pure, composable state machine that consumes **Input Frames** and **Scheduler** timers to emit discrete or continuous **Gesture Snapshots** (`idle | possible | began | changed | ended | cancelled | failed`).
+A pure, composable state machine that consumes **Input Frames** and **Scheduler** timers to emit discrete or continuous **Gesture Snapshots** (`GestureSnapshot` with state `idle | possible | began | changed | ended | cancelled | failed`). Continuous recognizers dispatch `onStart` on `'began'`, `onChange` on both `'began'` and `'changed'`, `onEnd` on `'ended'`, and `onCancel` on `'cancelled'`.
 _Avoid_: Detector, gesture handler
 
 **Algebra**:
