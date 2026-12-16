@@ -158,16 +158,16 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
     const cx = Math.round(setup.rect.width / 2);
     const cy = Math.round(setup.rect.height / 2);
 
-    // 1. Single Tap & Double Tap
+    // 1. Single Tap & Double Tap (wait past dbl's maxIntervalMs so exclusive(dbl, sgl) flushes sgl:ended)
     await harness.call('clearEvents', {});
     await dispatchTrace(setup.rect, [
       { kind: 'down', id: 1, x: cx, y: cy, pointerType: 'touch' },
       { kind: 'wait', ms: 35 },
       { kind: 'up', id: 1, x: cx, y: cy, pointerType: 'touch' },
-    ], { settleMs: 80 });
-    let res = await harness.call('collect', { waitQuiescentMs: 2200 });
+    ], { settleMs: IOS_INTER_SEGMENT_INTERVAL + 350 });
+    let res = await harness.call('collect', { waitQuiescentMs: 500 });
     expect(res.violations).toEqual([]);
-    expect(res.events.some((e) => e.kind === 'tap' && e.state === 'ended')).toBe(true);
+    expect(res.events.map((e) => `${e.kind}:${e.state}`)).toContain('tap:ended');
 
     await harness.call('clearEvents', {});
     await dispatchTrace(setup.rect, [
@@ -178,7 +178,7 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
       { kind: 'down', id: 2, x: cx + 2, y: cy, pointerType: 'touch' },
       { kind: 'wait', ms: 30 },
       { kind: 'up', id: 2, x: cx + 2, y: cy, pointerType: 'touch' },
-    ], { settleMs: 80 });
+    ], { settleMs: 120 });
     res = await harness.call('collect', { waitQuiescentMs: 600 });
     expect(res.violations).toEqual([]);
     expect(
@@ -198,8 +198,8 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
     ], { settleMs: 60 });
     res = await harness.call('collect', { waitQuiescentMs: 500 });
     expect(res.violations).toEqual([]);
-    expect(res.events.some((e) => e.kind === 'pan' && e.state === 'began')).toBe(true);
-    expect(res.events.some((e) => e.kind === 'pan' && e.state === 'ended')).toBe(true);
+    expect(res.events.map((e) => `${e.kind}:${e.state}`)).toContain('pan:began');
+    expect(res.events.map((e) => `${e.kind}:${e.state}`)).toContain('pan:ended');
 
     // 3. 2-finger Pinch spread
     await harness.call('clearEvents', {});
@@ -215,7 +215,7 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
     ], { settleMs: 80 });
     res = await harness.call('collect', { waitQuiescentMs: 500 });
     expect(res.violations).toEqual([]);
-    expect(res.events.some((e) => e.kind === 'pinch' && e.state === 'ended')).toBe(true);
+    expect(res.events.map((e) => `${e.kind}:${e.state}`)).toContain('pinch:ended');
 
     // 4. 2-finger Rotate (60deg CW arc)
     await harness.call('clearEvents', {});
@@ -235,7 +235,7 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
     ], { settleMs: 80 });
     res = await harness.call('collect', { waitQuiescentMs: 500 });
     expect(res.violations).toEqual([]);
-    expect(res.events.some((e) => e.kind === 'rotate' && e.state === 'ended')).toBe(true);
+    expect(res.events.map((e) => `${e.kind}:${e.state}`)).toContain('rotate:ended');
 
     // 5. Shadow DOM (open/closed) & SVG
     for (const variant of ['shadow-open', 'shadow-closed', 'svg', 'transformed'] as const) {
