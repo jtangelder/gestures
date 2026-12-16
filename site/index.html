@@ -6,9 +6,9 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="Zero-dependency TypeScript gesture engine unifying touchscreens, trackpads, styluses, mice, Pointer Lock, and WCAG 2.2 AA assistive inputs around a 3.59 KB pure ES2022 microkernel."
+      content="Zero-dependency TypeScript gesture library for touchscreens, trackpads, mice, styluses, Pointer Lock, and keyboard controls. Pure ES2022 core."
     />
-    <title>@gestures — Modern Gesture Engine for the Web</title>
+    <title>@gestures — Gesture recognition for the web</title>
     <!-- SITE_STYLES -->
   </head>
   <body>
@@ -17,19 +17,18 @@
     <header class="topbar">
       <div class="container topbar-inner">
         <a href="./" class="brand-link" aria-label="@gestures home">
-          <span class="brand-mark" aria-hidden="true"></span>
           <span class="brand-name">@gestures</span>
-          <span class="version-pill">V1</span>
+          <span class="brand-ver">v1</span>
         </a>
         <nav aria-label="Primary" class="primary-nav">
           <ul>
             <li><a href="#gestures">Gestures</a></li>
-            <li><a href="#capabilities">Architecture</a></li>
+            <li><a href="#capabilities">Design</a></li>
             <li><a href="#physics-demo">Physics</a></li>
-            <li><a href="#headless-demo">DOM-less</a></li>
-            <li><a href="#quick-start">Quick Start</a></li>
+            <li><a href="#headless-demo">Headless</a></li>
+            <li><a href="#quick-start">Quick start</a></li>
             <li><a href="#packages">Packages</a></li>
-            <li><a href="./playground.html" class="nav-pill">Playground</a></li>
+            <li><a href="./playground.html" class="nav-accent">Playground</a></li>
             <li>
               <a
                 href="https://github.com/jtangelder/gestures"
@@ -48,16 +47,14 @@
       <section class="hero-section">
         <div class="container hero-grid">
           <div class="hero-copy">
-            <p class="eyebrow">Pure ES2022 · 3.59 KB core brotli · Zero runtime dependencies</p>
-            <h1>Modern gesture recognition for every web input</h1>
+            <h1>Modern gesture recognition for the web.</h1>
             <p class="hero-lead">
-              A greenfield, zero-legacy TypeScript gesture engine unifying touchscreens, laptop
-              trackpads, active styluses, mice, Pointer Lock, and WCAG 2.2 AA assistive controls
-              around a deterministic DAG microkernel and opt-in DOM plugins.
+              One TypeScript library for touchscreens, trackpads, mice, pens, and keyboard input.
+              Tree-shakeable, zero runtime dependencies, and works with or without a DOM.
             </p>
             <div class="hero-actions">
               <a href="./playground.html" class="btn btn-primary">
-                Open Interactive Playground <span aria-hidden="true">→</span>
+                Open Playground <span aria-hidden="true">→</span>
               </a>
               <a
                 href="https://github.com/jtangelder/gestures"
@@ -65,16 +62,16 @@
                 rel="noopener noreferrer"
                 class="btn btn-secondary"
               >
-                View on GitHub <span aria-hidden="true">↗</span>
+                GitHub <span aria-hidden="true">↗</span>
               </a>
             </div>
-            <dl class="hero-stats" aria-label="Verified engineering metrics">
+            <dl class="hero-stats" aria-label="Library metrics">
               <div class="stat-item">
-                <dt>Core kernel</dt>
+                <dt>core brotli</dt>
                 <dd>3.59 KB</dd>
               </div>
               <div class="stat-item">
-                <dt>DOM + pointer</dt>
+                <dt>dom + pointer</dt>
                 <dd>3.89 KB</dd>
               </div>
               <div class="stat-item">
@@ -82,7 +79,7 @@
                 <dd>14.5 µs</dd>
               </div>
               <div class="stat-item">
-                <dt>Runtime deps</dt>
+                <dt>dependencies</dt>
                 <dd>0</dd>
               </div>
             </dl>
@@ -90,25 +87,25 @@
 
           <div class="hero-demo-card">
             <div class="hero-demo-bar">
-              <div class="mode-switch" role="group" aria-label="Interactive demo mode">
+              <div class="seg-tabs" role="group" aria-label="Interactive demo mode">
                 <button
                   type="button"
                   id="modeCanvasBtn"
-                  class="mode-btn"
+                  class="seg-tab"
                   aria-pressed="true"
                 >
-                  Multi-Touch Canvas
+                  Canvas
                 </button>
                 <button
                   type="button"
                   id="modeSequenceBtn"
-                  class="mode-btn"
+                  class="seg-tab"
                   aria-pressed="false"
                 >
-                  Hold → Drag Sequence
+                  Hold → Drag
                 </button>
               </div>
-              <button type="button" id="heroResetBtn" class="btn-ghost">Reset</button>
+              <button type="button" id="heroResetBtn" class="btn-text">Reset</button>
             </div>
 
             <div
@@ -119,14 +116,10 @@
               tabindex="0"
               aria-label="Interactive gesture canvas. Drag, tap, double-tap, pinch, rotate, hold, scroll on a trackpad, or use keyboard arrows, plus, minus, and brackets."
             >
-              <div
-                id="heroHud"
-                class="hero-hud"
-                data-state="idle"
-              >
+              <div id="heroHud" class="hero-hud" data-state="idle">
                 <span class="hud-dot" aria-hidden="true"></span>
                 <span id="heroGestureLabel" class="hud-label">Ready — drag, swipe, pinch, tap, or scroll</span>
-                <span id="heroStateBadge" class="hud-badge">idle</span>
+                <span id="heroStateBadge" class="hud-state">idle</span>
               </div>
               <div id="heroAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
               <div id="heroAnnouncerB" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
@@ -136,19 +129,24 @@
               <div id="heroCard" class="demo-card">
                 <strong id="heroCardTitle">Try a gesture</strong>
                 <span id="heroCardMeta" class="card-meta">(0, 0) px · 1.00× · 0.0°</span>
-                <small id="heroCardHint">Touch, trackpad pinch/scroll, pen, mouse, or keyboard</small>
+                <small id="heroCardHint">Touch, trackpad, pen, mouse, or keyboard</small>
               </div>
             </div>
 
-            <div class="a11y-controls" role="toolbar" aria-label="Single-pointer transform controls">
-              <button type="button" class="a11y-btn" data-hero-action="pan-left" aria-label="Pan left">←</button>
-              <button type="button" class="a11y-btn" data-hero-action="pan-right" aria-label="Pan right">→</button>
-              <button type="button" class="a11y-btn" data-hero-action="pan-up" aria-label="Pan up">↑</button>
-              <button type="button" class="a11y-btn" data-hero-action="pan-down" aria-label="Pan down">↓</button>
-              <button type="button" class="a11y-btn" data-hero-action="zoom-out" aria-label="Zoom out">−</button>
-              <button type="button" class="a11y-btn" data-hero-action="zoom-in" aria-label="Zoom in">+</button>
-              <button type="button" class="a11y-btn" data-hero-action="rot-ccw" aria-label="Rotate counter-clockwise">↺</button>
-              <button type="button" class="a11y-btn" data-hero-action="rot-cw" aria-label="Rotate clockwise">↻</button>
+            <div class="hero-controls-row">
+              <div class="a11y-controls" role="toolbar" aria-label="Single-pointer transform controls">
+                <button type="button" class="a11y-btn" data-hero-action="pan-left" aria-label="Pan left">←</button>
+                <button type="button" class="a11y-btn" data-hero-action="pan-right" aria-label="Pan right">→</button>
+                <button type="button" class="a11y-btn" data-hero-action="pan-up" aria-label="Pan up">↑</button>
+                <button type="button" class="a11y-btn" data-hero-action="pan-down" aria-label="Pan down">↓</button>
+                <button type="button" class="a11y-btn" data-hero-action="zoom-out" aria-label="Zoom out">−</button>
+                <button type="button" class="a11y-btn" data-hero-action="zoom-in" aria-label="Zoom in">+</button>
+                <button type="button" class="a11y-btn" data-hero-action="rot-ccw" aria-label="Rotate counter-clockwise">↺</button>
+                <button type="button" class="a11y-btn" data-hero-action="rot-cw" aria-label="Rotate clockwise">↻</button>
+              </div>
+              <span class="kbd-hints">
+                <kbd>←↑↓→</kbd> pan · <kbd>+</kbd><kbd>-</kbd> zoom · <kbd>[</kbd><kbd>]</kbd> rotate
+              </span>
             </div>
 
             <div class="hero-demo-footer">
@@ -156,183 +154,182 @@
                 <code>simultaneous(pan, swipe, pinch, rotate)</code> + <code>exclusive(dblTap, tap)</code> +
                 <code>quickScale</code>
               </span>
-              <span class="kbd-hints">
-                <kbd>←↑↓→</kbd> pan · <kbd>+</kbd>/<kbd>-</kbd> zoom · <kbd>[</kbd>/<kbd>]</kbd> rotate
-              </span>
             </div>
           </div>
         </div>
       </section>
 
-      <section id="gestures" class="section">
+      <section id="gestures" class="section section-tinted">
         <div class="container">
           <div class="section-head">
-            <h2>Gestures &amp; Composition</h2>
+            <h2>Gestures &amp; composition</h2>
             <p>
-              Every gesture is a pure, tree-shakeable recognizer factory from
-              <code>@gestures/recognizers</code> with unified <code>onStart</code> /
-              <code>onChange</code> / <code>onEnd</code> / <code>onCancel</code> (or discrete
-              <code>onRecognize</code>) callbacks — then composed declaratively into an acyclic
-              graph with <code>simultaneous()</code>, <code>exclusive()</code>,
-              <code>sequence()</code>, and <code>race()</code>.
+              Import only the recognizers you use from <code>@gestures/recognizers</code>. Every
+              continuous gesture shares <code>onStart</code>, <code>onChange</code>,
+              <code>onEnd</code>, and <code>onCancel</code> (discrete gestures use
+              <code>onRecognize</code>), and composes cleanly with <code>simultaneous()</code>,
+              <code>exclusive()</code>, <code>sequence()</code>, and <code>race()</code>.
             </p>
           </div>
 
-          <h3 class="subhead">Built-in Recognizers</h3>
-          <div class="recognizer-grid">
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>tap()</code></h4>
-                <span class="rec-tag">Discrete · 1F–NF · A11y</span>
-              </div>
-              <p>
-                Single, double, or multi-finger taps with touch-bounce filtering, SC 2.5.2 bounds
-                abort, and keyboard <code>Enter</code>/<code>Space</code> support.
-              </p>
-              <code class="rec-snippet">tap({ taps: 2, onRecognize: (e) =&gt; reset() })</code>
-            </article>
+          <div class="recognizer-matrix">
+            <div class="recognizer-grid">
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>tap()</code></h4>
+                  <span class="rec-tag">discrete · 1F–NF</span>
+                </div>
+                <p>
+                  Single, double, or multi-finger taps with bounce filtering, bounds abort, and
+                  <code>Enter</code>/<code>Space</code> support.
+                </p>
+                <code class="rec-snippet">tap({ taps: 2, onRecognize })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>hold()</code></h4>
-                <span class="rec-tag">2-Stage · 1F–NF</span>
-              </div>
-              <p>
-                Two-stage press &amp; hold with early <code>onHighlight</code> feedback, per-device
-                <code>delayMs</code> overrides, and automatic iOS callout/contextmenu policy.
-              </p>
-              <code class="rec-snippet">hold({ delayMs: 300, onStart: () =&gt; lift() })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>hold()</code></h4>
+                  <span class="rec-tag">2-stage · 1F–NF</span>
+                </div>
+                <p>
+                  Press and hold with early <code>onHighlight</code> feedback, per-device
+                  <code>delayMs</code>, and automatic iOS callout suppression.
+                </p>
+                <code class="rec-snippet">hold({ delayMs: 300, onStart })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>pan()</code></h4>
-                <span class="rec-tag">Continuous · Wheel · A11y</span>
-              </div>
-              <p>
-                2D, single-axis, or sticky-rail <code>axis: 'lock'</code> dragging with smoothstep
-                slop catch-up, trackpad wheel, and logical RTL/writing-mode axes.
-              </p>
-              <code class="rec-snippet">pan({ axis: 'x', onChange: (e) =&gt; slide(e.deltaX) })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>pan()</code></h4>
+                  <span class="rec-tag">continuous · wheel</span>
+                </div>
+                <p>
+                  2D, single-axis, or sticky <code>axis: 'lock'</code> dragging with smoothstep
+                  slop catch-up, wheel pan, and RTL logical axes.
+                </p>
+                <code class="rec-snippet">pan({ axis: 'x', onChange })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>swipe()</code></h4>
-                <span class="rec-tag">Discrete · Strict / Fling</span>
-              </div>
-              <p>
-                4-gate ballistic flick detector (distance, speed, cone, reversal guard) with
-                <code>mode: 'fling'</code> designed to pair seamlessly beside <code>pan()</code>.
-              </p>
-              <code class="rec-snippet">swipe({ mode: 'fling', onRecognize: (e) =&gt; next(e.direction) })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>swipe()</code></h4>
+                  <span class="rec-tag">discrete · fling</span>
+                </div>
+                <p>
+                  Ballistic flick detector checking distance, speed, angle cone, and reversal.
+                  <code>mode: 'fling'</code> runs alongside <code>pan()</code>.
+                </p>
+                <code class="rec-snippet">swipe({ mode: 'fling', onRecognize })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>pinch()</code></h4>
-                <span class="rec-tag">Continuous · 2F+ · Trackpad</span>
-              </div>
-              <p>
-                RMS Procrustes scale across 2+ fingers with zero-jump anchor rebasing, Safari
-                <code>GestureEvent</code>, <code>ctrl+wheel</code> trackpad pinch, and <code>+</code>/<code>-</code> keys.
-              </p>
-              <code class="rec-snippet">pinch({ onChange: (e) =&gt; zoomAt(e.deltaScale, e.focalX, e.focalY) })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>pinch()</code></h4>
+                  <span class="rec-tag">2F+ · trackpad</span>
+                </div>
+                <p>
+                  RMS scale across 2+ fingers with anchor rebasing, Safari
+                  <code>GestureEvent</code>, <code>ctrl+wheel</code> pinch, and <code>+</code>/<code>-</code> keys.
+                </p>
+                <code class="rec-snippet">pinch({ onChange })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>rotate()</code></h4>
-                <span class="rec-tag">Continuous · 2F+ · Trackpad</span>
-              </div>
-              <p>
-                Unwrapped CW radian/degree rotation across ±180° with arc slop, multi-finger
-                rebasing, Safari trackpad rotation, and <code>[</code>/<code>]</code> keyboard support.
-              </p>
-              <code class="rec-snippet">rotate({ minAngleDeg: 5, onChange: (e) =&gt; turn(e.deltaRotationRad) })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>rotate()</code></h4>
+                  <span class="rec-tag">2F+ · trackpad</span>
+                </div>
+                <p>
+                  Unwrapped rotation across ±180° with arc slop, multi-finger rebasing, Safari
+                  trackpad rotation, and <code>[</code>/<code>]</code> keys.
+                </p>
+                <code class="rec-snippet">rotate({ minAngleDeg: 5, onChange })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>transform()</code></h4>
-                <span class="rec-tag">Unified 2D Camera</span>
-              </div>
-              <p>
-                Single stateful 2D camera recognizer combining pan, focal-pinned scale (with
-                <code>minScale</code>/<code>maxScale</code>), and rotation into one pose.
-              </p>
-              <code class="rec-snippet">transform({ minScale: 0.5, maxScale: 4, onChange: (e) =&gt; setPose(e) })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>transform()</code></h4>
+                  <span class="rec-tag">2D camera</span>
+                </div>
+                <p>
+                  Combined pan, focal-pinned scale (<code>minScale</code>/<code>maxScale</code>),
+                  and rotation emitted as a single 2D pose.
+                </p>
+                <code class="rec-snippet">transform({ minScale: 0.5, maxScale: 4 })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>quickScale()</code></h4>
-                <span class="rec-tag">One-Handed Zoom</span>
-              </div>
-              <p>
-                Maps-style tap-and-a-half zoom: double-tap and hold, then drag up or down with a
-                single thumb to zoom exponentially around the locked focal anchor.
-              </p>
-              <code class="rec-snippet">quickScale({ onChange: (e) =&gt; zoom(e.deltaScale) })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>quickScale()</code></h4>
+                  <span class="rec-tag">one-handed zoom</span>
+                </div>
+                <p>
+                  Double-tap and hold, then drag up or down with one thumb to zoom smoothly around
+                  the tap anchor.
+                </p>
+                <code class="rec-snippet">quickScale({ onChange })</code>
+              </article>
 
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>edge()</code></h4>
-                <span class="rec-tag">Bezel · Safe-Area · RTL</span>
-              </div>
-              <p>
-                Physical or logical (<code>inline-start</code>/<code>inline-end</code>) edge-swipe
-                recognizer with configurable <code>edgeWidthPx</code> and safe-area exclusion.
-              </p>
-              <code class="rec-snippet">edge({ edge: 'inline-start', edgeWidthPx: 28 })</code>
-            </article>
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>edge()</code></h4>
+                  <span class="rec-tag">bezel · RTL</span>
+                </div>
+                <p>
+                  Physical or logical (<code>inline-start</code>/<code>inline-end</code>) edge
+                  swipes with <code>edgeWidthPx</code> and safe-area insets.
+                </p>
+                <code class="rec-snippet">edge({ edge: 'inline-start', onChange })</code>
+              </article>
+            </div>
+
+            <div class="recognizer-extras">
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>withPalmGuard()</code></h4>
+                  <span class="rec-tag">stylus wrapper</span>
+                </div>
+                <p>
+                  Wraps any recognizer with active-pen palm rejection, contact-area filtering, and
+                  <code>touchDeferralMs</code> buffering.
+                </p>
+                <code class="rec-snippet">withPalmGuard(pan({ onChange }), { touchDeferralMs: 40 })</code>
+              </article>
+
+              <article class="rec-card">
+                <div class="rec-head">
+                  <h4><code>asyncRecognizer()</code></h4>
+                  <span class="rec-tag">custom classifier</span>
+                </div>
+                <p>
+                  Captures normalized stroke points and delegates to any async template or
+                  Worker/ML classifier inside the same graph.
+                </p>
+                <code class="rec-snippet">asyncRecognizer({ classify, onRecognize })</code>
+              </article>
+            </div>
           </div>
 
-          <div class="recognizer-extras">
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>withPalmGuard()</code></h4>
-                <span class="rec-tag">Stylus · Palm Deferral</span>
+          <div class="workbench">
+            <div class="workbench-bar">
+              <div class="workbench-bar-left">
+                <span class="workbench-label">Composition</span>
+                <div class="seg-tabs" role="group" aria-label="Gesture combinator">
+                  <button type="button" class="seg-tab" data-comp-mode="simultaneous" aria-pressed="true">
+                    simultaneous()
+                  </button>
+                  <button type="button" class="seg-tab" data-comp-mode="exclusive" aria-pressed="false">
+                    exclusive()
+                  </button>
+                  <button type="button" class="seg-tab" data-comp-mode="sequence" aria-pressed="false">
+                    sequence()
+                  </button>
+                  <button type="button" class="seg-tab" data-comp-mode="race" aria-pressed="false">
+                    race()
+                  </button>
+                </div>
               </div>
-              <p>
-                Wraps any recognizer with active-pen palm rejection, contact-size filtering, and
-                <code>touchDeferralMs</code> buffering so resting palms never trigger stray strokes.
-              </p>
-              <code class="rec-snippet">withPalmGuard(pan({ onChange }), { touchDeferralMs: 40 })</code>
-            </article>
-
-            <article class="rec-card">
-              <div class="rec-head">
-                <h4><code>asyncRecognizer()</code></h4>
-                <span class="rec-tag">Custom · $Q / ML Classifiers</span>
-              </div>
-              <p>
-                Captures normalized stroke trajectories and hands them to any async template or
-                Worker/ML classifier while participating in the same composition graph.
-              </p>
-              <code class="rec-snippet">asyncRecognizer({ classify: (pts) =&gt; detectShape(pts), onRecognize })</code>
-            </article>
-          </div>
-
-          <h3 class="subhead comp-subhead">Interactive Composition Algebra</h3>
-          <div class="demo-panel">
-            <div class="hero-demo-bar">
-              <div class="preset-row" role="group" aria-label="Gesture combinator">
-                <button type="button" class="chip-btn" data-comp-mode="simultaneous" aria-pressed="true">
-                  simultaneous()
-                </button>
-                <button type="button" class="chip-btn" data-comp-mode="exclusive" aria-pressed="false">
-                  exclusive()
-                </button>
-                <button type="button" class="chip-btn" data-comp-mode="sequence" aria-pressed="false">
-                  sequence()
-                </button>
-                <button type="button" class="chip-btn" data-comp-mode="race" aria-pressed="false">
-                  race()
-                </button>
-              </div>
-              <span class="proof-pill">Acyclic DAG · Zero stopPropagation()</span>
+              <span class="workbench-note">Zero stopPropagation()</span>
             </div>
 
             <div class="comp-grid">
@@ -341,7 +338,7 @@
 
                 <div class="phys-status-bar">
                   <span id="compStatus" class="phys-status" role="status" aria-live="polite">
-                    Try the surface or click a simulation button
+                    Try the surface or run a simulation below
                   </span>
                 </div>
 
@@ -363,31 +360,31 @@
               </div>
 
               <div class="comp-code-col">
-                <div class="console-header">
-                  <span class="console-title">Composition Code</span>
-                  <span class="comp-import-hint"><code>@gestures/dom</code> + <code>@gestures/recognizers</code></span>
+                <div class="code-frame">
+                  <div class="console-header">
+                    <span class="console-title">composition.ts</span>
+                  </div>
+                  <pre class="code-pre comp-pre" tabindex="0"><code id="compCode"></code></pre>
                 </div>
-                <pre class="code-pre comp-pre" tabindex="0"><code id="compCode"></code></pre>
-                <div class="comp-notes">
-                  <dl class="comp-cheat">
-                    <div>
-                      <dt><code>simultaneous(a, b)</code></dt>
-                      <dd>Non-transitive concurrent execution (e.g. pan + pinch + fling swipe).</dd>
-                    </div>
-                    <div>
-                      <dt><code>exclusive(a, b)</code></dt>
-                      <dd>Priority queue: <code>b</code> waits until <code>a</code> fails (e.g. double-tap before single-tap).</dd>
-                    </div>
-                    <div>
-                      <dt><code>sequence(a, b)</code></dt>
-                      <dd>Unlocks &amp; seeds <code>b</code> with live contacts once <code>a</code> activates (e.g. hold → pan).</dd>
-                    </div>
-                    <div>
-                      <dt><code>race(a, b)</code></dt>
-                      <dd>First recognizer to commit cancels all competing siblings.</dd>
-                    </div>
-                  </dl>
-                </div>
+
+                <dl class="comp-cheat">
+                  <div>
+                    <dt><code>simultaneous</code></dt>
+                    <dd>Children run concurrently on the same contacts (pan + pinch + fling swipe).</dd>
+                  </div>
+                  <div>
+                    <dt><code>exclusive</code></dt>
+                    <dd>Priority queue: <code>b</code> waits until <code>a</code> fails (double-tap before tap).</dd>
+                  </div>
+                  <div>
+                    <dt><code>sequence</code></dt>
+                    <dd>Seeds <code>b</code> with active contacts once <code>a</code> commits (hold → drag).</dd>
+                  </div>
+                  <div>
+                    <dt><code>race</code></dt>
+                    <dd>First sibling to commit cancels all competing peers.</dd>
+                  </div>
+                </dl>
               </div>
             </div>
           </div>
@@ -397,94 +394,89 @@
       <section id="capabilities" class="section">
         <div class="container">
           <div class="section-head">
-            <h2>Built from first principles for modern browsers</h2>
+            <h2>How it’s built</h2>
             <p>
-              Designed around explicit capability boundaries, compositor-first CSS policies, and
-              deterministic verification across real browsers and input modalities.
+              A few architectural choices that keep the core predictable across devices and
+              runtimes.
             </p>
           </div>
-          <div class="feature-grid">
-            <article class="card">
-              <h3>Pure Zero-DOM Microkernel</h3>
+          <div class="notes-grid">
+            <article class="note-item">
+              <h3>Pure ES2022 core</h3>
               <p>
                 <code>@gestures/core</code>, <code>@gestures/recognizers</code>, and
-                <code>@gestures/physics</code> compile strictly under <code>ES2022</code> with zero
-                DOM globals, SSR safety, and tree-shakeable subpaths (<code>/velocity</code>,
-                <code>/geometry</code>, <code>/testing</code>).
+                <code>@gestures/physics</code> compile with zero DOM globals, making SSR, Workers,
+                and headless tests first-class.
               </p>
             </article>
-            <article class="card">
-              <h3>Declarative DAG Algebra</h3>
+            <article class="note-item">
+              <h3>Explicit composition graph</h3>
               <p>
-                Compose gestures explicitly with <code>simultaneous()</code>,
-                <code>exclusive()</code>, <code>sequence()</code>, and <code>race()</code>.
-                Compile-time cycle detection, deferred priority resolution, and contact seeding for
-                seamless <code>hold → pan</code> chains.
+                Gestures compose through <code>simultaneous()</code>, <code>exclusive()</code>,
+                <code>sequence()</code>, and <code>race()</code> with cycle checks, deferred
+                priority, and contact seeding.
               </p>
             </article>
-            <article class="card">
-              <h3>Opt-In Plugins &amp; Zero <code>stopPropagation()</code></h3>
+            <article class="note-item">
+              <h3>Opt-in plugins, no <code>stopPropagation()</code></h3>
               <p>
-                Base <code>attach()</code> stays lean at 3.89 KB brotli (defaulting to
-                <code>pointerSensor()</code>), while <code>attachSurface()</code> wires the full
-                sensor and plugin stack — transferable cross-surface arbitration, ref-counted
-                <code>SurfacePolicy</code>, <code>rAF</code> coalescing, reduced motion, and
-                IME/modal guards.
+                Use lean <code>attach()</code> (3.89 KB) when you only need pointer input, or
+                <code>attachSurface()</code> for cross-surface arbitration, ref-counted CSS
+                policies, <code>rAF</code> coalescing, and IME/modal guards.
               </p>
             </article>
-            <article class="card">
-              <h3>Unified Touch, Trackpad, Pen &amp; A11y</h3>
+            <article class="note-item">
+              <h3>One input model for every device</h3>
               <p>
-                Canonical 4-variant <code>InputFrame</code> unifies Pointer Events L3, Firefox
-                <code>deltaMode</code>-first wheel &amp; Chromium <code>WheelEvent.momentum</code>,
-                Safari <code>GestureEvent</code> &amp; Force Touch, Pointer Lock, and WCAG 2.2 AA
-                keyboard/assistive semantics.
+                A 4-variant <code>InputFrame</code> normalizes Pointer Events L3, Firefox
+                <code>deltaMode</code> wheel, Chromium <code>WheelEvent.momentum</code>, Safari
+                <code>GestureEvent</code>, Pointer Lock, and keyboard controls.
               </p>
             </article>
-            <article class="card">
-              <h3>Analytical Physics &amp; Kinematics</h3>
+            <article class="note-item">
+              <h3>Closed-form kinematics</h3>
               <p>
-                Closed-form iOS exponential decay, Android <code>OverScroller</code> spline,
-                hyperbolic rubber-band clamping, pre-clamped focal camera transforms, WWDC23
-                <code>(durationMs, bounce)</code> springs, and vector-coupled 2D 1€ filtering.
+                Optional <code>@gestures/physics</code> ships iOS exponential decay, Android
+                <code>OverScroller</code> splines, rubber-banding, focal camera math,
+                <code>(durationMs, bounce)</code> springs, and 2D 1€ filtering.
               </p>
             </article>
-            <article class="card">
-              <h3>Compositor-First &amp; Fuzz-Verified</h3>
+            <article class="note-item">
+              <h3>No hot-path layout reads</h3>
               <p>
-                Zero forced layout reflows in hot-path <code>pointermove</code>/<code>wheel</code>
-                (verified via LoAF), deferred post-slop <code>setPointerCapture()</code> preserving
-                clicks &amp; popovers, and 10,000+ fast-check + Chromium CDP fuzz runs.
+                Zero <code>getBoundingClientRect()</code> calls inside
+                <code>pointermove</code> or <code>wheel</code>, deferred post-slop pointer capture
+                so clicks keep working, and continuous CDP fuzz tests.
               </p>
             </article>
           </div>
         </div>
       </section>
 
-      <section id="physics-demo" class="section">
+      <section id="physics-demo" class="section section-tinted">
         <div class="container">
           <div class="section-head">
-            <h2>Analytical Physics Lab (<code>@gestures/physics</code>)</h2>
+            <h2>Physics <span class="section-pkg">@gestures/physics</span></h2>
             <p>
-              Closed-form millisecond kinematics with zero DOM dependencies — fling the puck to compare
-              <code>projectDecay()</code> against Android <code>projectAndroidSpline()</code>, pull past
-              either wall for <code>rubberBand()</code> overscroll, watch <code>decayHitBoundary()</code>
-              hand off impact velocity into a C1-continuous WWDC23 <code>Spring</code>, or switch to
-              <code>OneEuroFilter2D</code> to suppress sensor jitter.
+              Optional closed-form kinematics with zero DOM dependencies. Fling the puck to compare
+              <code>projectDecay()</code> and <code>projectAndroidSpline()</code>, pull past the
+              walls for <code>rubberBand()</code> resistance, watch <code>decayHitBoundary()</code>
+              hand off impact velocity into a <code>Spring</code>, or test
+              <code>OneEuroFilter2D</code> jitter smoothing.
             </p>
           </div>
 
-          <div class="demo-panel">
-            <div class="hero-demo-bar">
-              <div class="mode-switch" role="group" aria-label="Physics demo mode">
-                <button type="button" id="physModeKinBtn" class="mode-btn" aria-pressed="true">
+          <div class="workbench">
+            <div class="workbench-bar">
+              <div class="seg-tabs" role="group" aria-label="Physics demo mode">
+                <button type="button" id="physModeKinBtn" class="seg-tab" aria-pressed="true">
                   Spring, Decay &amp; Rubber-Band
                 </button>
-                <button type="button" id="physModeFilterBtn" class="mode-btn" aria-pressed="false">
-                  OneEuroFilter2D (Jitter)
+                <button type="button" id="physModeFilterBtn" class="seg-tab" aria-pressed="false">
+                  OneEuroFilter2D
                 </button>
               </div>
-              <button type="button" id="physDecelBtn" class="btn-ghost" aria-pressed="false">
+              <button type="button" id="physDecelBtn" class="btn-outline-sm" aria-pressed="false">
                 Decel: iOS Normal (0.998)
               </button>
             </div>
@@ -543,7 +535,7 @@
                 <div class="phys-controls-col">
                   <div class="curve-card">
                     <div class="curve-header">
-                      <span class="curve-title">Closed-form <code>Spring</code> step response</span>
+                      <span class="curve-title"><code>Spring</code> step response</span>
                       <span class="curve-axis">0 → 1100 ms</span>
                     </div>
                     <svg
@@ -633,7 +625,7 @@
                     <button type="button" id="physSimStrokeBtn" class="a11y-btn">Simulate Jittery Stroke</button>
                     <button type="button" id="physClearFilterBtn" class="a11y-btn">Clear</button>
                     <span class="filter-legend">
-                      <span class="legend-swatch legend-raw" aria-hidden="true"></span> Raw noisy input
+                      <span class="legend-swatch legend-raw" aria-hidden="true"></span> Raw input
                       <span class="legend-swatch legend-filt" aria-hidden="true"></span> <code>OneEuroFilter2D</code>
                     </span>
                   </div>
@@ -674,7 +666,7 @@
 
                   <div class="slider-group">
                     <div class="slider-row">
-                      <label for="physJitter">Synthetic sensor noise</label>
+                      <label for="physJitter">Synthetic noise</label>
                       <span id="physJitterVal" class="slider-val">±9 px</span>
                     </div>
                     <input
@@ -697,33 +689,33 @@
       <section id="headless-demo" class="section">
         <div class="container">
           <div class="section-head">
-            <h2>DOM-less &amp; Headless Engine (<code>@gestures/core</code>)</h2>
+            <h2>Running without a DOM <span class="section-pkg">@gestures/core</span></h2>
             <p>
-              This interactive runner imports <strong>zero</strong> symbols from <code>@gestures/dom</code> —
-              it drives <code>GestureSession</code>, <code>createManualClock()</code>, pure recognizers, and
-              <code>@gestures/devtools/trace</code> directly with plain coordinate objects, identical to
-              Node 22+, Web Workers, WebGL/OffscreenCanvas, or deterministic CI tests.
+              This runner imports nothing from <code>@gestures/dom</code>. It feeds plain coordinate
+              objects into <code>GestureSession</code> with <code>createManualClock()</code> and
+              <code>@gestures/devtools/trace</code>, identical to Node 22+, Web Workers,
+              OffscreenCanvas, or deterministic tests.
             </p>
           </div>
 
-          <div class="demo-panel">
-            <div class="hero-demo-bar">
-              <div class="preset-row" role="group" aria-label="DOM-less scenario">
-                <button type="button" class="chip-btn" data-headless-scenario="pinch-rotate" aria-pressed="true">
+          <div class="workbench">
+            <div class="workbench-bar">
+              <div class="seg-tabs" role="group" aria-label="DOM-less scenario">
+                <button type="button" class="seg-tab" data-headless-scenario="pinch-rotate" aria-pressed="true">
                   2F Pinch + Rotate
                 </button>
-                <button type="button" class="chip-btn" data-headless-scenario="hold-sequence" aria-pressed="false">
-                  Hold → Pan (ManualClock)
+                <button type="button" class="seg-tab" data-headless-scenario="hold-sequence" aria-pressed="false">
+                  Hold → Pan
                 </button>
-                <button type="button" class="chip-btn" data-headless-scenario="exclusive-tap" aria-pressed="false">
+                <button type="button" class="seg-tab" data-headless-scenario="exclusive-tap" aria-pressed="false">
                   Exclusive Tap
                 </button>
-                <button type="button" class="chip-btn" data-headless-scenario="jsonl-replay" aria-pressed="false">
-                  JSONL Trace Replay
+                <button type="button" class="seg-tab" data-headless-scenario="jsonl-replay" aria-pressed="false">
+                  JSONL Replay
                 </button>
               </div>
-              <span id="headlessProofBadge" class="proof-pill">
-                0 @gestures/dom imports · pure ES2022 GestureSession
+              <span id="headlessProofBadge" class="proof-note">
+                0 @gestures/dom imports · pure ES2022
               </span>
             </div>
 
@@ -733,7 +725,7 @@
                 <div class="headless-canvas-wrap">
                   <div class="headless-canvas-bar">
                     <code id="headlessCodeLabel" class="headless-code-label"></code>
-                    <span id="headlessClockBadge" class="hud-badge">Step 0/0 · ManualClock: 0 ms</span>
+                    <span id="headlessClockBadge" class="clock-readout">Step 0/0 · ManualClock: 0 ms</span>
                   </div>
                   <svg
                     id="headlessSvg"
@@ -754,12 +746,12 @@
 
               <div class="headless-console-col">
                 <div class="console-header">
-                  <span class="console-title">Pure ES2022 Session Output</span>
-                  <div class="mode-switch" role="group" aria-label="Output format">
-                    <button type="button" id="headlessViewLogBtn" class="mode-btn" aria-pressed="true">
+                  <span class="console-title">GestureSession output</span>
+                  <div class="console-tabs" role="group" aria-label="Output format">
+                    <button type="button" id="headlessViewLogBtn" class="console-tab" aria-pressed="true">
                       Event Stream
                     </button>
-                    <button type="button" id="headlessViewJsonlBtn" class="mode-btn" aria-pressed="false">
+                    <button type="button" id="headlessViewJsonlBtn" class="console-tab" aria-pressed="false">
                       JSONL Trace
                     </button>
                   </div>
@@ -778,14 +770,14 @@
         </div>
       </section>
 
-      <section id="quick-start" class="section">
+      <section id="quick-start" class="section section-tinted">
         <div class="container">
           <div class="section-head">
-            <h2>Quick Start</h2>
+            <h2>Quick start</h2>
             <p>
-              Install two packages (<code>@gestures/dom</code> + <code>@gestures/recognizers</code>)
-              and call <code>attachSurface()</code> or lean <code>attach()</code> — directly in
-              Vanilla TypeScript, React, or any UI framework with zero adapter packages.
+              Install <code>@gestures/dom</code> and <code>@gestures/recognizers</code>, then call
+              <code>attachSurface()</code> or lean <code>attach()</code> directly from TypeScript,
+              React, or any UI framework.
             </p>
           </div>
           <div id="codeTabsRoot" class="code-tabs"></div>
@@ -794,7 +786,7 @@
 
       <section id="packages" class="section">
         <div class="container tables-grid">
-          <article class="card table-card">
+          <div class="table-block">
             <h2 id="packages-heading">Packages</h2>
             <div
               class="table-wrapper"
@@ -816,15 +808,15 @@
                 <tbody>
                   <tr>
                     <th scope="row"><code>@gestures/core</code></th>
-                    <td>Pure ES2022</td>
+                    <td>ES2022</td>
                     <td>
-                      <code>InputFrame</code>, DAG algebra, <code>GestureSession</code>, plus
-                      <code>/velocity</code>, <code>/geometry</code>, and <code>/testing</code>
+                      <code>InputFrame</code>, composition algebra, <code>GestureSession</code>,
+                      plus <code>/velocity</code>, <code>/geometry</code>, and <code>/testing</code>
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>@gestures/recognizers</code></th>
-                    <td>Pure ES2022</td>
+                    <td>ES2022</td>
                     <td>
                       <code>pan</code>, <code>tap</code>, <code>hold</code>, <code>swipe</code>,
                       <code>pinch</code>, <code>rotate</code>, <code>transform</code>,
@@ -834,7 +826,7 @@
                   </tr>
                   <tr>
                     <th scope="row"><code>@gestures/physics</code></th>
-                    <td>Pure ES2022</td>
+                    <td>ES2022</td>
                     <td>
                       Millisecond decay &amp; spline fling, <code>rubberBand</code>,
                       <code>applyFocalTransform</code>, <code>Spring</code>,
@@ -843,27 +835,27 @@
                   </tr>
                   <tr>
                     <th scope="row"><code>@gestures/dom</code></th>
-                    <td>Browser DOM</td>
+                    <td>Browser</td>
                     <td>
-                      <code>attach()</code>, <code>attachSurface()</code>, re-exported combinators,
-                      sensors &amp; plugins, plus <code>/projectors</code> and <code>/helpers</code>
+                      <code>attach()</code>, <code>attachSurface()</code>, combinators, sensors
+                      &amp; plugins, plus <code>/projectors</code> and <code>/helpers</code>
                     </td>
                   </tr>
                   <tr>
                     <th scope="row"><code>@gestures/devtools</code></th>
                     <td>Browser / Node</td>
                     <td>
-                      Passive <code>DomTraceRecorder</code>, WCAG/surface <code>auditSurface()</code>,
-                      and pure-Node <code>/trace</code> JSONL replay &amp; anomaly analysis
+                      Passive <code>DomTraceRecorder</code>, <code>auditSurface()</code>, and
+                      pure-Node <code>/trace</code> JSONL replay
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-          </article>
+          </div>
 
-          <article class="card table-card">
-            <h2 id="browsers-heading">Browser Support</h2>
+          <div class="table-block">
+            <h2 id="browsers-heading">Browser support</h2>
             <div
               class="table-wrapper"
               tabindex="0"
@@ -878,7 +870,7 @@
                   <tr>
                     <th scope="col">Browser</th>
                     <th scope="col">Baseline</th>
-                    <th scope="col">Key Capabilities</th>
+                    <th scope="col">Capabilities</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -886,7 +878,7 @@
                     <th scope="row">Chrome / Edge</th>
                     <td>≥ 114</td>
                     <td>
-                      Pointer Events L3, coalesced samples, <code>currentCSSZoom</code>, native
+                      Pointer Events L3, coalesced samples, <code>currentCSSZoom</code>,
                       <code>WheelEvent.momentum</code>
                     </td>
                   </tr>
@@ -907,26 +899,26 @@
                     </td>
                   </tr>
                   <tr>
-                    <th scope="row">Node / SSR / Workers</th>
-                    <td>≥ 22 (ES2022)</td>
+                    <th scope="row">Node / Workers</th>
+                    <td>≥ 22</td>
                     <td>
-                      Headless <code>GestureSession</code>, deterministic
-                      <code>ManualClock</code> replay, zero DOM globals
+                      Headless <code>GestureSession</code>, deterministic <code>ManualClock</code>
+                      replay, zero DOM globals
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
-          </article>
+          </div>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
       <div class="container footer-inner">
-        <p>MIT License · Built by J. Tangelder</p>
+        <p>MIT License · J. Tangelder</p>
         <div class="footer-links">
-          <a href="./playground.html">Interactive Playground</a>
+          <a href="./playground.html">Playground</a>
           <a
             href="https://github.com/jtangelder/gestures"
             target="_blank"
