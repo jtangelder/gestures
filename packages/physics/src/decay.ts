@@ -24,7 +24,11 @@ const rateK = (d: number): number => -1000 * Math.log(Math.min(1 - 1e-6, Math.ma
 
 /** Analytical landing position for continuous iOS exponential decay. */
 export function projectDecay(position: number, velocity: number, decelRate = IOS_DECEL_NORMAL): number {
-  return position + velocity / rateK(decelRate);
+  if (!Number.isFinite(position) || !Number.isFinite(velocity) || !Number.isFinite(decelRate)) {
+    return Number.isFinite(position) ? position : 0;
+  }
+  const out = position + velocity / rateK(decelRate);
+  return Number.isFinite(out) ? out : position;
 }
 
 /** Evaluates position and velocity at timeSec >= 0 under continuous iOS decay. */
@@ -34,6 +38,9 @@ export function sampleDecay(
   timeSec: number,
   decelRate = IOS_DECEL_NORMAL,
 ): DecaySample {
+  if (!Number.isFinite(position) || !Number.isFinite(velocity) || !Number.isFinite(timeSec) || !Number.isFinite(decelRate)) {
+    return { value: Number.isFinite(position) ? position : 0, velocity: 0 };
+  }
   if (timeSec <= 0) return { value: position, velocity };
   const k = rateK(decelRate);
   const e = Math.exp(-k * timeSec);
@@ -82,7 +89,9 @@ export function projectAndroidSpline(
   }
   const phys = 9.80665 * 39.37 * ppi * 0.84;
   const fPhys = Math.max(1e-6, friction * phys);
-  const l = Math.log((INFLEXION * Math.abs(velocity)) / fPhys);
+  // Clamp extreme synthetic velocities so exp((DECEL_RATE / (DECEL_RATE - 1)) * l) stays finite
+  const vAbs = Math.min(1e12, Math.abs(velocity));
+  const l = Math.log((INFLEXION * vAbs) / fPhys);
   const dm1 = DECEL_RATE - 1;
   return {
     distance: Math.sign(velocity) * fPhys * Math.exp((DECEL_RATE / dm1) * l),

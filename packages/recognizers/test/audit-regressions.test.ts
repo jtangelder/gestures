@@ -426,4 +426,80 @@ describe('@gestures/recognizers audit regressions', () => {
     expect(captured[0]?.isEraser).toBe(true);
     expect((caughtErr as Error)?.message).toBe('sync boom');
   });
+
+  it('retrospective exclusive(doubleTap, singleTap) flush does not block a subsequent pan or tap stroke', () => {
+    const clock = createManualClock(0);
+    const log: string[] = [];
+    const s = new GestureSession({
+      clock,
+      gestures: [
+        exclusive(
+          tap({ id: 'dbl', taps: 2, onRecognize: () => log.push('dbl') }),
+          tap({ id: 'sgl', taps: 1, onRecognize: (p) => log.push(`sgl@${Math.round(p.x)}`) }),
+        ),
+        pan({
+          id: 'pan',
+          onStart: () => log.push('pan:start'),
+          onEnd: () => log.push('pan:end'),
+        }),
+      ],
+    });
+
+    // Case 1: Mouse tap at x=50, then 100ms later touch drag at x=200 (fails dbl on down -> retrospective sgl@50)
+    s.dispatch(df('down', 0, [pt(50, 50, 0, 1, { deviceKind: 'mouse' })]));
+    s.dispatch(df('up', 20, [], [pt(50, 50, 20, 1, { deviceKind: 'mouse' })]));
+    expect(log).toEqual([]); // single tap deferred waiting on dbl ITI
+
+    clock.set(120);
+    s.dispatch(df('down', 120, [pt(200, 100, 120, 2, { deviceKind: 'touch' })]));
+    s.dispatch(df('move', 136, [pt(240, 100, 136, 2, { deviceKind: 'touch' })]));
+    s.dispatch(df('up', 152, [], [pt(240, 100, 152, 2, { deviceKind: 'touch' })]));
+    expect(log).toEqual(['sgl@50', 'pan:start', 'pan:end']);
+
+    // Case 2: Touch tap at x=100, then 100ms later touch down at SAME spot (x=100) and drag past slop (fails dbl on move)
+    log.length = 0;
+    clock.set(500);
+    s.dispatch(df('down', 500, [pt(100, 100, 500, 3)]));
+    s.dispatch(df('up', 520, [], [pt(100, 100, 520, 3)]));
+    expect(log).toEqual([]);
+
+    clock.set(600);
+    s.dispatch(df('down', 600, [pt(100, 100, 600, 4)]));
+    s.dispatch(df('move', 620, [pt(150, 100, 620, 4)]));
+    s.dispatch(df('up', 640, [], [pt(150, 100, 640, 4)]));
+    expect(log).toEqual(['sgl@100', 'pan:start', 'pan:end']);
+
+    // Case 3: Tap at x=50, then 100ms later tap at x=300 (> interTapSlop) -> both single taps recognize!
+    log.length = 0;
+    clock.set(1200);
+    s.dispatch(df('down', 1200, [pt(50, 50, 1200, 5)]));
+    s.dispatch(df('up', 1220, [], [pt(50, 50, 1220, 5)]));
+    clock.set(1300);
+    s.dispatch(df('down', 1300, [pt(300, 50, 1300, 6)]));
+    s.dispatch(df('up', 1320, [], [pt(300, 50, 1320, 6)]));
+    expect(log).toEqual(['sgl@50', 'sgl@300']);
+  });
+
+  it('exclusive(pinch, pan) keeps live 1F pan live while 2F pinch is possible and cancels pan cleanly when pinch begins', () => {
+    const log: string[] = [];
+    const s = new GestureSession({
+      gestures: exclusive(
+        pinch({ id: 'z', scaleThreshold: 0.05, onStart: () => log.push('pinch:start'), onEnd: () => log.push('pinch:end') }),
+        pan({ id: 'p', axis: 'both', slopPx: 8, onStart: () => log.push('pan:start'), onCancel: ({ reason }) => log.push(`pan:cancel:${reason}`) }),
+      ),
+    });
+
+    // 1F drag begins pan while 2F pinch is idle
+    s.dispatch(df('down', 0, [pt(15, 15, 0, 1)]));
+    s.dispatch(df('move', 16, [pt(15, 25, 16, 1)]));
+    expect(log).toEqual(['pan:start']);
+
+    // 2nd finger joins (pinch enters possible while pan is live), then fingers spread past scaleThreshold
+    s.dispatch(df('down', 32, [pt(15, 25, 32, 1), pt(15, 15, 32, 2)], [pt(15, 15, 32, 2)]));
+    s.dispatch(df('move', 48, [pt(15, 25, 48, 1), pt(15, 45, 48, 2)], [pt(15, 45, 48, 2)]));
+    s.dispatch(df('move', 64, [pt(15, 25, 64, 1), pt(15, 85, 64, 2)], [pt(15, 85, 64, 2)]));
+    s.dispatch(df('up', 80, [], [pt(15, 25, 80, 1), pt(15, 85, 80, 2)]));
+    expect(log).toEqual(['pan:start', 'pan:cancel:escalated', 'pinch:start', 'pinch:end']);
+    expect(s.isActive).toBe(false);
+  });
 });

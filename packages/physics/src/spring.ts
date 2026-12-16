@@ -37,7 +37,10 @@ export class Spring {
 
   constructor(o: SpringOptions) {
     const rawDur = o.duration;
-    const dur = rawDur !== undefined && Number.isFinite(rawDur) ? Math.max(1e-4, rawDur) : SPRING_SMOOTH.duration;
+    const dur =
+      rawDur !== undefined && Number.isFinite(rawDur)
+        ? Math.min(1e6, Math.max(1e-4, rawDur))
+        : SPRING_SMOOTH.duration;
     const rawBounce = o.bounce;
     const bounce =
       rawBounce !== undefined && Number.isFinite(rawBounce)
@@ -45,9 +48,9 @@ export class Spring {
         : SPRING_SMOOTH.bounce;
     this.#w0 = (2 * Math.PI) / dur;
     this.#zeta = bounce >= 0 ? 1 - bounce : 1 / (1 + bounce);
-    this.#from = o.from;
-    this.#to = o.to;
-    this.#v0 = o.velocity ?? 0;
+    this.#from = Number.isFinite(o.from) ? o.from : 0;
+    this.#to = Number.isFinite(o.to) ? o.to : 0;
+    this.#v0 = o.velocity !== undefined && Number.isFinite(o.velocity) ? o.velocity : 0;
     this.#eps = o.precision ?? 1e-2;
     this.#veps = o.velocityPrecision ?? 1e-1;
     this.#reduced = o.reducedMotion ?? false;
@@ -98,7 +101,7 @@ export class Spring {
       v = c1 * r1 * e1 + c2 * r2 * e2;
     }
 
-    if (Math.abs(y) <= this.#eps && Math.abs(v) <= this.#veps) {
+    if (!Number.isFinite(y) || !Number.isFinite(v) || (Math.abs(y) <= this.#eps && Math.abs(v) <= this.#veps)) {
       return { value: this.#to, velocity: 0, done: true };
     }
     return { value: this.#to + y, velocity: v, done: false };

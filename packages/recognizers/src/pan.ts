@@ -398,7 +398,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       const maxPtrs = cfg.maxPointers ?? Infinity;
 
       if (frame.phase === 'down') {
-        if (phase !== 'idle' && frame.active.length === frame.changed.length) reset();
+        if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
         if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
         if (frame.active.length >= minPtrs) {
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);

@@ -267,7 +267,6 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
 
       if (frame.phase === 'down') {
-        if (activeMode !== 'none' && frame.active.length === frame.changed.length) resetGesture();
         if (frame.active.length >= minPtrs) {
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           const snap = geom.update(frame.active);

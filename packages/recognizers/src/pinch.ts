@@ -159,6 +159,14 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           reset();
           return { state: 'ended', payload };
         }
+        if (
+          !Number.isFinite(frame.deltaScale) ||
+          !(frame.deltaScale > 0) ||
+          !Number.isFinite(frame.scale) ||
+          !(frame.scale > 0)
+        ) {
+          return { state: phase === 'active' ? 'changed' : phase };
+        }
         streamTrusted = streamTrusted && frame.isTrusted;
         const hasScaleChange = Math.abs(frame.deltaScale - 1) > 1e-6 || Math.abs(frame.scale - 1) > 1e-6;
         // Wait for real scale change before entering 'began' so Safari no-op gesturestart does not cancel rotate()

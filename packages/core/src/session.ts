@@ -1,5 +1,6 @@
 import { compileGestureTree, type CompiledGesturePlan } from './algebra.js';
 import { createRuntimeClock, type ClockScheduler } from './clock.js';
+import { projectLogicalAxes } from './geometry.js';
 import {
   DEFAULT_SURFACE_METRICS,
   mergePolicies,
@@ -62,6 +63,24 @@ const isWinning = (state: RecognizerState | undefined): boolean => isLive(state)
 const isPossible = (state: RecognizerState | undefined): boolean => state === 'possible';
 const isTerminal = (state: RecognizerState | undefined): boolean => state === 'failed' || state === 'cancelled';
 const isDone = (state: RecognizerState | undefined): boolean => state === 'ended' || isTerminal(state);
+const hasDeferredEnd = (queue: QueuedEvent[] | undefined): boolean => queue?.at(-1)?.[0] === 'ended';
+
+/** Returns true iff n is finite and within safe CSS coordinate/delta bounds (< 1e9). */
+const isBounded = (n: number): boolean => Math.abs(n) < 1e9;
+const isFiniteCoord = (c: DirectContact): boolean => isBounded(c.x) && isBounded(c.y);
+
+/** Rejects hostile NaN/Infinity/out-of-bounds numbers on all frames except cancel. */
+function isValidFrame(frame: InputFrame): boolean {
+  if (!Number.isFinite(frame.timeStamp)) return false;
+  if (frame.kind === 'direct') {
+    return frame.phase === 'cancel' || (frame.changed.every(isFiniteCoord) && frame.active.every(isFiniteCoord));
+  }
+  if (frame.kind === 'indirect' && frame.phase === 'cancel') return true;
+  for (const [k, v] of Object.entries(frame)) {
+    if (typeof v === 'number' && k !== 'timeStamp' && !isBounded(v)) return false;
+  }
+  return true;
+}
 
 const sameAdj = (a: readonly ReadonlySet<number>[], b: readonly ReadonlySet<number>[]): boolean =>
   a.every((set, i) => {
@@ -136,6 +155,7 @@ export class GestureSession {
     let untrusted: boolean[] = [];
     // Per-slot queue of deferred winning events while an earlier exclusive() sibling is still possible
     let deferredQueues: (QueuedEvent[] | undefined)[] = [];
+    const deferredEpoch: number[] = [];
     const activeTimers = new Map<TimerId, number>();
     let activeContacts: readonly DirectContact[] = [];
 
@@ -145,6 +165,7 @@ export class GestureSession {
     let disposed = false;
     let pendingDispose = false;
     let gen = 0;
+    let strokeEpoch = 0;
     let lastTime = 0;
     let clockOffset = 0;
     let lastTrusted = true;
@@ -176,18 +197,7 @@ export class GestureSession {
 
     const projectLogical = (dx: number, dy: number): LogicalDeltas => {
       const { writingMode, direction } = metrics;
-      if (callbacks.projectLogical) return callbacks.projectLogical(dx, dy, writingMode, direction);
-      const v = writingMode[0] !== 'h';
-      const inlineHandle = (v ? (writingMode === 'sideways-lr' ? -dy : dy) : dx) * (direction === 'rtl' ? -1 : 1);
-      const blockHandle = v ? (writingMode.endsWith('rl') ? -dx : dx) : dy;
-      return {
-        inlineHandle,
-        blockHandle,
-        inlineAdvance: -inlineHandle,
-        blockAdvance: -blockHandle,
-        writingMode,
-        direction,
-      };
+      return (callbacks.projectLogical ?? projectLogicalAxes)(dx, dy, writingMode, direction);
     };
 
     // Pre-allocated per-slot context avoids per-pointermove object/closure churn
@@ -351,11 +361,16 @@ export class GestureSession {
         if (hasBlocker(slot, isWinning)) {
           cancelSlot(slot, 'arbitration-denied');
         } else {
-          claimWinner(slot);
+          // A deferred ended event from a prior stroke confirms retrospectively without stealing the new stroke
+          const historicalEnd = (deferredEpoch[slot] as number) < strokeEpoch && hasDeferredEnd(queue);
+          if (!historicalEnd) claimWinner(slot);
           for (const ev of queue) {
             if (gen !== g) return;
             commit(slot, ...ev);
-            if (ev[0] === 'ended' && gen === g) (leaves[slot] as Recognizer<unknown>).reset();
+            if (ev[0] === 'ended' && gen === g) {
+              (leaves[slot] as Recognizer<unknown>).reset();
+              if (historicalEnd) states[slot] = 'idle';
+            }
           }
         }
       });
@@ -379,13 +394,14 @@ export class GestureSession {
           return;
         }
         const queued = deferredQueues[slot];
-        if (hasBlocker(slot, isPossible)) {
+        if (!isLive(prevState) && hasBlocker(slot, isPossible)) {
           states[slot] = 'possible';
           if (nextState === 'changed') {
             if (queued) queued[0] = ['began', payload ?? (queued[0] as QueuedEvent)[1], timeStamp, isTrusted];
           } else {
             const ev: QueuedEvent = [nextState, payload, timeStamp, isTrusted];
             deferredQueues[slot] = nextState === 'ended' && queued ? [queued[0] as QueuedEvent, ev] : [ev];
+            deferredEpoch[slot] = strokeEpoch;
           }
           return;
         }
@@ -394,6 +410,10 @@ export class GestureSession {
         const effectiveState: RecognizerState = nextState === 'changed' && queued ? 'began' : nextState;
         if (effectiveState === 'began' || (effectiveState === 'ended' && !isLive(prevState))) {
           claimWinner(slot);
+          if (gen !== g) return;
+        }
+        if (nextState === 'ended' && queued && queued[0]?.[0] === 'began') {
+          commit(slot, ...(queued[0] as QueuedEvent));
           if (gen !== g) return;
         }
         commit(slot, effectiveState, payload, timeStamp, isTrusted);
@@ -473,6 +493,10 @@ export class GestureSession {
           const isDirect = kind === 'direct';
           const isSemantic = kind === 'semantic';
           const phase = isDirect || kind === 'indirect' ? frame.phase : '';
+          if (!isValidFrame(frame)) {
+            if (phase === 'up' || phase === 'end') stopAll('platform-cancel');
+            return;
+          }
           if (frame.timeStamp >= lastTime) {
             lastTime = frame.timeStamp;
             clockOffset = lastTime - clock.now();
@@ -488,13 +512,10 @@ export class GestureSession {
 
           if (isDirect && phase !== 'hover') activeContacts = frame.active;
 
-          if (
-            !states.some(isLive) &&
-            (isSemantic ||
-              kind === 'custom' ||
-              (isDirect && phase === 'down' && frame.active.length === frame.changed.length) ||
-              phase === 'start')
-          ) {
+          const freshDirect = isDirect && phase === 'down' && frame.active.length === frame.changed.length;
+          if (freshDirect || (phase === 'start' && !activeContacts.length)) strokeEpoch++;
+
+          if (!states.some(isLive) && (isSemantic || kind === 'custom' || freshDirect || phase === 'start')) {
             leaves.forEach((r, slot) => {
               if (isDone(states[slot])) {
                 r.reset();
@@ -513,7 +534,9 @@ export class GestureSession {
             const contactCount = isDirect ? frame.active.length : 1;
             leaves.forEach((recognizer, slot) => {
               const currentState = states[slot];
-              if (gen !== g || !unlockedBefore[slot] || isDone(currentState)) return;
+              if (gen !== g || !unlockedBefore[slot] || isDone(currentState) || hasDeferredEnd(deferredQueues[slot])) {
+                return;
+              }
               const minContacts = minContactsOf(slot);
               const slotSim = simultaneousWith[slot] as ReadonlySet<number>;
               const slotBlocked = blockedBy[slot] as ReadonlySet<number>;

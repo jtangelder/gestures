@@ -1,7 +1,6 @@
 import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode } from './types.js';
 export type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode };
 
-const TWO_PI = Math.PI * 2;
 const CROSS_EPS = 1e-6;
 const byEpoch = (a: DirectContact, b: DirectContact) => (a.epoch as number) - (b.epoch as number);
 
@@ -27,7 +26,8 @@ export function projectLogicalAxes(
 
 /** Branch-free shortest signed angular delta mapped into (-pi, pi]. */
 export function shortestAngleDelta(deltaRad: number): number {
-  const r = (((deltaRad + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI - Math.PI;
+  const twoPi = Math.PI * 2;
+  const r = (((deltaRad + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
   return r === -Math.PI ? Math.PI : r;
 }
 
