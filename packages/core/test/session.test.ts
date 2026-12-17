@@ -698,4 +698,152 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     expect(sTapPan.policy.suppressDoubleTapZoom).toBe(true);
     expect(sTapPan.policy.deferTouch).toBe(true);
   });
+
+  it('re-enters multi-touch recognizers on 2F -> 1F -> 2F within the same uninterrupted session without re-enabling cancelled 1F competitors', () => {
+    const events: string[] = [];
+    const makeCont = (name: string, minContacts: number) => {
+      let active = false;
+      return makeStubRecognizer(name, {
+        policy: { minContacts },
+        onFrame(f) {
+          if (f.kind !== 'direct') return { state: active ? 'unchanged' : 'idle' };
+          if (f.phase === 'up' || f.phase === 'cancel') {
+            if (f.active.length < minContacts && active) {
+              active = false;
+              return { state: 'ended', payload: name };
+            }
+            return { state: active ? 'unchanged' : 'idle' };
+          }
+          if (f.active.length >= minContacts) {
+            if (!active && f.phase === 'move') {
+              active = true;
+              return { state: 'began', payload: name };
+            }
+            return { state: active ? 'changed' : 'possible', payload: name };
+          }
+          return { state: active ? 'unchanged' : 'idle' };
+        },
+        reset() {
+          active = false;
+        },
+      });
+    };
+
+    const tap1f = makeStubRecognizer('tap', {
+      policy: { minContacts: 1 },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'idle' }),
+    });
+    const pan1f = makeCont('pan', 1);
+    const pinch2f = makeCont('pinch', 2);
+    const rotate2f = makeCont('rotate', 2);
+
+    const session = new GestureSession({
+      gestures: race(tap1f, simultaneous(pan1f, pinch2f, rotate2f)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    const mk = (id: number, x: number, y: number, t: number): DirectContactFrame['active'][number] => ({
+      ...(makeDownFrame(t, x, y, id).active[0] as DirectContactFrame['active'][number]),
+      isPrimary: id === 1,
+    });
+    const dispatch = (
+      phase: DirectContactFrame['phase'],
+      t: number,
+      active: readonly DirectContactFrame['active'][number][],
+      changed = active,
+    ) => {
+      session.dispatch({
+        kind: 'direct',
+        phase,
+        timeStamp: t,
+        active,
+        changed,
+        coalesced: changed,
+        predicted: [],
+        isTrusted: true,
+        modifiers: 0,
+      });
+    };
+
+    // Phase 1: 2 fingers down + move -> pan, pinch, rotate all begin (tap cancelled by race)
+    const c1 = mk(1, 100, 100, 0);
+    const c2 = mk(2, 180, 100, 10);
+    dispatch('down', 0, [c1], [c1]);
+    dispatch('down', 10, [c1, c2], [c2]);
+    dispatch('move', 20, [mk(1, 90, 110, 20), mk(2, 190, 90, 20)]);
+    expect(events).toEqual(['pan:began', 'pinch:began', 'rotate:began']);
+
+    // Phase 2: Lift finger 2 (2F -> 1F) -> pinch & rotate end, pan continues seamlessly
+    events.length = 0;
+    const c1p = mk(1, 90, 110, 40);
+    dispatch('up', 40, [c1p], [mk(2, 190, 90, 40)]);
+    dispatch('move', 60, [mk(1, 120, 130, 60)]);
+    expect(events).toEqual(['pinch:ended', 'rotate:ended', 'pan:changed']);
+
+    // Phase 3: Put finger 3 down (1F -> 2F) + move -> pinch & rotate MUST re-enter while pan stays live!
+    events.length = 0;
+    const c1b = mk(1, 120, 130, 80);
+    const c3 = mk(3, 210, 130, 80);
+    dispatch('down', 80, [c1b, c3], [c3]);
+    dispatch('move', 100, [mk(1, 110, 145, 100), mk(3, 225, 115, 100)]);
+    expect(events).toEqual(['pan:changed', 'pan:changed', 'pinch:began', 'rotate:began']);
+
+    // Phase 4: Lift both -> all end cleanly
+    events.length = 0;
+    dispatch('up', 120, [mk(1, 110, 145, 120)], [mk(3, 225, 115, 120)]);
+    dispatch('up', 130, [], [mk(1, 110, 145, 130)]);
+    expect(events).toEqual(['pinch:ended', 'rotate:ended', 'pan:ended']);
+    expect(session.isActive).toBe(false);
+
+    // Competing 2F race(rotate, pinch): rotate wins -> 3F join must NOT wake pinch -> 2F->1F ends rotate -> 1F->2F lets pinch win!
+    const raceEvents: string[] = [];
+    let allowRot = true;
+    const rotRace = makeStubRecognizer('rot', {
+      policy: { minContacts: 2 },
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up' && f.active.length < 2) return { state: allowRot ? 'ended' : 'idle', payload: 'r' };
+        if (allowRot && f.phase === 'move' && f.active.length >= 2) return { state: 'began', payload: 'r' };
+        return { state: 'possible' };
+      },
+    });
+    const pinchRace = makeStubRecognizer('pin', {
+      policy: { minContacts: 2 },
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up' && f.active.length < 2) return { state: 'ended', payload: 'p' };
+        if (!allowRot && f.phase === 'move' && f.active.length >= 2) return { state: 'began', payload: 'p' };
+        return { state: 'possible' };
+      },
+    });
+    const sRace = new GestureSession({
+      gestures: race(rotRace, pinchRace),
+      onEmit: (ev) => raceEvents.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    const dRace = (
+      phase: DirectContactFrame['phase'],
+      t: number,
+      active: readonly DirectContactFrame['active'][number][],
+      changed = active,
+    ) =>
+      sRace.dispatch({ kind: 'direct', phase, timeStamp: t, active, changed, coalesced: changed, predicted: [], isTrusted: true, modifiers: 0 });
+
+    dRace('down', 0, [mk(1, 100, 100, 0)]);
+    dRace('down', 10, [mk(1, 100, 100, 10), mk(2, 160, 100, 10)], [mk(2, 160, 100, 10)]);
+    dRace('move', 20, [mk(1, 100, 110, 20), mk(2, 160, 90, 20)]);
+    // 3rd finger joins while rot is live -> pinch stays cancelled (NOT revived mid-rotate!)
+    allowRot = false;
+    dRace('down', 30, [mk(1, 100, 110, 30), mk(2, 160, 90, 30), mk(3, 130, 150, 30)], [mk(3, 130, 150, 30)]);
+    dRace('move', 40, [mk(1, 95, 110, 40), mk(2, 165, 90, 40), mk(3, 130, 155, 40)]);
+    expect(raceEvents).toEqual(['rot:began']);
+
+    // Drop down to 1F -> rot ends -> put 2nd finger back down -> pinch can now win cleanly!
+    dRace('up', 50, [mk(1, 95, 110, 50), mk(2, 165, 90, 50)], [mk(3, 130, 155, 50)]);
+    allowRot = true;
+    dRace('up', 60, [mk(1, 95, 110, 60)], [mk(2, 165, 90, 60)]);
+    allowRot = false;
+    dRace('down', 70, [mk(1, 95, 110, 70), mk(4, 175, 110, 70)], [mk(4, 175, 110, 70)]);
+    dRace('move', 80, [mk(1, 80, 110, 80), mk(4, 195, 110, 80)]);
+    expect(raceEvents).toEqual(['rot:began', 'rot:ended', 'pin:began']);
+  });
 });

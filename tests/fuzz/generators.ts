@@ -301,8 +301,9 @@ export function arbTapIntent(opts?: {
 
 export interface HoldIntent {
   readonly positive: boolean;
-  readonly outcome: 'ended' | 'cancelled' | 'none';
+  readonly outcome: 'ended' | 'cancelled' | 'highlight_cancelled' | 'none';
   readonly delayMs: number;
+  readonly highlightDelayMs: number;
   readonly allowableMovementPx: number;
   readonly pointerType: FuzzPointerKind;
   readonly actions: readonly TraceAction[];
@@ -311,18 +312,33 @@ export interface HoldIntent {
 export function arbHoldIntent(opts?: {
   readonly pointerTypes?: readonly FuzzPointerKind[];
   readonly delayMs?: number;
+  readonly highlightDelayMs?: number;
   readonly allowBlur?: boolean;
+  readonly includeHighlightAborts?: boolean;
 }): fc.Arbitrary<HoldIntent> {
   const pointerTypes = opts?.pointerTypes ?? (['touch', 'mouse', 'pen'] as const);
   const delayMs = opts?.delayMs ?? 200;
+  const highlightDelayMs = opts?.highlightDelayMs ?? 70;
   const allowableMovementPx = 18;
   const allowBlur = opts?.allowBlur ?? true;
+  const includeHighlightAborts = opts?.includeHighlightAborts ?? false;
 
   return fc.constantFrom(...pointerTypes).chain((pointerType) => {
-    type Mode = 'up' | 'cancel_drag' | 'cancel_second_finger' | 'cancel_dom' | 'cancel_blur' | 'neg_short' | 'neg_moved';
+    type Mode =
+      | 'up'
+      | 'cancel_drag'
+      | 'cancel_second_finger'
+      | 'cancel_dom'
+      | 'cancel_blur'
+      | 'neg_short'
+      | 'neg_moved'
+      | 'hl_cancel'
+      | 'hl_move'
+      | 'hl_up';
     const cancelModes: Mode[] = ['cancel_drag', 'cancel_dom'];
     if (pointerType === 'touch') cancelModes.push('cancel_second_finger');
     if (allowBlur) cancelModes.push('cancel_blur');
+    const hlAbortModes: Mode[] = pointerType === 'touch' ? ['hl_cancel', 'hl_move', 'hl_up'] : ['hl_move', 'hl_up'];
 
     return fc
       .record({
@@ -330,6 +346,7 @@ export function arbHoldIntent(opts?: {
           { weight: 2, arbitrary: fc.constant<Mode>('up') },
           { weight: 2, arbitrary: fc.constantFrom(...cancelModes) },
           { weight: 2, arbitrary: fc.constantFrom<Mode>('neg_short', 'neg_moved') },
+          ...(includeHighlightAborts ? [{ weight: 2, arbitrary: fc.constantFrom(...hlAbortModes) }] : []),
         ),
         x: fc.integer({ min: 60, max: 200 }),
         y: fc.integer({ min: 60, max: 200 }),
@@ -337,22 +354,37 @@ export function arbHoldIntent(opts?: {
       .map((cfg) => {
         const actions: TraceAction[] = [{ kind: 'down', id: 1, x: cfg.x, y: cfg.y, pointerType }];
         if (cfg.mode === 'neg_short') {
-          actions.push({ kind: 'wait', ms: Math.floor(delayMs * 0.4) });
+          actions.push({ kind: 'wait', ms: Math.max(10, Math.floor(highlightDelayMs * 0.5)) });
           actions.push({ kind: 'up', id: 1, x: cfg.x, y: cfg.y, pointerType });
-          return { positive: false, outcome: 'none', delayMs, allowableMovementPx, pointerType, actions };
+          return { positive: false, outcome: 'none', delayMs, highlightDelayMs, allowableMovementPx, pointerType, actions };
         }
         if (cfg.mode === 'neg_moved') {
-          actions.push({ kind: 'wait', ms: Math.floor(delayMs * 0.3) });
+          actions.push({ kind: 'wait', ms: Math.max(10, Math.floor(highlightDelayMs * 0.4)) });
           actions.push({ kind: 'move', id: 1, x: cfg.x + 30, y: cfg.y, pointerType });
           actions.push({ kind: 'wait', ms: delayMs + 40 });
           actions.push({ kind: 'up', id: 1, x: cfg.x + 30, y: cfg.y, pointerType });
-          return { positive: false, outcome: 'none', delayMs, allowableMovementPx, pointerType, actions };
+          return { positive: false, outcome: 'none', delayMs, highlightDelayMs, allowableMovementPx, pointerType, actions };
+        }
+        if (cfg.mode === 'hl_cancel' || cfg.mode === 'hl_move' || cfg.mode === 'hl_up') {
+          const midWait = Math.floor((highlightDelayMs + delayMs) / 2);
+          actions.push({ kind: 'wait', ms: midWait });
+          if (cfg.mode === 'hl_cancel') {
+            actions.push({ kind: 'cancel' });
+          } else if (cfg.mode === 'hl_move') {
+            actions.push({ kind: 'move', id: 1, x: cfg.x + 30, y: cfg.y, pointerType });
+            actions.push({ kind: 'wait', ms: 20 });
+            actions.push({ kind: 'up', id: 1, x: cfg.x + 30, y: cfg.y, pointerType });
+          } else {
+            actions.push({ kind: 'up', id: 1, x: cfg.x, y: cfg.y, pointerType });
+          }
+          actions.push({ kind: 'wait', ms: delayMs });
+          return { positive: false, outcome: 'highlight_cancelled', delayMs, highlightDelayMs, allowableMovementPx, pointerType, actions };
         }
 
         actions.push({ kind: 'wait', ms: delayMs + 45 });
         if (cfg.mode === 'up') {
           actions.push({ kind: 'up', id: 1, x: cfg.x, y: cfg.y, pointerType });
-          return { positive: true, outcome: 'ended', delayMs, allowableMovementPx, pointerType, actions };
+          return { positive: true, outcome: 'ended', delayMs, highlightDelayMs, allowableMovementPx, pointerType, actions };
         }
         if (cfg.mode === 'cancel_drag') {
           actions.push({ kind: 'move', id: 1, x: cfg.x + allowableMovementPx + 20, y: cfg.y, pointerType });
@@ -368,7 +400,7 @@ export function arbHoldIntent(opts?: {
         } else {
           actions.push({ kind: 'blur' });
         }
-        return { positive: true, outcome: 'cancelled', delayMs, allowableMovementPx, pointerType, actions };
+        return { positive: true, outcome: 'cancelled', delayMs, highlightDelayMs, allowableMovementPx, pointerType, actions };
       });
   });
 }
@@ -837,6 +869,158 @@ export function arbQuickScaleIntent(opts?: {
         sensitivity: cfg.sensitivity,
         expectedScale,
         pointerType: cfg.pointerType,
+        actions,
+      };
+    });
+}
+
+export type MultiTouchPhaseKind = 'pinch' | 'rotate' | 'both';
+
+export interface LongMultiTouchSessionIntent {
+  readonly phases: readonly MultiTouchPhaseKind[];
+  readonly expectedPinches: number;
+  readonly expectedRotates: number;
+  readonly startWithSinglePan: boolean;
+  readonly actions: readonly TraceAction[];
+}
+
+/**
+ * Generates an uninterrupted multi-phase touch session (never dropping to 0 contacts until the end):
+ * optional 1F pan -> 2F (pinch/rotate/both) -> drop 1 finger (finger-walking) -> 1F pan ->
+ * land a new 2nd finger -> 2F (pinch/rotate/both) -> ... -> lift all.
+ * All coordinates stay strictly inside [30, 290]x[30, 290] for both Core and real-Chromium CDP fuzzing.
+ */
+export function arbLongMultiTouchSessionIntent(opts?: {
+  readonly minPhases?: number;
+  readonly maxPhases?: number;
+  readonly stepMs?: number;
+}): fc.Arbitrary<LongMultiTouchSessionIntent> {
+  const minPhases = opts?.minPhases ?? 2;
+  const maxPhases = opts?.maxPhases ?? 4;
+  const stepMs = opts?.stepMs ?? 14;
+
+  const arbPhase = fc.record({
+    kind: fc.constantFrom<MultiTouchPhaseKind>('pinch', 'rotate', 'both'),
+    zoomIn: fc.boolean(),
+    clockwise: fc.boolean(),
+    sweepDeg: fc.integer({ min: 45, max: 85 }),
+    dropFirst: fc.boolean(),
+    panOffsetX: fc.integer({ min: -24, max: 24 }),
+    panOffsetY: fc.integer({ min: -24, max: 24 }),
+  });
+
+  return fc
+    .record({
+      startWithSinglePan: fc.boolean(),
+      phases: fc.array(arbPhase, { minLength: minPhases, maxLength: maxPhases }),
+    })
+    .map((cfg) => {
+      const actions: TraceAction[] = [];
+      let nextId = 1;
+      let idA = nextId++;
+      let ax = 120;
+      let ay = 160;
+      actions.push({ kind: 'down', id: idA, x: ax, y: ay, pointerType: 'touch' });
+
+      if (cfg.startWithSinglePan) {
+        const x0 = ax;
+        for (let i = 1; i <= 4; i++) {
+          actions.push({ kind: 'wait', ms: stepMs });
+          ax = Math.round(x0 + (26 * i) / 4);
+          actions.push({ kind: 'move', id: idA, x: ax, y: ay, pointerType: 'touch' });
+        }
+      }
+
+      let expectedPinches = 0;
+      let expectedRotates = 0;
+
+      cfg.phases.forEach((phase, phaseIdx) => {
+        const doPinch = phase.kind === 'pinch' || phase.kind === 'both';
+        const doRotate = phase.kind === 'rotate' || phase.kind === 'both';
+        if (doPinch) expectedPinches++;
+        if (doRotate) expectedRotates++;
+
+        const rStart = doPinch ? (phase.zoomIn ? 40 : 68) : 52;
+        const rTarget = doPinch ? (phase.zoomIn ? 70 : 38) : 52;
+        const sweep = doRotate ? (phase.clockwise ? phase.sweepDeg : -phase.sweepDeg) : 0;
+
+        // Place partner finger inward toward stage center (160, 160) so the 2F gesture stays well inside bounds
+        const toCx = 160 - ax;
+        const toCy = 160 - ay;
+        const distToCenter = Math.hypot(toCx, toCy);
+        const ux = distToCenter > 1 ? toCx / distToCenter : 1;
+        const uy = distToCenter > 1 ? toCy / distToCenter : 0;
+
+        const cx = ax + ux * rStart;
+        const cy = ay + uy * rStart;
+        const startAng = Math.atan2(ay - cy, ax - cx);
+
+        const idB = nextId++;
+        let bx = Math.round(cx - Math.cos(startAng) * rStart);
+        let by = Math.round(cy - Math.sin(startAng) * rStart);
+        actions.push({ kind: 'wait', ms: stepMs });
+        actions.push({ kind: 'down', id: idB, x: bx, y: by, pointerType: 'touch' });
+
+        // Animate 2-finger pinch/rotate with gentle centroid translation so simultaneous pan also tracks
+        const steps = 6;
+        const driftX = (160 - cx) * 0.25 + (phaseIdx % 2 === 0 ? 10 : -10);
+        const driftY = (160 - cy) * 0.25 + (phaseIdx % 2 === 0 ? 8 : -8);
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          const ang = startAng + ((sweep * Math.PI) / 180) * t;
+          const r = rStart + (rTarget - rStart) * t;
+          const curCx = cx + driftX * t;
+          const curCy = cy + driftY * t;
+          ax = Math.round(curCx + Math.cos(ang) * r);
+          ay = Math.round(curCy + Math.sin(ang) * r);
+          bx = Math.round(curCx - Math.cos(ang) * r);
+          by = Math.round(curCy - Math.sin(ang) * r);
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'move', id: idA, x: ax, y: ay, pointerType: 'touch' });
+          actions.push({ kind: 'move', id: idB, x: bx, y: by, pointerType: 'touch' });
+        }
+
+        if (phaseIdx < cfg.phases.length - 1) {
+          // Drop one finger (alternating/random finger-walking) -> 1F pan -> next 2F phase without lifting all fingers!
+          const droppedId = phase.dropFirst ? idA : idB;
+          const keptId = phase.dropFirst ? idB : idA;
+          let kx = phase.dropFirst ? bx : ax;
+          let ky = phase.dropFirst ? by : ay;
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'up', id: droppedId, pointerType: 'touch' });
+
+          // Move surviving 1 finger back into interior [112, 208] with >= 22px single-touch pan travel
+          let targetX = Math.max(112, Math.min(208, 160 + phase.panOffsetX));
+          const targetY = Math.max(112, Math.min(208, 160 + phase.panOffsetY));
+          if (Math.hypot(targetX - kx, targetY - ky) < 24) {
+            targetX = kx <= 160 ? Math.min(208, kx + 28) : Math.max(112, kx - 28);
+          }
+          const x0 = kx;
+          const y0 = ky;
+          for (let i = 1; i <= 4; i++) {
+            const t = i / 4;
+            kx = Math.round(x0 + (targetX - x0) * t);
+            ky = Math.round(y0 + (targetY - y0) * t);
+            actions.push({ kind: 'wait', ms: stepMs });
+            actions.push({ kind: 'move', id: keptId, x: kx, y: ky, pointerType: 'touch' });
+          }
+
+          idA = keptId;
+          ax = kx;
+          ay = ky;
+        } else {
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'up', id: idB, pointerType: 'touch' });
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'up', id: idA, pointerType: 'touch' });
+        }
+      });
+
+      return {
+        phases: cfg.phases.map((p) => p.kind),
+        expectedPinches,
+        expectedRotates,
+        startWithSinglePan: cfg.startWithSinglePan,
         actions,
       };
     });

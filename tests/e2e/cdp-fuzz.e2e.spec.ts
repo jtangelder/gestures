@@ -4,6 +4,7 @@ import { fuzzOptions, resolveFuzzRuns } from '../fuzz/config.js';
 import {
   arbChaoticTrace,
   arbHoldIntent,
+  arbLongMultiTouchSessionIntent,
   arbPanIntent,
   arbPinchIntent,
   arbQuickScaleIntent,
@@ -477,6 +478,55 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           },
         ),
         fuzzOptions(runs, { cdp: true, seedOffset: 103 }),
+      );
+    } finally {
+      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
+      await cdp.detach();
+    }
+  });
+
+  test('fuzzes long uninterrupted 2F->1F->2F multi-phase sessions (pinch, rotate, 1F pan, finger-walking) in real Chromium', async ({
+    page,
+  }) => {
+    const runs = resolveFuzzRuns(8, true);
+    test.setTimeout(Math.max(60_000, runs * 3_500));
+
+    await page.setViewportSize({ width: 420, height: 520 });
+    await page.setContent(`<div id="box" style="width:320px;height:320px;margin:16px;background:#e2e8f0;"></div>`);
+    await page.addScriptTag({ content: bundleJs });
+    await page.addScriptTag({ content: HARNESS_STAGE_SCRIPT });
+    await page.evaluate(() =>
+      (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({ preset: 'full' }),
+    );
+
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await fc.assert(
+        fc.asyncProperty(arbLongMultiTouchSessionIntent({ minPhases: 2, maxPhases: 3, stepMs: 14 }), async (intent) => {
+          await page.evaluate(() => (window as unknown as { __STAGE: { clear(): void } }).__STAGE.clear());
+          await runCdpTrace(cdp, page, '#box', intent.actions, { settleMs: 40 });
+          const res = await page.evaluate(() =>
+            (window as unknown as { __STAGE: { collect(m: number): Promise<CollectStageResult> } }).__STAGE.collect(360),
+          );
+
+          expect(res.violations).toEqual([]);
+          expect(res.isActive).toBe(false);
+
+          const ofState = (k: string, s: string) => res.events.filter((e) => e.kind === k && e.state === s);
+          // Pan stays live continuously across all 2F <-> 1F transitions (1 began, 1 ended)
+          expect(ofState('pan', 'began')).toHaveLength(1);
+          expect(ofState('pan', 'ended')).toHaveLength(1);
+          // Pinch & Rotate MUST re-enter on EVERY 2F phase after dropping to 1F pan!
+          expect(ofState('pinch', 'began')).toHaveLength(intent.expectedPinches);
+          expect(ofState('pinch', 'ended')).toHaveLength(intent.expectedPinches);
+          expect(ofState('rotate', 'began')).toHaveLength(intent.expectedRotates);
+          expect(ofState('rotate', 'ended')).toHaveLength(intent.expectedRotates);
+          // Competing 1F gestures (tap, hold, quick-scale) must stay suppressed throughout the continuous session
+          expect(ofState('tap', 'ended')).toHaveLength(0);
+          expect(ofState('hold', 'began')).toHaveLength(0);
+          expect(ofState('quick-scale', 'began')).toHaveLength(0);
+        }),
+        fuzzOptions(runs, { cdp: true, seedOffset: 104 }),
       );
     } finally {
       await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());

@@ -264,10 +264,12 @@ export function compileToCdpSteps(
         break;
       }
       case 'up': {
-        if (activeTouches.has(action.id)) {
+        const liftedTouch = activeTouches.get(action.id);
+        if (liftedTouch) {
           activeTouches.delete(action.id);
           touchSlotByActionId.delete(action.id);
-          steps.push({ type: 'touchEnd', points: snapshotTouches() });
+          // Chromium CDP touchEnd takes the released touch point(s), or [] when releasing the final active touch
+          steps.push({ type: 'touchEnd', points: activeTouches.size > 0 ? [{ ...liftedTouch }] : [] });
         } else if (activePen && activePen.id === action.id) {
           const pt =
             action.x !== undefined && action.y !== undefined
@@ -329,10 +331,10 @@ export function compileToCdpSteps(
     if (activeTouches.size > 0) {
       steps.push({ type: 'wait', ms: 10 });
       if (releaseStrategy === 'staggered' && activeTouches.size > 1) {
-        for (const id of [...activeTouches.keys()]) {
+        for (const [id, pt] of [...activeTouches.entries()]) {
           activeTouches.delete(id);
           touchSlotByActionId.delete(id);
-          steps.push({ type: 'touchEnd', points: snapshotTouches() });
+          steps.push({ type: 'touchEnd', points: activeTouches.size > 0 ? [{ ...pt }] : [] });
           if (activeTouches.size > 0) steps.push({ type: 'wait', ms: 12 });
         }
       } else {

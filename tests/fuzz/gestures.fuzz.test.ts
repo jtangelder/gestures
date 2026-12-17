@@ -36,6 +36,7 @@ import { fuzzOptions } from './config.js';
 import {
   arbChaoticTrace,
   arbHoldIntent,
+  arbLongMultiTouchSessionIntent,
   arbMultiPointerRebaseIntent,
   arbPanIntent,
   arbPinchIntent,
@@ -139,14 +140,23 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
     );
   });
 
-  it('validates Hold lifecycle (began -> ended, began -> cancelled on drag/2F/cancel/blur, negative short/moved)', () => {
+  it('validates Hold lifecycle (began -> ended, began -> cancelled, highlight -> cancelled, negative short/moved)', () => {
     fc.assert(
-      fc.property(arbHoldIntent({ delayMs: 200, allowBlur: true }), (intent) => {
+      fc.property(arbHoldIntent({ delayMs: 200, highlightDelayMs: 70, allowBlur: true, includeHighlightAborts: true }), (intent) => {
         const clock = createManualClock(0);
+        let highlights = 0;
+        let handlerCancels = 0;
         const gestures = hold({
           delayMs: intent.delayMs,
+          highlightDelayMs: intent.highlightDelayMs,
           allowableMovementPx: intent.allowableMovementPx,
           slopPx: 10,
+          onHighlight: () => {
+            highlights++;
+          },
+          onCancel: () => {
+            handlerCancels++;
+          },
         });
         const oracle = new GestureOracle(gestures);
         const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
@@ -160,23 +170,34 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
           const cancels = oracle.ofKind('hold', 'cancelled');
 
           if (intent.outcome === 'ended') {
+            expect(highlights).toBe(1);
             expect(starts).toHaveLength(1);
             expect(ends).toHaveLength(1);
             expect(cancels).toHaveLength(0);
+            expect(handlerCancels).toBe(0);
           } else if (intent.outcome === 'cancelled') {
+            expect(highlights).toBe(1);
             expect(starts).toHaveLength(1);
             expect(cancels).toHaveLength(1);
+            expect(handlerCancels).toBe(1);
             expect(ends).toHaveLength(0);
+          } else if (intent.outcome === 'highlight_cancelled') {
+            expect(highlights).toBe(1);
+            expect(starts).toHaveLength(0);
+            expect(ends).toHaveLength(0);
+            expect(handlerCancels).toBe(1);
           } else {
+            expect(highlights).toBe(0);
             expect(starts).toHaveLength(0);
             expect(ends).toHaveLength(0);
             expect(cancels).toHaveLength(0);
+            expect(handlerCancels).toBe(0);
           }
         } finally {
           session.dispose();
         }
       }),
-      fuzzOptions(80, { seedOffset: 12 }),
+      fuzzOptions(100, { seedOffset: 12 }),
     );
   });
 
@@ -754,6 +775,180 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
         expect(session.isDisposed).toBe(true);
       }),
       fuzzOptions(80, { seedOffset: 24 }),
+    );
+  });
+
+  it('fuzzes long uninterrupted 2F->1F->2F multi-phase sessions (pinch, rotate, 1F pan, finger-walking) with strict per-phase liveness', () => {
+    // 1. Site-style canvas tree: race(exclusive(dbl, sgl), quickScale, simultaneous(pan, swipe, pinch, rotate), hold)
+    fc.assert(
+      fc.property(arbLongMultiTouchSessionIntent({ minPhases: 2, maxPhases: 4 }), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = race(
+          exclusive(tap({ id: 'dbl', taps: 2 }), tap({ id: 'single', taps: 1 })),
+          quickScale({ id: 'qs' }),
+          simultaneous(
+            pan({ id: 'pan', axis: 'both', slopPx: 8 }),
+            swipe({ id: 'swipe', mode: 'fling' }),
+            pinch({ id: 'pinch', scaleSlop: 0.05, slopPx: 6 }),
+            rotate({ id: 'rotate', minAngleDeg: 5, arcSlopPx: 8 }),
+          ),
+          hold({ id: 'hold', delayMs: 260 }),
+        );
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, metrics: { width: 320, height: 320 }, gestures, onEmit: oracle.onEmit });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 400 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          expect(oracle.ofKind('pan', 'began')).toHaveLength(1);
+          expect(oracle.ofKind('pan', 'ended')).toHaveLength(1);
+          expect(oracle.ofKind('pinch', 'began')).toHaveLength(intent.expectedPinches);
+          expect(oracle.ofKind('pinch', 'ended')).toHaveLength(intent.expectedPinches);
+          expect(oracle.ofKind('rotate', 'began')).toHaveLength(intent.expectedRotates);
+          expect(oracle.ofKind('rotate', 'ended')).toHaveLength(intent.expectedRotates);
+          expect(oracle.ofKind('tap', 'ended')).toHaveLength(0);
+          expect(oracle.ofKind('hold', 'began')).toHaveLength(0);
+          expect(oracle.ofKind('quick-scale', 'began')).toHaveLength(0);
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 25 }),
+    );
+
+    // 2. Competing 2F race(pinch, rotate): rotating in phase 1 cancels pinch, dropping to 1F ends rotate, re-landing 2F lets pinch win!
+    fc.assert(
+      fc.property(
+        arbLongMultiTouchSessionIntent({ minPhases: 2, maxPhases: 4 }).filter(
+          (i) => !i.phases.includes('both'),
+        ),
+        (intent) => {
+          const clock = createManualClock(0);
+          const gestures = race(
+            pinch({ id: 'pinch', scaleSlop: 0.05, slopPx: 6 }),
+            rotate({ id: 'rotate', minAngleDeg: 5, arcSlopPx: 8 }),
+          );
+          const oracle = new GestureOracle(gestures);
+          const session = new GestureSession({ clock, metrics: { width: 320, height: 320 }, gestures, onEmit: oracle.onEmit });
+
+          try {
+            runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 120 });
+            oracle.assertAll({ checkQuiescence: true, session });
+            expect(oracle.ofKind('pinch', 'began')).toHaveLength(intent.expectedPinches);
+            expect(oracle.ofKind('pinch', 'ended')).toHaveLength(intent.expectedPinches);
+            expect(oracle.ofKind('rotate', 'began')).toHaveLength(intent.expectedRotates);
+            expect(oracle.ofKind('rotate', 'ended')).toHaveLength(intent.expectedRotates);
+          } finally {
+            session.dispose();
+          }
+        },
+      ),
+      fuzzOptions(50, { seedOffset: 26 }),
+    );
+  });
+
+  it('fuzzes long multi-stroke sessions reusing a single GestureSession across 5–8 mixed gestures with per-stroke liveness', () => {
+    type Stroke =
+      | { readonly kind: 'tap'; readonly taps: number; readonly actions: readonly Parameters<typeof runCoreTrace>[2][number][] }
+      | { readonly kind: 'hold'; readonly outcome: 'ended' | 'highlight_cancelled'; readonly actions: readonly Parameters<typeof runCoreTrace>[2][number][] }
+      | { readonly kind: 'pan'; readonly actions: readonly Parameters<typeof runCoreTrace>[2][number][] }
+      | { readonly kind: 'multi'; readonly expectedPinches: number; readonly expectedRotates: number; readonly actions: readonly Parameters<typeof runCoreTrace>[2][number][] };
+
+    const arbStroke: fc.Arbitrary<Stroke> = fc.oneof(
+      arbTapIntent({ pointerTypes: ['touch'], maxPointers: 1, maxTaps: 2, maxDurationMs: 240, maxIntervalMs: 260 })
+        .filter((i) => i.positive)
+        .map((i) => ({ kind: 'tap' as const, taps: i.taps, actions: i.actions })),
+      arbHoldIntent({ pointerTypes: ['touch'], delayMs: 240, highlightDelayMs: 70, allowBlur: false, includeHighlightAborts: true })
+        .filter((i) => i.outcome === 'ended' || i.outcome === 'highlight_cancelled')
+        .map((i) => ({ kind: 'hold' as const, outcome: i.outcome as 'ended' | 'highlight_cancelled', actions: i.actions })),
+      arbPanIntent({ pointerTypes: ['touch'], axes: ['both'], slopPx: 10 })
+        .filter((i) => i.positive)
+        .map((i) => ({ kind: 'pan' as const, actions: i.actions })),
+      arbLongMultiTouchSessionIntent({ minPhases: 2, maxPhases: 3 }).map((i) => ({
+        kind: 'multi' as const,
+        expectedPinches: i.expectedPinches,
+        expectedRotates: i.expectedRotates,
+        actions: i.actions,
+      })),
+    );
+
+    fc.assert(
+      fc.property(fc.array(arbStroke, { minLength: 5, maxLength: 8 }), (strokes) => {
+        const clock = createManualClock(0);
+        let holdHighlights = 0;
+        let holdCancels = 0;
+        const gestures = race(
+          exclusive(
+            tap({ id: 'dbl', taps: 2, maxDurationMs: 240, maxIntervalMs: 260, slopPx: 10 }),
+            tap({ id: 'sgl', taps: 1, maxDurationMs: 240, maxIntervalMs: 260, slopPx: 10 }),
+          ),
+          simultaneous(
+            pan({ id: 'pan', axis: 'both', slopPx: 10 }),
+            pinch({ id: 'pinch', scaleSlop: 0.05, slopPx: 6 }),
+            rotate({ id: 'rotate', minAngleDeg: 5, arcSlopPx: 8 }),
+          ),
+          hold({
+            id: 'hold',
+            highlightDelayMs: 70,
+            delayMs: 240,
+            slopPx: 10,
+            onHighlight: () => {
+              holdHighlights++;
+            },
+            onCancel: () => {
+              holdCancels++;
+            },
+          }),
+        );
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({ clock, metrics: { width: 320, height: 320 }, gestures, onEmit: oracle.onEmit });
+        const epochCounter = { value: 0 };
+
+        try {
+          let cursor = 0;
+          for (const stroke of strokes) {
+            const prevHl = holdHighlights;
+            const prevCancel = holdCancels;
+            runCoreTrace(session, clock, stroke.actions, {
+              timeOffsetMs: clock.now() + 420,
+              autoFinish: true,
+              settleMs: 320,
+              epochCounter,
+            });
+            const slice = oracle.records.slice(cursor);
+            cursor = oracle.records.length;
+            const count = (k: string, s: string) => slice.filter((r) => r.event.kind === k && r.event.state === s).length;
+
+            if (stroke.kind === 'tap') {
+              expect(count('tap', 'ended')).toBe(1);
+            } else if (stroke.kind === 'hold') {
+              expect(holdHighlights - prevHl).toBe(1);
+              if (stroke.outcome === 'ended') {
+                expect(count('hold', 'began')).toBe(1);
+                expect(count('hold', 'ended')).toBe(1);
+              } else {
+                expect(count('hold', 'began')).toBe(0);
+                expect(holdCancels - prevCancel).toBe(1);
+              }
+            } else if (stroke.kind === 'pan') {
+              expect(count('pan', 'began')).toBe(1);
+              expect(count('pan', 'ended')).toBe(1);
+            } else {
+              expect(count('pan', 'began')).toBe(1);
+              expect(count('pan', 'ended')).toBe(1);
+              expect(count('pinch', 'began')).toBe(stroke.expectedPinches);
+              expect(count('pinch', 'ended')).toBe(stroke.expectedPinches);
+              expect(count('rotate', 'began')).toBe(stroke.expectedRotates);
+              expect(count('rotate', 'ended')).toBe(stroke.expectedRotates);
+            }
+          }
+          oracle.assertAll({ checkQuiescence: true, session });
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(50, { seedOffset: 27 }),
     );
   });
 });

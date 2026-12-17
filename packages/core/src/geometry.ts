@@ -2,7 +2,6 @@ import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, Writing
 export type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode };
 
 const CROSS_EPS = 1e-6;
-const HALF_PI = Math.PI / 2;
 const ANGLE_EPS = 1e-6;
 
 export type ContactPosition = Pick<DirectContact, 'epoch' | 'x' | 'y'>;
@@ -62,10 +61,11 @@ export function sphericalToTilt(
   altitudeAngle: number,
   azimuthAngle: number,
 ): { readonly tiltX: number; readonly tiltY: number } {
+  const halfPi = Math.PI / 2;
   const r2d = 180 / Math.PI;
-  const alt = Number.isFinite(altitudeAngle) ? Math.max(0, Math.min(HALF_PI, altitudeAngle)) : HALF_PI;
+  const alt = Number.isFinite(altitudeAngle) ? Math.max(0, Math.min(halfPi, altitudeAngle)) : halfPi;
   const az = Number.isFinite(azimuthAngle) ? azimuthAngle : 0;
-  if (alt >= HALF_PI - 1e-6) return { tiltX: 0, tiltY: 0 };
+  if (alt >= halfPi - 1e-6) return { tiltX: 0, tiltY: 0 };
   const tanAlt = Math.tan(alt);
   const c = Math.cos(az);
   const s = Math.sin(az);
@@ -84,7 +84,7 @@ export function sphericalToTilt(
  */
 export function normalizeStylusContact(contact: DirectContact): DirectContact {
   const hasTilt = Math.abs(contact.tiltX) > ANGLE_EPS || Math.abs(contact.tiltY) > ANGLE_EPS;
-  const hasSpherical = Math.abs(contact.altitudeAngle - HALF_PI) > ANGLE_EPS || Math.abs(contact.azimuthAngle) > ANGLE_EPS;
+  const hasSpherical = Math.abs(contact.altitudeAngle - Math.PI / 2) > ANGLE_EPS || Math.abs(contact.azimuthAngle) > ANGLE_EPS;
   if (hasTilt && !hasSpherical) {
     const derived = tiltToSpherical(contact.tiltX, contact.tiltY);
     return { ...contact, altitudeAngle: derived.altitudeAngle, azimuthAngle: derived.azimuthAngle };

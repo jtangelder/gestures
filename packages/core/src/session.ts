@@ -96,19 +96,12 @@ const allValid = (list: readonly DirectContact[]): boolean =>
 const allTrusted = (list: readonly DirectContact[]): boolean => list.every((c) => c.isTrusted);
 
 /** Rejects hostile NaN/Infinity/out-of-bounds numbers on all frames except cancel. */
-function isValidFrame(frame: InputFrame): boolean {
-  if (!Number.isFinite(frame.timeStamp)) return false;
-  if (frame.kind === 'direct') {
-    return (
-      allValid(frame.active) &&
-      (frame.phase === 'cancel' || (allValid(frame.changed) && allValid(frame.coalesced) && allValid(frame.predicted)))
-    );
-  }
-  return (
-    ('phase' in frame && frame.phase === 'cancel') ||
-    Object.entries(frame).every(([k, v]) => typeof v !== 'number' || k === 'timeStamp' || isBounded(v))
-  );
-}
+const isValidFrame = (frame: InputFrame, isCancel: boolean): boolean =>
+  Number.isFinite(frame.timeStamp) &&
+  (frame.kind === 'direct'
+    ? allValid(frame.active) &&
+      (isCancel || (allValid(frame.changed) && allValid(frame.coalesced) && allValid(frame.predicted)))
+    : isCancel || Object.entries(frame).every(([k, v]) => typeof v !== 'number' || k === 'timeStamp' || isBounded(v)));
 
 const sameAdj = (a: readonly ReadonlySet<number>[], b: readonly ReadonlySet<number>[]): boolean =>
   a.every((set, i) => set.size === b[i]?.size && [...set].every((v) => b[i]?.has(v)));
@@ -262,7 +255,7 @@ export class GestureSession {
         return 'idle';
       });
       untrusted = [];
-      if (!pendingStepUnlock) {
+      if (!resetRecognizers || !pendingStepUnlock) {
         unlocked = seqPreds.map((preds) => !preds.size);
         if (hasUnlockedSuccessor) {
           hasUnlockedSuccessor = false;
@@ -279,7 +272,7 @@ export class GestureSession {
         gen++;
         leaves = plan.leaves;
         contexts = leaves.map((_, slot) => makeContext(slot));
-        pendingStepUnlock = hasUnlockedSuccessor = false;
+        hasUnlockedSuccessor = false;
         resetAllSlots();
       }
       syncPolicy();
@@ -300,7 +293,6 @@ export class GestureSession {
         callbacks = {};
         if (ownsClock) clock.dispose();
       } else {
-        pendingStepUnlock = false;
         resetAllSlots();
       }
     };
@@ -527,7 +519,7 @@ export class GestureSession {
           if (sameTopology) {
             leaves.forEach((existing, i) => {
               const incoming = nextLeaves[i] as Recognizer<unknown>;
-              if (existing !== incoming && incoming.config) existing.updateOptions?.(incoming.config);
+              if (existing !== incoming) existing.updateOptions?.(incoming.config as Readonly<Record<string, unknown>>);
             });
           } else {
             stopAll('reconfigured');
@@ -549,14 +541,11 @@ export class GestureSession {
           const isSemantic = frame.kind === 'semantic';
           const phase = 'phase' in frame ? frame.phase : '';
           const isEndPhase = phase === 'up' || phase === 'end' || phase === 'cancel';
-          if (!isValidFrame(frame)) {
+          if (!isValidFrame(frame, phase === 'cancel')) {
             if (isEndPhase) stopAll('platform-cancel');
             return false;
           }
-          if (frame.timeStamp >= lastTime) {
-            lastTime = frame.timeStamp;
-            clockOffset = lastTime - clock.now();
-          }
+          if (frame.timeStamp >= lastTime) clockOffset = (lastTime = frame.timeStamp) - clock.now();
 
           const frameTrusted = (lastTrusted =
             frame.isTrusted && (!isDirect || (allTrusted(frame.active) && allTrusted(frame.changed))));
@@ -568,12 +557,34 @@ export class GestureSession {
 
           if (isDirect && phase !== 'hover') activeContacts = frame.active;
 
-          const freshDirect = isDirect && phase === 'down' && frame.active.length === frame.changed.length;
+          const contactCount = isDirect ? frame.active.length : 1;
+          const freshDirect = isDirect && phase === 'down' && contactCount === frame.changed.length;
           if (freshDirect || (phase === 'start' && !activeContacts.length)) strokeEpoch++;
 
-          if (!hasLive() && (!phase || freshDirect || phase === 'start')) {
+          const isPeerBlocked = (slot: number, matchPeer: (state: RecognizerState | undefined) => boolean) => {
+            const minContacts = minContactsOf(slot);
+            return states.some(
+              (peerState, peerSlot) =>
+                matchPeer(peerState) &&
+                isCompeting(slot, peerSlot) &&
+                (minContacts < 2 ||
+                  contactCount < minContacts ||
+                  minContactsOf(peerSlot) >= minContacts ||
+                  (blockedBy[slot] as ReadonlySet<number>).has(peerSlot)),
+            );
+          };
+
+          // Reset finished slots on a fresh stroke, or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry
+          // (e.g. 2F pinch/rotate -> 1F pan -> 2F pinch/rotate without lifting all contacts).
+          const resetAllDone = !hasLive() && (!phase || freshDirect || phase === 'start');
+          if (resetAllDone || (isDirect && phase === 'down')) {
             leaves.forEach((r, slot) => {
-              if (isDone(states[slot])) {
+              const minContacts = minContactsOf(slot);
+              if (
+                isDone(states[slot]) &&
+                (resetAllDone ||
+                  (unlocked[slot] && minContacts > 1 && contactCount >= minContacts && !isPeerBlocked(slot, isLive)))
+              ) {
                 r.reset();
                 states[slot] = 'idle';
                 untrusted[slot] = false;
@@ -590,29 +601,14 @@ export class GestureSession {
           frameCommitted = false;
 
           runReentrantSafe(() => {
-            const contactCount = isDirect ? frame.active.length : 1;
             leaves.forEach((recognizer, slot) => {
               const currentState = states[slot];
               if (
                 gen !== g ||
                 (!isSemantic && !unlockedBefore[slot]) ||
                 isDone(currentState) ||
-                deferredQueues[slot]?.at(-1)?.[0] === 'ended'
-              ) {
-                return;
-              }
-              const minContacts = minContactsOf(slot);
-              if (
-                !isLive(currentState) &&
-                states.some(
-                  (peerState, peerSlot) =>
-                    isWinning(peerState) &&
-                    isCompeting(slot, peerSlot) &&
-                    (minContacts < 2 ||
-                      contactCount < minContacts ||
-                      minContactsOf(peerSlot) >= minContacts ||
-                      (blockedBy[slot] as ReadonlySet<number>).has(peerSlot)),
-                )
+                deferredQueues[slot]?.at(-1)?.[0] === 'ended' ||
+                (!isLive(currentState) && isPeerBlocked(slot, isWinning))
               ) {
                 return;
               }

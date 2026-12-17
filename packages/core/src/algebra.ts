@@ -84,6 +84,7 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     return childGroups.flat();
   };
 
-  visit(Array.isArray(root) ? { combinator: 'race', children: root } : (root as GestureNode));
+  if (Array.isArray(root)) root.forEach(visit);
+  else visit(root as GestureNode);
   return { leaves, simultaneousWith, blockedBy, sequencePredecessors };
 }
