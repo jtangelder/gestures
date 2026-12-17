@@ -58,6 +58,7 @@ function makeDownFrame(t: number, x = 10, y = 10, epoch = 1): DirectContactFrame
 function makeStubRecognizer(
   id: string,
   behavior: {
+    policy?: Partial<Recognizer<string>['policy']>;
     onFrame?: (f: InputFrame, ctx: RecognizerContext) => RecognizerResult<string>;
     onTimer?: (tid: TimerId, now: number, ctx: RecognizerContext) => RecognizerResult<string>;
     onActivate?: () => void;
@@ -67,7 +68,7 @@ function makeStubRecognizer(
   return {
     id: asRecognizerId(id),
     kind: 'stub',
-    policy: {},
+    policy: behavior.policy ?? {},
     onFrame: behavior.onFrame ?? (() => ({ state: 'possible' })),
     ...(behavior.onTimer ? { onTimer: behavior.onTimer } : {}),
     ...(behavior.onActivate ? { onActivate: behavior.onActivate } : {}),
@@ -604,5 +605,97 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     s.dispatch(makeDownFrame(0));
     expect(s.isDisposed).toBe(true);
     expect(events).toEqual(['emit:began', 'onStart', 'emit:cancelled', 'onCancel:disposed']);
+  });
+
+  it('merges only unlocked sequence() steps into session.policy, marks deferredTouchClaim, and syncs on unlock/reset', () => {
+    const clock = createManualClock();
+    // 1. Same-touch sequence(hold, pan): pan's claimPanX/Y stay withheld until hold begins
+    let holdTimer: TimerId | undefined;
+    const holdStep = makeStubRecognizer('hold', {
+      policy: { suppressCallout: true },
+      onFrame: (f, ctx) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'down') {
+          holdTimer = ctx.scheduleTimer(200);
+          return { state: 'possible' };
+        }
+        if (f.phase === 'up') return { state: 'ended', payload: 'held' };
+        return { state: 'unchanged' };
+      },
+      onTimer: (tid) => (tid === holdTimer ? { state: 'began', payload: 'held' } : { state: 'possible' }),
+    });
+    const panStep = makeStubRecognizer('pan', {
+      policy: { claimPanX: true, claimPanY: true },
+      onFrame: (f) =>
+        f.kind === 'direct' && f.phase === 'move'
+          ? { state: 'began', payload: 'drag' }
+          : f.kind === 'direct' && f.phase === 'up'
+            ? { state: 'ended', payload: 'drag' }
+            : { state: 'possible' },
+    });
+
+    const policyEvents: Array<{ panY: boolean; deferred: boolean }> = [];
+    const sHoldPan = new GestureSession({
+      clock,
+      gestures: sequence(holdStep, panStep),
+      onPolicyChange: (p) => policyEvents.push({ panY: Boolean(p.claimPanY), deferred: Boolean(p.deferTouch) }),
+    });
+
+    expect(sHoldPan.policy.claimPanX).toBeFalsy();
+    expect(sHoldPan.policy.claimPanY).toBeFalsy();
+    expect(sHoldPan.policy.deferTouch).toBe(true);
+
+    const down = makeDownFrame(0);
+    sHoldPan.dispatch(down);
+    expect(sHoldPan.policy.claimPanY).toBeFalsy();
+    expect(policyEvents).toHaveLength(0);
+
+    // Hold fires at 200ms -> unlocks pan -> policy immediately claims PanX/PanY and clears deferTouch
+    clock.advance(200);
+    expect(sHoldPan.policy.claimPanX).toBe(true);
+    expect(sHoldPan.policy.claimPanY).toBe(true);
+    expect(sHoldPan.policy.deferTouch).toBeFalsy();
+    expect(policyEvents.at(-1)).toEqual({ panY: true, deferred: false });
+
+    // Finger lifts -> sequence resets to step 0 -> policy immediately relaxes back
+    sHoldPan.dispatch({ ...down, phase: 'up', timeStamp: 250, active: [] });
+    expect(sHoldPan.policy.claimPanX).toBeFalsy();
+    expect(sHoldPan.policy.claimPanY).toBeFalsy();
+    expect(sHoldPan.policy.deferTouch).toBe(true);
+    expect(policyEvents.at(-1)).toEqual({ panY: false, deferred: true });
+
+    // 2. Two-touch sequence(tap, pan): policy narrows on Tap #1 lift and stays narrowed until Touch #2 finishes
+    const tapStep = makeStubRecognizer('tap', {
+      policy: { suppressDoubleTapZoom: true },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 't' } : { state: 'possible' }),
+    });
+    const panStep2 = makeStubRecognizer('pan2', {
+      policy: { claimPanX: true, claimPanY: true },
+      onFrame: (f) =>
+        f.kind === 'direct' && f.phase === 'down'
+          ? { state: 'began', payload: 'p' }
+          : f.kind === 'direct' && f.phase === 'up'
+            ? { state: 'ended', payload: 'p' }
+            : { state: 'possible' },
+    });
+    const sTapPan = new GestureSession({ clock, gestures: sequence(tapStep, panStep2) });
+    expect(sTapPan.policy.claimPanY).toBeFalsy();
+    expect(sTapPan.policy.suppressDoubleTapZoom).toBe(true);
+    expect(sTapPan.policy.deferTouch).toBe(true);
+
+    const d1 = makeDownFrame(1000);
+    sTapPan.dispatch(d1);
+    sTapPan.dispatch({ ...d1, phase: 'up', timeStamp: 1040, active: [] });
+    // After Tap #1 lifts, pan2 is unlocked and stays claimed across the idle gap before Touch #2
+    expect(sTapPan.policy.claimPanY).toBe(true);
+    expect(sTapPan.policy.deferTouch).toBeFalsy();
+
+    // Touch #2 runs pan2 and finishes -> relaxes back to tap-only policy
+    const d2 = makeDownFrame(1120, 10, 10, 2);
+    sTapPan.dispatch(d2);
+    sTapPan.dispatch({ ...d2, phase: 'up', timeStamp: 1200, active: [] });
+    expect(sTapPan.policy.claimPanY).toBeFalsy();
+    expect(sTapPan.policy.suppressDoubleTapZoom).toBe(true);
+    expect(sTapPan.policy.deferTouch).toBe(true);
   });
 });

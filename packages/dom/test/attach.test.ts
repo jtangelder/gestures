@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { pan, quickScale, tap } from '@gestures/recognizers';
+import { hold, pan, quickScale, tap } from '@gestures/recognizers';
 import {
   attach,
   attachSurface,
   exclusive,
   pointerSensor,
   rafSchedulePlugin,
+  sequence,
   type AttachPlugin,
 } from '../src/index.js';
 import { regrabAnimation, releaseAnimation, scrubAnimation } from '../src/helpers.js';
@@ -327,6 +328,73 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
       expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
       h2.dispose();
       el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps touch-action unlocked for sequence(hold, pan) and sequence(tap, pan) until pan unlocks, guarding active touchmove cleanly', () => {
+    vi.useFakeTimers();
+    try {
+      const makeTouch = (type: string, pts: [number, number][], timeStamp: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'touches', { value: pts.map(([clientX, clientY]) => ({ clientX, clientY })) });
+        Object.defineProperty(ev, 'timeStamp', { value: timeStamp });
+        return ev;
+      };
+
+      for (const attachFn of [attach, attachSurface]) {
+        const el = document.createElement('div');
+        document.body.appendChild(el);
+        const h = attachFn(el, {
+          gestures: sequence(hold({ delayMs: 200 }), pan({ axis: 'both' })),
+        });
+
+        // Idle: pan is locked -> touch-action MUST NOT be 'none', and idle 1F touchmove MUST NOT preventDefault
+        expect(el.style.getPropertyValue('touch-action')).toBe('');
+        el.dispatchEvent(makeTouch('touchstart', [[100, 100]], 100));
+        const idleMove = makeTouch('touchmove', [[100, 140]], 116);
+        el.dispatchEvent(idleMove);
+        expect(idleMove.defaultPrevented).toBe(false);
+        el.dispatchEvent(makeTouch('touchend', [], 140));
+
+        // Hold for 200ms -> hold activates and unlocks pan -> touch-action narrows to 'none' AND active touchmove prevents scroll
+        el.dispatchEvent(pe('pointerdown', 100, 100, 500, 1));
+        el.dispatchEvent(makeTouch('touchstart', [[100, 100]], 500));
+        vi.advanceTimersByTime(210);
+        expect(el.style.getPropertyValue('touch-action')).toBe('none');
+        const activeMove = makeTouch('touchmove', [[100, 150]], 720);
+        el.dispatchEvent(activeMove);
+        expect(activeMove.defaultPrevented).toBe(true);
+
+        // Lift finger -> sequence resets -> touch-action restores to '' and idle touchmove scrolls freely again
+        document.dispatchEvent(pe('pointerup', 100, 150, 760, 1));
+        el.dispatchEvent(makeTouch('touchend', [], 760));
+        expect(el.style.getPropertyValue('touch-action')).toBe('');
+        const afterMove = makeTouch('touchmove', [[100, 190]], 900);
+        el.dispatchEvent(afterMove);
+        expect(afterMove.defaultPrevented).toBe(false);
+
+        h.dispose();
+        el.remove();
+      }
+
+      // Two-touch sequence(tap, pan): unlocked ('') while idle -> none after Tap #1 lifts -> unlocked ('') after Touch #2 ends
+      const el2 = document.createElement('div');
+      document.body.appendChild(el2);
+      const hTapPan = attachSurface(el2, {
+        gestures: sequence(tap(), pan({ axis: 'both' })),
+      });
+      expect(el2.style.getPropertyValue('touch-action')).toBe('');
+      el2.dispatchEvent(pe('pointerdown', 80, 80, 2000, 2));
+      document.dispatchEvent(pe('pointerup', 80, 80, 2030, 2));
+      expect(el2.style.getPropertyValue('touch-action')).toBe('none');
+      el2.dispatchEvent(pe('pointerdown', 80, 80, 2100, 3));
+      document.dispatchEvent(pe('pointermove', 80, 130, 2120, 3));
+      document.dispatchEvent(pe('pointerup', 80, 130, 2150, 3));
+      expect(el2.style.getPropertyValue('touch-action')).toBe('');
+      hTapPan.dispose();
+      el2.remove();
     } finally {
       vi.useRealTimers();
     }

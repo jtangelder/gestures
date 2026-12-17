@@ -30,64 +30,57 @@ export interface CompiledGesturePlan {
  */
 export function compileGestureTree(root: GestureNode | readonly GestureNode[]): CompiledGesturePlan {
   const leaves: Recognizer<unknown>[] = [];
-  const visiting = new Set<GestureNode>();
-  const registered = new Set<unknown>();
+  // Tracks active combinator ancestors (deleted on exit) and registered leaves/IDs (disjoint types)
+  const seen = new Set<unknown>();
   const simultaneousWith: Set<number>[] = [];
   const blockedBy: Set<number>[] = [];
   const sequencePredecessors: Set<number>[] = [];
 
   const visit = (node: GestureNode): number[] => {
     if (!('combinator' in node)) {
-      if (registered.has(node) || registered.has(node.id)) {
+      if (seen.has(node) || seen.has(node.id)) {
         throw new DuplicateRecognizerError(`Duplicate: ${node.id}`);
       }
-      registered.add(node).add(node.id);
+      seen.add(node).add(node.id);
       simultaneousWith.push(new Set());
       blockedBy.push(new Set());
       sequencePredecessors.push(new Set());
       return [leaves.push(node) - 1];
     }
-    if (visiting.has(node)) throw new GestureGraphCycleError('Cycle');
+    if (seen.has(node)) throw new GestureGraphCycleError('Cycle');
 
-    visiting.add(node);
+    seen.add(node);
     const childGroups = node.children.map(visit);
     const combinator = node.combinator;
 
-    if (combinator !== 'race') {
+    if (combinator === 'sequence') {
       let prevNonEmpty: number[] | undefined;
-      for (let indexA = 0; indexA < childGroups.length; indexA++) {
-        const groupA = childGroups[indexA] as number[];
-        if (combinator === 'sequence') {
-          if (prevNonEmpty) {
-            for (const leafIndex of groupA) {
-              const preds = sequencePredecessors[leafIndex] as Set<number>;
-              // Never overwrite a deeper nested sequence()'s inner predecessor
-              if (preds.size === 0) {
-                for (const p of prevNonEmpty) preds.add(p);
-              }
-            }
+      for (const group of childGroups) {
+        if (prevNonEmpty) {
+          for (const leafIndex of group) {
+            const preds = sequencePredecessors[leafIndex] as Set<number>;
+            // Never overwrite a deeper nested sequence()'s inner predecessor
+            if (!preds.size) prevNonEmpty.forEach((p) => preds.add(p));
           }
-          if (groupA.length > 0) prevNonEmpty = groupA;
-        } else {
-          // Pairwise relation across sibling subtrees: symmetric for simultaneous, priority-ordered for exclusive
-          for (let indexB = indexA + 1; indexB < childGroups.length; indexB++) {
-            for (const leftIdx of groupA) {
-              for (const rightIdx of childGroups[indexB] as number[]) {
-                if (combinator === 'simultaneous') {
-                  (simultaneousWith[leftIdx] as Set<number>).add(rightIdx);
-                  (simultaneousWith[rightIdx] as Set<number>).add(leftIdx);
-                } else {
-                  // Later child in exclusive(...) is blocked until every earlier sibling fails/cancels
-                  (blockedBy[rightIdx] as Set<number>).add(leftIdx);
-                }
-              }
+        }
+        if (group.length) prevNonEmpty = group;
+      }
+    } else if (combinator !== 'race') {
+      // Pairwise relation across sibling subtrees: symmetric for simultaneous, priority-ordered for exclusive
+      const isSim = combinator === 'simultaneous';
+      childGroups.forEach((groupA, indexA) => {
+        for (let indexB = indexA + 1; indexB < childGroups.length; indexB++) {
+          for (const leftIdx of groupA) {
+            for (const rightIdx of childGroups[indexB] as number[]) {
+              if (isSim) (simultaneousWith[leftIdx] as Set<number>).add(rightIdx);
+              ((isSim ? simultaneousWith : blockedBy)[rightIdx] as Set<number>).add(leftIdx);
             }
           }
         }
-      }
+      });
     }
 
-    visiting.delete(node);
+    seen.delete(node);
     return childGroups.flat();
   };
 

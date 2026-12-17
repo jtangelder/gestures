@@ -50,7 +50,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
   let armedController: AbortController | null = null;
 
   const broadcastCancel = (reason: CancelReason, timeStamp: number, onlyNonTouch = false) => {
-    for (const listener of [...activeListeners.keys()]) listener(null, reason, timeStamp, onlyNonTouch);
+    [...activeListeners.keys()].forEach((listener) => listener(null, reason, timeStamp, onlyNonTouch));
   };
 
   return {
@@ -63,29 +63,23 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         guards.delete(guard);
       };
     },
-    isBlocked(event, target) {
-      for (const guard of guards) {
-        if (guard(event, target)) return true;
-      }
-      return false;
-    },
+    isBlocked: (event, target) => [...guards].some((guard) => guard(event, target)),
     broadcastCancel,
     setActive(listener, active, target) {
       if (active) activeListeners.set(listener, target);
       else activeListeners.delete(listener);
 
       if (activeListeners.size > 0 && !armedController) {
-        armedController = new AbortController();
-        const signal = armedController.signal;
+        const signal = (armedController = new AbortController()).signal;
         const listen = (type: string, handler: EventListener, capture = false) => {
           doc.addEventListener(type, handler, { passive: true, capture, signal });
         };
 
         const onDocumentPointer = (event: Event) => {
-          for (const sub of sortListeners(activeListeners)) sub(event as PointerEvent);
+          sortListeners(activeListeners).forEach((sub) => sub(event as PointerEvent));
         };
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
-        for (const eventType of DOC_POINTER_EVENTS) listen(eventType, onDocumentPointer, true);
+        DOC_POINTER_EVENTS.forEach((eventType) => listen(eventType, onDocumentPointer, true));
 
         // W9 / W92: Cancel non-touch active drags if an unprevented native contextmenu opens
         listen('contextmenu', (event) => {

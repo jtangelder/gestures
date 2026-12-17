@@ -13,6 +13,7 @@ import { getDocumentDispatcher, type DispatcherListener } from '../dispatcher.js
 import {
   adjustDocumentTouchCount,
   docNow,
+  eventOrigin,
   getElementState,
   readModifiers,
   recordDocumentTouchTime,
@@ -95,9 +96,10 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const pressure = isContact && rawPressure === 0 ? 0.5 : rawPressure;
         // Monotonic hardware pressure detection: never flicker false when crossing exact 0.5 mid-stroke
         const hasPressure = !!prev?.hasPressure || (rawPressure > 0 && rawPressure !== 0.5);
-        const rawDevId = event.persistentDeviceId;
         const persistentDeviceId =
-          typeof rawDevId === 'number' && rawDevId > 0 ? rawDevId : prev?.persistentDeviceId;
+          event.persistentDeviceId && event.persistentDeviceId > 0
+            ? event.persistentDeviceId
+            : prev?.persistentDeviceId;
         const isEraser =
           !!forceEraser ||
           (event.buttons & BUTTONS_ERASER_MASK) !== 0 ||
@@ -136,19 +138,20 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       const syncCounts = () => {
         let nextTouches = 0;
         let nextPens = 0;
-        for (const contact of contactsByKey.values()) {
+        contactsByKey.forEach((contact) => {
           if (contact.deviceKind === 'touch') nextTouches++;
           else if (contact.deviceKind === 'pen') nextPens++;
-        }
-        if (nextTouches !== trackedTouches) {
-          const delta = nextTouches - trackedTouches;
+        });
+        const deltaT = nextTouches - trackedTouches;
+        if (deltaT) {
           trackedTouches = nextTouches;
-          elState.activeTouchCount = Math.max(0, (elState.activeTouchCount ?? 0) + delta);
-          adjustDocumentTouchCount(doc, delta);
+          elState.activeTouchCount = Math.max(0, (elState.activeTouchCount ?? 0) + deltaT);
+          adjustDocumentTouchCount(doc, deltaT);
         }
-        if (nextPens !== trackedPens) {
-          elState.activePenCount = Math.max(0, (elState.activePenCount ?? 0) + (nextPens - trackedPens));
+        const deltaP = nextPens - trackedPens;
+        if (deltaP) {
           trackedPens = nextPens;
+          elState.activePenCount = Math.max(0, (elState.activePenCount ?? 0) + deltaP);
         }
         dispatcher.setActive(onDocumentEvent, contactsByKey.size > 0, target);
       };
@@ -168,7 +171,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       };
 
       const clearAll = () => {
-        for (const [key, contact] of contactsByKey) dropContact(key, contact);
+        contactsByKey.forEach((contact, key) => dropContact(key, contact));
         syncCounts();
       };
 
@@ -206,14 +209,11 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         event?: PointerEvent,
       ) => {
         if (!entries.length) return;
-        const cancelled: DirectContact[] = [];
-        let hadTouch = false;
-        for (const [key, contact] of entries) {
-          if (contact.deviceKind === 'touch') hadTouch = true;
+        const cancelled = entries.map(([key, contact]) => {
+          if (contact.deviceKind === 'touch') recordDocumentTouchTime(doc, timeStamp);
           dropContact(key, contact);
-          cancelled.push({ ...contact, buttons: 0, timeStamp: Math.max(contact.timeStamp, timeStamp) });
-        }
-        if (hadTouch) recordDocumentTouchTime(doc, timeStamp);
+          return { ...contact, buttons: 0, timeStamp: Math.max(contact.timeStamp, timeStamp) };
+        });
         syncCounts();
         emit('cancel', cancelled, event, cancelled, reason);
       };
@@ -225,31 +225,38 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       const extractCoalesced = (event: ExtendedPointerEvent, prev: DirectContact, next: DirectContact): DirectContact[] => {
         const raw = event.getCoalescedEvents?.();
         if (!raw || raw.length <= 1) return [next];
-        const len = raw.length;
         const mapped: DirectContact[] = [];
         let lastSample = prev;
         let lastT = -Infinity;
-        for (let i = 0; i < len; i++) {
-          const sample = raw[i] as ExtendedPointerEvent;
-          if (len > MAX_COALESCED_PER_FRAME && i > 0 && i < len - 1 && sample.timeStamp - lastT < COALESCED_BUCKET_MS) {
-            continue;
+        raw.forEach((sample, i) => {
+          if (
+            raw.length > MAX_COALESCED_PER_FRAME &&
+            i > 0 &&
+            i < raw.length - 1 &&
+            sample.timeStamp - lastT < COALESCED_BUCKET_MS
+          ) {
+            return;
           }
-          const s = normalize(sample, prev.epoch, lastSample, event.isTrusted && sample.isTrusted, next.isEraser);
+          const s = normalize(
+            sample as ExtendedPointerEvent,
+            prev.epoch,
+            lastSample,
+            event.isTrusted && sample.isTrusted,
+            next.isEraser,
+          );
           if (s) {
-            mapped.push(s);
-            lastSample = s;
+            mapped.push((lastSample = s));
             lastT = sample.timeStamp;
           }
-        }
+        });
         if (mapped.length > MAX_COALESCED_PER_FRAME) mapped.splice(1, mapped.length - MAX_COALESCED_PER_FRAME);
-        return mapped.length > 0 ? mapped : [next];
+        return mapped.length ? mapped : [next];
       };
 
       // W72: Deferred post-slop pointer capture registered in multi-handle Set
       const captureCb = (epoch: ContactEpoch) => {
-        for (const [key, contact] of contactsByKey) {
-          if (contact.epoch !== epoch) continue;
-          if (!capturedKeys.has(key) && target.isConnected && contact.buttons && contact.isTrusted) {
+        contactsByKey.forEach((contact, key) => {
+          if (contact.epoch === epoch && !capturedKeys.has(key) && target.isConnected && contact.buttons && contact.isTrusted) {
             try {
               target.setPointerCapture(contact.pointerId);
               capturedKeys.add(key);
@@ -257,10 +264,11 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
               // Non-fatal if pointer locked, already lifted, or browser declined capture
             }
           }
-          return;
-        }
+        });
       };
       (elState.captureCallbacks ??= new Set()).add(captureCb);
+
+      const contactKey = (kind: DeviceKind, ev: PointerEvent) => `${kind}:${ev.pointerId}`;
 
       const onDocumentEvent: DispatcherListener = (event, cancelReason, cancelTime, onlyNonTouch) => {
         // Global cancellation (window blur, pagehide, visibilitychange, pointerlockchange, IME, unprevented contextmenu)
@@ -281,7 +289,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         }
 
         const deviceKind = deviceKindOf(event);
-        const key = `${deviceKind}:${event.pointerId}`;
+        const key = contactKey(deviceKind, event);
         const prev = contactsByKey.get(key);
         if (!prev) return;
 
@@ -299,8 +307,8 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
 
           // W7 / W115: emit up when non-chorded pointer lifts OR initial button drops mid-chord
           const primaryReleased = isUp
-            ? !(canChord && buttons && (startMask === 0 || (buttons & startMask) !== 0))
-            : canChord && startMask !== 0 && buttons !== 0 && (buttons & startMask) === 0;
+            ? !(canChord && buttons && (!startMask || (buttons & startMask) !== 0))
+            : canChord && startMask && buttons && (buttons & startMask) === 0;
           if (primaryReleased) {
             if (dropContact(key)) syncCounts();
             elState.lastPointerUpTime = event.timeStamp;
@@ -315,19 +323,21 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           }
 
           contactsByKey.set(key, next);
-          const isChord = isUp || (canChord && buttons !== prev.buttons);
-          const coalesced = isUp ? [next] : extractCoalesced(extEvent, prev, next);
-          emit(isChord ? 'chord' : 'move', [next], event, coalesced);
+          emit(
+            isUp || (canChord && buttons !== prev.buttons) ? 'chord' : 'move',
+            [next],
+            event,
+            isUp ? [next] : extractCoalesced(extEvent, prev, next),
+          );
         } else if (eventType === 'pointercancel') {
           cancelOne(key, prev, event);
         } else {
           // lostpointercapture: reap detached nodes (W5), detached child target === doc, or surface capture loss
-          const pathTarget = event.composedPath?.()[0] as Node | undefined;
-          const eventTarget = pathTarget && pathTarget !== doc ? pathTarget : (event.target as Node | null);
+          const rawTarget = eventOrigin(event) as Node | null;
+          const eventTarget = rawTarget === doc ? (event.target as Node | null) : rawTarget;
           if (
-            eventTarget?.isConnected === false ||
-            eventTarget === doc ||
-            (eventTarget === target && capturedKeys.has(key))
+            eventTarget &&
+            (!eventTarget.isConnected || eventTarget === doc || (eventTarget === target && capturedKeys.has(key)))
           ) {
             cancelOne(key, prev, event, 'lost-capture');
           }
@@ -339,8 +349,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         // W119 / T78: Silent cross-document adoption recovery if adoptNode() moved target without calling handle.adopt()
         if (target.ownerDocument && target.ownerDocument !== doc) {
           clearAll();
-          doc = target.ownerDocument;
-          dispatcher = getDocumentDispatcher(doc);
+          dispatcher = getDocumentDispatcher((doc = target.ownerDocument));
           elState.projector?.invalidate?.();
         }
 
@@ -356,7 +365,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         if (deviceKind === 'touch') recordDocumentTouchTime(doc, event.timeStamp);
 
         const canReplace = (c: DirectContact) => event.isTrusted || !c.isTrusted;
-        const key = `${deviceKind}:${event.pointerId}`;
+        const key = contactKey(deviceKind, event);
         const existing = contactsByKey.get(key);
         if (existing) {
           if (!canReplace(existing)) return;
@@ -374,10 +383,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         // W2: A fresh primary down of a deviceKind invalidates stale stranded primary contacts of that deviceKind (preserving non-primary finger-walking)
         if (event.isPrimary) {
           cancelEntries(
-            [...contactsByKey].filter(
-              ([trackedKey, contact]) =>
-                trackedKey !== key && contact.isPrimary && contact.deviceKind === deviceKind && canReplace(contact),
-            ),
+            [...contactsByKey].filter(([, contact]) => contact.isPrimary && contact.deviceKind === deviceKind && canReplace(contact)),
             'platform-cancel',
             event.timeStamp,
             event,

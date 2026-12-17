@@ -280,6 +280,8 @@ export interface SurfacePolicyRequirements {
   readonly claimPanX?: boolean;
   readonly claimPanY?: boolean;
   readonly claimPinchZoom?: boolean;
+  /** True when a locked sequence() successor may claim touch scrolling once its predecessor activates (e.g. hold -> pan). */
+  readonly deferTouch?: boolean;
   readonly preservePinchZoom?: boolean;
   readonly suppressDoubleTapZoom?: boolean;
   readonly suppressSelection?: 'none' | 'while-active' | 'surface';

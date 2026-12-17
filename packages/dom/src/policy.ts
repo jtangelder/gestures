@@ -364,11 +364,15 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
 
   const elState = getElementState(el);
   const wasTap2Lock = stack.touchNeedTap2Lock;
-  const needTouchGuard =
+  const wantsGuard =
     Boolean(managedMerged) &&
     !editable &&
-    ((cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
+    (Boolean(managedMerged?.deferTouch) ||
+      (cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
       (cssMode === 'pan-x' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
+  // Keep an already-armed conditional touch guard attached until the active touch lifts (W25: mid-touch CSS touch-action narrowing doesn't take effect until next touchstart)
+  const needTouchGuard =
+    wantsGuard || (Boolean(stack.touchGuardAc) && (anyActive || (elState.activeTouchCount ?? 0) > 0));
   stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
   stack.touchNeedTap2Lock = Boolean(managedMerged?.claimPinchZoom);
   syncTouchScrollGuard(el, stack, needTouchGuard);

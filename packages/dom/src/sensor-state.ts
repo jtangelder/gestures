@@ -102,9 +102,7 @@ export function bindPageVisibilityCancel(doc: Document, onCancel: (ev: Event) =>
 
 /** Tracks document-wide active touch count so Safari GestureEvent rejects touches anywhere in the subtree. */
 export function adjustDocumentTouchCount(doc: Document | null | undefined, delta: number): void {
-  if (!doc || delta === 0) return;
-  const next = Math.max(0, (DOC_TOUCH_COUNTS.get(doc) ?? 0) + delta);
-  DOC_TOUCH_COUNTS.set(doc, next);
+  if (doc && delta) DOC_TOUCH_COUNTS.set(doc, Math.max(0, (DOC_TOUCH_COUNTS.get(doc) ?? 0) + delta));
 }
 
 export function getDocumentTouchCount(doc: Document | null | undefined): number {
@@ -113,28 +111,29 @@ export function getDocumentTouchCount(doc: Document | null | undefined): number 
 
 /** Records the latest touch timestamp on a Document for W16 document-wide post-touch hover suppression. */
 export function recordDocumentTouchTime(doc: Document | null | undefined, timeStamp: number): void {
-  if (!doc || !Number.isFinite(timeStamp)) return;
-  const prev = DOC_TOUCH_TIMES.get(doc) ?? -Infinity;
-  if (timeStamp > prev) DOC_TOUCH_TIMES.set(doc, timeStamp);
+  if (doc && Number.isFinite(timeStamp)) {
+    DOC_TOUCH_TIMES.set(doc, Math.max(DOC_TOUCH_TIMES.get(doc) ?? -Infinity, timeStamp));
+  }
 }
 
 export function getLastDocumentTouchTime(doc: Document | null | undefined): number {
   return doc ? (DOC_TOUCH_TIMES.get(doc) ?? -Infinity) : -Infinity;
 }
 
+/** Returns the innermost composed event target across Shadow DOM boundaries. */
+export const eventOrigin = (ev: Event): EventTarget | null => (ev.composedPath?.()[0] ?? ev.target) as EventTarget | null;
+
 /** Walks the flat DOM tree (slotted -> parentElement -> ShadowRoot.host), safe across realms/iframes. */
 export function flatParent(el: Element): Element | null {
-  const slot = (el as Element & { readonly assignedSlot?: Element | null }).assignedSlot;
-  if (slot) return slot;
-  if (el.parentElement) return el.parentElement;
+  const direct = (el as Element & { readonly assignedSlot?: Element | null }).assignedSlot ?? el.parentElement;
+  if (direct) return direct;
   const root = el.getRootNode?.() as Partial<ShadowRoot> | undefined;
   return root?.nodeType === 11 ? (root.host ?? null) : null;
 }
 
 function resolveElement(target: EventTarget | null | undefined): Element | null {
   if (!target || typeof target !== 'object') return null;
-  if ((target as Node).nodeType === 3) return (target as Node).parentElement;
-  return (target as Element).tagName ? (target as Element) : null;
+  return (target as Node).nodeType === 3 ? (target as Node).parentElement : (target as Element).tagName ? (target as Element) : null;
 }
 
 /**
@@ -147,10 +146,9 @@ export function isEditableElement(target: EventTarget | null | undefined): boole
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(cur.tagName)) return true;
     const attr = cur.getAttribute?.('contenteditable');
     if (attr != null) {
-      const low = attr.toLowerCase();
-      if (low === 'false') return false;
-      if (!low || low === 'true' || low === 'plaintext-only') return true;
-    } else if ((cur as HTMLElement).isContentEditable === true) {
+      if (/^false$/i.test(attr)) return false;
+      if (/^(|true|plaintext-only)$/i.test(attr)) return true;
+    } else if ((cur as HTMLElement).isContentEditable) {
       return true;
     }
     cur = flatParent(cur);

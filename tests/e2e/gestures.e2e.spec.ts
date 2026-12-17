@@ -528,3 +528,78 @@ test('quickScale under default auto touchActionMode keeps scroll unlocked until 
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(80);
   await cdp.detach();
 });
+
+test('sequence(hold, pan) under default auto touchActionMode leaves vertical scroll unlocked until hold activates, then pans cleanly without scrolling', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  for (const mode of ['attachSurface', 'attach'] as const) {
+    await page.goto('about:blank');
+    await page.setContent(`
+      <style>
+        body { margin: 0; height: 2400px; }
+        #surface { width: 360px; height: 320px; margin: 40px auto; background: #eee; }
+      </style>
+      <div id="surface"></div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+
+    await page.evaluate((attachName) => {
+      const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const el = document.getElementById('surface') as HTMLElement;
+      const w = window as unknown as { __holds: number; __panY: number };
+      w.__holds = 0;
+      w.__panY = 0;
+      g['dom']?.[attachName]?.(el, {
+        gestures: g['core']?.['sequence']?.(
+          g['recognizers']?.['hold']?.({ delayMs: 220, onStart: () => { w.__holds++; } }),
+          g['recognizers']?.['pan']?.({ axis: 'both', onChange: (p: { totalY: number }) => { w.__panY = p.totalY; } }),
+        ),
+      });
+    }, mode);
+
+    const getTA = () => page.locator('#surface').evaluate((el) => getComputedStyle(el).touchAction);
+    const cdp = await page.context().newCDPSession(page);
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+    // 1. Idle touch-action MUST be auto (NOT none!) because pan is locked behind hold
+    expect(await getTA()).toBe('auto');
+
+    // 2. Hold 280ms -> drag vertically without lifting -> pans cleanly with 0 page scroll, then restores auto on lift
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 240 }] });
+    await sleep(280);
+    expect(await getTA()).toBe('none');
+    for (let i = 1; i <= 6; i++) {
+      await sleep(16);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 1, x: 195, y: 240 - i * 18 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(60);
+    expect(await getTA()).toBe('auto');
+    const afterHoldPan = await page.evaluate(() => ({
+      y: window.scrollY,
+      holds: (window as unknown as { __holds: number }).__holds,
+      panY: (window as unknown as { __panY: number }).__panY,
+    }));
+    expect(afterHoldPan.holds).toBe(1);
+    expect(Math.abs(afterHoldPan.panY)).toBeGreaterThan(50);
+    expect(afterHoldPan.y).toBe(0);
+
+    // 3. Normal 1F vertical swipe without holding -> scrolls the page natively!
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 240 }] });
+    for (let i = 1; i <= 6; i++) {
+      await sleep(16);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 1, x: 195, y: 240 - i * 24 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(140);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(80);
+    await cdp.detach();
+  }
+});

@@ -8,7 +8,7 @@ import {
   type SemanticActionFrame,
   type Sensor,
 } from '@gestures/core';
-import { docNow, getElementState, isEditableElement } from './sensor-state.js';
+import { docNow, eventOrigin, getElementState, isEditableElement } from './sensor-state.js';
 import { pointerSensor } from './sensors/pointer.js';
 import { computeTouchAction, type TouchActionMode } from './touch-action.js';
 
@@ -80,11 +80,11 @@ export interface GestureHandle {
 /** Deduplicates sensors or plugins by optional `.id` (last-wins, preserving first-seen slot order). */
 function dedupeById<T extends { readonly id?: string }>(items: readonly T[]): T[] {
   const out: T[] = [];
-  for (const item of items) {
+  items.forEach((item) => {
     const idx = item.id == null ? -1 : out.findIndex((existing) => existing.id === item.id);
     if (idx >= 0) out[idx] = item;
     else out.push(item);
-  }
+  });
   return out;
 }
 
@@ -106,14 +106,25 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
   const elState = getElementState(target);
   const sessions = (elState.sessions ??= new Set());
-  // Per-realm controller aborted & recreated on adopt() without AbortSignal.any() (baseline 114 / W120)
-  let bindingController = new AbortController();
+  // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline 114 / W120)
+  let bindingController!: AbortController;
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as HTMLElement).style : null;
   let holdsAutoTouchAction = false;
+  let holdsTouchGuard = false;
+  const onTouchMove = (ev: Event) => {
+    if (session.isActive && ev.cancelable && !isEditableElement(eventOrigin(ev))) ev.preventDefault();
+  };
 
   /** Manages ref-counted inline `touch-action` (including `!important` restoration) when no policy plugin owns it. */
   const syncAutoTouchAction = (enabled: boolean) => {
+    const editable = isEditableElement(target);
+    const wantGuard = enabled && !editable && (!!session.policy.deferTouch || (holdsTouchGuard && session.isActive));
+    if (wantGuard !== holdsTouchGuard) {
+      holdsTouchGuard = wantGuard;
+      if (wantGuard) target.addEventListener('touchmove', onTouchMove, { passive: false });
+      else target.removeEventListener('touchmove', onTouchMove);
+    }
     if (!style || (!enabled && !holdsAutoTouchAction)) return;
     const prop = 'touch-action';
     let count = elState.autoTouchActionCount ?? 0;
@@ -125,7 +136,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     const saved = elState.savedTouchAction;
     if (!saved) return;
     const computed =
-      count && !isEditableElement(target)
+      count && !editable
         ? computeTouchAction(
             mergePolicies([...sessions].map((s) => s.policy)),
             userTouchActionMode === 'manual' ? 'auto' : userTouchActionMode,
@@ -151,8 +162,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
   const setProjector = (next?: CoordinateProjector) => {
     if (activeProjector && elState.projector === activeProjector) elState.projector = null;
-    activeProjector = next;
-    if (next) (elState.projector = next).sync?.();
+    if ((activeProjector = next)) (elState.projector = next).sync?.();
   };
 
   const baseDispatch = (frame: InputFrame): boolean => {
@@ -160,8 +170,6 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     userOnFrame?.(frame);
     return session.dispatch(frame);
   };
-
-  const baseEmit = (snapshot: GestureSnapshot) => userOnEmit?.(snapshot);
 
   const baseUpdate = (patch: UpdateAttachOptions) => {
     if (disposed) return;
@@ -174,7 +182,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   };
 
   // Middleware pipeline object: plugins wrap dispatch / emit / update cleanly in place
-  const ctx: AttachPluginContext = {
+  const ctx = {
     target,
     session,
     get signal() {
@@ -186,27 +194,22 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     claimTouchActionOwnership() {
       touchActionOwnedByPlugin = true;
     },
-    dispatch: baseDispatch,
-    emit: baseEmit,
-    update: baseUpdate,
-  };
+  } as AttachPluginContext;
 
   const bindRealm = () => {
     bindingController = new AbortController();
     touchActionOwnedByPlugin = false;
     ctx.dispatch = baseDispatch;
-    ctx.emit = baseEmit;
+    ctx.emit = (snapshot) => userOnEmit?.(snapshot);
     ctx.update = baseUpdate;
-    if (activeProjector) setProjector(activeProjector);
+    setProjector(activeProjector);
 
     // Run opt-in plugins before base touch-action and sensors so plugins see untouched styles and frame #1
-    for (const plugin of plugins) plugin(ctx);
+    plugins.forEach((plugin) => plugin(ctx));
 
     syncTouch();
 
-    for (const sensor of sensors) {
-      sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
-    }
+    sensors.forEach((sensor) => sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal));
   };
 
   if (disposed) {
@@ -225,14 +228,17 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     sourceEvent?: { readonly isTrusted?: boolean; readonly timeStamp?: number },
   ): boolean {
     if (disposed) return false;
-    if ('kind' in action) return ctx.dispatch(action);
-    return ctx.dispatch({
-      kind: 'semantic',
-      ...(action.action === 'nudge' ? { deltaX: 0, deltaY: 0 } : undefined),
-      ...action,
-      timeStamp: sourceEvent?.timeStamp ?? docNow(target.ownerDocument),
-      isTrusted: sourceEvent?.isTrusted ?? false,
-    } as SemanticActionFrame);
+    return ctx.dispatch(
+      'kind' in action
+        ? action
+        : ({
+            kind: 'semantic',
+            ...(action.action === 'nudge' ? { deltaX: 0, deltaY: 0 } : undefined),
+            ...action,
+            timeStamp: sourceEvent?.timeStamp ?? docNow(target.ownerDocument),
+            isTrusted: sourceEvent?.isTrusted ?? false,
+          } as SemanticActionFrame),
+    );
   }
 
   function adopt(): void {
