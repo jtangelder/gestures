@@ -80,6 +80,35 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await expect(page.locator('#heroGestureLabel')).toContainText(/Swipe right/i);
   await expect(page.locator('#heroCardTitle')).toHaveText('Swipe right');
 
+  // Interactive hero stage: Quick Scale (tap, then tap-down + angled vertical drag) scales the card instead of panning
+  tSec = Date.now() / 1000 + 0.6;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    timestamp: tSec,
+    touchPoints: [{ id: 1, x: cx, y: cy }],
+  });
+  tSec += 0.04;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
+  tSec += 0.1;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    timestamp: tSec,
+    touchPoints: [{ id: 1, x: cx, y: cy }],
+  });
+  for (let i = 1; i <= 6; i++) {
+    tSec += 0.016;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      timestamp: tSec,
+      touchPoints: [{ id: 1, x: cx + i * 1.5, y: cy + i * 7.8 }],
+    });
+  }
+  await expect(page.locator('#heroGestureLabel')).toContainText(/Quick Scale/i);
+  await expect(page.locator('#heroCardTitle')).toContainText(/Quick Scale/i);
+  tSec += 0.016;
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
+  await expect(page.locator('#heroGestureLabel')).toContainText(/Quick Scale ended/i);
+
   // Keyboard WCAG 2.2 AA nudge on hero stage
   await stage.focus();
   await page.keyboard.press('ArrowRight');

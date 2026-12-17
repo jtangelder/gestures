@@ -513,6 +513,60 @@ function boot(): void {
         )
       : null;
 
+    // 5. Specialized 1F drags (QuickScale, Edge) precede generic Pan/Transform so they win race ties
+    if (cfg.enableQuickScale) {
+      nodes.push(
+        wrapPalm(
+          quickScale({
+            id: 'quick-scale',
+            onStart: (p: QuickScalePayload) => {
+              originScale = stageCtrl.current.scale;
+              pushLog('lifecycle', 'QuickScale:start', `focal=(${Math.round(p.focalX)},${Math.round(p.focalY)})`);
+            },
+            onChange: (p: QuickScalePayload) => {
+              stageCtrl.apply({ scale: originScale * p.scale });
+              showDetected('QuickScale', 'changed', 'direct', p, {
+                scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
+              });
+              pushLog('move', 'QuickScale:change', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
+            },
+            onEnd: (p: QuickScalePayload) => {
+              showDetected('QuickScale', 'ended', 'direct', p);
+              pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
+              settleIfNotPersisting();
+            },
+          }),
+        ),
+      );
+    }
+
+    if (cfg.enableEdge) {
+      nodes.push(
+        wrapPalm(
+          edge({
+            id: 'edge',
+            edge: cfg.edgeSide,
+            edgeWidthPx: 36,
+            onStart: (p: EdgePayload) => {
+              pushLog('lifecycle', `Edge:${p.edge}:start`, `x=${round(p.x)} y=${round(p.y)}`);
+            },
+            onChange: (p: EdgePayload) => {
+              stageCtrl.apply({ tx: p.totalX, ty: p.totalY });
+              showDetected(`Edge (${p.edge})`, 'changed', 'direct', p, {
+                delta: `progress=${Math.round(p.progress * 100)}%`,
+              });
+              pushLog('move', `Edge:${p.edge}:change`, `progress=${Math.round(p.progress * 100)}%`);
+            },
+            onEnd: (p: EdgePayload) => {
+              showDetected(`Edge (${p.edge})`, 'ended', 'direct', p);
+              pushLog('lifecycle', `Edge:${p.edge}:end`, `progress=${Math.round(p.progress * 100)}%`);
+              settleIfNotPersisting(p.vx, p.vy);
+            },
+          }),
+        ),
+      );
+    }
+
     if (cfg.panSimultaneousMulti && panRec && (pinchRec || rotateRec)) {
       const simGroup: GestureNode[] = [panRec];
       if (swipeRec && !swipePlaced) {
@@ -579,61 +633,6 @@ function boot(): void {
 
     if (swipeRec && !swipePlaced) {
       nodes.push(swipeRec);
-    }
-
-    // 7. QuickScale
-    if (cfg.enableQuickScale) {
-      nodes.push(
-        wrapPalm(
-          quickScale({
-            id: 'quick-scale',
-            onStart: (p: QuickScalePayload) => {
-              originScale = stageCtrl.current.scale;
-              pushLog('lifecycle', 'QuickScale:start', `focal=(${Math.round(p.focalX)},${Math.round(p.focalY)})`);
-            },
-            onChange: (p: QuickScalePayload) => {
-              stageCtrl.apply({ scale: originScale * p.scale });
-              showDetected('QuickScale', 'changed', 'direct', p, {
-                scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
-              });
-              pushLog('move', 'QuickScale:change', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
-            },
-            onEnd: (p: QuickScalePayload) => {
-              showDetected('QuickScale', 'ended', 'direct', p);
-              pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
-              settleIfNotPersisting();
-            },
-          }),
-        ),
-      );
-    }
-
-    // 8. Edge Swipe
-    if (cfg.enableEdge) {
-      nodes.push(
-        wrapPalm(
-          edge({
-            id: 'edge',
-            edge: cfg.edgeSide,
-            edgeWidthPx: 36,
-            onStart: (p: EdgePayload) => {
-              pushLog('lifecycle', `Edge:${p.edge}:start`, `x=${round(p.x)} y=${round(p.y)}`);
-            },
-            onChange: (p: EdgePayload) => {
-              stageCtrl.apply({ tx: p.totalX, ty: p.totalY });
-              showDetected(`Edge (${p.edge})`, 'changed', 'direct', p, {
-                delta: `progress=${Math.round(p.progress * 100)}%`,
-              });
-              pushLog('move', `Edge:${p.edge}:change`, `progress=${Math.round(p.progress * 100)}%`);
-            },
-            onEnd: (p: EdgePayload) => {
-              showDetected(`Edge (${p.edge})`, 'ended', 'direct', p);
-              pushLog('lifecycle', `Edge:${p.edge}:end`, `progress=${Math.round(p.progress * 100)}%`);
-              settleIfNotPersisting(p.vx, p.vy);
-            },
-          }),
-        ),
-      );
     }
 
     return nodes;

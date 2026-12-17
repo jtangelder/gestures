@@ -276,6 +276,20 @@ function mountHeroDemo(): () => void {
             },
           }),
         ),
+        quickScale({
+          onStart: cancelSpring,
+          onChange: (e) => {
+            pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
+            renderPose();
+            cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
+            setHud(`Quick Scale ${pose.scale.toFixed(2)}×`, 'changed', 'active');
+          },
+          onEnd: () => {
+            setHud('Quick Scale ended', 'ended', 'recognized');
+            springToRest();
+            scheduleIdleHud();
+          },
+        }),
         simultaneous(
           pan({
             axis: 'both',
@@ -344,20 +358,6 @@ function mountHeroDemo(): () => void {
             },
           }),
         ),
-        quickScale({
-          onStart: cancelSpring,
-          onChange: (e) => {
-            pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
-            renderPose();
-            cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
-            setHud(`Quick Scale ${pose.scale.toFixed(2)}×`, 'changed', 'active');
-          },
-          onEnd: () => {
-            setHud('Quick Scale ended', 'ended', 'recognized');
-            springToRest();
-            scheduleIdleHud();
-          },
-        }),
         hold({
           delayMs: 420,
           onHighlight: () => {

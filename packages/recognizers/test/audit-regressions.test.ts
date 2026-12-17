@@ -381,6 +381,24 @@ describe('@gestures/recognizers audit regressions', () => {
     expect(qs[1]?.totalY).toBeCloseTo(20, 4);
     expect(qs.at(-1)?.deltaY).toBeCloseTo(0, 4);
     expect(qs.at(-1)?.totalY).toBeCloseTo(20, 4);
+
+    // 3. Natural slightly-angled vertical drag (dist >= dragSlop while |dy| < dragSlop on crossing frame) MUST NOT fail quickScale
+    const angled: QuickScalePayload[] = [];
+    const sAngled = new GestureSession({
+      clock,
+      gestures: quickScale({ dragSlopPx: 8, onChange: (p) => angled.push(p) }),
+    });
+    clock.set(1000);
+    sAngled.dispatch(df('down', 1000, [pt(100, 100, 1000, 5)]));
+    sAngled.dispatch(df('up', 1040, [], [pt(100, 100, 1040, 5)]));
+    sAngled.dispatch(df('down', 1120, [pt(100, 100, 1120, 6)]));
+    // dx=2.5, dy=7.8 -> hypot=8.19 >= 8, angle ~18deg (inside 45deg cone), |dy|=7.8 < 8
+    sAngled.dispatch(df('move', 1136, [pt(102.5, 107.8, 1136, 6)]));
+    sAngled.dispatch(df('move', 1152, [pt(106, 138, 1152, 6)]));
+    sAngled.dispatch(df('up', 1168, [], [pt(106, 138, 1168, 6)]));
+    expect(angled.length).toBeGreaterThanOrEqual(2);
+    expect(angled[0]?.scale).toBeCloseTo(1, 5);
+    expect(angled.at(-1)?.scale).toBeGreaterThan(1.2);
   });
 
   it('PalmGuard preserves pen cooldown across reset, cancels mid-stroke palm expansion, and asyncRecognizer ignores 2nd finger & catches sync throws', async () => {

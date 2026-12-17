@@ -174,11 +174,11 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           if (dist < dragSlop) return { state: 'possible' };
           const maxAngle = cfg.maxAngleDeg ?? 45;
           const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180);
-          if (Math.abs(dy) < dragSlop || Math.abs(dx) > Math.abs(dy) * tanCone) {
+          if (Math.abs(dy) === 0 || Math.abs(dx) > Math.abs(dy) * tanCone) {
             reset();
             return { state: 'failed' };
           }
-          dragOriginY = dragStartY + Math.sign(dy) * dragSlop;
+          dragOriginY = dragStartY + Math.sign(dy) * Math.min(Math.abs(dy), dragSlop);
           stage = 'scaling';
           ctx.requestCapture(pt.epoch);
           const totalY = pt.y - dragOriginY;
