@@ -399,4 +399,65 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
       vi.useRealTimers();
     }
   });
+
+  it('cancels highlighted hold when native scroll fires pointercancel, and cancels active touch hold on scroll or unprevented contextmenu', () => {
+    vi.useFakeTimers();
+    try {
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+      const events: string[] = [];
+
+      // 1. sequence(hold, pan): highlight fires at 90ms -> scroll triggers pointercancel at 150ms -> onCancel clears highlight
+      const hSeq = attachSurface(el, {
+        gestures: sequence(
+          hold({
+            highlightDelayMs: 90,
+            delayMs: 300,
+            onHighlight: () => events.push('highlight'),
+            onStart: () => events.push('start'),
+            onEnd: () => events.push('end'),
+            onCancel: (c) => events.push(`cancel:${c.reason}`),
+          }),
+          pan({ axis: 'both' }),
+        ),
+      });
+
+      el.dispatchEvent(pe('pointerdown', 100, 100, 10, 1));
+      vi.advanceTimersByTime(110);
+      expect(events).toEqual(['highlight']);
+      expect(hSeq.session.isActive).toBe(false);
+
+      document.dispatchEvent(pe('pointercancel', 100, 125, 140, 1));
+      vi.advanceTimersByTime(300);
+      expect(events).toEqual(['highlight', 'cancel:platform-cancel']);
+      expect(hSeq.session.isActive).toBe(false);
+      expect(el.style.getPropertyValue('touch-action')).toBe('');
+      hSeq.dispose();
+
+      // 2. Lean attach() with standalone hold(): unprevented touch contextmenu cancels active hold cleanly (w3c/pointerevents#408)
+      events.length = 0;
+      const hLean = attach(el, {
+        gestures: hold({
+          highlightDelayMs: 80,
+          delayMs: 250,
+          onHighlight: () => events.push('highlight'),
+          onStart: () => events.push('start'),
+          onEnd: () => events.push('end'),
+          onCancel: (c) => events.push(`cancel:${c.reason}`),
+        }),
+      });
+      el.dispatchEvent(pe('pointerdown', 100, 100, 1000, 2));
+      vi.advanceTimersByTime(260);
+      expect(events).toEqual(['highlight', 'start']);
+      expect(hLean.session.isActive).toBe(true);
+
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      expect(events).toEqual(['highlight', 'start', 'cancel:platform-cancel']);
+      expect(hLean.session.isActive).toBe(false);
+      hLean.dispose();
+      el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

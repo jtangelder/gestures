@@ -421,18 +421,21 @@ function boot(): void {
 
     // 4. Hold & optional sequence(hold, simultaneous(pan, swipe))
     if (cfg.enableHold) {
+      let holdDevice = 'touch';
       const holdRec = wrapPalm(
         hold({
           id: 'hold',
           highlightDelayMs: cfg.holdHighlightMs,
           delayMs: cfg.holdDelayMs,
           onHighlight: (p: HoldPayload) => {
+            holdDevice = p.deviceKind;
             showDetected('Hold (Highlight)', 'highlight', p.deviceKind, p, {
               delta: `(${Math.round(p.x)}, ${Math.round(p.y)}) px`,
             });
             pushLog('lifecycle', 'Hold:highlight', `${Math.round(p.durationMs)}ms`);
           },
           onStart: (p: HoldPayload) => {
+            holdDevice = p.deviceKind;
             flashStage();
             showDetected('Hold (Held)', 'began', p.deviceKind, p, {
               delta: `(${Math.round(p.x)}, ${Math.round(p.y)}) px`,
@@ -445,6 +448,9 @@ function boot(): void {
           },
           onCancel: ({ reason }) => {
             pushLog('lifecycle', 'Hold:cancel', `reason=${reason}`);
+            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+              showDetected('Hold', 'cancelled', holdDevice, { reason });
+            }
           },
         }),
       );

@@ -3,12 +3,13 @@ import {
   asContactEpoch,
   exclusive,
   GestureSession,
+  race,
   type DirectContact,
   type DirectContactFrame,
   type SemanticActionFrame,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
-import { hold, tap, type HoldPayload, type TapPayload } from '../src/index.js';
+import { hold, pan, tap, type HoldPayload, type TapPayload } from '../src/index.js';
 
 function contact(
   x: number,
@@ -209,5 +210,126 @@ describe('hold recognizer (Task 5: two-stage highlight + hold)', () => {
     session.dispatch(frame('move', 50, 25, 0));
     clock.advance(500);
     expect(log).toEqual([]);
+  });
+
+  it('invokes onCancel when a highlighted hold aborts via cancel (scroll), slop move, early lift, extra pointer, or arbitration — without double-firing or firing when unhighlighted', () => {
+    const run = (action: (session: GestureSession, clock: ReturnType<typeof createManualClock>) => void, withHighlight = true) => {
+      const clock = createManualClock(0);
+      const log: string[] = [];
+      const h = hold({
+        highlightDelayMs: 100,
+        delayMs: 400,
+        slopPx: 10,
+        ...(withHighlight ? { onHighlight: () => log.push('highlight') } : {}),
+        onStart: () => log.push('start'),
+        onEnd: () => log.push('end'),
+        onCancel: (c) => log.push(`cancel:${c.reason}`),
+      });
+      const session = new GestureSession({ clock, gestures: h });
+      action(session, clock);
+      session.dispose();
+      return log;
+    };
+
+    // 1. Scroll / platform cancel during highlight
+    expect(
+      run((s, clock) => {
+        s.dispatch(frame('down', 0, 50, 50));
+        clock.advance(150);
+        s.dispatch(frame('cancel', 150, 50, 75));
+        clock.advance(400);
+      }),
+    ).toEqual(['highlight', 'cancel:platform-cancel']);
+
+    // 2. Movement beyond slopPx during highlight
+    expect(
+      run((s, clock) => {
+        s.dispatch(frame('down', 0, 50, 50));
+        clock.advance(150);
+        s.dispatch(frame('move', 150, 50, 80));
+        clock.advance(400);
+      }),
+    ).toEqual(['highlight', 'cancel:platform-cancel']);
+
+    // 3. Early lift (up) during highlight
+    expect(
+      run((s, clock) => {
+        s.dispatch(frame('down', 0, 50, 50));
+        clock.advance(150);
+        s.dispatch(frame('up', 150, 50, 50));
+      }),
+    ).toEqual(['highlight', 'cancel:platform-cancel']);
+
+    // 4. Extra finger lands during highlight
+    expect(
+      run((s, clock) => {
+        const c1 = contact(50, 50, 0, { epoch: asContactEpoch(1), pointerId: 1 });
+        s.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, changed: [c1], active: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+        clock.advance(150);
+        const c2 = contact(90, 90, 150, { epoch: asContactEpoch(2), pointerId: 2, isPrimary: false });
+        s.dispatch({ kind: 'direct', phase: 'down', timeStamp: 150, changed: [c2], active: [c1, c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+      }),
+    ).toEqual(['highlight', 'cancel:platform-cancel']);
+
+    // 5. External session.cancelAll() during highlight
+    expect(
+      run((s, clock) => {
+        s.dispatch(frame('down', 0, 50, 50));
+        clock.advance(150);
+        s.cancelAll('window-blur');
+      }),
+    ).toEqual(['highlight', 'cancel:window-blur']);
+
+    // 6. Race sibling wins during highlight -> receives arbitration-denied once
+    {
+      const clock = createManualClock(0);
+      const log: string[] = [];
+      const session = new GestureSession({
+        clock,
+        gestures: race(
+          pan({ axis: 'both', slopPx: 8, onStart: () => log.push('pan:start') }),
+          hold({
+            highlightDelayMs: 100,
+            delayMs: 400,
+            slopPx: 10,
+            onHighlight: () => log.push('hold:highlight'),
+            onStart: () => log.push('hold:start'),
+            onCancel: (c) => log.push(`hold:cancel:${c.reason}`),
+          }),
+        ),
+      });
+      session.dispatch(frame('down', 0, 50, 50));
+      clock.advance(150);
+      session.dispatch(frame('move', 150, 50, 62));
+      expect(log).toEqual(['hold:highlight', 'hold:cancel:arbitration-denied', 'pan:start']);
+      session.dispose();
+    }
+
+    // 7. Quick tap/scroll BEFORE highlightDelayMs does NOT spuriously fire onCancel
+    expect(
+      run((s, clock) => {
+        s.dispatch(frame('down', 0, 50, 50));
+        clock.advance(40);
+        s.dispatch(frame('cancel', 40, 50, 75));
+      }),
+    ).toEqual([]);
+
+    // 8. Without onHighlight configured, aborting between 100ms and 400ms does NOT spuriously fire onCancel
+    expect(
+      run((s, clock) => {
+        s.dispatch(frame('down', 0, 50, 50));
+        clock.advance(150);
+        s.dispatch(frame('up', 150, 50, 50));
+      }, false),
+    ).toEqual([]);
+
+    // 9. Once promoted to held (began), cancelling fires onCancel EXACTLY ONCE (never double-fired)
+    expect(
+      run((s, clock) => {
+        s.dispatch(frame('down', 0, 50, 50));
+        clock.advance(400);
+        s.dispatch(frame('cancel', 400, 50, 75));
+      }),
+    ).toEqual(['highlight', 'start', 'cancel:platform-cancel']);
   });
 });

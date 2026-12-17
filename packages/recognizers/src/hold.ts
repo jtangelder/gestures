@@ -48,6 +48,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   const { id, explicitId } = makeRecognizerId('hold', options.id);
   let cfg: HoldOptions = { ...options };
   let active = false;
+  let highlighted = false;
   let held = false;
   let startTime = 0;
   let startX = 0;
@@ -73,6 +74,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
 
   const reset = () => {
     active = false;
+    highlighted = false;
     held = false;
     startTime = startX = startY = curX = curY = activePtrs = 0;
     primaryEpoch = undefined;
@@ -80,6 +82,14 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     hlTimer = undefined;
     holdTimer = undefined;
     origins.clear();
+  };
+
+  /** Resets hold state and pairs a prior stage-1 onHighlight with a single onCancel if aborted before stage-2 held. */
+  const abort = (ctx: RecognizerContext | undefined, reason: CancelReason, wasHeld: boolean) => {
+    const notifyHighlightCancel = highlighted && !wasHeld;
+    clearTimers(ctx);
+    reset();
+    if (notifyHighlightCancel) cfg.onCancel?.({ reason });
   };
 
   const makePayload = (stage: 'highlight' | 'held', now: number): HoldPayload => ({
@@ -141,15 +151,15 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return { state: held ? 'unchanged' : 'failed' };
         if (frame.active.length > targetPtrs || held) {
-          clearTimers(ctx);
           const wasHeld = held;
-          reset();
+          abort(ctx, 'platform-cancel', wasHeld);
           return { state: wasHeld ? 'cancelled' : 'failed' };
         }
         if (frame.active.length === targetPtrs) {
           const pos = centroidOf(frame.active);
           const first = frame.active[0];
           active = true;
+          highlighted = false;
           held = false;
           startTime = frame.timeStamp;
           startX = curX = pos.x;
@@ -184,8 +194,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         if (!held) {
           const slop = defaultSlop(deviceKind, visualScale, cfg.slopPx);
           if (Math.hypot(curX - startX, curY - startY) > slop || exceedsOriginLimit(frame.active, slop)) {
-            clearTimers(ctx);
-            reset();
+            abort(ctx, 'platform-cancel', false);
             return { state: 'failed' };
           }
           return { state: 'possible' };
@@ -207,21 +216,20 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         }
         trusted = trusted && isDirectFrameTrusted(frame);
         if (frame.active.length >= targetPtrs && !held) return { state: 'possible' };
-        clearTimers(ctx);
         if (held) {
+          clearTimers(ctx);
           const payload = makePayload('held', frame.timeStamp);
           reset();
           return { state: 'ended', payload };
         }
-        reset();
+        abort(ctx, 'platform-cancel', false);
         return { state: 'failed' };
       }
 
       if (frame.phase === 'cancel') {
         if (active && frame.active.length >= targetPtrs) return { state: held ? 'unchanged' : 'possible' };
         const wasHeld = held;
-        clearTimers(ctx);
-        reset();
+        abort(ctx, frame.cancelReason ?? 'platform-cancel', wasHeld);
         return { state: wasHeld ? 'cancelled' : 'failed' };
       }
 
@@ -230,20 +238,23 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
       if (tid === hlTimer && active && !held) {
         hlTimer = undefined;
-        cfg.onHighlight?.(makePayload('highlight', now));
+        if (cfg.onHighlight) {
+          highlighted = true;
+          cfg.onHighlight(makePayload('highlight', now));
+        }
         return { state: 'possible' };
       }
       if (tid === holdTimer && active && !held) {
         holdTimer = undefined;
+        highlighted = false;
         held = true;
         if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
         return { state: 'began', payload: makePayload('held', now) };
       }
       return { state: held ? 'unchanged' : active ? 'possible' : 'idle' };
     },
-    onCancel(_reason, ctx) {
-      clearTimers(ctx);
-      reset();
+    onCancel(reason, ctx) {
+      abort(ctx, reason, held);
     },
     reset,
   };

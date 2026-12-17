@@ -603,3 +603,124 @@ test('sequence(hold, pan) under default auto touchActionMode leaves vertical scr
     await cdp.detach();
   }
 });
+
+test('mobile touch hold followed by native scrolling cancels hold cleanly in both highlight and held stages', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 3,
+    hasTouch: true,
+    isMobile: true,
+  });
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  try {
+    // 1. sequence(hold, pan): hold into highlight stage (140ms < 300ms) -> scroll vertically -> page scrolls & hold cancels cleanly
+    await page.setContent(`
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        body { margin: 0; height: 2400px; }
+        #surface { width: 360px; height: 320px; margin: 40px auto; background: #eee; }
+      </style>
+      <div id="surface"></div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+    await page.evaluate(() => {
+      const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const el = document.getElementById('surface') as HTMLElement;
+      const w = window as unknown as { __events: string[]; __handle: { session: { isActive: boolean } } };
+      w.__events = [];
+      w.__handle = g['dom']?.['attachSurface']?.(el, {
+        gestures: g['core']?.['sequence']?.(
+          g['recognizers']?.['hold']?.({
+            highlightDelayMs: 80,
+            delayMs: 300,
+            onHighlight: () => w.__events.push('highlight'),
+            onStart: () => w.__events.push('start'),
+            onEnd: () => w.__events.push('end'),
+            onCancel: (c: { reason: string }) => w.__events.push(`cancel:${c.reason}`),
+          }),
+          g['recognizers']?.['pan']?.({ axis: 'both' }),
+        ),
+      }) as { session: { isActive: boolean } };
+    });
+
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 240 }] });
+    await sleep(140);
+    for (let i = 1; i <= 8; i++) {
+      await sleep(16);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 1, x: 195, y: 240 - i * 22 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(220);
+
+    const seqHighlightScroll = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      isActive: (window as unknown as { __handle: { session: { isActive: boolean } } }).__handle.session.isActive,
+      events: (window as unknown as { __events: string[] }).__events,
+      ta: getComputedStyle(document.getElementById('surface') as HTMLElement).touchAction,
+    }));
+    expect(seqHighlightScroll.scrollY).toBeGreaterThan(80);
+    expect(seqHighlightScroll.isActive).toBe(false);
+    expect(seqHighlightScroll.ta).toBe('auto');
+    expect(seqHighlightScroll.events).toEqual(['highlight', 'cancel:platform-cancel']);
+
+    // 2. Standalone hold(): hold past delayMs (300ms -> held) -> scroll vertically -> page scrolls & hold cancels cleanly
+    await page.goto('about:blank');
+    await page.setContent(`
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <style>
+        body { margin: 0; height: 2400px; }
+        #surface { width: 360px; height: 320px; margin: 40px auto; background: #eee; }
+      </style>
+      <div id="surface"></div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+    await page.evaluate(() => {
+      const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const el = document.getElementById('surface') as HTMLElement;
+      const w = window as unknown as { __events: string[]; __handle: { session: { isActive: boolean } } };
+      w.__events = [];
+      w.__handle = g['dom']?.['attachSurface']?.(el, {
+        gestures: g['recognizers']?.['hold']?.({
+          highlightDelayMs: 80,
+          delayMs: 240,
+          onHighlight: () => w.__events.push('highlight'),
+          onStart: () => w.__events.push('start'),
+          onEnd: () => w.__events.push('end'),
+          onCancel: (c: { reason: string }) => w.__events.push(`cancel:${c.reason}`),
+        }),
+      }) as { session: { isActive: boolean } };
+    });
+
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 240 }] });
+    await sleep(300);
+    for (let i = 1; i <= 8; i++) {
+      await sleep(16);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 1, x: 195, y: 240 - i * 22 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(140);
+
+    const standaloneHeldScroll = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      isActive: (window as unknown as { __handle: { session: { isActive: boolean } } }).__handle.session.isActive,
+      events: (window as unknown as { __events: string[] }).__events,
+    }));
+    expect(standaloneHeldScroll.scrollY).toBeGreaterThan(80);
+    expect(standaloneHeldScroll.isActive).toBe(false);
+    expect(standaloneHeldScroll.events).toEqual(['highlight', 'start', 'cancel:platform-cancel']);
+  } finally {
+    await cdp.detach();
+    await context.close();
+  }
+});

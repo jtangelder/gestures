@@ -10,7 +10,6 @@ export type DispatcherListener = (
   event: PointerEvent | null,
   cancelReason?: CancelReason,
   timeStamp?: number,
-  onlyNonTouch?: boolean,
 ) => void;
 
 /** Optional pluggable predicate checked on pointerdown (used by inputGuardsPlugin for IME & modal dialogs). */
@@ -24,7 +23,7 @@ export interface DocumentDispatcher {
   readonly isArmed: boolean;
   registerGuard(guard: PointerDownGuard): () => void;
   isBlocked(event: PointerEvent, target: Element): boolean;
-  broadcastCancel(reason: CancelReason, timeStamp: number, onlyNonTouch?: boolean): void;
+  broadcastCancel(reason: CancelReason, timeStamp: number): void;
   setActive(listener: DispatcherListener, active: boolean, target?: Element): void;
 }
 
@@ -49,8 +48,8 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
   const guards = new Set<PointerDownGuard>();
   let armedController: AbortController | null = null;
 
-  const broadcastCancel = (reason: CancelReason, timeStamp: number, onlyNonTouch = false) => {
-    [...activeListeners.keys()].forEach((listener) => listener(null, reason, timeStamp, onlyNonTouch));
+  const broadcastCancel = (reason: CancelReason, timeStamp: number) => {
+    [...activeListeners.keys()].forEach((listener) => listener(null, reason, timeStamp));
   };
 
   return {
@@ -81,9 +80,9 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
         DOC_POINTER_EVENTS.forEach((eventType) => listen(eventType, onDocumentPointer, true));
 
-        // W9 / W92: Cancel non-touch active drags if an unprevented native contextmenu opens
+        // W9 / W92 / w3c/pointerevents#408: Cancel active contacts if an unprevented native contextmenu opens
         listen('contextmenu', (event) => {
-          if (!event.defaultPrevented) broadcastCancel('platform-cancel', event.timeStamp, true);
+          if (!event.defaultPrevented) broadcastCancel('platform-cancel', event.timeStamp);
         });
         // W125: Entering or exiting pointer lock invalidates in-flight direct contacts
         listen('pointerlockchange', (event) => broadcastCancel('environment-change', event.timeStamp));

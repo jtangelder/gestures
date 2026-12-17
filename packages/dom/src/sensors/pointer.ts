@@ -270,14 +270,10 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
 
       const contactKey = (kind: DeviceKind, ev: PointerEvent) => `${kind}:${ev.pointerId}`;
 
-      const onDocumentEvent: DispatcherListener = (event, cancelReason, cancelTime, onlyNonTouch) => {
+      const onDocumentEvent: DispatcherListener = (event, cancelReason, cancelTime) => {
         // Global cancellation (window blur, pagehide, visibilitychange, pointerlockchange, IME, unprevented contextmenu)
         if (!event) {
-          cancelEntries(
-            [...contactsByKey].filter(([, contact]) => !onlyNonTouch || contact.deviceKind !== 'touch'),
-            cancelReason ?? 'platform-cancel',
-            cancelTime ?? docNow(doc),
-          );
+          cancelEntries([...contactsByKey], cancelReason ?? 'platform-cancel', cancelTime ?? docNow(doc));
           return;
         }
 

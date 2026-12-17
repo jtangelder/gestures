@@ -213,7 +213,9 @@ function mountHeroDemo(): () => void {
             onCancel: () => {
               clearHoldStyles();
               cardTitle.textContent = 'Hold 300ms → Drag';
+              setHud('Hold cancelled', 'cancelled', 'idle');
               springToRest();
+              scheduleIdleHud();
             },
           }),
           simultaneous(
@@ -370,9 +372,19 @@ function mountHeroDemo(): () => void {
           },
           onEnd: () => {
             clearHoldStyles();
+            cardTitle.textContent = 'Try a gesture';
+            setHud('Hold ended', 'ended', 'recognized');
             scheduleIdleHud();
           },
-          onCancel: clearHoldStyles,
+          onCancel: ({ reason }) => {
+            const wasLifted = card.dataset['hold'] === 'lifted';
+            clearHoldStyles();
+            if (wasLifted && reason !== 'arbitration-denied' && reason !== 'escalated') {
+              cardTitle.textContent = 'Try a gesture';
+              setHud('Hold cancelled', 'cancelled', 'idle');
+              scheduleIdleHud();
+            }
+          },
         }),
       ),
     ];
