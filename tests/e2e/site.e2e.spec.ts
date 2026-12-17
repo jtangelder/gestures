@@ -28,7 +28,7 @@ test('landing page loads cleanly, runs interactive hero + sequence demo, switche
   await page.setViewportSize({ width: 1280, height: 840 });
   await page.goto(pathToFileURL(siteIndex).href);
 
-  await expect(page.locator('h1')).toContainText('Modern gesture recognition');
+  await expect(page.locator('h1')).toContainText('Gestures for touch, trackpad');
 
   // Verify zero horizontal page overflow on desktop
   const desktopOverflow = await page.evaluate(

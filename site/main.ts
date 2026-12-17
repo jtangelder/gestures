@@ -497,7 +497,32 @@ function mountHeroDemo(): () => void {
   };
 }
 
+function mountHeroInstallCopy(): void {
+  const btn = document.getElementById('heroCopyInstallBtn') as HTMLButtonElement | null;
+  const tag = document.getElementById('heroCopyInstallTag');
+  if (!btn || !tag) return;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  btn.addEventListener('click', () => {
+    const cmd = btn.dataset['copy'] ?? 'pnpm add @gestures/dom @gestures/recognizers';
+    const done = () => {
+      tag.textContent = 'Copied';
+      btn.dataset['copied'] = 'true';
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        tag.textContent = 'Copy';
+        delete btn.dataset['copied'];
+      }, 1600);
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(cmd).then(done, done);
+    } else {
+      done();
+    }
+  });
+}
+
 function boot(): void {
+  mountHeroInstallCopy();
   mountHeroDemo();
   mountCompositionDemo();
   mountPhysicsDemo();

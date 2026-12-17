@@ -1,26 +1,26 @@
 :root {
   color-scheme: light dark;
 
-  /* Warm paper & charcoal ink + burnt vermilion accent (shared with landing site) */
-  --bg-light: #ffffff;
+  /* Warm editorial paper & charcoal ink + burnt vermilion accent (shared with landing site) */
+  --bg-light: #faf9f5;
   --bg-dark: #111110;
-  --bg-tint-light: #f7f6f2;
+  --bg-tint-light: #f2f0e9;
   --bg-tint-dark: #161614;
   --surface-light: #ffffff;
-  --surface-dark: #1b1b19;
-  --surface-alt-light: #f1efe9;
+  --surface-dark: #191917;
+  --surface-alt-light: #eceae2;
   --surface-alt-dark: #232320;
-  --border-light: #e5e3dc;
-  --border-dark: #2b2b27;
-  --border-strong-light: #ccc9be;
-  --border-strong-dark: #43423c;
+  --border-light: #e4e1d8;
+  --border-dark: #292925;
+  --border-strong-light: #c9c5b9;
+  --border-strong-dark: #42413b;
   --text-light: #161614;
   --text-dark: #f2f1ec;
   --muted-light: #5c5a52;
   --muted-dark: #a3a198;
   --ink-btn-bg-light: #161614;
   --ink-btn-bg-dark: #f2f1ec;
-  --ink-btn-fg-light: #faf9f6;
+  --ink-btn-fg-light: #faf9f5;
   --ink-btn-fg-dark: #111110;
   --accent-light: #c2410c;
   --accent-dark: #f97316;
@@ -63,8 +63,8 @@
 
   --radius-sm: 4px;
   --radius-md: 6px;
-  --font-sans: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
 
   accent-color: var(--accent);
 }

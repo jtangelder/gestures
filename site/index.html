@@ -23,11 +23,9 @@
         <nav aria-label="Primary" class="primary-nav">
           <ul>
             <li><a href="#gestures">Gestures</a></li>
-            <li><a href="#capabilities">Design</a></li>
             <li><a href="#physics-demo">Physics</a></li>
             <li><a href="#headless-demo">Headless</a></li>
             <li><a href="#quick-start">Quick start</a></li>
-            <li><a href="#packages">Packages</a></li>
             <li><a href="./playground.html" class="nav-accent">Playground</a></li>
             <li>
               <a
@@ -47,40 +45,45 @@
       <section class="hero-section">
         <div class="container hero-grid">
           <div class="hero-copy">
-            <h1>Modern gesture recognition for the web.</h1>
+            <h1>Gestures for touch, trackpad, mouse, and pen.</h1>
             <p class="hero-lead">
-              One TypeScript library for touchscreens, trackpads, mice, pens, and keyboard input.
-              Tree-shakeable, zero runtime dependencies, and works with or without a DOM.
+              Drag, pinch, rotate, swipe, and compose them without fighting browser scroll locks or
+              pointer quirks. Written in TypeScript with zero dependencies — works in the browser,
+              Web Workers, or Node.
             </p>
             <div class="hero-actions">
               <a href="./playground.html" class="btn btn-primary">
                 Open Playground <span aria-hidden="true">→</span>
               </a>
-              <a
-                href="https://github.com/jtangelder/gestures"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="btn btn-secondary"
-              >
-                GitHub <span aria-hidden="true">↗</span>
-              </a>
+              <a href="#quick-start" class="btn btn-secondary">Quick start</a>
             </div>
+            <button
+              type="button"
+              id="heroCopyInstallBtn"
+              class="hero-install-btn"
+              data-copy="pnpm add @gestures/dom @gestures/recognizers"
+              aria-label="Copy install command: pnpm add @gestures/dom @gestures/recognizers"
+            >
+              <span class="hero-install-prompt" aria-hidden="true">$</span>
+              <code>pnpm add @gestures/dom @gestures/recognizers</code>
+              <span class="hero-install-tag" id="heroCopyInstallTag">Copy</span>
+            </button>
             <dl class="hero-stats" aria-label="Library metrics">
               <div class="stat-item">
                 <dt>core brotli</dt>
-                <dd>3.59 KB</dd>
+                <dd>3.6 KB</dd>
               </div>
               <div class="stat-item">
                 <dt>dom + pointer</dt>
-                <dd>3.89 KB</dd>
+                <dd>3.9 KB</dd>
               </div>
               <div class="stat-item">
-                <dt>120 Hz pan</dt>
-                <dd>14.5 µs</dd>
-              </div>
-              <div class="stat-item">
-                <dt>dependencies</dt>
+                <dt>runtime deps</dt>
                 <dd>0</dd>
+              </div>
+              <div class="stat-item">
+                <dt>browser floor</dt>
+                <dd>2021+</dd>
               </div>
             </dl>
           </div>
@@ -159,15 +162,15 @@
         </div>
       </section>
 
-      <section id="gestures" class="section section-tinted">
+      <section id="gestures" class="section">
         <div class="container">
           <div class="section-head">
             <h2>Gestures &amp; composition</h2>
             <p>
-              Import only the recognizers you use from <code>@gestures/recognizers</code>. Every
-              continuous gesture shares <code>onStart</code>, <code>onChange</code>,
-              <code>onEnd</code>, and <code>onCancel</code> (discrete gestures use
-              <code>onRecognize</code>), and composes cleanly with <code>simultaneous()</code>,
+              Import only the recognizers you need from <code>@gestures/recognizers</code>.
+              Continuous gestures emit <code>onStart</code>, <code>onChange</code>,
+              <code>onEnd</code>, and <code>onCancel</code>; discrete ones fire
+              <code>onRecognize</code>. Combine them with <code>simultaneous()</code>,
               <code>exclusive()</code>, <code>sequence()</code>, and <code>race()</code>.
             </p>
           </div>
@@ -180,7 +183,7 @@
                   <span class="rec-tag">discrete · 1F–NF</span>
                 </div>
                 <p>
-                  Single, double, or multi-finger taps with bounce filtering, bounds abort, and
+                  Single, double, or multi-finger taps with bounce filtering and
                   <code>Enter</code>/<code>Space</code> support.
                 </p>
                 <code class="rec-snippet">tap({ taps: 2, onRecognize })</code>
@@ -192,8 +195,8 @@
                   <span class="rec-tag">2-stage · 1F–NF</span>
                 </div>
                 <p>
-                  Press and hold with early <code>onHighlight</code> feedback, per-device
-                  <code>delayMs</code>, and automatic iOS callout suppression.
+                  Press and hold with early <code>onHighlight</code> feedback and automatic iOS
+                  callout suppression.
                 </p>
                 <code class="rec-snippet">hold({ delayMs: 300, onStart })</code>
               </article>
@@ -204,8 +207,7 @@
                   <span class="rec-tag">continuous · wheel</span>
                 </div>
                 <p>
-                  2D, single-axis, or sticky <code>axis: 'lock'</code> dragging with smoothstep
-                  slop catch-up, wheel pan, and RTL logical axes.
+                  2D, single-axis, or sticky axis-locked dragging with wheel pan and RTL support.
                 </p>
                 <code class="rec-snippet">pan({ axis: 'x', onChange })</code>
               </article>
@@ -216,8 +218,8 @@
                   <span class="rec-tag">discrete · fling</span>
                 </div>
                 <p>
-                  Ballistic flick detector checking distance, speed, angle cone, and reversal.
-                  <code>mode: 'fling'</code> runs alongside <code>pan()</code>.
+                  Ballistic flicks checked for distance, speed, and angle. Use
+                  <code>mode: 'fling'</code> alongside <code>pan()</code>.
                 </p>
                 <code class="rec-snippet">swipe({ mode: 'fling', onRecognize })</code>
               </article>
@@ -228,8 +230,8 @@
                   <span class="rec-tag">2F+ · trackpad</span>
                 </div>
                 <p>
-                  RMS scale across 2+ fingers with anchor rebasing, Safari
-                  <code>GestureEvent</code>, <code>ctrl+wheel</code> pinch, and <code>+</code>/<code>-</code> keys.
+                  Multi-finger scale with anchor rebasing, Safari trackpad pinch,
+                  <code>ctrl+wheel</code>, and <code>+</code>/<code>-</code> keys.
                 </p>
                 <code class="rec-snippet">pinch({ onChange })</code>
               </article>
@@ -240,8 +242,8 @@
                   <span class="rec-tag">2F+ · trackpad</span>
                 </div>
                 <p>
-                  Unwrapped rotation across ±180° with arc slop, multi-finger rebasing, Safari
-                  trackpad rotation, and <code>[</code>/<code>]</code> keys.
+                  Unwrapped rotation across ±180° with multi-finger rebasing, trackpad rotation,
+                  and <code>[</code>/<code>]</code> keys.
                 </p>
                 <code class="rec-snippet">rotate({ minAngleDeg: 5, onChange })</code>
               </article>
@@ -252,8 +254,7 @@
                   <span class="rec-tag">2D camera</span>
                 </div>
                 <p>
-                  Combined pan, focal-pinned scale (<code>minScale</code>/<code>maxScale</code>),
-                  and rotation emitted as a single 2D pose.
+                  Combined pan, focal-pinned zoom, and rotation emitted as a single 2D pose.
                 </p>
                 <code class="rec-snippet">transform({ minScale: 0.5, maxScale: 4 })</code>
               </article>
@@ -264,8 +265,8 @@
                   <span class="rec-tag">one-handed zoom</span>
                 </div>
                 <p>
-                  Double-tap and hold, then drag up or down with one thumb to zoom smoothly around
-                  the tap anchor.
+                  Double-tap, hold, and slide up or down with one thumb to zoom around the tap
+                  point.
                 </p>
                 <code class="rec-snippet">quickScale({ onChange })</code>
               </article>
@@ -276,37 +277,40 @@
                   <span class="rec-tag">bezel · RTL</span>
                 </div>
                 <p>
-                  Physical or logical (<code>inline-start</code>/<code>inline-end</code>) edge
-                  swipes with <code>edgeWidthPx</code> and safe-area insets.
+                  Physical or logical (<code>inline-start</code> / <code>inline-end</code>) edge
+                  swipes with safe-area insets.
                 </p>
                 <code class="rec-snippet">edge({ edge: 'inline-start', onChange })</code>
               </article>
             </div>
 
-            <div class="recognizer-extras">
-              <article class="rec-card">
-                <div class="rec-head">
-                  <h4><code>withPalmGuard()</code></h4>
-                  <span class="rec-tag">stylus wrapper</span>
-                </div>
-                <p>
-                  Wraps any recognizer with active-pen palm rejection, contact-area filtering, and
-                  <code>touchDeferralMs</code> buffering.
-                </p>
-                <code class="rec-snippet">withPalmGuard(pan({ onChange }), { touchDeferralMs: 40 })</code>
-              </article>
+            <div class="recognizer-extras-group">
+              <h3 class="recognizer-subhead">Wrappers &amp; custom classifiers</h3>
+              <div class="recognizer-extras">
+                <article class="rec-card">
+                  <div class="rec-head">
+                    <h4><code>withPalmGuard()</code></h4>
+                    <span class="rec-tag">stylus wrapper</span>
+                  </div>
+                  <p>
+                    Wraps any recognizer with active-pen palm rejection, contact-area filtering,
+                    and touch deferral.
+                  </p>
+                  <code class="rec-snippet">withPalmGuard(pan({ onChange }), { touchDeferralMs: 40 })</code>
+                </article>
 
-              <article class="rec-card">
-                <div class="rec-head">
-                  <h4><code>asyncRecognizer()</code></h4>
-                  <span class="rec-tag">custom classifier</span>
-                </div>
-                <p>
-                  Captures normalized stroke points and delegates to any async template or
-                  Worker/ML classifier inside the same graph.
-                </p>
-                <code class="rec-snippet">asyncRecognizer({ classify, onRecognize })</code>
-              </article>
+                <article class="rec-card">
+                  <div class="rec-head">
+                    <h4><code>asyncRecognizer()</code></h4>
+                    <span class="rec-tag">custom classifier</span>
+                  </div>
+                  <p>
+                    Captures normalized stroke points and delegates to your own async or Worker
+                    classifier.
+                  </p>
+                  <code class="rec-snippet">asyncRecognizer({ classify, onRecognize })</code>
+                </article>
+              </div>
             </div>
           </div>
 
@@ -329,7 +333,6 @@
                   </button>
                 </div>
               </div>
-              <span class="workbench-note">Zero stopPropagation()</span>
             </div>
 
             <div class="comp-grid">
@@ -366,25 +369,6 @@
                   </div>
                   <pre class="code-pre comp-pre" tabindex="0"><code id="compCode"></code></pre>
                 </div>
-
-                <dl class="comp-cheat">
-                  <div>
-                    <dt><code>simultaneous</code></dt>
-                    <dd>Children run concurrently on the same contacts (pan + pinch + fling swipe).</dd>
-                  </div>
-                  <div>
-                    <dt><code>exclusive</code></dt>
-                    <dd>Priority queue: <code>b</code> waits until <code>a</code> fails (double-tap before tap).</dd>
-                  </div>
-                  <div>
-                    <dt><code>sequence</code></dt>
-                    <dd>Seeds <code>b</code> with active contacts once <code>a</code> commits (hold → drag).</dd>
-                  </div>
-                  <div>
-                    <dt><code>race</code></dt>
-                    <dd>First sibling to commit cancels all competing peers.</dd>
-                  </div>
-                </dl>
               </div>
             </div>
           </div>
@@ -392,77 +376,66 @@
       </section>
 
       <section id="capabilities" class="section">
-        <div class="container">
-          <div class="section-head">
-            <h2>How it’s built</h2>
+        <div class="container editorial-grid">
+          <div class="editorial-lead">
+            <h2>Why it’s built this way</h2>
             <p>
-              A few architectural choices that keep the core predictable across devices and
-              runtimes.
+              Most gesture libraries break down around the same edges: fighting mobile scroll locks,
+              coupling recognition math to the DOM, or patching browser quirks with
+              <code>stopPropagation()</code>.
+            </p>
+            <p>
+              This library keeps the state machine pure, leaves scroll arbitration to native
+              <code>touch-action</code>, and treats every device as one frame stream.
             </p>
           </div>
-          <div class="notes-grid">
-            <article class="note-item">
-              <h3>Pure ES2022 core</h3>
+          <div class="editorial-list">
+            <article class="editorial-item">
+              <h3>Runs without a DOM</h3>
               <p>
                 <code>@gestures/core</code>, <code>@gestures/recognizers</code>, and
-                <code>@gestures/physics</code> compile with zero DOM globals, making SSR, Workers,
-                and headless tests first-class.
+                <code>@gestures/physics</code> compile as pure ES2022 with zero DOM globals. The
+                same session runs in browsers, Web Workers, SSR, and deterministic Node tests.
               </p>
             </article>
-            <article class="note-item">
-              <h3>Explicit composition graph</h3>
+            <article class="editorial-item">
+              <h3>Arbitration without <code>stopPropagation()</code></h3>
               <p>
-                Gestures compose through <code>simultaneous()</code>, <code>exclusive()</code>,
-                <code>sequence()</code>, and <code>race()</code> with cycle checks, deferred
-                priority, and contact seeding.
+                Use <code>attach()</code> (3.9 KB) for a single target, or
+                <code>attachSurface()</code> for cross-tree coordination, ref-counted
+                <code>touch-action</code> policies that stay out of vertical scroll’s way, and
+                <code>rAF</code> coalescing.
               </p>
             </article>
-            <article class="note-item">
-              <h3>Opt-in plugins, no <code>stopPropagation()</code></h3>
+            <article class="editorial-item">
+              <h3>One frame model across devices</h3>
               <p>
-                Use lean <code>attach()</code> (3.89 KB) when you only need pointer input, or
-                <code>attachSurface()</code> for cross-surface arbitration, ref-counted CSS
-                policies, <code>rAF</code> coalescing, and IME/modal guards.
+                Pointer Events, wheel deltas, Chromium momentum events, Safari
+                <code>GestureEvent</code>, Pointer Lock, and keyboard nudges all normalize into one
+                4-variant <code>InputFrame</code> union.
               </p>
             </article>
-            <article class="note-item">
-              <h3>One input model for every device</h3>
+            <article class="editorial-item">
+              <h3>No layout reads while moving</h3>
               <p>
-                A 4-variant <code>InputFrame</code> normalizes Pointer Events L3, Firefox
-                <code>deltaMode</code> wheel, Chromium <code>WheelEvent.momentum</code>, Safari
-                <code>GestureEvent</code>, Pointer Lock, and keyboard controls.
-              </p>
-            </article>
-            <article class="note-item">
-              <h3>Closed-form kinematics</h3>
-              <p>
-                Optional <code>@gestures/physics</code> ships iOS exponential decay, Android
-                <code>OverScroller</code> splines, rubber-banding, focal camera math,
-                <code>(durationMs, bounce)</code> springs, and 2D 1€ filtering.
-              </p>
-            </article>
-            <article class="note-item">
-              <h3>No hot-path layout reads</h3>
-              <p>
-                Zero <code>getBoundingClientRect()</code> calls inside
-                <code>pointermove</code> or <code>wheel</code>, deferred post-slop pointer capture
-                so clicks keep working, and continuous CDP fuzz tests.
+                <code>getBoundingClientRect()</code> and style queries never run inside
+                <code>pointermove</code> or <code>wheel</code>. Pointer capture waits until slop
+                clears so ordinary clicks keep working.
               </p>
             </article>
           </div>
         </div>
       </section>
 
-      <section id="physics-demo" class="section section-tinted">
+      <section id="physics-demo" class="section">
         <div class="container">
           <div class="section-head">
             <h2>Physics <span class="section-pkg">@gestures/physics</span></h2>
             <p>
-              Optional closed-form kinematics with zero DOM dependencies. Fling the puck to compare
-              <code>projectDecay()</code> and <code>projectAndroidSpline()</code>, pull past the
-              walls for <code>rubberBand()</code> resistance, watch <code>decayHitBoundary()</code>
-              hand off impact velocity into a <code>Spring</code>, or test
-              <code>OneEuroFilter2D</code> jitter smoothing.
+              Optional spring, decay, and smoothing math with no DOM dependency. Fling the puck
+              past the walls to compare iOS decay against Android’s <code>OverScroller</code>
+              spline, feel <code>rubberBand()</code> resistance, or switch tabs to test
+              <code>OneEuroFilter2D</code> on noisy input.
             </p>
           </div>
 
@@ -691,10 +664,10 @@
           <div class="section-head">
             <h2>Running without a DOM <span class="section-pkg">@gestures/core</span></h2>
             <p>
-              This runner imports nothing from <code>@gestures/dom</code>. It feeds plain coordinate
-              objects into <code>GestureSession</code> with <code>createManualClock()</code> and
-              <code>@gestures/devtools/trace</code>, identical to Node 22+, Web Workers,
-              OffscreenCanvas, or deterministic tests.
+              The runner below imports nothing from <code>@gestures/dom</code>. It feeds plain
+              coordinate objects into <code>GestureSession</code> driven by
+              <code>createManualClock()</code> — the same loop you’d run in Node, a Web Worker, or
+              an OffscreenCanvas.
             </p>
           </div>
 
@@ -770,14 +743,14 @@
         </div>
       </section>
 
-      <section id="quick-start" class="section section-tinted">
+      <section id="quick-start" class="section">
         <div class="container">
           <div class="section-head">
             <h2>Quick start</h2>
             <p>
-              Install <code>@gestures/dom</code> and <code>@gestures/recognizers</code>, then call
-              <code>attachSurface()</code> or lean <code>attach()</code> directly from TypeScript,
-              React, or any UI framework.
+              Install <code>@gestures/dom</code> and <code>@gestures/recognizers</code>. Call
+              <code>attachSurface()</code> when you want plugins and scroll coordination, or lean
+              <code>attach()</code> for direct pointer input.
             </p>
           </div>
           <div id="codeTabsRoot" class="code-tabs"></div>
@@ -932,7 +905,7 @@
 
     <footer class="site-footer">
       <div class="container footer-inner">
-        <p>MIT License · J. Tangelder</p>
+        <p>Built by Jorik Tangelder · MIT License</p>
         <div class="footer-links">
           <a href="./playground.html">Playground</a>
           <a
@@ -940,7 +913,7 @@
             target="_blank"
             rel="noopener noreferrer"
           >
-            github.com/jtangelder/gestures
+            GitHub
           </a>
         </div>
       </div>

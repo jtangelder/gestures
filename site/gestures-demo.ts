@@ -589,16 +589,18 @@ export function mountCompositionDemo(): () => void {
     cardHint.textContent = spec.hint;
     renderHighlightedCode(codeEl, spec.code);
 
-    // Render live recognizer state pills
+    // Render live recognizer state pills (operator stays glued to the node it precedes on wrap)
     nodesHost.replaceChildren();
     pillById.clear();
     spec.nodes.forEach((node, idx) => {
+      const item = document.createElement('span');
+      item.className = 'comp-node-item';
       if (idx > 0) {
         const op = document.createElement('span');
         op.className = 'comp-op';
         op.setAttribute('aria-hidden', 'true');
         op.textContent = spec.operator;
-        nodesHost.append(op);
+        item.append(op);
       }
       const wrap = document.createElement('span');
       wrap.className = 'comp-node';
@@ -609,7 +611,8 @@ export function mountCompositionDemo(): () => void {
       stateEl.className = 'comp-node-state';
       stateEl.textContent = node.initial;
       wrap.append(nameEl, stateEl);
-      nodesHost.append(wrap);
+      item.append(wrap);
+      nodesHost.append(item);
       pillById.set(node.id, { wrap, stateEl });
     });
 
