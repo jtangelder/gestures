@@ -42,6 +42,8 @@ attachSurface(el, {
 
 1-finger vertical swipes scroll the page natively; element-scoped `touchstart`/`touchmove` prevention engages only when 2+ fingers land, a gesture becomes active, or a rapid Tap #2 drags vertically.
 
+`quickScale()` also preserves scrolling automatically even under default `touchActionMode: 'auto'`: it emits `touch-action: manipulation` while idle, narrows to `none` right after Tap #1 lifts for the `maxIntervalMs` (default `300 ms`) Tap #2 window, and relaxes immediately on timeout or Tap #2 release.
+
 ## Links
 
 - Live Demo & Docs: https://jorik.dev/gestures/

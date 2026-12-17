@@ -61,29 +61,38 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   let streamTrusted = true;
   let timer: TimerId | undefined;
 
+  const isArmed = () => stage === 'await-tap2' || stage === 'tap2-down' || stage === 'scaling';
+
   const clearTimer = (ctx?: RecognizerContext) => {
     if (ctx && timer !== undefined) ctx.cancelTimer(timer);
     timer = undefined;
   };
 
-  const reset = () => {
+  const reset = (ctx?: RecognizerContext) => {
+    const wasArmed = isArmed();
     stage = 'idle';
     downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastTotalY = 0;
     lastScale = 1;
     streamTrusted = true;
     timer = undefined;
+    if (wasArmed) ctx?.syncPolicy?.();
   };
 
   return {
     id,
     explicitId,
     kind: 'quick-scale',
-    policy: {
-      claimPinchZoom: true,
-      suppressSelection: 'surface',
-      suppressCallout: true,
-      suppressNativeDrag: 'surface',
-      minContacts: 1,
+    // Two-step policy: stay `manipulation` while idle / Tap #1 so native scrolling is unlocked,
+    // and only claim pinch-zoom (`touch-action: none`) between Tap #1 lift and Tap #2 end/timeout.
+    get policy() {
+      return {
+        claimPinchZoom: isArmed(),
+        suppressDoubleTapZoom: true,
+        suppressSelection: 'surface' as const,
+        suppressCallout: true,
+        suppressNativeDrag: 'surface' as const,
+        minContacts: 1,
+      };
     },
     get handlers() {
       return cfg;
@@ -109,12 +118,15 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
 
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          return { state: stage === 'scaling' ? 'unchanged' : 'failed' };
+          if (stage === 'scaling') return { state: 'unchanged' };
+          clearTimer(ctx);
+          reset(ctx);
+          return { state: 'failed' };
         }
         if (frame.active.length > 1 || stage === 'scaling') {
           const was = stage === 'scaling';
           clearTimer(ctx);
-          reset();
+          reset(ctx);
           return { state: was ? 'cancelled' : 'failed' };
         }
         const pt = frame.active[0];
@@ -140,7 +152,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             iti > maxIti ||
             Math.hypot(pt.x - focalX, pt.y - focalY) > interSlop
           ) {
-            reset();
+            reset(ctx);
             return { state: 'failed' };
           }
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -162,7 +174,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
           if (Math.hypot(pt.x - focalX, pt.y - focalY) > slop) {
             clearTimer(ctx);
-            reset();
+            reset(ctx);
             return { state: 'failed' };
           }
           return { state: 'possible' };
@@ -175,7 +187,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           const maxAngle = cfg.maxAngleDeg ?? 45;
           const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180);
           if (Math.abs(dy) === 0 || Math.abs(dx) > Math.abs(dy) * tanCone) {
-            reset();
+            reset(ctx);
             return { state: 'failed' };
           }
           dragOriginY = dragStartY + Math.sign(dy) * Math.min(Math.abs(dy), dragSlop);
@@ -217,17 +229,18 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             frame.timeStamp - downTime > maxTapDur ||
             (up && Math.hypot(up.x - focalX, up.y - focalY) > slop)
           ) {
-            reset();
+            reset(ctx);
             return { state: 'failed' };
           }
           stage = 'await-tap2';
           tap1UpTime = frame.timeStamp;
           timer = ctx.scheduleTimer(maxIti);
+          ctx.syncPolicy?.();
           return { state: 'possible' };
         }
         if (stage === 'tap2-down') {
           clearTimer(ctx);
-          reset();
+          reset(ctx);
           return { state: 'failed' };
         }
         if (stage === 'scaling') {
@@ -241,7 +254,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             timeStamp: frame.timeStamp,
             isTrusted: streamTrusted,
           };
-          reset();
+          reset(ctx);
           return { state: 'ended', payload };
         }
         return { state: 'idle' };
@@ -253,7 +266,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         }
         const was = stage === 'scaling';
         clearTimer(ctx);
-        reset();
+        reset(ctx);
         return { state: was ? 'cancelled' : 'failed' };
       }
 
@@ -262,15 +275,15 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
       if (tid === timer) {
         clearTimer(ctx);
-        reset();
+        reset(ctx);
         return { state: 'failed' };
       }
       return { state: stage === 'scaling' ? 'unchanged' : 'possible' };
     },
     onCancel(_reason, ctx) {
       clearTimer(ctx);
-      reset();
+      reset(ctx);
     },
-    reset,
+    reset: () => reset(),
   };
 }

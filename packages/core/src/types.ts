@@ -308,6 +308,8 @@ export interface RecognizerContext {
   requestCapture(epoch: ContactEpoch): void;
   projectLogical(dx: number, dy: number): LogicalDeltas;
   emit(payload: unknown, isTrusted?: boolean): void;
+  /** Recomputes merged surface policy when a recognizer's policy requirements change dynamically (e.g. two-step quickScale). */
+  syncPolicy?(): void;
 }
 
 export type RecognizerResult<TPayload = unknown> =

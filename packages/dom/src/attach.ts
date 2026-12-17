@@ -112,19 +112,6 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   const style = 'style' in target ? (target as HTMLElement).style : null;
   let holdsAutoTouchAction = false;
 
-  const session = new GestureSession({
-    gestures: options.gestures,
-    invokeHandlers: !disposed,
-    onRequestCapture: (epoch) => elState.captureCallbacks?.forEach((cb) => cb(epoch)),
-    onEmit: (snapshot) => ctx.emit(snapshot),
-  });
-
-  const setProjector = (next?: CoordinateProjector) => {
-    if (activeProjector && elState.projector === activeProjector) elState.projector = null;
-    activeProjector = next;
-    if (next) (elState.projector = next).sync?.();
-  };
-
   /** Manages ref-counted inline `touch-action` (including `!important` restoration) when no policy plugin owns it. */
   const syncAutoTouchAction = (enabled: boolean) => {
     if (!style || (!enabled && !holdsAutoTouchAction)) return;
@@ -153,6 +140,20 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   };
 
   const syncTouch = () => syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');
+
+  const session = new GestureSession({
+    gestures: options.gestures,
+    invokeHandlers: !disposed,
+    onRequestCapture: (epoch) => elState.captureCallbacks?.forEach((cb) => cb(epoch)),
+    onEmit: (snapshot) => ctx.emit(snapshot),
+    onPolicyChange: syncTouch,
+  });
+
+  const setProjector = (next?: CoordinateProjector) => {
+    if (activeProjector && elState.projector === activeProjector) elState.projector = null;
+    activeProjector = next;
+    if (next) (elState.projector = next).sync?.();
+  };
 
   const baseDispatch = (frame: InputFrame): boolean => {
     if (disposed) return false;
@@ -251,7 +252,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     bindingController.abort();
     sessions.delete(session);
     syncAutoTouchAction(false);
-    setProjector(undefined);
+    setProjector();
     session.dispose();
   }
 

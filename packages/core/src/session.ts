@@ -66,6 +66,7 @@ export interface GestureSessionOptions {
     isTrusted?: boolean,
   ) => boolean;
   readonly onRequestCapture?: (epoch: ContactEpoch) => void;
+  readonly onPolicyChange?: (policy: SurfacePolicyRequirements) => void;
 }
 
 export interface GestureSessionUpdateOptions {
@@ -75,6 +76,7 @@ export interface GestureSessionUpdateOptions {
   readonly onEmit?: ((snapshot: GestureSnapshot) => void) | undefined;
   readonly onYieldBoundary?: GestureSessionOptions['onYieldBoundary'] | undefined;
   readonly onRequestCapture?: ((epoch: ContactEpoch) => void) | undefined;
+  readonly onPolicyChange?: ((policy: SurfacePolicyRequirements) => void) | undefined;
 }
 
 /** Queued emission recorded while a recognizer waits for a higher-priority exclusive() sibling to settle. */
@@ -102,18 +104,14 @@ function isValidFrame(frame: InputFrame): boolean {
       (frame.phase === 'cancel' || (allValid(frame.changed) && allValid(frame.coalesced) && allValid(frame.predicted)))
     );
   }
-  if (frame.kind === 'indirect' && frame.phase === 'cancel') return true;
-  for (const [k, v] of Object.entries(frame)) {
-    if (typeof v === 'number' && k !== 'timeStamp' && !isBounded(v)) return false;
-  }
-  return true;
+  return (
+    (frame.kind === 'indirect' && frame.phase === 'cancel') ||
+    Object.entries(frame).every(([k, v]) => typeof v !== 'number' || k === 'timeStamp' || isBounded(v))
+  );
 }
 
 const sameAdj = (a: readonly ReadonlySet<number>[], b: readonly ReadonlySet<number>[]): boolean =>
-  a.every((set, i) => {
-    const other = b[i] as ReadonlySet<number>;
-    return set.size === other.size && [...set].every((v) => other.has(v));
-  });
+  a.every((set, i) => set.size === b[i]?.size && [...set].every((v) => b[i]?.has(v)));
 
 const planEdges = (plan: CompiledGesturePlan): readonly (readonly ReadonlySet<number>[])[] => [
   plan.simultaneousWith,
@@ -145,6 +143,7 @@ export class GestureSession {
       onEmit?: GestureSessionOptions['onEmit'] | undefined;
       onYieldBoundary?: GestureSessionOptions['onYieldBoundary'] | undefined;
       onRequestCapture?: GestureSessionOptions['onRequestCapture'] | undefined;
+      onPolicyChange?: GestureSessionOptions['onPolicyChange'] | undefined;
     } = {};
     const setCallbacks = (src: object) => {
       Object.assign(callbacks, src);
@@ -197,6 +196,7 @@ export class GestureSession {
     let pendingStepUnlock = false;
 
     const isStopped = () => disposed || pendingDispose;
+    const hasLive = () => states.some(isLive);
     const currentTime = () => (lastTime = Math.max(lastTime, clock.now() + clockOffset));
     const minContactsOf = (slot: number) => (leaves[slot] as Recognizer<unknown>).policy.minContacts ?? 1;
     const isSeqEdge = (a: number, b: number) =>
@@ -218,9 +218,14 @@ export class GestureSession {
     };
 
     const clearTimers = (ownerSlot?: number) => {
-      for (const [timerId, slot] of activeTimers) {
+      activeTimers.forEach((slot, timerId) => {
         if (ownerSlot === undefined || slot === ownerSlot) cancelTimer(timerId);
-      }
+      });
+    };
+
+    const syncPolicy = (notify?: boolean) => {
+      mergedPolicy = mergePolicies(leaves.map((leaf) => leaf.policy));
+      if (notify && !isStopped()) callbacks.onPolicyChange?.(mergedPolicy);
     };
 
     const makeContext = (slot: number): RecognizerContext => ({
@@ -251,6 +256,7 @@ export class GestureSession {
       emit(payload, isTrusted = true) {
         if (!isStopped()) runReentrantSafe(() => commit(slot, 'ended', payload, currentTime(), isTrusted));
       },
+      syncPolicy: () => syncPolicy(true),
     });
 
     const resetAllSlots = (resetRecognizers?: boolean) => {
@@ -278,7 +284,7 @@ export class GestureSession {
         pendingStepUnlock = false;
         resetAllSlots();
       }
-      mergedPolicy = mergePolicies(leaves.map((leaf) => leaf.policy));
+      syncPolicy();
     };
 
     const stopAll = (reason: CancelReason, finalizeDispose?: boolean) => {
@@ -291,12 +297,12 @@ export class GestureSession {
       });
       clearTimers();
       activeContacts = [];
-      pendingStepUnlock = false;
       if (finalizeDispose) {
         states = [];
         callbacks = {};
         if (ownsClock) clock.dispose();
       } else {
+        pendingStepUnlock = false;
         resetAllSlots();
       }
     };
@@ -311,7 +317,7 @@ export class GestureSession {
     };
 
     const maybeResetIdle = () => {
-      if (!activeTimers.size && !states.some(isLive)) resetAllSlots(true);
+      if (!activeTimers.size && !hasLive()) resetAllSlots(true);
     };
 
     const unlockSuccessors = (slot: number, timeStamp: number, isDiscreteEnd: boolean) => {
@@ -349,11 +355,12 @@ export class GestureSession {
         isTrusted,
       } as GestureSnapshot);
 
-      if (invokeHandlers && stillCurrent()) {
-        if (state !== 'cancelled') recognizer.handlers?.onSync?.(payload, state);
+      const handlers = invokeHandlers && stillCurrent() ? recognizer.handlers : undefined;
+      if (handlers) {
+        if (state !== 'cancelled') handlers.onSync?.(payload, state);
         if (stillCurrent()) {
-          if (state === 'began') recognizer.handlers?.onStart?.(payload);
-          const onChange = recognizer.handlers?.onChange;
+          if (state === 'began') handlers.onStart?.(payload);
+          const onChange = handlers.onChange;
           if (
             stillCurrent() &&
             isLive(state) &&
@@ -362,10 +369,10 @@ export class GestureSession {
           ) {
             onChange(payload);
           } else if (state === 'ended') {
-            recognizer.handlers?.onEnd?.(payload);
-            if (gen === g) recognizer.handlers?.onRecognize?.(payload);
+            handlers.onEnd?.(payload);
+            if (gen === g) handlers.onRecognize?.(payload);
           } else if (state === 'cancelled') {
-            recognizer.handlers?.onCancel?.(payload as { readonly reason: CancelReason });
+            handlers.onCancel?.(payload as { readonly reason: CancelReason });
           }
         }
       }
@@ -494,7 +501,7 @@ export class GestureSession {
           return isStopped();
         },
         get isActive() {
-          return states.some(isLive);
+          return hasLive();
         },
         getRecognizer: (id: RecognizerId | string) => leaves.find((leaf) => (leaf.id as string) === (id as string)),
         updateMetrics(patch: Partial<SurfaceMetrics>) {
@@ -531,17 +538,16 @@ export class GestureSession {
           !isStopped() &&
           leaves.some(
             (r, slot) =>
-              canRunSlot(slot, frame.phase === 'start' && !states.some(isLive)) &&
+              canRunSlot(slot, frame.phase === 'start' && !hasLive()) &&
               r.shouldInterceptWheel?.(frame, contexts[slot] as RecognizerContext) === 'intercept',
           )
             ? 'intercept'
             : 'passthrough',
         dispatch(frame: InputFrame): boolean {
           if (isStopped()) return false;
-          const kind = frame.kind;
-          const isDirect = kind === 'direct';
-          const isSemantic = kind === 'semantic';
-          const phase = isDirect || kind === 'indirect' ? frame.phase : '';
+          const isDirect = frame.kind === 'direct';
+          const isSemantic = frame.kind === 'semantic';
+          const phase = 'phase' in frame ? frame.phase : '';
           const isEndPhase = phase === 'up' || phase === 'end' || phase === 'cancel';
           if (!isValidFrame(frame)) {
             if (isEndPhase) stopAll('platform-cancel');
@@ -563,11 +569,11 @@ export class GestureSession {
 
           if (isDirect && phase !== 'hover') activeContacts = frame.active;
 
-          const anyLive = states.some(isLive);
+          const anyLive = hasLive();
           const freshDirect = isDirect && phase === 'down' && frame.active.length === frame.changed.length;
           if (freshDirect || (phase === 'start' && !activeContacts.length)) strokeEpoch++;
 
-          if (!anyLive && (isSemantic || kind === 'custom' || freshDirect || phase === 'start')) {
+          if (!anyLive && (!phase || freshDirect || phase === 'start')) {
             leaves.forEach((r, slot) => {
               if (isDone(states[slot])) {
                 r.reset();
@@ -625,12 +631,11 @@ export class GestureSession {
               );
             });
 
-            if (gen !== g || !(isSemantic || (isEndPhase && (!isDirect || !frame.active.length)))) return;
-
+            if (gen !== g) return;
             prevStates?.forEach((prev, slot) => {
               if (!isLive(prev) && isLive(states[slot])) states[slot] = prev;
             });
-            if (!activeContacts.length) maybeResetIdle();
+            if ((isSemantic || isEndPhase) && !activeContacts.length) maybeResetIdle();
           });
           semanticDispatch = prevSemantic;
           return frameCommitted;

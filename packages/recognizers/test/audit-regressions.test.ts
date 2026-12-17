@@ -399,6 +399,44 @@ describe('@gestures/recognizers audit regressions', () => {
     expect(angled.length).toBeGreaterThanOrEqual(2);
     expect(angled[0]?.scale).toBeCloseTo(1, 5);
     expect(angled.at(-1)?.scale).toBeGreaterThan(1.2);
+
+    // 4. quickScale only claims claimPinchZoom during await-tap2 -> scaling, keeping idle scroll unlocked (manipulation)
+    const policyHistory: boolean[] = [];
+    const sPol = new GestureSession({
+      clock,
+      gestures: quickScale({ dragSlopPx: 8 }),
+      onPolicyChange: (pol) => policyHistory.push(Boolean(pol.claimPinchZoom)),
+    });
+    expect(sPol.policy.claimPinchZoom).toBeFalsy();
+    expect(sPol.policy.suppressDoubleTapZoom).toBe(true);
+
+    // Tap #1 down -> still not claiming pinch-zoom (1F vertical swipe can scroll natively)
+    clock.set(2000);
+    sPol.dispatch(df('down', 2000, [pt(100, 100, 2000, 7)]));
+    expect(sPol.policy.claimPinchZoom).toBeFalsy();
+
+    // Tap #1 up -> enters await-tap2 and immediately claims pinch-zoom for the 300ms ITI window
+    sPol.dispatch(df('up', 2040, [], [pt(100, 100, 2040, 7)]));
+    expect(sPol.policy.claimPinchZoom).toBe(true);
+    expect(policyHistory.at(-1)).toBe(true);
+
+    // If 300ms ITI expires without Tap #2 -> automatically relaxes claimPinchZoom back to false!
+    clock.advance(310);
+    expect(sPol.policy.claimPinchZoom).toBeFalsy();
+    expect(policyHistory.at(-1)).toBe(false);
+
+    // Tap #1 + Tap #2 + vertical drag -> stays claimed during scaling and relaxes immediately on up
+    clock.set(3000);
+    sPol.dispatch(df('down', 3000, [pt(100, 100, 3000, 8)]));
+    sPol.dispatch(df('up', 3040, [], [pt(100, 100, 3040, 8)]));
+    expect(sPol.policy.claimPinchZoom).toBe(true);
+    sPol.dispatch(df('down', 3120, [pt(100, 100, 3120, 9)]));
+    expect(sPol.policy.claimPinchZoom).toBe(true);
+    sPol.dispatch(df('move', 3140, [pt(100, 130, 3140, 9)]));
+    expect(sPol.policy.claimPinchZoom).toBe(true);
+    sPol.dispatch(df('up', 3160, [], [pt(100, 130, 3160, 9)]));
+    expect(sPol.policy.claimPinchZoom).toBeFalsy();
+    expect(policyHistory.at(-1)).toBe(false);
   });
 
   it('PalmGuard preserves pen cooldown across reset, cancels mid-stroke palm expansion, and asyncRecognizer ignores 2nd finger & catches sync throws', async () => {

@@ -494,6 +494,9 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       ...options,
       touchActionMode: activeMode,
     });
+    ctx.session.updateOptions({
+      onPolicyChange: (policy) => lease.update(policy, { touchActionMode: activeMode }),
+    });
 
     // W96 / T62: One-shot post-drag desktop mouse click suppressor (preserves keyboard & AT clicks, auto-disarms next macrotask)
     let armedClickSuppress = false;

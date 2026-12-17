@@ -233,7 +233,7 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
           stack.touchNeedTap2Lock &&
           prev &&
           ev.timeStamp - prev.t <= 300 &&
-          Math.hypot(pt.clientX - prev.x, pt.clientY - prev.y) <= 80
+          (Number.isNaN(prev.x) || Math.hypot(pt.clientX - prev.x, pt.clientY - prev.y) <= 80)
         ) {
           // Arm move-only lock for tap-and-a-half (quickScale) without breaking double-tap clicks/focus
           stack.touchLock = true;
@@ -300,7 +300,7 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
   );
 }
 
-function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
+function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: boolean): void {
   const style = el.style;
   if (stack.leases.size === 0) {
     // Restore every managed inline property and priority once the final lease releases (T53)
@@ -362,6 +362,8 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
     applyOrRestoreProp(style, stack.saved, 'touch-action', '');
   }
 
+  const elState = getElementState(el);
+  const wasTap2Lock = stack.touchNeedTap2Lock;
   const needTouchGuard =
     Boolean(managedMerged) &&
     !editable &&
@@ -370,6 +372,21 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
   stack.touchNeedTap2Lock = Boolean(managedMerged?.claimPinchZoom);
   syncTouchScrollGuard(el, stack, needTouchGuard);
+  if (
+    fromUpdate &&
+    !wasTap2Lock &&
+    stack.touchNeedTap2Lock &&
+    !(elState.activeTouchCount ?? 0) &&
+    !stack.lastTapEnd &&
+    elState.lastPointerUpTime !== undefined
+  ) {
+    // Two-step recognizer (e.g. quickScale) armed after Tap #1 lifted: seed Tap #1 end timestamp so Tap #2 touchstart locks scroll
+    stack.lastTapEnd = {
+      x: stack.tap1Down?.x ?? Number.NaN,
+      y: stack.tap1Down?.y ?? Number.NaN,
+      t: elState.lastPointerUpTime,
+    };
+  }
 
   // Never suppress selection inside editable fields (<input>, <textarea>, [contenteditable])
   const selMode = merged.suppressSelection ?? 'none';
@@ -380,7 +397,6 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
 
   // W108 / W109 / T72 / W119: Hold per-Document root selection lock on the exact Document where acquired
-  const elState = getElementState(el);
   const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;
   if (targetDoc !== stack.rootLockDoc) {
     if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, false);
@@ -551,9 +567,9 @@ export function applySurfacePolicy(
   syncPolicyStack(el, stack);
 
   let released = false;
-  const resync = () => {
+  const resync = (fromUpdate?: boolean) => {
     const current = POLICY_STACKS.get(el);
-    if (current) syncPolicyStack(el, current);
+    if (current) syncPolicyStack(el, current, fromUpdate);
   };
 
   return {
@@ -564,7 +580,7 @@ export function applySurfacePolicy(
         entry.opts = { ...entry.opts, ...nextOpts };
         if (nextOpts.touchActionMode) entry.mode = nextOpts.touchActionMode;
       }
-      resync();
+      resync(true);
     },
     setActive(active) {
       if (released || entry.active === active) return;

@@ -45,7 +45,7 @@ const deviceKindOf = (event: PointerEvent): DeviceKind => (event.pointerType || 
 export function normalizeAltitudeAngle(event: ExtendedPointerEvent): number {
   const raw = event.altitudeAngle;
   if (raw && raw > 0) return raw;
-  const flat = raw === 0 && (Boolean(event.azimuthAngle) || Math.abs(event.tiltX || 0) >= 89 || Math.abs(event.tiltY || 0) >= 89);
+  const flat = raw === 0 && (!!event.azimuthAngle || Math.abs(event.tiltX || 0) >= 89 || Math.abs(event.tiltY || 0) >= 89);
   return flat ? 0 : HALF_PI;
 }
 
@@ -81,7 +81,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         forceEraser?: boolean,
       ): DirectContact | null => {
         // T82: pass clamp=true on move/up so active drags stay clamped inside letterboxed content rects
-        const projected = elState.projector?.projectPoint(event.clientX, event.clientY, Boolean(prev));
+        const projected = elState.projector?.projectPoint(event.clientX, event.clientY, !!prev);
         // Guard null homography / out-of-content-rect projection: retain previous coords on move/up or drop down
         if (projected === null && !prev) return null;
         const pt = projected === null ? prev : projected;
@@ -94,17 +94,17 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         // W115: Apple Pencil (USB-C) & non-pressure iOS touch report pressure===0 during active contact -> 0.5 fallback
         const pressure = isContact && rawPressure === 0 ? 0.5 : rawPressure;
         // Monotonic hardware pressure detection: never flicker false when crossing exact 0.5 mid-stroke
-        const hasPressure = (prev?.hasPressure ?? false) || (rawPressure > 0 && rawPressure !== 0.5);
+        const hasPressure = !!prev?.hasPressure || (rawPressure > 0 && rawPressure !== 0.5);
         const rawDevId = event.persistentDeviceId;
         const persistentDeviceId =
           typeof rawDevId === 'number' && rawDevId > 0 ? rawDevId : prev?.persistentDeviceId;
         const isEraser =
-          Boolean(forceEraser) ||
+          !!forceEraser ||
           (event.buttons & BUTTONS_ERASER_MASK) !== 0 ||
           event.button === BUTTON_ERASER ||
-          (isUpOrCancel && Boolean(prev?.isEraser));
+          (isUpOrCancel && !!prev?.isEraser);
         // Monotonic trust: once an epoch is untrusted, never upgrade back to trusted
-        const isTrusted = (trustedOverride ?? event.isTrusted) && (prev ? prev.isTrusted : true);
+        const isTrusted = (trustedOverride ?? event.isTrusted) && (prev?.isTrusted ?? true);
 
         const contact: DirectContact = {
           epoch,

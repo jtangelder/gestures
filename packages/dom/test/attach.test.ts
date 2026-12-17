@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { pan, tap } from '@gestures/recognizers';
+import { pan, quickScale, tap } from '@gestures/recognizers';
 import {
   attach,
   attachSurface,
@@ -267,5 +267,68 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     const prog = regrabAnimation(fakeAnim);
     expect(prog).toBeCloseTo(0.5, 5);
     expect(fakeAnim.pause).toHaveBeenCalledTimes(2);
+  });
+
+  it('dynamically narrows touch-action after quickScale Tap #1 lift and relaxes on timeout or Tap #2 lift in both attach() and attachSurface()', () => {
+    vi.useFakeTimers();
+    try {
+      const el = document.createElement('div');
+      document.body.appendChild(el);
+
+      // 1. Lean attach() with standalone quickScale(): manipulation -> none (Tap #1 up) -> manipulation (300ms timeout)
+      const h1 = attach(el, { gestures: quickScale() });
+      expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+
+      el.dispatchEvent(pe('pointerdown', 100, 100, 1000, 1));
+      expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+      document.dispatchEvent(pe('pointerup', 100, 100, 1040, 1));
+      expect(el.style.getPropertyValue('touch-action')).toBe('none');
+
+      vi.advanceTimersByTime(310);
+      expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+
+      // 2. Paired with horizontal pan(): pan-y -> none (Tap #1 up) -> pan-y (Tap #2 end)
+      h1.update({ gestures: [quickScale(), pan({ axis: 'x' })] });
+      expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+      el.dispatchEvent(pe('pointerdown', 100, 100, 2000, 2));
+      document.dispatchEvent(pe('pointerup', 100, 100, 2040, 2));
+      expect(el.style.getPropertyValue('touch-action')).toBe('none');
+      el.dispatchEvent(pe('pointerdown', 100, 100, 2120, 3));
+      document.dispatchEvent(pe('pointermove', 100, 130, 2140, 3));
+      expect(el.style.getPropertyValue('touch-action')).toBe('none');
+      document.dispatchEvent(pe('pointerup', 100, 130, 2160, 3));
+      expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+      h1.dispose();
+
+      // 3. attachSurface() under touchActionMode: 'pan-y' keeps manipulation idle and engages Tap #2 touchmove lock dynamically
+      const h2 = attachSurface(el, { gestures: quickScale(), touchActionMode: 'pan-y' });
+      expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+
+      el.dispatchEvent(pe('pointerdown', 120, 120, 3000, 4));
+      document.dispatchEvent(pe('pointerup', 120, 120, 3040, 4));
+      expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+      const makeTouch = (type: string, pts: [number, number][], timeStamp: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'touches', { value: pts.map(([clientX, clientY]) => ({ clientX, clientY })) });
+        Object.defineProperty(ev, 'timeStamp', { value: timeStamp });
+        return ev;
+      };
+      // Tap #2 within 300ms locks touchmove even though touch guard mounted after Tap #1 lift
+      const ts2 = makeTouch('touchstart', [[120, 120]], 3120);
+      el.dispatchEvent(ts2);
+      expect(ts2.defaultPrevented).toBe(false);
+      const tm2 = makeTouch('touchmove', [[120, 150]], 3140);
+      el.dispatchEvent(tm2);
+      expect(tm2.defaultPrevented).toBe(true);
+      el.dispatchEvent(makeTouch('touchend', [], 3160));
+
+      vi.advanceTimersByTime(310);
+      expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+      h2.dispose();
+      el.remove();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

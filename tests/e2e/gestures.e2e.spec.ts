@@ -449,3 +449,82 @@ test('touchActionMode: pan-y preserves native 1F vertical page scroll while reco
   expect(scrollAfter1F).toBeGreaterThan(80);
   await cdp.detach();
 });
+
+test('quickScale under default auto touchActionMode keeps scroll unlocked until Tap #1 lifts, locks to none for Tap #2, and restores after zoom or timeout', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.setContent(`
+    <style>
+      body { margin: 0; height: 2400px; }
+      #surface { width: 360px; height: 320px; margin: 40px auto; background: #eee; }
+    </style>
+    <div id="surface"></div>
+  `);
+  await page.addScriptTag({ content: bundleJs });
+
+  await page.evaluate(() => {
+    const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+    const el = document.getElementById('surface') as HTMLElement;
+    const w = window as unknown as { __scales: number[] };
+    w.__scales = [];
+    g['dom']?.['attachSurface']?.(el, {
+      gestures: g['recognizers']?.['quickScale']?.({
+        onChange: (p: { scale: number }) => w.__scales.push(p.scale),
+      }),
+    });
+  });
+
+  const getTA = () => page.locator('#surface').evaluate((el) => getComputedStyle(el).touchAction);
+  const cdp = await page.context().newCDPSession(page);
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  // 1. Idle touch-action MUST be manipulation (NOT none!) so 1F scroll is completely unlocked
+  expect(await getTA()).toBe('manipulation');
+
+  // 2. Tap #1 lifts -> touch-action narrows to none immediately for the Tap #2 window, then restores after 300ms timeout
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 200 }] });
+  await sleep(35);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  expect(await getTA()).toBe('none');
+  await sleep(340);
+  expect(await getTA()).toBe('manipulation');
+
+  // 3. Tap #1 -> 70ms ITI -> Tap #2 + vertical drag zooms cleanly with 0 page scroll and restores manipulation on lift
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 200 }] });
+  await sleep(35);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  expect(await getTA()).toBe('none');
+  await sleep(70);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 200 }] });
+  for (let i = 1; i <= 6; i++) {
+    await sleep(16);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: 195 + i * 1.2, y: 200 + i * 15 }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(60);
+  expect(await getTA()).toBe('manipulation');
+  const resQs = await page.evaluate(() => ({
+    y: window.scrollY,
+    scales: (window as unknown as { __scales: number[] }).__scales,
+  }));
+  expect(resQs.y).toBe(0);
+  expect(resQs.scales.at(-1)).toBeGreaterThan(1.3);
+
+  // 4. Normal 1F vertical swipe scrolls the page natively under manipulation!
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 240 }] });
+  for (let i = 1; i <= 6; i++) {
+    await sleep(16);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: 195, y: 240 - i * 24 }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(140);
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(80);
+  await cdp.detach();
+});
