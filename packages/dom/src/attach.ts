@@ -106,7 +106,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
   const elState = getElementState(target);
   const sessions = (elState.sessions ??= new Set());
-  // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline 114 / W120)
+  // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline 90 / W120)
   let bindingController!: AbortController;
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as HTMLElement).style : null;

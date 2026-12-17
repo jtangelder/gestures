@@ -403,7 +403,7 @@ export class GestureSession {
         if (hasBlocker(slot, isWinning)) {
           cancelSlot(slot, 'arbitration-denied');
         } else {
-          const historicalEnd = (deferredEpoch[slot] as number) < strokeEpoch && queue.at(-1)?.[0] === 'ended';
+          const historicalEnd = (deferredEpoch[slot] as number) < strokeEpoch && queue.some((ev) => ev[0] === 'ended');
           if (!historicalEnd) claimWinner(slot);
           for (const ev of queue) {
             if (gen !== g) return;
@@ -607,7 +607,7 @@ export class GestureSession {
                 gen !== g ||
                 (!isSemantic && !unlockedBefore[slot]) ||
                 isDone(currentState) ||
-                deferredQueues[slot]?.at(-1)?.[0] === 'ended' ||
+                deferredQueues[slot]?.some((ev) => ev[0] === 'ended') ||
                 (!isLive(currentState) && isPeerBlocked(slot, isWinning))
               ) {
                 return;

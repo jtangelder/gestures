@@ -13,7 +13,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build as esbuild } from 'esbuild';
+import { build as esbuild, transform as esbuildTransform } from 'esbuild';
 import { describe, expect, it } from 'vitest';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -114,6 +114,54 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
           distMtime + 5000,
           `${pkg.name} (${subpath}) ${target.import} appears stale relative to src/ — run pnpm run build`,
         ).toBeGreaterThanOrEqual(srcNewest);
+      }
+    }
+  });
+
+  it('keeps all published dist bundles within the Chrome 90 / Firefox 90 / Safari 15.0 runtime and syntax floor', async () => {
+    const listMjs = (dir: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) out.push(...listMjs(full));
+        else if (entry.name.endsWith('.mjs')) out.push(full);
+      }
+      return out;
+    };
+
+    // Runtime APIs introduced after Chrome 90 / Firefox 90 / Safari 15.0 (2021) that must not be called unguarded
+    const forbiddenApis: ReadonlyArray<readonly [label: string, pattern: RegExp]> = [
+      ['Array/String/TypedArray.prototype.at()', /\.\s*at\s*\(/],
+      ['Object.hasOwn()', /\bObject\.hasOwn\b/],
+      ['structuredClone()', /\bstructuredClone\b/],
+      ['AbortSignal.any()/timeout()', /\bAbortSignal\.(?:any|timeout)\b/],
+      ['Array.prototype.findLast/findLastIndex()', /\.\s*findLast(?:Index)?\s*\(/],
+      ['Array.prototype.toSorted/toReversed/toSpliced()', /\.\s*(?:toSorted|toReversed|toSpliced)\s*\(/],
+      ['Object/Map.groupBy()', /\b(?:Object|Map)\.groupBy\b/],
+      ['Promise.withResolvers()', /\bPromise\.withResolvers\b/],
+      ['class static initialization block', /\bstatic\s*\{/],
+      ['ergonomic brand check (#x in obj)', /#[A-Za-z_$][\w$]*\s+in\b/],
+      ['delete optional-chaining edge case (Chrome 90)', /\bdelete\s+[^;\n]*\?\./],
+    ];
+
+    for (const pkg of WORKSPACE_PACKAGES) {
+      const distDir = path.join(rootDir, pkg.dir, 'dist');
+      const mjsFiles = listMjs(distDir);
+      expect(mjsFiles.length, `${pkg.name} dist .mjs files`).toBeGreaterThan(0);
+
+      for (const file of mjsFiles) {
+        const rel = path.relative(rootDir, file);
+        const raw = readFileSync(file, 'utf8');
+        // Strip comments via esbuild before API scan and check syntax parity against the 2021 baseline
+        const [es2022, baseline] = await Promise.all([
+          esbuildTransform(raw, { target: 'es2022', format: 'esm', legalComments: 'none' }),
+          esbuildTransform(raw, { target: ['chrome91', 'firefox90', 'safari15'], format: 'esm', legalComments: 'none' }),
+        ]);
+
+        expect(baseline.code, `${rel} contains JS syntax newer than Chrome 90 / Firefox 90 / Safari 15.0`).toBe(es2022.code);
+        for (const [label, pattern] of forbiddenApis) {
+          expect(es2022.code, `${rel} uses ${label} (unsupported on Safari 15.0 / Chrome 90 / Firefox 90)`).not.toMatch(pattern);
+        }
       }
     }
   });
