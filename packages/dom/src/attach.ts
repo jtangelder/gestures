@@ -8,10 +8,9 @@ import {
   type SemanticActionFrame,
   type Sensor,
 } from '@gestures/core';
-import type { TouchActionMode } from './policy.js';
 import { docNow, getElementState, isEditableElement } from './sensor-state.js';
 import { pointerSensor } from './sensors/pointer.js';
-import { computeTouchAction } from './touch-action.js';
+import { computeTouchAction, type TouchActionMode } from './touch-action.js';
 
 /**
  * Middleware context passed to opt-in AttachPlugins.
@@ -82,7 +81,7 @@ export interface GestureHandle {
 function dedupeById<T extends { readonly id?: string }>(items: readonly T[]): T[] {
   const out: T[] = [];
   for (const item of items) {
-    const idx = item.id !== undefined ? out.findIndex((existing) => existing.id === item.id) : -1;
+    const idx = item.id == null ? -1 : out.findIndex((existing) => existing.id === item.id);
     if (idx >= 0) out[idx] = item;
     else out.push(item);
   }
@@ -95,7 +94,7 @@ function dedupeById<T extends { readonly id?: string }>(items: readonly T[]): T[
  * use `attachSurface()` or `standardPlugins()` for full ref-counted CSS/drag/contextmenu policy and cross-tree arbitration.
  */
 export function attach(target: Element, options: AttachOptions): GestureHandle {
-  let disposed = Boolean(options.signal?.aborted);
+  let disposed = !!options.signal?.aborted;
   let userOnEmit = options.onEmit;
   let userOnFrame = options.onFrame;
   let activeProjector = options.projector;
@@ -106,6 +105,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   const sensors = dedupeById(options.sensors ?? [pointerSensor()]);
 
   const elState = getElementState(target);
+  const sessions = (elState.sessions ??= new Set());
   // Per-realm controller aborted & recreated on adopt() without AbortSignal.any() (baseline 114 / W120)
   let bindingController = new AbortController();
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
@@ -130,21 +130,19 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     if (!style || (!enabled && !holdsAutoTouchAction)) return;
     const prop = 'touch-action';
     let count = elState.autoTouchActionCount ?? 0;
-    if (enabled) {
-      if (!holdsAutoTouchAction) {
-        holdsAutoTouchAction = true;
-        if (!count) elState.savedTouchAction = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
-        elState.autoTouchActionCount = ++count;
-      }
-    } else {
-      holdsAutoTouchAction = false;
-      elState.autoTouchActionCount = count = Math.max(0, count - 1);
+    if (enabled !== holdsAutoTouchAction) {
+      holdsAutoTouchAction = enabled;
+      if (enabled && !count) elState.savedTouchAction = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+      elState.autoTouchActionCount = count += enabled ? 1 : -1;
     }
     const saved = elState.savedTouchAction;
     if (!saved) return;
     const computed =
-      count && elState.sessions && !isEditableElement(target)
-        ? computeTouchAction(mergePolicies([...elState.sessions].map((s) => s.policy)))
+      count && !isEditableElement(target)
+        ? computeTouchAction(
+            mergePolicies([...sessions].map((s) => s.policy)),
+            userTouchActionMode === 'manual' ? 'auto' : userTouchActionMode,
+          )
         : '';
     const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
     if (style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio) {
@@ -154,24 +152,24 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     if (!count) elState.savedTouchAction = null;
   };
 
+  const syncTouch = () => syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');
+
   const baseDispatch = (frame: InputFrame): boolean => {
     if (disposed) return false;
     userOnFrame?.(frame);
     return session.dispatch(frame);
   };
 
-  const baseEmit = (snapshot: GestureSnapshot) => {
-    userOnEmit?.(snapshot);
-  };
+  const baseEmit = (snapshot: GestureSnapshot) => userOnEmit?.(snapshot);
 
   const baseUpdate = (patch: UpdateAttachOptions) => {
     if (disposed) return;
     if ('onEmit' in patch) userOnEmit = patch.onEmit;
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
     if ('projector' in patch) setProjector(patch.projector);
-    if (patch.gestures !== undefined) session.updateOptions({ gestures: patch.gestures });
+    if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
     if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
-    syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode === 'auto');
+    syncTouch();
   };
 
   // Middleware pipeline object: plugins wrap dispatch / emit / update cleanly in place
@@ -203,7 +201,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     // Run opt-in plugins before base touch-action and sensors so plugins see untouched styles and frame #1
     for (const plugin of plugins) plugin(ctx);
 
-    syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode === 'auto');
+    syncTouch();
 
     for (const sensor of sensors) {
       sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
@@ -215,7 +213,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     session.dispose();
   } else {
     // Register session in per-element Set so trackpadSensor supports order-independent Tick-#1 wheel checks
-    (elState.sessions ??= new Set()).add(session);
+    sessions.add(session);
 
     bindRealm();
     options.signal?.addEventListener('abort', dispose, { once: true });
@@ -251,7 +249,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     disposed = true;
     options.signal?.removeEventListener('abort', dispose);
     bindingController.abort();
-    elState.sessions?.delete(session);
+    sessions.delete(session);
     syncAutoTouchAction(false);
     setProjector(undefined);
     session.dispose();

@@ -193,4 +193,83 @@ describe('Ref-Counted SurfacePolicy (Task 13: T36, T37, T47, T53)', () => {
     expect(svg.style.getPropertyValue('user-select')).toBe('');
     svg.remove();
   });
+
+  it('touchActionMode pan-y / pan-x preserves scroll axis CSS and conditionally guards 2F, active, and Tap-2 touch moves', () => {
+    // 1. Pure computeTouchAction lattice in pan-y / pan-x modes
+    expect(computeTouchAction({ claimPanX: true, claimPanY: true }, 'pan-y')).toBe('pan-y');
+    expect(computeTouchAction({ claimPinchZoom: true }, 'pan-y')).toBe('pan-y');
+    expect(computeTouchAction({ claimPinchZoom: true, preservePinchZoom: true }, 'pan-y')).toBe('pan-y pinch-zoom');
+    expect(computeTouchAction({ suppressDoubleTapZoom: true }, 'pan-y')).toBe('manipulation');
+    expect(computeTouchAction({}, 'pan-y')).toBe('');
+    expect(computeTouchAction({ claimPanX: true, claimPanY: true }, 'pan-x')).toBe('pan-x');
+    expect(computeTouchAction({ claimPinchZoom: true }, 'pan-x')).toBe('pan-x');
+
+    // 2. Conditional touch guard via applySurfacePolicy(..., { touchActionMode: 'pan-y' })
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const makeTouch = (type: string, pts: ReadonlyArray<readonly [x: number, y: number]>, timeStamp: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'touches', {
+        value: pts.map(([clientX, clientY], i) => ({ identifier: i + 1, clientX, clientY })),
+        configurable: true,
+      });
+      Object.defineProperty(ev, 'timeStamp', { value: timeStamp, configurable: true });
+      return ev;
+    };
+
+    const lease = applySurfacePolicy(
+      el,
+      { claimPanX: true, claimPanY: true, claimPinchZoom: true },
+      { touchActionMode: 'pan-y' },
+    );
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    // Idle 1F vertical swipe MUST NOT preventDefault (native vertical scroll stays free!)
+    const s1 = makeTouch('touchstart', [[100, 200]], 10);
+    el.dispatchEvent(s1);
+    expect(s1.defaultPrevented).toBe(false);
+    const m1 = makeTouch('touchmove', [[100, 170]], 26);
+    el.dispatchEvent(m1);
+    expect(m1.defaultPrevented).toBe(false);
+    el.dispatchEvent(makeTouch('touchend', [], 42));
+
+    // 2F touch MUST preventDefault on both touchstart and touchmove
+    const s2 = makeTouch('touchstart', [[80, 200], [160, 200]], 100);
+    el.dispatchEvent(s2);
+    expect(s2.defaultPrevented).toBe(true);
+    const m2 = makeTouch('touchmove', [[70, 180], [170, 180]], 116);
+    el.dispatchEvent(m2);
+    expect(m2.defaultPrevented).toBe(true);
+    el.dispatchEvent(makeTouch('touchend', [], 132));
+
+    // Active continuous gesture (e.g. hold -> pan) MUST preventDefault on 1F touchmove
+    const sHold = makeTouch('touchstart', [[100, 200]], 300);
+    el.dispatchEvent(sHold);
+    expect(sHold.defaultPrevented).toBe(false);
+    lease.setActive(true);
+    const mHold = makeTouch('touchmove', [[100, 160]], 560);
+    el.dispatchEvent(mHold);
+    expect(mHold.defaultPrevented).toBe(true);
+    lease.setActive(false);
+    el.dispatchEvent(makeTouch('touchend', [], 600));
+
+    // Tap-and-a-half (quickScale): quick tap #1 followed within 300ms by tap #2 leaves touchstart unprevented but prevents touchmove!
+    el.dispatchEvent(makeTouch('touchstart', [[120, 200]], 1000));
+    el.dispatchEvent(makeTouch('touchend', [], 1040));
+    const sTap2 = makeTouch('touchstart', [[122, 202]], 1140);
+    el.dispatchEvent(sTap2);
+    expect(sTap2.defaultPrevented).toBe(false);
+    const mTap2 = makeTouch('touchmove', [[122, 230]], 1160);
+    el.dispatchEvent(mTap2);
+    expect(mTap2.defaultPrevented).toBe(true);
+    el.dispatchEvent(makeTouch('touchend', [], 1200));
+
+    // Release restores touch-action and detaches all touch listeners cleanly
+    lease.release();
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+    const sAfter = makeTouch('touchstart', [[80, 200], [160, 200]], 2000);
+    el.dispatchEvent(sAfter);
+    expect(sAfter.defaultPrevented).toBe(false);
+    el.remove();
+  });
 });

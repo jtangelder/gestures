@@ -1,10 +1,16 @@
 import type { SurfacePolicyRequirements } from '@gestures/core';
 
+export type TouchActionMode = 'auto' | 'pan-y' | 'pan-x' | 'manual';
+
 /** Strict minimal touch-action lattice: avoids W20 directional tokens and W23 standalone pinch-zoom. */
-export function computeTouchAction(req: SurfacePolicyRequirements): string {
-  if (req.claimPinchZoom || (req.claimPanX && req.claimPanY)) return 'none';
-  if (req.claimPanX) return req.preservePinchZoom ? 'pan-y pinch-zoom' : 'pan-y';
-  if (req.claimPanY) return req.preservePinchZoom ? 'pan-x pinch-zoom' : 'pan-x';
-  if (req.suppressDoubleTapZoom) return 'manipulation';
-  return '';
+export function computeTouchAction(
+  req: SurfacePolicyRequirements,
+  mode: Exclude<TouchActionMode, 'manual'> = 'auto',
+): string {
+  const pinch = req.preservePinchZoom ? ' pinch-zoom' : '';
+  const isAuto = mode === 'auto';
+  if (req.claimPinchZoom || (req.claimPanX && req.claimPanY)) return isAuto ? 'none' : mode + pinch;
+  if (req.claimPanX) return (isAuto ? 'pan-y' : mode) + pinch;
+  if (req.claimPanY) return (isAuto ? 'pan-x' : mode) + pinch;
+  return req.suppressDoubleTapZoom ? 'manipulation' : '';
 }

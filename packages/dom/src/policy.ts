@@ -1,10 +1,8 @@
 import { mergePolicies, type SurfacePolicyRequirements } from '@gestures/core';
 import { getElementState, isEditableElement } from './sensor-state.js';
-import { computeTouchAction } from './touch-action.js';
+import { computeTouchAction, type TouchActionMode } from './touch-action.js';
 
-export { computeTouchAction };
-
-export type TouchActionMode = 'auto' | 'manual';
+export { computeTouchAction, type TouchActionMode };
 
 export interface SurfacePolicyOptions {
   readonly touchActionMode?: TouchActionMode;
@@ -38,6 +36,12 @@ interface RootLockState {
   ac: AbortController;
 }
 
+interface TouchPointSnap {
+  readonly x: number;
+  readonly y: number;
+  readonly t: number;
+}
+
 interface PolicyStack {
   readonly saved: Map<string, SavedProp>;
   readonly leases: Set<LeaseEntry>;
@@ -52,6 +56,13 @@ interface PolicyStack {
   auxclickListener: ((ev: Event) => void) | null;
   sideUpListener: ((ev: Event) => void) | null;
   sidePointerUpListener: ((ev: Event) => void) | null;
+  touchGuardAc: AbortController | null;
+  anyActive: boolean;
+  touchLock: boolean;
+  touchNeedMultiLock: boolean;
+  touchNeedTap2Lock: boolean;
+  tap1Down: TouchPointSnap | null;
+  lastTapEnd: TouchPointSnap | null;
   dragMode: 'none' | 'surface' | 'all';
   suppressDblClick: boolean;
   suppressMiddleClick: boolean;
@@ -177,6 +188,118 @@ function syncElementListener(
   return current;
 }
 
+/**
+ * Conditional non-passive touch guard for `touchActionMode: 'pan-y' | 'pan-x'`:
+ * keeps native 1-finger scrolling untouched when idle, while calling `preventDefault()` ONLY when
+ * 2+ fingers land (pinch/rotate/2F-pan), a continuous gesture is active (e.g. `hold -> pan`),
+ * or a rapid Tap #2 moves vertically (e.g. `quickScale`), with zero hot-path layout reads.
+ */
+function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled: boolean): void {
+  if (!enabled) {
+    if (stack.touchGuardAc) {
+      stack.touchGuardAc.abort();
+      stack.touchGuardAc = null;
+    }
+    stack.touchLock = false;
+    stack.tap1Down = null;
+    stack.lastTapEnd = null;
+    return;
+  }
+  if (stack.touchGuardAc) return;
+  const ac = new AbortController();
+  stack.touchGuardAc = ac;
+  const nonPassive: AddEventListenerOptions = { passive: false, signal: ac.signal };
+  const passive: AddEventListenerOptions = { passive: true, signal: ac.signal };
+
+  el.addEventListener(
+    'touchstart',
+    (raw) => {
+      const ev = raw as TouchEvent;
+      const origin = ev.composedPath?.()[0] ?? ev.target;
+      if (isEditableElement(origin)) return;
+      const touches = ev.touches;
+      if (touches.length >= 2 && stack.touchNeedMultiLock) {
+        stack.touchLock = true;
+        stack.tap1Down = null;
+        stack.lastTapEnd = null;
+        if (ev.cancelable) ev.preventDefault();
+        return;
+      }
+      if (touches.length === 1) {
+        const pt = touches[0];
+        if (!pt) return;
+        const prev = stack.lastTapEnd;
+        if (
+          stack.touchNeedTap2Lock &&
+          prev &&
+          ev.timeStamp - prev.t <= 300 &&
+          Math.hypot(pt.clientX - prev.x, pt.clientY - prev.y) <= 80
+        ) {
+          // Arm move-only lock for tap-and-a-half (quickScale) without breaking double-tap clicks/focus
+          stack.touchLock = true;
+          stack.tap1Down = null;
+          stack.lastTapEnd = null;
+        } else {
+          stack.touchLock = false;
+          stack.tap1Down = { x: pt.clientX, y: pt.clientY, t: ev.timeStamp };
+        }
+      }
+    },
+    nonPassive,
+  );
+
+  el.addEventListener(
+    'touchmove',
+    (raw) => {
+      const ev = raw as TouchEvent;
+      const origin = ev.composedPath?.()[0] ?? ev.target;
+      if (isEditableElement(origin)) return;
+      const touches = ev.touches;
+      if (stack.tap1Down && touches.length === 1) {
+        const pt = touches[0];
+        if (pt && Math.hypot(pt.clientX - stack.tap1Down.x, pt.clientY - stack.tap1Down.y) > 12) {
+          stack.tap1Down = null;
+        }
+      }
+      if (touches.length >= 2 && stack.touchNeedMultiLock) {
+        stack.touchLock = true;
+      }
+      if ((stack.touchLock || stack.anyActive) && ev.cancelable) {
+        ev.preventDefault();
+      }
+    },
+    nonPassive,
+  );
+
+  el.addEventListener(
+    'touchend',
+    (raw) => {
+      const ev = raw as TouchEvent;
+      if (ev.touches.length === 0) {
+        if (stack.tap1Down && !stack.anyActive && !stack.touchLock && ev.timeStamp - stack.tap1Down.t <= 300) {
+          stack.lastTapEnd = { x: stack.tap1Down.x, y: stack.tap1Down.y, t: ev.timeStamp };
+        }
+        stack.tap1Down = null;
+        stack.touchLock = false;
+      }
+    },
+    passive,
+  );
+
+  el.addEventListener(
+    'touchcancel',
+    (raw) => {
+      const ev = raw as TouchEvent;
+      if (ev.touches.length === 0) {
+        stack.tap1Down = null;
+        stack.lastTapEnd = null;
+        stack.touchLock = false;
+      }
+    },
+    passive,
+  );
+}
+
 function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   const style = el.style;
   if (stack.leases.size === 0) {
@@ -189,6 +312,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
       setRootSelectionLock(stack.rootLockDoc, false);
       stack.rootLockDoc = null;
     }
+    syncTouchScrollGuard(el, stack, false);
     for (const prop of stack.saved.keys()) applyOrRestoreProp(style, stack.saved, prop, '');
     stack.ctxListener = syncElementListener(el, 'contextmenu', false, stack.ctxListener, () => () => {});
     stack.dragListener = syncElementListener(el, 'dragstart', false, stack.dragListener, () => () => {});
@@ -201,14 +325,22 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   }
 
   const allReqs: SurfacePolicyRequirements[] = [];
-  const autoReqs: SurfacePolicyRequirements[] = [];
+  const managedReqs: SurfacePolicyRequirements[] = [];
+  let hasAuto = false;
+  let hasPanY = false;
+  let hasPanX = false;
   let anyActive = false;
   let optMiddle = false;
   let optSide = false;
   let optRightDrag = false;
   for (const lease of stack.leases) {
     allReqs.push(lease.req);
-    if (lease.mode === 'auto') autoReqs.push(lease.req);
+    if (lease.mode !== 'manual') {
+      managedReqs.push(lease.req);
+      if (lease.mode === 'auto') hasAuto = true;
+      else if (lease.mode === 'pan-y') hasPanY = true;
+      else if (lease.mode === 'pan-x') hasPanX = true;
+    }
     if (lease.active) anyActive = true;
     if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
     if (lease.opts.suppressSideButtonNavigation) optSide = true;
@@ -216,15 +348,28 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   }
   const merged = mergePolicies(allReqs);
   const editable = isEditableElement(el);
+  stack.anyActive = anyActive;
 
-  // W29: Never narrow touch-action on editable elements; isolate manual leases & restore on auto->manual
-  if (autoReqs.length > 0 && !editable) {
+  // W29: Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
+  const cssMode: Exclude<TouchActionMode, 'manual'> =
+    hasAuto || (hasPanY && hasPanX) ? 'auto' : hasPanY ? 'pan-y' : hasPanX ? 'pan-x' : 'auto';
+  const managedMerged = managedReqs.length > 0 ? mergePolicies(managedReqs) : null;
+  if (managedMerged && !editable) {
     stack.managedTouchAction = true;
-    applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(mergePolicies(autoReqs)));
+    applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
   } else if (stack.managedTouchAction) {
     stack.managedTouchAction = false;
     applyOrRestoreProp(style, stack.saved, 'touch-action', '');
   }
+
+  const needTouchGuard =
+    Boolean(managedMerged) &&
+    !editable &&
+    ((cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
+      (cssMode === 'pan-x' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
+  stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
+  stack.touchNeedTap2Lock = Boolean(managedMerged?.claimPinchZoom);
+  syncTouchScrollGuard(el, stack, needTouchGuard);
 
   // Never suppress selection inside editable fields (<input>, <textarea>, [contenteditable])
   const selMode = merged.suppressSelection ?? 'none';
@@ -381,6 +526,13 @@ export function applySurfacePolicy(
       auxclickListener: null,
       sideUpListener: null,
       sidePointerUpListener: null,
+      touchGuardAc: null,
+      anyActive: false,
+      touchLock: false,
+      touchNeedMultiLock: false,
+      touchNeedTap2Lock: false,
+      tap1Down: null,
+      lastTapEnd: null,
       dragMode: 'none',
       suppressDblClick: false,
       suppressMiddleClick: false,

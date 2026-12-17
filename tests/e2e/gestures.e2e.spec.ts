@@ -320,3 +320,132 @@ test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and
   expect(metrics.maxForcedLayout).toBe(0);
   expect(metrics.layoutReadCalls).toBe(0);
 });
+
+test('touchActionMode: pan-y preserves native 1F vertical page scroll while recognizing 2F pinch, Hold->Pan, and QuickScale', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.setContent(`
+    <style>
+      body { margin: 0; height: 2400px; }
+      #surface { width: 360px; height: 320px; margin: 40px auto; background: #eee; }
+    </style>
+    <div id="surface"></div>
+  `);
+  await page.addScriptTag({ content: bundleJs });
+
+  await page.evaluate(() => {
+    const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+    const el = document.getElementById('surface') as HTMLElement;
+    const w = window as unknown as { __log: { pinch: number[]; panY: number[]; qs: number[] } };
+    w.__log = { pinch: [], panY: [], qs: [] };
+    const core = g['core'];
+    const rec = g['recognizers'];
+    g['dom']?.['attachSurface']?.(el, {
+      touchActionMode: 'pan-y',
+      gestures: core?.['race']?.(
+        rec?.['quickScale']?.({ onChange: (p: { scale: number }) => w.__log.qs.push(p.scale) }),
+        core?.['sequence']?.(
+          rec?.['hold']?.({ delayMs: 220 }),
+          rec?.['pan']?.({ axis: 'both', onChange: (p: { totalY: number }) => w.__log.panY.push(p.totalY) }),
+        ),
+        core?.['simultaneous']?.(
+          rec?.['pinch']?.({ onChange: (p: { scale: number }) => w.__log.pinch.push(p.scale) }),
+          rec?.['rotate']?.({}),
+        ),
+      ),
+    });
+  });
+
+  // 1. Computed touch-action MUST be pan-y (never none!)
+  const ta = await page.locator('#surface').evaluate((el) => getComputedStyle(el).touchAction);
+  expect(ta).toBe('pan-y');
+
+  const cdp = await page.context().newCDPSession(page);
+  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+  // 2. Staggered 2F pinch + vertical drift MUST recognize pinch WITHOUT scrolling the page!
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 160, y: 200 }] });
+  await sleep(18);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [
+      { id: 1, x: 160, y: 200 },
+      { id: 2, x: 230, y: 200 },
+    ],
+  });
+  for (let i = 1; i <= 5; i++) {
+    await sleep(16);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { id: 1, x: 160 - i * 10, y: 200 - i * 14 },
+        { id: 2, x: 230 + i * 10, y: 200 - i * 14 },
+      ],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(80);
+  const resPinch = await page.evaluate(() => ({
+    y: window.scrollY,
+    pinch: (window as unknown as { __log: { pinch: number[] } }).__log.pinch,
+  }));
+  expect(resPinch.y).toBe(0);
+  expect(resPinch.pinch.at(-1)).toBeGreaterThan(1.8);
+
+  // 3. 1F Hold (260ms) -> vertical drag MUST recognize pan WITHOUT scrolling the page!
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 240 }] });
+  await sleep(260);
+  for (let i = 1; i <= 5; i++) {
+    await sleep(16);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: 195, y: 240 - i * 18 }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(80);
+  const resHold = await page.evaluate(() => ({
+    y: window.scrollY,
+    panY: (window as unknown as { __log: { panY: number[] } }).__log.panY,
+  }));
+  expect(resHold.y).toBe(0);
+  expect(Math.abs(resHold.panY.at(-1) ?? 0)).toBeGreaterThan(50);
+
+  // 4. 1F QuickScale (tap + tap-down + angled vertical drag) MUST zoom WITHOUT scrolling the page!
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 200 }] });
+  await sleep(40);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(90);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 200 }] });
+  for (let i = 1; i <= 6; i++) {
+    await sleep(16);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: 195 + i * 1.5, y: 200 + i * 14 }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(80);
+  const resQs = await page.evaluate(() => ({
+    y: window.scrollY,
+    qs: (window as unknown as { __log: { qs: number[] } }).__log.qs,
+  }));
+  expect(resQs.y).toBe(0);
+  expect(resQs.qs.at(-1)).toBeGreaterThan(1.3);
+
+  // 5. Normal 1F vertical swipe MUST scroll the page natively!
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 195, y: 240 }] });
+  for (let i = 1; i <= 6; i++) {
+    await sleep(16);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ id: 1, x: 195, y: 240 - i * 24 }],
+    });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(140);
+  const scrollAfter1F = await page.evaluate(() => window.scrollY);
+  expect(scrollAfter1F).toBeGreaterThan(80);
+  await cdp.detach();
+});

@@ -29,6 +29,19 @@ const handle = attachSurface(el, {
 });
 ```
 
+## Mobile Scroll Preservation
+
+Pass `touchActionMode: 'pan-y'` (or `'pan-x'` for horizontal scrollers) to `attachSurface()` or `surfacePolicyPlugin()` to avoid locking vertical page scrolling on multi-touch (`pinch`, `rotate`, 2-finger `pan`) or gated vertical gestures (`sequence(hold(), pan())`, `quickScale`):
+
+```ts
+attachSurface(el, {
+  touchActionMode: 'pan-y',
+  gestures: [pinch({ onChange }), sequence(hold({ delayMs: 250 }), pan({ axis: 'both', onChange }))],
+});
+```
+
+1-finger vertical swipes scroll the page natively; element-scoped `touchstart`/`touchmove` prevention engages only when 2+ fingers land, a gesture becomes active, or a rapid Tap #2 drags vertically.
+
 ## Links
 
 - Live Demo & Docs: https://jorik.dev/gestures/
