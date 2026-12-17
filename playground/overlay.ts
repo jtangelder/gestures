@@ -2,7 +2,7 @@ import type { DirectContact } from '@gestures/core';
 import { Spring, SPRING_SNAPPY } from '@gestures/physics';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const PALETTE = ['#0ea5e9', '#f97316', '#10b981', '#a855f7', '#ec4899'];
+const PALETTE = ['#ea580c', '#15803d', '#0284c7', '#a16207', '#9333ea'];
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
   tag: K,

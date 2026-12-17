@@ -13,18 +13,22 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
-          <a href="./" class="brand-home" aria-label="Home — back to @gestures overview"><span aria-hidden="true">←</span> Home</a>
-          <h1>@gestures <span class="version-pill">V1 Playground</span></h1>
+          <a href="./" class="brand-link" aria-label="@gestures home — back to overview">
+            <h1><span class="brand-name">@gestures</span><span class="brand-ver">v1</span></h1>
+          </a>
+          <span class="brand-sep" aria-hidden="true">/</span>
+          <span class="brand-page">Playground</span>
         </div>
         <div class="toolbar-controls">
           <label class="sr-only" for="presetSelect">Setup preset</label>
           <select id="presetSelect" aria-label="Setup preset"></select>
           <button id="resetAllBtn" type="button" class="btn btn-secondary">Reset</button>
+          <a href="./" class="topbar-link">Overview</a>
           <a
             href="https://github.com/jtangelder/gestures"
             target="_blank"
             rel="noopener noreferrer"
-            class="btn btn-secondary"
+            class="topbar-link"
           >
             GitHub <span aria-hidden="true">↗</span>
           </a>
@@ -81,7 +85,7 @@
                   <span class="card-coords" id="cardTransformMeta">(0, 0) px · 1.00× · 0.0°</span>
                   <div class="card-actions">
                     <button id="childButton" type="button" class="btn btn-primary">
-                      Child Button (<span id="childClickCount">0</span>)
+                      <span>Child Button (<span id="childClickCount">0</span>)</span>
                     </button>
                     <button
                       id="popoverTrigger"
@@ -162,7 +166,7 @@
               </div>
             </header>
             <pre id="payloadInspector" class="code-viewer" tabindex="0"><code id="payloadCode">{
-  "hint": "Perform any gesture on the stage (or press Arrow / + / - / [ / ] keys when focused) to inspect canonical event data."
+  "hint": "Interact on the stage (or press Arrow / + / - / [ / ] keys) to inspect canonical event data."
 }</code></pre>
           </article>
 
@@ -209,10 +213,16 @@
     </main>
 
     <footer class="footer">
-      <p>
-        <strong>Keyboard &amp; WCAG 2.2:</strong> Focus the stage and press <kbd>Arrow</kbd> keys (<kbd>Shift</kbd> = 4×) to pan, <kbd>+</kbd>/<kbd>-</kbd> to zoom, <kbd>[</kbd>/<kbd>]</kbd> to rotate, or <kbd>Enter</kbd>/<kbd>Space</kbd> for semantic tap.
-        Switch to <em>Horizontal Carousel</em> or <em>Vertical Pull Sheet</em> to verify native scroll coexistence.
-      </p>
+      <div class="footer-inner">
+        <p>
+          <strong>Keyboard &amp; WCAG 2.2:</strong> Focus the stage and press <kbd>Arrow</kbd> keys (<kbd>Shift</kbd> = 4×) to pan, <kbd>+</kbd>/<kbd>-</kbd> to zoom, <kbd>[</kbd>/<kbd>]</kbd> to rotate, or <kbd>Enter</kbd>/<kbd>Space</kbd> for semantic tap.
+          Switch to <em>Horizontal Carousel</em> or <em>Vertical Pull Sheet</em> to verify native scroll coexistence.
+        </p>
+        <div class="footer-links">
+          <a href="./">Overview</a>
+          <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
     </footer>
 
     <!-- PLAYGROUND_SCRIPT -->
