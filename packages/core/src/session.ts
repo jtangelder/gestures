@@ -104,7 +104,10 @@ const isValidFrame = (frame: InputFrame, isCancel: boolean): boolean =>
     : isCancel || Object.entries(frame).every(([k, v]) => typeof v !== 'number' || k === 'timeStamp' || isBounded(v)));
 
 const sameAdj = (a: readonly ReadonlySet<number>[], b: readonly ReadonlySet<number>[]): boolean =>
-  a.every((set, i) => set.size === b[i]?.size && [...set].every((v) => b[i]?.has(v)));
+  a.every((set, i) => {
+    const other = b[i] as ReadonlySet<number>;
+    return set.size === other.size && [...set].every((v) => other.has(v));
+  });
 
 let sessionSurfaceSeq = 0;
 
@@ -383,13 +386,17 @@ export class GestureSession {
       if (isLive(previousState)) commit(slot, 'cancelled', { reason }, currentTime(), !untrusted[slot]);
     };
 
-    const claimWinner = (winnerSlot: number) => {
+    const claimWinner = (winnerSlot: number, historical?: boolean) => {
       const g = gen;
       const winnerMin = minContactsOf(winnerSlot);
       leaves.forEach((_, peerSlot) => {
         if (gen !== g || !isCompeting(winnerSlot, peerSlot)) return;
         const peerState = states[peerSlot];
-        if (isPossible(peerState) || isLive(peerState) || deferredQueues[peerSlot]) {
+        if (
+          historical
+            ? deferredQueues[peerSlot] && (deferredEpoch[peerSlot] as number) < strokeEpoch
+            : isPossible(peerState) || isLive(peerState) || deferredQueues[peerSlot]
+        ) {
           cancelSlot(peerSlot, winnerMin >= 2 && minContactsOf(peerSlot) === 1 ? 'escalated' : 'arbitration-denied');
         }
       });
@@ -404,7 +411,7 @@ export class GestureSession {
           cancelSlot(slot, 'arbitration-denied');
         } else {
           const historicalEnd = (deferredEpoch[slot] as number) < strokeEpoch && queue.some((ev) => ev[0] === 'ended');
-          if (!historicalEnd) claimWinner(slot);
+          claimWinner(slot, historicalEnd);
           for (const ev of queue) {
             if (gen !== g) return;
             commit(slot, ...ev);

@@ -219,8 +219,8 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         if (!downActive) return idleOrPossible();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+        if (exceedsSlop(frame.changed, slop)) return fail(ctx);
         if (targetPtrs === 1) {
-          if (exceedsSlop(frame.changed, slop)) return fail(ctx);
           const lifted = frame.changed[0];
           if (lifted) {
             lastX = lifted.x;

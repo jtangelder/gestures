@@ -1,4 +1,4 @@
-import type { ContactEpoch, LogicalDeltas, RecognizerId, TextDirection, WritingMode } from '@gestures/core';
+import type { ContactEpoch, DirectContactFrame, LogicalDeltas, RecognizerId, TextDirection, WritingMode } from '@gestures/core';
 import { projectLogicalAxes } from '@gestures/core/geometry';
 import type { AttachPlugin } from './attach.js';
 import { getDocumentCoordinator } from './coordinator.js';
@@ -34,6 +34,9 @@ export function coordinatorPlugin(): AttachPlugin {
   return tagPlugin('coordinator', (ctx) => {
     const coordinator = getDocumentCoordinator(ctx.target.ownerDocument);
     let currentEpoch: ContactEpoch | null = null;
+    let lastDirectFrame: DirectContactFrame | null = null;
+    let reanchorEpoch: ContactEpoch | null = null;
+    let suppressDiscreteEpoch: ContactEpoch | null = null;
 
     ctx.session.updateOptions({
       onYieldBoundary: (dx, dy, timeStamp, isTrusted) =>
@@ -47,28 +50,50 @@ export function coordinatorPlugin(): AttachPlugin {
       onDeny: () => ctx.session.cancelAll('arbitration-denied'),
       onPreempt: () => ctx.session.cancelAll('escalated'),
       onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
+        const ts =
+          timeStamp ?? (ctx.target.ownerDocument.defaultView?.performance ?? globalThis.performance)?.now() ?? 0;
         ctx.session.dispatch({
           kind: 'semantic',
           action: 'nudge',
           deltaX: dx,
           deltaY: dy,
-          timeStamp: timeStamp ?? (ctx.target.ownerDocument.defaultView?.performance ?? globalThis.performance)?.now() ?? 0,
+          timeStamp: ts,
           isTrusted: isTrusted ?? true,
         });
+        // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames flow seamlessly
+        // without double-counting the yielding frame or firing a stray discrete tap on immediate lift.
+        if (currentEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
+          suppressDiscreteEpoch = currentEpoch;
+          if (timeStamp !== undefined && lastDirectFrame.timeStamp < timeStamp) {
+            reanchorEpoch = currentEpoch;
+          } else {
+            ctx.session.dispatch({
+              ...lastDirectFrame,
+              phase: 'down',
+              changed: lastDirectFrame.active,
+              coalesced: lastDirectFrame.active,
+            });
+          }
+        }
       },
     });
     ctx.signal.addEventListener('abort', unsubCoordinator, { once: true });
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
+      let outbound = frame;
       if (frame.kind === 'direct') {
+        lastDirectFrame = frame.phase === 'hover' ? lastDirectFrame : frame;
         const epoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
         if (frame.phase === 'down' && epoch !== null) {
           currentEpoch = epoch;
           coordinator.observe(epoch, surfaceId);
+        } else if (reanchorEpoch !== null && currentEpoch === reanchorEpoch && frame.phase === 'move' && frame.active.length > 0) {
+          reanchorEpoch = null;
+          outbound = { ...frame, phase: 'down', changed: frame.active, coalesced: frame.active };
         }
       }
-      const committed = nextDispatch(frame);
+      const committed = nextDispatch(outbound);
       if (
         frame.kind === 'direct' &&
         (frame.phase === 'up' || frame.phase === 'cancel') &&
@@ -77,12 +102,23 @@ export function coordinatorPlugin(): AttachPlugin {
       ) {
         coordinator.leaveEpoch(currentEpoch, surfaceId);
         currentEpoch = null;
+        lastDirectFrame = null;
+        reanchorEpoch = null;
+        suppressDiscreteEpoch = null;
       }
       return committed;
     };
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
+      if (suppressDiscreteEpoch !== null && currentEpoch === suppressDiscreteEpoch) {
+        if (snapshot.state === 'began') {
+          suppressDiscreteEpoch = null;
+        } else if (snapshot.state === 'ended' && !ctx.session.isActive) {
+          ctx.session.cancelAll('arbitration-denied');
+          return;
+        }
+      }
       // Claim ownership on continuous 'began' and discrete 'ended' (e.g. nested tap/swipe) using the winning recognizer's minContacts
       if ((snapshot.state === 'began' || snapshot.state === 'ended') && currentEpoch !== null) {
         const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
@@ -256,11 +292,13 @@ export function viewportMetricsPlugin(): AttachPlugin {
     // Upgrade GestureSession from horizontal LTR/RTL default to full 10-combo CSS writing-mode projection
     ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
 
-    // W113 / T73: Defer projector invalidation & sync while a gesture is actively dragging; scroll ticks only mark dirty (zero layout reads)
+    // W113 / T73: Defer projector invalidation & sync while a gesture or touch/pen contact is active; scroll ticks only mark dirty (zero layout reads)
     let pendingSync = false;
+    const isStrokeBusy = () =>
+      ctx.session.isActive || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
     const markScrollDirty = () => {
       pendingSync = true;
-      if (!ctx.session.isActive) elState.projector?.invalidate();
+      if (!isStrokeBusy()) elState.projector?.invalidate();
     };
     const syncNow = () => {
       pendingSync = false;
@@ -268,14 +306,14 @@ export function viewportMetricsPlugin(): AttachPlugin {
       elState.projector?.sync?.();
     };
     const syncWhenIdle = () => {
-      if (ctx.session.isActive) pendingSync = true;
+      if (isStrokeBusy()) pendingSync = true;
       else syncNow();
     };
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
       const committed = nextDispatch(frame);
-      if (pendingSync && !ctx.session.isActive) syncNow();
+      if (pendingSync && !isStrokeBusy()) syncNow();
       return committed;
     };
 
@@ -327,8 +365,8 @@ export function viewportMetricsPlugin(): AttachPlugin {
       { signal: ctx.signal },
     );
 
-    // Re-sync cached projector once on stroke start (pointerdown) — zero layout reads during pointermove
-    ctx.target.addEventListener('pointerdown', syncNow, { capture: true, passive: true, signal: ctx.signal });
+    // Re-sync cached projector once on fresh stroke start (pointerdown when idle) — zero mid-stroke jumps or pointermove reflows
+    ctx.target.addEventListener('pointerdown', syncWhenIdle, { capture: true, passive: true, signal: ctx.signal });
 
     ctx.signal.addEventListener(
       'abort',

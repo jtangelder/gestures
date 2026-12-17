@@ -846,4 +846,98 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     dRace('move', 80, [mk(1, 80, 110, 80), mk(4, 195, 110, 80)]);
     expect(raceEvents).toEqual(['rot:began', 'rot:ended', 'pin:began']);
   });
+
+  it('cancels older deferred rivals when a historical exclusive() winner flushes on a subsequent stroke (3-way triple/double/single tap + pan)', () => {
+    const events: string[] = [];
+    const clock = createManualClock(0);
+    const makeMultiTap = (name: string, targetTaps: number) => {
+      let count = 0;
+      let startX = 0;
+      let tid: TimerId | undefined;
+      return makeStubRecognizer(name, {
+        onFrame(f, ctx) {
+          if (f.kind !== 'direct') return { state: count > 0 ? 'possible' : 'idle' };
+          if (f.phase === 'down') {
+            if (tid !== undefined) ctx.cancelTimer(tid);
+            tid = undefined;
+            startX = f.active[0]?.x ?? 0;
+            return { state: 'possible' };
+          }
+          if (f.phase === 'move') {
+            return Math.abs((f.active[0]?.x ?? 0) - startX) > 10 ? { state: 'failed' } : { state: 'possible' };
+          }
+          if (f.phase === 'up') {
+            count++;
+            if (count >= targetTaps) {
+              count = 0;
+              return { state: 'ended', payload: name };
+            }
+            tid = ctx.scheduleTimer(300);
+            return { state: 'possible' };
+          }
+          return { state: 'idle' };
+        },
+        onTimer() {
+          count = 0;
+          tid = undefined;
+          return { state: 'failed' };
+        },
+      });
+    };
+
+    let panActive = false;
+    const panRec = makeStubRecognizer('pan', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'down') return { state: 'possible' };
+        if (f.phase === 'move' && (f.active[0]?.x ?? 0) > 120) {
+          panActive = true;
+          return { state: 'began', payload: 'pan' };
+        }
+        if (f.phase === 'up') {
+          const was = panActive;
+          panActive = false;
+          return was ? { state: 'ended', payload: 'pan' } : { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+      reset() {
+        panActive = false;
+      },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: [exclusive(makeMultiTap('triple', 3), makeMultiTap('double', 2), makeMultiTap('single', 1)), panRec],
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    const send = (phase: DirectContactFrame['phase'], t: number, x: number, id: number) => {
+      const c = { ...(makeDownFrame(t, x, 100, id).active[0] as DirectContactFrame['active'][number]), isPrimary: true };
+      session.dispatch({
+        kind: 'direct',
+        phase,
+        timeStamp: t,
+        active: phase === 'up' ? [] : [c],
+        changed: [c],
+        coalesced: [c],
+        predicted: [],
+        isTrusted: true,
+        modifiers: 0,
+      });
+    };
+
+    // Tap #1 (epoch 1) -> single deferred waiting on double & triple
+    send('down', 0, 100, 1);
+    send('up', 30, 100, 1);
+    // Tap #2 (epoch 2) -> double deferred waiting on triple (single still deferred from epoch 1)
+    send('down', 100, 100, 2);
+    send('up', 130, 100, 2);
+    // Immediate drag (epoch 3) -> triple fails -> double flushes historically, MUST cancel single and NOT kill pan!
+    send('down', 180, 100, 3);
+    send('move', 200, 140, 3);
+    send('up', 220, 140, 3);
+
+    expect(events).toEqual(['double:ended', 'pan:began', 'pan:ended']);
+  });
 });
