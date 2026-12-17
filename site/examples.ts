@@ -11,16 +11,12 @@ export interface ExampleTab {
 export const QUICK_START_EXAMPLES: readonly ExampleTab[] = [
   {
     id: 'vanilla',
-    label: 'Vanilla TS',
+    label: 'Canvas',
     install: 'pnpm add @gestures/dom @gestures/recognizers',
-    code: `import { attachSurface, exclusive, rafSchedulePlugin, simultaneous } from '@gestures/dom';
+    code: `import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
 import { pan, pinch, tap } from '@gestures/recognizers';
 
-const ac = new AbortController();
-
 const handle = attachSurface(canvasEl, {
-  plugins: [rafSchedulePlugin()], // merges with standardPlugins() and coalesces onChange to rAF
-  signal: ac.signal,
   gestures: [
     simultaneous(
       pan({ axis: 'both', onChange: (e) => camera.pan(e.deltaX, e.deltaY) }),
@@ -31,41 +27,31 @@ const handle = attachSurface(canvasEl, {
       tap({ taps: 1, onRecognize: (e) => camera.selectAt(e.x, e.y) }),
     ),
   ],
-});
-
-// Update callbacks/options in place mid-drag without tearing down active state:
-handle.update({ gestures: nextGestures });`,
+});`,
   },
   {
     id: 'sequence',
-    label: 'Sequence (Hold → Pan)',
+    label: 'Hold → Drag',
     install: 'pnpm add @gestures/dom @gestures/recognizers',
     code: `import { attachSurface, sequence } from '@gestures/dom';
 import { hold, pan } from '@gestures/recognizers';
 
-const clearState = () => cardEl.classList.remove('pressing', 'lifted');
+const reset = () => cardEl.classList.remove('pressing', 'lifted');
 
-// Hold 300ms to lift a card, then hand the active contact straight to pan()
-// without lifting the finger (use axis: 'x' or touchActionMode: 'manual' if
-// native vertical page scroll must remain active on touchscreens):
 attachSurface(cardEl, {
-  gestures: [
-    sequence(
-      hold({
-        delayMs: 300,
-        onHighlight: () => cardEl.classList.add('pressing'),
-        onStart: () => cardEl.classList.add('lifted'),
-        onEnd: clearState,
-        onCancel: clearState,
-      }),
-      pan({
-        axis: 'both',
-        onChange: (e) => cardEl.style.setProperty('--drag', \`\${e.totalX}px, \${e.totalY}px\`),
-        onEnd: clearState,
-        onCancel: clearState,
-      }),
-    ),
-  ],
+  gestures: sequence(
+    hold({
+      delayMs: 300,
+      onHighlight: () => cardEl.classList.add('pressing'),
+      onStart: () => cardEl.classList.add('lifted'),
+      onEnd: reset,
+      onCancel: reset,
+    }),
+    pan({
+      onChange: (e) => cardEl.style.setProperty('--drag', \`\${e.totalX}px, \${e.totalY}px\`),
+      onEnd: reset,
+    }),
+  ),
 });`,
   },
   {
@@ -80,61 +66,39 @@ export function Canvas() {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const handle = attachSurface(el, {
+    if (!ref.current) return;
+    const handle = attachSurface(ref.current, {
       gestures: simultaneous(
-        pan({ axis: 'both', onChange: (e) => console.log('pan', e.deltaX, e.deltaY) }),
-        pinch({ onChange: (e) => console.log('scale', e.scale) }),
+        pan({ onChange: (e) => console.log(e.deltaX, e.deltaY) }),
+        pinch({ onChange: (e) => console.log(e.scale) }),
       ),
     });
     return () => handle.dispose();
   }, []);
 
-  return <div ref={ref} tabIndex={0} role="region" aria-label="Interactive gesture canvas" className="canvas" />;
+  return <div ref={ref} tabIndex={0} className="canvas" />;
 }`,
   },
   {
     id: 'headless',
-    label: 'DOM-less (Node / Worker)',
+    label: 'No DOM',
     install: 'pnpm add @gestures/core @gestures/recognizers',
     code: `import { asContactEpoch, GestureSession, simultaneous } from '@gestures/core';
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { pan, pinch } from '@gestures/recognizers';
 
-// Zero DOM globals — runs in Node 22+, Web Workers, WebGL/OffscreenCanvas, or CI:
 const clock = createManualClock(0);
 const session = new GestureSession({
   clock,
   metrics: { width: 800, height: 600 },
   gestures: simultaneous(
-    pan({ axis: 'both', onChange: (e) => console.log('pan', e.totalX, e.totalY) }),
+    pan({ onChange: (e) => console.log('pan', e.totalX, e.totalY) }),
     pinch({ onChange: (e) => console.log('pinch', e.scale.toFixed(2)) }),
   ),
 });
 
 const c1 = createDirectContact({ epoch: asContactEpoch(1), pointerId: 1, x: 100, y: 120, timeStamp: 0 });
-session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
-clock.advance(16);
-const c1Move = { ...c1, x: 148, y: 124, timeStamp: 16 };
-session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, active: [c1Move], changed: [c1Move], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });`,
-  },
-  {
-    id: 'physics',
-    label: 'Physics',
-    install: 'pnpm add @gestures/physics',
-    code: `import { decayHitBoundary, OneEuroFilter2D, projectDecay, rubberBand, Spring, SPRING_SNAPPY } from '@gestures/physics';
-
-// 1. Analytical fling projection + exact wall collision handoff (all time units in ms):
-const landingX = projectDecay(posX, vx);
-const hit = decayHitBoundary(posX, vx, maxBound);
-const spring = new Spring({ ...SPRING_SNAPPY, from: hit.hit ? maxBound : posX, to: maxBound, velocity: hit.hit ? hit.velocity : vx });
-const sample = spring.evaluate(16); // tMs in milliseconds
-
-// 2. Hyperbolic overscroll resistance + isotropic 2D jitter filtering:
-const clamped = rubberBand(overscrollPx, 90);
-const filter = new OneEuroFilter2D({ minCutoff: 1.0, beta: 0.007 });
-const smooth = filter.filter({ x: rawX, y: rawY, timeStamp: 16 });`,
+session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });`,
   },
 ];
 

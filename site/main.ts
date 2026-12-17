@@ -10,15 +10,20 @@ import {
 } from '@gestures/dom';
 import { observeReducedMotion } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
-import { Spring } from '@gestures/physics';
+import {
+  decayHitBoundary,
+  IOS_DECEL_NORMAL,
+  projectDecay,
+  rubberBand,
+  sampleDecay,
+  Spring,
+  SPRING_SNAPPY,
+} from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
 import { renderPointerOverlay } from '../playground/overlay.js';
 import { mountCodeTabs } from './examples.js';
-import { mountCompositionDemo } from './gestures-demo.js';
-import { mountHeadlessDemo } from './headless-demo.js';
-import { mountPhysicsDemo } from './physics-demo.js';
 
-type DemoMode = 'canvas' | 'sequence';
+type DemoMode = 'canvas' | 'sequence' | 'fling';
 
 interface CardPose {
   x: number;
@@ -29,8 +34,9 @@ interface CardPose {
 
 const RAD_TO_DEG = 180 / Math.PI;
 const ZERO_POSE: CardPose = { x: 0, y: 0, scale: 1, rotDeg: 0 };
+const RUBBER_DIM = 84;
 
-function mountHeroDemo(): () => void {
+function mountShowcase(): () => void {
   const stage = document.getElementById('heroStage') as HTMLDivElement | null;
   const overlay = document.getElementById('heroOverlay') as SVGSVGElement | null;
   const card = document.getElementById('heroCard') as HTMLDivElement | null;
@@ -45,7 +51,16 @@ function mountHeroDemo(): () => void {
   const modeDesc = document.getElementById('heroModeDesc') as HTMLElement | null;
   const modeCanvasBtn = document.getElementById('modeCanvasBtn') as HTMLButtonElement | null;
   const modeSequenceBtn = document.getElementById('modeSequenceBtn') as HTMLButtonElement | null;
+  const modeFlingBtn = document.getElementById('modeFlingBtn') as HTMLButtonElement | null;
   const resetBtn = document.getElementById('heroResetBtn') as HTMLButtonElement | null;
+  const controlsDisclosure = document.getElementById('stageControlsDisclosure') as HTMLDetailsElement | null;
+
+  // Fling mode elements
+  const flingPane = document.getElementById('flingPane') as HTMLDivElement | null;
+  const flingTrack = document.getElementById('flingTrack') as HTMLDivElement | null;
+  const flingPuck = document.getElementById('flingPuck') as HTMLDivElement | null;
+  const flingMarker = document.getElementById('flingMarker') as HTMLDivElement | null;
+  const flingReadout = document.getElementById('flingReadout') as HTMLElement | null;
 
   if (
     !stage ||
@@ -60,7 +75,13 @@ function mountHeroDemo(): () => void {
     !modeDesc ||
     !modeCanvasBtn ||
     !modeSequenceBtn ||
-    !resetBtn
+    !modeFlingBtn ||
+    !resetBtn ||
+    !flingPane ||
+    !flingTrack ||
+    !flingPuck ||
+    !flingMarker ||
+    !flingReadout
   ) {
     return () => {};
   }
@@ -71,26 +92,40 @@ function mountHeroDemo(): () => void {
   let reducedMotion = false;
   let springRaf: number | null = null;
   let idleResetTimer: ReturnType<typeof setTimeout> | null = null;
-  let handle: GestureHandle | null = null;
+  let stageHandle: GestureHandle | null = null;
+  let flingHandle: GestureHandle | null = null;
   let announcerSlot = 0;
 
-  // Cached stage dimensions refreshed only on cold mount/resize (zero layout reads during pointermove)
+  // Cached stage & track dimensions refreshed only on cold mount/resize (zero hot-path layout reads)
   let stageWidth = stage.clientWidth;
   let stageHeight = stage.clientHeight;
+  let trackLimit = 110;
+  let rawPuckPos = 0;
+  let displayPuckPos = 0;
+  let isDraggingPuck = false;
+  let flingRaf: number | null = null;
+
+  const stageProjector = elementProjector(stage);
+  const trackProjector = elementProjector(flingTrack);
+
+  const measureTrack = () => {
+    const w = flingTrack.clientWidth;
+    if (w > 0) trackLimit = Math.max(72, Math.round(w * 0.34));
+  };
+
   const onResize = () => {
     if (activeContacts.length === 0) {
       stageWidth = stage.clientWidth;
       stageHeight = stage.clientHeight;
     }
+    if (!isDraggingPuck) measureTrack();
   };
   window.addEventListener('resize', onResize, { passive: true });
-  const stageProjector = elementProjector(stage);
 
   const unsubMotion = observeReducedMotion(window, (rm) => {
     reducedMotion = rm;
   });
 
-  // Progressive ariaNotify with dual-slot polite live regions so identical actions always re-announce
   const announcePolite = (message: string) => {
     const docNotify = document as Document & { ariaNotify?: (msg: string, opts?: { priority?: string }) => void };
     if (typeof docNotify.ariaNotify === 'function') {
@@ -110,6 +145,13 @@ function mountHeroDemo(): () => void {
     slot.textContent = message;
   };
 
+  const setHud = (label: string, badge: string, state: 'idle' | 'active' | 'recognized' | 'pressing') => {
+    hud.dataset['state'] = state;
+    hudLabel.textContent = label;
+    hudBadge.textContent = badge;
+    if (state === 'recognized') announcePolite(label);
+  };
+
   const cancelSpring = () => {
     if (springRaf !== null) {
       cancelAnimationFrame(springRaf);
@@ -117,17 +159,16 @@ function mountHeroDemo(): () => void {
     }
   };
 
-  const renderPose = () => {
-    card.style.transform = `translate3d(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px, 0) scale(${pose.scale.toFixed(3)}) rotate(${pose.rotDeg.toFixed(1)}deg)`;
-    cardMeta.textContent = `(${Math.round(pose.x)}, ${Math.round(pose.y)}) px · ${pose.scale.toFixed(2)}× · ${pose.rotDeg.toFixed(1)}°`;
+  const stopFlingAnim = () => {
+    if (flingRaf !== null) {
+      cancelAnimationFrame(flingRaf);
+      flingRaf = null;
+    }
   };
 
-  const setHud = (label: string, badge: string, state: 'idle' | 'active' | 'recognized' | 'pressing') => {
-    hud.dataset['state'] = state;
-    hudLabel.textContent = label;
-    hudBadge.textContent = badge;
-    // Announce discrete milestones via dual-slot polite announcer (never spam 60 Hz active moves)
-    if (state === 'recognized') announcePolite(label);
+  const renderPose = () => {
+    card.style.transform = `translate3d(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px, 0) scale(${pose.scale.toFixed(3)}) rotate(${pose.rotDeg.toFixed(1)}deg)`;
+    cardMeta.textContent = `(${Math.round(pose.x)}, ${Math.round(pose.y)}) · ${pose.scale.toFixed(2)}× · ${Math.round(pose.rotDeg)}°`;
   };
 
   const clampSpringVel = (v: number) => Math.max(-900, Math.min(900, v));
@@ -167,10 +208,10 @@ function mountHeroDemo(): () => void {
   const scheduleIdleHud = () => {
     if (idleResetTimer) clearTimeout(idleResetTimer);
     idleResetTimer = setTimeout(() => {
-      if (activeContacts.length === 0) {
+      if (activeContacts.length === 0 && mode !== 'fling') {
         setHud(
           mode === 'canvas'
-            ? 'Ready — drag, swipe, pinch, tap, or scroll'
+            ? 'Drag, flick, pinch, rotate, double-tap, or scroll'
             : 'Hold 300ms to lift card, then drag or flick',
           'idle',
           'idle',
@@ -183,8 +224,129 @@ function mountHeroDemo(): () => void {
     delete card.dataset['hold'];
   };
 
-  const buildGestures = (): GestureNode[] => {
-    if (mode === 'sequence') {
+  // --- Spring fling helpers ---
+  const applyRubberBand = (pos: number): number => {
+    if (pos > trackLimit) return trackLimit + rubberBand(pos - trackLimit, RUBBER_DIM);
+    if (pos < -trackLimit) return -trackLimit + rubberBand(pos + trackLimit, RUBBER_DIM);
+    return pos;
+  };
+
+  const renderPuck = (pos: number, vel = 0, target?: number) => {
+    displayPuckPos = pos;
+    const clamped = Math.max(-trackLimit - RUBBER_DIM, Math.min(trackLimit + RUBBER_DIM, pos));
+    flingPuck.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
+    const overscroll = pos > trackLimit ? pos - trackLimit : pos < -trackLimit ? pos + trackLimit : 0;
+    flingPuck.dataset['overscroll'] = Math.abs(overscroll) > 1 ? 'true' : 'false';
+    flingReadout.textContent =
+      Math.abs(overscroll) > 1
+        ? `${Math.round(pos)} px · rubber ${overscroll > 0 ? '+' : ''}${Math.round(overscroll)} px`
+        : `${Math.round(pos)} px · ${Math.round(vel)} px/s`;
+
+    if (target !== undefined) {
+      const markerX = Math.max(-trackLimit, Math.min(trackLimit, target));
+      flingMarker.style.transform = `translate3d(${markerX.toFixed(1)}px, 0, 0)`;
+      flingMarker.style.opacity = '1';
+    } else {
+      flingMarker.style.opacity = '0';
+    }
+  };
+
+  const runPuckSpring = (to: number, initialVelocity: number, label: string) => {
+    stopFlingAnim();
+    const clampedTo = Math.max(-trackLimit, Math.min(trackLimit, to));
+    if (reducedMotion) {
+      rawPuckPos = clampedTo;
+      renderPuck(clampedTo, 0, clampedTo);
+      setHud(`${label} → ${Math.round(clampedTo)} px`, 'ended', 'recognized');
+      return;
+    }
+    const spring = new Spring({
+      ...SPRING_SNAPPY,
+      from: displayPuckPos,
+      to: clampedTo,
+      velocity: initialVelocity,
+    });
+    const t0 = performance.now();
+    setHud(label, 'spring', 'active');
+
+    const tick = (now: number) => {
+      const elapsedMs = Math.max(0, now - t0);
+      const s = spring.evaluate(elapsedMs);
+      rawPuckPos = s.value;
+      renderPuck(s.value, s.velocity, clampedTo);
+      if (s.done) {
+        rawPuckPos = clampedTo;
+        renderPuck(clampedTo, 0, clampedTo);
+        flingRaf = null;
+        setHud(`Settled at ${Math.round(clampedTo)} px`, 'idle', 'recognized');
+        return;
+      }
+      flingRaf = requestAnimationFrame(tick);
+    };
+    flingRaf = requestAnimationFrame(tick);
+  };
+
+  const launchFling = (velocity: number) => {
+    stopFlingAnim();
+    if (displayPuckPos > trackLimit || displayPuckPos < -trackLimit) {
+      const wall = displayPuckPos > trackLimit ? trackLimit : -trackLimit;
+      runPuckSpring(wall, velocity * 0.35, 'Rubber rebound');
+      return;
+    }
+
+    const v = Math.max(-3600, Math.min(3600, velocity));
+    if (Math.abs(v) < 60) {
+      runPuckSpring(displayPuckPos, 0, 'Settled');
+      return;
+    }
+
+    const projected = projectDecay(displayPuckPos, v, IOS_DECEL_NORMAL);
+    const boundary = v >= 0 ? trackLimit : -trackLimit;
+    const hit = decayHitBoundary(displayPuckPos, v, boundary, IOS_DECEL_NORMAL);
+
+    if (reducedMotion) {
+      const finalPos = Math.max(-trackLimit, Math.min(trackLimit, projected));
+      rawPuckPos = finalPos;
+      renderPuck(finalPos, 0, finalPos);
+      setHud(`Landed at ${Math.round(finalPos)} px`, 'ended', 'recognized');
+      return;
+    }
+
+    const startPos = displayPuckPos;
+    const startMs = performance.now();
+    const targetVisual = Math.max(-trackLimit, Math.min(trackLimit, projected));
+    setHud(
+      hit.hit ? `Fling → wall in ${Math.round(hit.timeMs)} ms` : `Decay → ${Math.round(projected)} px`,
+      'decay',
+      'active',
+    );
+
+    const tickDecay = (now: number) => {
+      const elapsedMs = Math.max(0, now - startMs);
+      if (hit.hit && elapsedMs >= hit.timeMs) {
+        rawPuckPos = boundary;
+        renderPuck(boundary, hit.velocity, boundary);
+        runPuckSpring(boundary, hit.velocity * 0.45, 'Wall bounce');
+        return;
+      }
+      const sample = sampleDecay(startPos, v, elapsedMs, IOS_DECEL_NORMAL);
+      rawPuckPos = sample.value;
+      renderPuck(sample.value, sample.velocity, targetVisual);
+      if (Math.abs(sample.velocity) < 12) {
+        rawPuckPos = sample.value;
+        renderPuck(rawPuckPos, 0, rawPuckPos);
+        flingRaf = null;
+        setHud(`Stopped at ${Math.round(rawPuckPos)} px`, 'idle', 'recognized');
+        return;
+      }
+      flingRaf = requestAnimationFrame(tickDecay);
+    };
+    flingRaf = requestAnimationFrame(tickDecay);
+  };
+
+  // --- Stage gestures (Canvas & Hold -> Drag) ---
+  const buildStageGestures = (targetMode: 'canvas' | 'sequence'): GestureNode[] => {
+    if (targetMode === 'sequence') {
       return [
         sequence(
           hold({
@@ -200,7 +362,7 @@ function mountHeroDemo(): () => void {
               card.dataset['hold'] = 'lifted';
               pose = { ...pose, scale: 1.06 };
               renderPose();
-              cardTitle.textContent = 'Lifted — drag now!';
+              cardTitle.textContent = 'Lifted — drag now';
               setHud('Hold → Pan unlocked', 'began', 'recognized');
             },
             onEnd: () => {
@@ -230,7 +392,7 @@ function mountHeroDemo(): () => void {
               onEnd: (e) => {
                 clearHoldStyles();
                 cardTitle.textContent = 'Hold 300ms → Drag';
-                setHud(`Hold → Pan completed (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
+                setHud(`Hold → Pan (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
                 springToRest(clampSpringVel(e.vx * 0.15), clampSpringVel(e.vy * 0.15));
                 scheduleIdleHud();
               },
@@ -262,7 +424,7 @@ function mountHeroDemo(): () => void {
             id: 'hero-dbltap',
             taps: 2,
             onRecognize: () => {
-              cardTitle.textContent = 'Double Tap — Reset!';
+              cardTitle.textContent = 'Double Tap — Reset';
               setHud('Double Tap recognized', 'ended', 'recognized');
               springToRest();
               scheduleIdleHud();
@@ -350,7 +512,7 @@ function mountHeroDemo(): () => void {
             onChange: (e) => {
               pose = { ...pose, rotDeg: pose.rotDeg + e.deltaRotationRad * RAD_TO_DEG };
               renderPose();
-              cardTitle.textContent = `Rotate ${pose.rotDeg.toFixed(1)}°`;
+              cardTitle.textContent = `Rotate ${Math.round(pose.rotDeg)}°`;
               setHud(`Rotate ${pose.rotDeg.toFixed(1)}°`, 'changed', 'active');
             },
             onEnd: () => {
@@ -367,7 +529,7 @@ function mountHeroDemo(): () => void {
           },
           onStart: () => {
             card.dataset['hold'] = 'lifted';
-            cardTitle.textContent = 'Hold Active';
+            cardTitle.textContent = 'Hold active';
             setHud('Hold recognized', 'began', 'recognized');
           },
           onEnd: () => {
@@ -393,17 +555,26 @@ function mountHeroDemo(): () => void {
   const mountMode = (nextMode: DemoMode) => {
     mode = nextMode;
     cancelSpring();
+    stopFlingAnim();
     clearHoldStyles();
-    pose = { ...ZERO_POSE };
-    renderPose();
+    if (idleResetTimer) clearTimeout(idleResetTimer);
+    stageHandle?.dispose();
+    stageHandle = null;
+    flingHandle?.dispose();
+    flingHandle = null;
 
     modeCanvasBtn.setAttribute('aria-pressed', String(mode === 'canvas'));
     modeSequenceBtn.setAttribute('aria-pressed', String(mode === 'sequence'));
-    cardTitle.textContent = mode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
-    cardHint.textContent =
-      mode === 'canvas'
-        ? 'Touch, trackpad pinch/scroll, pen, mouse, or keyboard'
-        : 'Press & hold 300ms to lift, then drag or flick without lifting';
+    modeFlingBtn.setAttribute('aria-pressed', String(mode === 'fling'));
+
+    const isFling = mode === 'fling';
+    stage.hidden = isFling;
+    flingPane.hidden = !isFling;
+    if (controlsDisclosure) {
+      controlsDisclosure.open = false;
+      controlsDisclosure.dataset['inactive'] = String(isFling);
+    }
+
     modeDesc.replaceChildren();
     if (mode === 'canvas') {
       const c1 = document.createElement('code');
@@ -413,26 +584,82 @@ function mountHeroDemo(): () => void {
       const c3 = document.createElement('code');
       c3.textContent = 'quickScale';
       modeDesc.append(c1, ' + ', c2, ' + ', c3);
-    } else {
+    } else if (mode === 'sequence') {
       const c1 = document.createElement('code');
       c1.textContent = 'sequence(hold({ delayMs: 300 }), simultaneous(pan, swipe))';
       modeDesc.append(c1);
+    } else {
+      const c1 = document.createElement('code');
+      c1.textContent = "pan({ axis: 'x' })";
+      const c2 = document.createElement('code');
+      c2.textContent = 'rubberBand()';
+      const c3 = document.createElement('code');
+      c3.textContent = 'decayHitBoundary()';
+      const c4 = document.createElement('code');
+      c4.textContent = 'Spring';
+      modeDesc.append(c1, ' + ', c2, ' + ', c3, ' + ', c4);
     }
+
+    if (isFling) {
+      measureTrack();
+      rawPuckPos = 0;
+      renderPuck(0, 0);
+      setHud('Drag past a wall or flick the puck', 'idle', 'idle');
+
+      flingHandle = attachSurface(flingTrack, {
+        plugins: [rafSchedulePlugin()],
+        projector: trackProjector,
+        gestures: [
+          pan({
+            axis: 'x',
+            slopPx: 3,
+            onStart: () => {
+              isDraggingPuck = true;
+              stopFlingAnim();
+              rawPuckPos = displayPuckPos;
+            },
+            onChange: (e) => {
+              rawPuckPos += e.deltaX;
+              const next = applyRubberBand(rawPuckPos);
+              renderPuck(next, e.vx);
+              const over = next > trackLimit || next < -trackLimit;
+              setHud(over ? 'Overscroll rubber-banding' : 'Dragging puck', 'changed', 'active');
+            },
+            onEnd: (e) => {
+              isDraggingPuck = false;
+              launchFling(e.vx);
+            },
+            onCancel: () => {
+              isDraggingPuck = false;
+              runPuckSpring(Math.max(-trackLimit, Math.min(trackLimit, displayPuckPos)), 0, 'Cancelled');
+            },
+          }),
+        ],
+      });
+      return;
+    }
+
+    pose = { ...ZERO_POSE };
+    renderPose();
+    cardTitle.textContent = mode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
+    cardHint.textContent =
+      mode === 'canvas'
+        ? 'Touch, trackpad, mouse, or pen'
+        : 'Press & hold 300ms to lift, then drag or flick';
     setHud(
       mode === 'canvas'
-        ? 'Ready — drag, swipe, pinch, tap, or scroll'
+        ? 'Drag, flick, pinch, rotate, double-tap, or scroll'
         : 'Hold 300ms to lift card, then drag or flick',
       'idle',
       'idle',
     );
 
-    handle?.dispose();
     stageWidth = stage.clientWidth;
     stageHeight = stage.clientHeight;
-    handle = attachSurface(stage, {
+    stageHandle = attachSurface(stage, {
       plugins: [rafSchedulePlugin()],
       projector: stageProjector,
-      gestures: buildGestures(),
+      gestures: buildStageGestures(mode),
       onFrame: (frame) => {
         if (frame.kind === 'direct') {
           activeContacts = frame.active;
@@ -444,7 +671,13 @@ function mountHeroDemo(): () => void {
 
   modeCanvasBtn.addEventListener('click', () => mountMode('canvas'));
   modeSequenceBtn.addEventListener('click', () => mountMode('sequence'));
+  modeFlingBtn.addEventListener('click', () => mountMode('fling'));
+
   resetBtn.addEventListener('click', () => {
+    if (mode === 'fling') {
+      runPuckSpring(0, 0, 'Reset to center');
+      return;
+    }
     clearHoldStyles();
     cardTitle.textContent = mode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
     setHud('Reset to origin', 'idle', 'idle');
@@ -452,22 +685,30 @@ function mountHeroDemo(): () => void {
     springToRest();
   });
 
-  // WCAG 2.2 SC 2.5.1 & 2.5.7: Single-pointer button equivalents routed synchronously via handle.trigger()
+  // Fling impulse buttons
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-fling-action]')) {
+    btn.addEventListener('click', () => {
+      if (mode !== 'fling') return;
+      const dir = btn.dataset['flingAction'] === 'left' ? -1 : 1;
+      launchFling(dir * 2200);
+    });
+  }
+
+  // Single-pointer transform buttons inside the Controls disclosure (WCAG 2.2 SC 2.5.1 & 2.5.7)
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-hero-action]')) {
     btn.addEventListener('click', (ev) => {
-      if (!handle) return;
+      if (!stageHandle) return;
       const action = btn.dataset['heroAction'];
       let handled = false;
-      if (action === 'pan-left') handled = handle.trigger({ action: 'nudge', deltaX: -24 }, ev);
-      else if (action === 'pan-right') handled = handle.trigger({ action: 'nudge', deltaX: 24 }, ev);
-      else if (action === 'pan-up') handled = handle.trigger({ action: 'nudge', deltaY: -24 }, ev);
-      else if (action === 'pan-down') handled = handle.trigger({ action: 'nudge', deltaY: 24 }, ev);
-      else if (action === 'zoom-in') handled = handle.trigger({ action: 'zoom', scaleFactor: 1.2 }, ev);
-      else if (action === 'zoom-out') handled = handle.trigger({ action: 'zoom', scaleFactor: 1 / 1.2 }, ev);
-      else if (action === 'rot-cw') handled = handle.trigger({ action: 'rotate', deltaRotationRad: Math.PI / 12 }, ev);
-      else if (action === 'rot-ccw') handled = handle.trigger({ action: 'rotate', deltaRotationRad: -Math.PI / 12 }, ev);
+      if (action === 'pan-left') handled = stageHandle.trigger({ action: 'nudge', deltaX: -24 }, ev);
+      else if (action === 'pan-right') handled = stageHandle.trigger({ action: 'nudge', deltaX: 24 }, ev);
+      else if (action === 'pan-up') handled = stageHandle.trigger({ action: 'nudge', deltaY: -24 }, ev);
+      else if (action === 'pan-down') handled = stageHandle.trigger({ action: 'nudge', deltaY: 24 }, ev);
+      else if (action === 'zoom-in') handled = stageHandle.trigger({ action: 'zoom', scaleFactor: 1.2 }, ev);
+      else if (action === 'zoom-out') handled = stageHandle.trigger({ action: 'zoom', scaleFactor: 1 / 1.2 }, ev);
+      else if (action === 'rot-cw') handled = stageHandle.trigger({ action: 'rotate', deltaRotationRad: Math.PI / 12 }, ev);
+      else if (action === 'rot-ccw') handled = stageHandle.trigger({ action: 'rotate', deltaRotationRad: -Math.PI / 12 }, ev);
 
-      // Sequence mode omits pinch/rotate recognizers, so apply zoom/rotate directly when trigger() reports unhandled
       if (!handled) {
         cancelSpring();
         if (action === 'zoom-in') pose = { ...pose, scale: Math.min(3, pose.scale * 1.2) };
@@ -479,9 +720,9 @@ function mountHeroDemo(): () => void {
       const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
       if (!handled) {
         cardTitle.textContent = label;
-        setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)}) px`, 'changed', 'recognized');
+        setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)})`, 'changed', 'recognized');
       } else {
-        announcePolite(`${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}) px, ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`);
+        announcePolite(`${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`);
       }
     });
   }
@@ -491,8 +732,10 @@ function mountHeroDemo(): () => void {
   return () => {
     window.removeEventListener('resize', onResize);
     cancelSpring();
+    stopFlingAnim();
     if (idleResetTimer) clearTimeout(idleResetTimer);
-    handle?.dispose();
+    stageHandle?.dispose();
+    flingHandle?.dispose();
     unsubMotion();
   };
 }
@@ -523,10 +766,7 @@ function mountHeroInstallCopy(): void {
 
 function boot(): void {
   mountHeroInstallCopy();
-  mountHeroDemo();
-  mountCompositionDemo();
-  mountPhysicsDemo();
-  mountHeadlessDemo();
+  mountShowcase();
   const codeTabsRoot = document.getElementById('codeTabsRoot');
   if (codeTabsRoot) mountCodeTabs(codeTabsRoot);
 }
