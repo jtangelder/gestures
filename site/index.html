@@ -868,7 +868,7 @@
                 </caption>
                 <thead>
                   <tr>
-                    <th scope="col">Browser</th>
+                    <th scope="col">Platform</th>
                     <th scope="col">Baseline</th>
                     <th scope="col">Capabilities</th>
                   </tr>
@@ -891,11 +891,26 @@
                     </td>
                   </tr>
                   <tr>
-                    <th scope="row">Safari / iOS</th>
+                    <th scope="row">Safari (macOS)</th>
                     <td>≥ 16.4</td>
                     <td>
-                      Trackpad <code>GestureEvent</code> double-zoom suppression, Force Touch,
-                      <code>-webkit-touch-callout</code> policy
+                      Trackpad <code>GestureEvent</code> double-zoom suppression, Force Touch
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">iOS / iPadOS</th>
+                    <td>≥ 16.4</td>
+                    <td>
+                      Safari &amp; WKWebView, <code>-webkit-touch-callout</code> policy, Layer 2
+                      <code>touch-action</code> &amp; visual viewport handling
+                    </td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Android</th>
+                    <td>≥ 7.0</td>
+                    <td>
+                      Chrome &amp; WebView ≥ 114, Firefox ≥ 114, Pointer Events L3, native scroll
+                      &amp; <code>touch-action</code> arbitration
                     </td>
                   </tr>
                   <tr>
