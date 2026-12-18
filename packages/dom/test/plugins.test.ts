@@ -8,6 +8,7 @@ import {
   hoverSensor,
   inputGuardsPlugin,
   pointerSensor,
+  rafSchedulePlugin,
   reducedMotionPlugin,
   standardPlugins,
   surfacePolicyPlugin,
@@ -471,5 +472,45 @@ describe('AttachPlugins and hoverSensor', () => {
     el.dispatchEvent(pe('pointermove', 30, 50, 40, { pointerType: 'pen', buttons: 0 }));
     expect(frames).toHaveLength(1);
     el.remove();
+  });
+
+  it('rafSchedulePlugin flushes queued direct onChange before synchronous semantic nudges to preserve chronological order', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    const origCaf = window.cancelAnimationFrame;
+    window.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    window.cancelAnimationFrame = () => {
+      rafQueue.length = 0;
+    };
+
+    const timestamps: number[] = [];
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [rafSchedulePlugin()],
+      gestures: pan({
+        axis: 'both',
+        slopPx: 4,
+        onChange: (p) => timestamps.push(p.timeStamp),
+      }),
+    });
+
+    try {
+      el.dispatchEvent(pe('pointerdown', 100, 100, 10));
+      document.dispatchEvent(pe('pointermove', 112, 100, 20)); // began synchronously
+      document.dispatchEvent(pe('pointermove', 120, 100, 30)); // queued in rAF
+      handle.trigger({ action: 'nudge', deltaX: 5, deltaY: 0 }, { timeStamp: 40, isTrusted: true });
+      for (const cb of rafQueue.splice(0)) cb(50);
+      expect(timestamps).toEqual([20, 30, 40]);
+    } finally {
+      handle.dispose();
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+      el.remove();
+    }
   });
 });

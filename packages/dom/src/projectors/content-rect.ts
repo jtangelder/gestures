@@ -129,7 +129,8 @@ export function contentRectProjector(
       const localY = clientY - (boxTop + geom.y);
       const ix = localX / geom.scaleX;
       const iy = localY / geom.scaleY;
-      const inside = ix >= 0 && ix <= intrinsicW && iy >= 0 && iy <= intrinsicH;
+      const eps = 1e-9;
+      const inside = ix >= -eps && ix <= intrinsicW + eps && iy >= -eps && iy <= intrinsicH + eps;
       if (!inside && !clamp) return null;
       return {
         x: Math.min(intrinsicW, Math.max(0, ix)),

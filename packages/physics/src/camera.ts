@@ -1,5 +1,3 @@
-import { finiteOr, positiveOr } from './shared.js';
-
 export interface CameraState {
   readonly x: number;
   readonly y: number;
@@ -34,22 +32,23 @@ export function applyFocalTransform(
   delta: FocalDelta,
   bounds?: FocalBounds,
 ): CameraState {
-  const sScale = finiteOr(state.scale, 1);
-  const fx = finiteOr(delta.focalX, 0);
-  const fy = finiteOr(delta.focalY, 0);
-  const minS = Math.max(1e-4, finiteOr(bounds?.minScale, 1e-4));
-  const maxS = Math.max(minS, finiteOr(bounds?.maxScale, Infinity));
-  const dr = finiteOr(delta.deltaRotationRad, 0);
-  const scale = Math.min(maxS, Math.max(minS, sScale * positiveOr(delta.deltaScale, 1)));
-  const ratio = sScale > 0 ? scale / sScale : 1;
+  const sScale = state.scale > 0 ? state.scale : 1;
+  const fx = delta.focalX;
+  const fy = delta.focalY;
+  const minS = Math.max(1e-4, bounds?.minScale ?? 1e-4);
+  const maxS = Math.max(minS, bounds?.maxScale ?? Infinity);
+  const dr = delta.deltaRotationRad ?? 0;
+  const dScale = delta.deltaScale !== undefined && delta.deltaScale > 0 ? delta.deltaScale : 1;
+  const scale = Math.min(maxS, Math.max(minS, sScale * dScale));
+  const ratio = scale / sScale;
   const c = Math.cos(dr);
   const s = Math.sin(dr);
-  const vx = finiteOr(state.x, 0) - finiteOr(delta.prevFocalX, fx);
-  const vy = finiteOr(state.y, 0) - finiteOr(delta.prevFocalY, fy);
+  const vx = state.x - (delta.prevFocalX ?? fx);
+  const vy = state.y - (delta.prevFocalY ?? fy);
   return {
     x: fx + (vx * c - vy * s) * ratio,
     y: fy + (vx * s + vy * c) * ratio,
     scale,
-    rotationRad: finiteOr(state.rotationRad, 0) + dr,
+    rotationRad: state.rotationRad + dr,
   };
 }

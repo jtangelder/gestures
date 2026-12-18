@@ -44,11 +44,13 @@ function contact(epoch: number, x: number, y: number, t = 0): DirectContact {
 }
 
 describe('Core branch & edge-case coverage', () => {
-  it('covers VelocityEngine edge cases: NaN inputs, singular det, wlsq2 age brackets, empty endSample', () => {
+  it('covers VelocityEngine edge cases: out-of-order timestamps, singular det, wlsq2 age brackets, empty endSample', () => {
     const ve = new VelocityEngine({ strategy: wlsq2Central(), minSpeedPxPerSec: 0 });
     ve.endSample(10); // empty no-op
-    ve.addSample(Number.NaN, 0, 0);
+    ve.addSample(20, 0, 0);
+    ve.addSample(10, 50, 0); // out-of-order dt < 0 ignored cleanly
     expect(ve.compute().speed).toBe(0);
+    ve.reset();
 
     // Cover all wlsq2Central age brackets: >60ms, 50-60ms, 10-50ms, <10ms
     const times = [0, 20, 35, 50, 65, 80, 92, 98];

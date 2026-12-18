@@ -30,7 +30,7 @@ interface LeaseEntry {
 }
 
 interface RootLockState {
-  refs: number;
+  readonly holders: Set<PolicyStack>;
   savedUserSelect: SavedProp;
   savedWebkitSelect: SavedProp;
   ac: AbortController;
@@ -97,10 +97,11 @@ function applyOrRestoreProp(
 }
 
 /**
- * Ref-counted per-Document root selection lock on `document.documentElement` (W108 / W109 / T71 / T72):
- * prevents off-surface mouse drag sweeps from highlighting sibling document text, with fail-safe release on blur/pagehide/hide.
+ * Per-Document root selection lock on `document.documentElement` (W108 / W109 / T71 / T72):
+ * tracks active PolicyStack holders in a Set so off-surface drags never highlight sibling text,
+ * and fail-safe release on blur/pagehide/hide clears every holder cleanly without stale ref-count drift.
  */
-function setRootSelectionLock(doc: Document | null | undefined, acquire: boolean): void {
+function setRootSelectionLock(doc: Document | null | undefined, holder: PolicyStack, acquire: boolean): void {
   if (!doc || !doc.documentElement) return;
   const root = doc.documentElement;
   let state = ROOT_SELECTION_LOCKS.get(doc);
@@ -110,7 +111,7 @@ function setRootSelectionLock(doc: Document | null | undefined, acquire: boolean
       const style = root.style;
       const ac = new AbortController();
       state = {
-        refs: 0,
+        holders: new Set(),
         savedUserSelect: [style.getPropertyValue('user-select'), style.getPropertyPriority('user-select')],
         savedWebkitSelect: [style.getPropertyValue('-webkit-user-select'), style.getPropertyPriority('-webkit-user-select')],
         ac,
@@ -132,7 +133,8 @@ function setRootSelectionLock(doc: Document | null | undefined, acquire: boolean
       const forceRelease = () => {
         const cur = ROOT_SELECTION_LOCKS.get(doc);
         if (!cur) return;
-        cur.refs = 0;
+        for (const h of cur.holders) h.rootLockDoc = null;
+        cur.holders.clear();
         releaseRootLock(doc, cur);
       };
       const win = doc.defaultView;
@@ -148,10 +150,10 @@ function setRootSelectionLock(doc: Document | null | undefined, acquire: boolean
         { passive: true, signal: ac.signal },
       );
     }
-    state.refs++;
+    state.holders.add(holder);
   } else if (state) {
-    state.refs = Math.max(0, state.refs - 1);
-    if (state.refs === 0) releaseRootLock(doc, state);
+    state.holders.delete(holder);
+    if (state.holders.size === 0) releaseRootLock(doc, state);
   }
 }
 
@@ -309,7 +311,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
       stack.rightDragTimer = null;
     }
     if (stack.rootLockDoc) {
-      setRootSelectionLock(stack.rootLockDoc, false);
+      setRootSelectionLock(stack.rootLockDoc, stack, false);
       stack.rootLockDoc = null;
     }
     syncTouchScrollGuard(el, stack, false);
@@ -403,9 +405,9 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   // W108 / W109 / T72 / W119: Hold per-Document root selection lock on the exact Document where acquired
   const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;
   if (targetDoc !== stack.rootLockDoc) {
-    if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, false);
+    if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, stack, false);
     stack.rootLockDoc = targetDoc;
-    if (targetDoc) setRootSelectionLock(targetDoc, true);
+    if (targetDoc) setRootSelectionLock(targetDoc, stack, true);
   }
 
   // W73: Suppress Safari -webkit-user-drag on images/links when native drag suppression is active

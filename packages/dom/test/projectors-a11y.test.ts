@@ -196,4 +196,18 @@ describe('A11ySensor (Task 17)', () => {
     handle.dispose();
     el.remove();
   });
+
+  it('accepts exact rendered border coordinates in contentRectProjector despite IEEE-754 rounding', async () => {
+    const { computeContentRect, contentRectProjector } = await import('../src/projectors/content-rect.js');
+    const el = document.createElement('div');
+    el.getBoundingClientRect = () =>
+      ({ left: 20, top: 30, width: 40, height: 40, right: 60, bottom: 70, x: 20, y: 30, toJSON: () => ({}) }) as DOMRect;
+    const proj = contentRectProjector(el, { fit: 'contain', intrinsicWidth: 1062, intrinsicHeight: 40 });
+    const rect = computeContentRect(40, 40, 1062, 40, 'contain');
+    const bottomEdgeY = 30 + rect.y + rect.height;
+    const hit = proj.projectPoint(20 + rect.x, bottomEdgeY, false);
+    expect(hit).not.toBeNull();
+    expect(hit?.x).toBeCloseTo(0, 5);
+    expect(hit?.y).toBeCloseTo(40, 5);
+  });
 });

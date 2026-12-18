@@ -1060,4 +1060,160 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
       await cdp.detach();
     }
   });
+
+  test('fuzzes nested parent + child attachSurface() cross-tree arbitration (1F child pan, orthogonal parent pan, and 1F->2F pinch escalation) in real Chromium', async ({
+    page,
+  }) => {
+    const runs = resolveFuzzRuns(8, true);
+    test.setTimeout(Math.max(60_000, runs * 3_500));
+
+    await page.setViewportSize({ width: 420, height: 520 });
+    await page.setContent(`
+      <div id="parent" style="width:340px;height:340px;margin:16px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
+        <div id="child" style="width:200px;height:200px;background:#94a3b8;"></div>
+      </div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+
+    // Mount real nested attachSurface() on both parent (2D pan + pinch) and child (horizontal-only pan)
+    await page.evaluate(() => {
+      const { core, recognizers, dom } = (window as unknown as {
+        __G: {
+          core: { simultaneous: (...n: unknown[]) => unknown };
+          recognizers: { pan: (o?: Record<string, unknown>) => unknown; pinch: (o?: Record<string, unknown>) => unknown };
+          dom: {
+            attachSurface: (el: Element, opts: Record<string, unknown>) => { dispose(): void; session: { isActive: boolean; cancelAll(r: string): void } };
+          };
+        };
+      }).__G;
+      const parentEl = document.getElementById('parent');
+      const childEl = document.getElementById('child');
+      if (!parentEl || !childEl) throw new Error('missing nested test elements');
+      const log: Array<{ owner: 'parent' | 'child'; kind: string; state: string }> = [];
+      let stopPropViolations = 0;
+
+      // Verify zero stopPropagation() on pointerdown bubbling to parent
+      parentEl.addEventListener('pointerdown', () => {
+        /* listener confirms pointerdown always bubbles */
+      });
+
+      const parentHandle = dom.attachSurface(parentEl, {
+        gestures: core.simultaneous(recognizers.pan({ id: 'p-pan', axis: 'both', slopPx: 10 }), recognizers.pinch({ id: 'p-pinch', scaleSlop: 0.08, slopPx: 8 })),
+        onEmit: (ev: { kind: string; state: string }) => log.push({ owner: 'parent', kind: ev.kind, state: ev.state }),
+      });
+      const childHandle = dom.attachSurface(childEl, {
+        gestures: recognizers.pan({ id: 'c-pan', axis: 'x', slopPx: 8 }),
+        onEmit: (ev: { kind: string; state: string }) => log.push({ owner: 'child', kind: ev.kind, state: ev.state }),
+      });
+
+      (window as unknown as Record<string, unknown>)['__NESTED'] = {
+        clear() {
+          if (parentHandle.session.isActive) parentHandle.session.cancelAll('reconfigured');
+          if (childHandle.session.isActive) childHandle.session.cancelAll('reconfigured');
+          log.length = 0;
+          stopPropViolations = 0;
+        },
+        async collect() {
+          const deadline = performance.now() + 300;
+          while ((parentHandle.session.isActive || childHandle.session.isActive) && performance.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 16));
+          }
+          return {
+            log: log.slice(),
+            parentActive: parentHandle.session.isActive,
+            childActive: childHandle.session.isActive,
+            stopPropViolations,
+          };
+        },
+        dispose() {
+          childHandle.dispose();
+          parentHandle.dispose();
+        },
+      };
+    });
+
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const arbNestedIntent = fc.oneof(
+        fc.record({ kind: fc.constant('child_horiz' as const), dist: fc.integer({ min: 50, max: 90 }), sign: fc.constantFrom(-1, 1) }),
+        fc.record({ kind: fc.constant('parent_vert' as const), dist: fc.integer({ min: 55, max: 95 }), sign: fc.constantFrom(-1, 1) }),
+        fc.record({ kind: fc.constant('escalate_2f' as const), expandPx: fc.integer({ min: 35, max: 65 }) }),
+      );
+
+      await fc.assert(
+        fc.asyncProperty(arbNestedIntent, async (intent) => {
+          await page.evaluate(() => (window as unknown as { __NESTED: { clear(): void } }).__NESTED.clear());
+
+          const actions: TraceAction[] = [];
+          if (intent.kind === 'child_horiz') {
+            // 1F horizontal drag inside #child -> child claims and parent MUST NOT pan!
+            actions.push({ kind: 'down', id: 1, x: 170, y: 170, pointerType: 'touch' });
+            for (let i = 1; i <= 5; i++) {
+              actions.push({ kind: 'wait', ms: 16 });
+              actions.push({ kind: 'move', id: 1, x: Math.round(170 + (intent.sign * intent.dist * i) / 5), y: 170, pointerType: 'touch' });
+            }
+            actions.push({ kind: 'wait', ms: 20 });
+            actions.push({ kind: 'up', id: 1, x: 170 + intent.sign * intent.dist, y: 170, pointerType: 'touch' });
+          } else if (intent.kind === 'parent_vert') {
+            // 1F vertical drag inside #child -> child's x-only pan fails, parent's 2D pan claims!
+            actions.push({ kind: 'down', id: 1, x: 170, y: 170, pointerType: 'touch' });
+            for (let i = 1; i <= 5; i++) {
+              actions.push({ kind: 'wait', ms: 16 });
+              actions.push({ kind: 'move', id: 1, x: 170, y: Math.round(170 + (intent.sign * intent.dist * i) / 5), pointerType: 'touch' });
+            }
+            actions.push({ kind: 'wait', ms: 20 });
+            actions.push({ kind: 'up', id: 1, x: 170, y: 170 + intent.sign * intent.dist, pointerType: 'touch' });
+          } else {
+            // 1F horizontal pan starts on #child, then 2nd finger joins and pinches -> escalates to parent!
+            actions.push({ kind: 'down', id: 1, x: 140, y: 170, pointerType: 'touch' });
+            actions.push({ kind: 'wait', ms: 16 });
+            actions.push({ kind: 'move', id: 1, x: 165, y: 170, pointerType: 'touch' });
+            actions.push({ kind: 'wait', ms: 16 });
+            actions.push({ kind: 'down', id: 2, x: 205, y: 170, pointerType: 'touch' });
+            for (let i = 1; i <= 4; i++) {
+              actions.push({ kind: 'wait', ms: 16 });
+              const d = Math.round((intent.expandPx * i) / 4);
+              actions.push({ kind: 'move', id: 1, x: 165 - d, y: 170, pointerType: 'touch' });
+              actions.push({ kind: 'move', id: 2, x: 205 + d, y: 170, pointerType: 'touch' });
+            }
+            actions.push({ kind: 'wait', ms: 20 });
+            actions.push({ kind: 'up', id: 2, pointerType: 'touch' });
+            actions.push({ kind: 'up', id: 1, pointerType: 'touch' });
+          }
+
+          await runCdpTrace(cdp, page, '#parent', actions, { settleMs: 40 });
+          const res = await page.evaluate(() =>
+            (window as unknown as {
+              __NESTED: { collect(): Promise<{ log: Array<{ owner: string; kind: string; state: string }>; parentActive: boolean; childActive: boolean }> };
+            }).__NESTED.collect(),
+          );
+
+          expect(res.parentActive).toBe(false);
+          expect(res.childActive).toBe(false);
+          const has = (owner: string, kind: string, state: string) =>
+            res.log.some((e) => e.owner === owner && e.kind === kind && e.state === state);
+
+          if (intent.kind === 'child_horiz') {
+            expect(has('child', 'pan', 'began')).toBe(true);
+            expect(has('child', 'pan', 'ended')).toBe(true);
+            expect(has('parent', 'pan', 'began')).toBe(false);
+          } else if (intent.kind === 'parent_vert') {
+            expect(has('child', 'pan', 'began')).toBe(false);
+            expect(has('parent', 'pan', 'began')).toBe(true);
+            expect(has('parent', 'pan', 'ended')).toBe(true);
+          } else {
+            // Escalation: child began on 1F horizontal pan, then parent pinch preempted child cleanly!
+            expect(has('child', 'pan', 'began')).toBe(true);
+            expect(has('child', 'pan', 'cancelled')).toBe(true);
+            expect(has('parent', 'pinch', 'began')).toBe(true);
+            expect(has('parent', 'pinch', 'ended')).toBe(true);
+          }
+        }),
+        fuzzOptions(runs, { cdp: true, seedOffset: 107 }),
+      );
+    } finally {
+      await page.evaluate(() => (window as unknown as { __NESTED?: { dispose(): void } }).__NESTED?.dispose());
+      await cdp.detach();
+    }
+  });
 });

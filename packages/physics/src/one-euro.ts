@@ -1,4 +1,4 @@
-import { isFin, nonNegOr, positiveOr, TAU } from './shared.js';
+import { TAU } from './shared.js';
 
 export interface OneEuroFilter2DOptions {
   readonly minCutoff?: number;
@@ -17,7 +17,7 @@ export interface FilteredPoint {
   readonly y: number;
 }
 
-/** Vector-coupled isotropic 2D 1-Euro low-pass filter with dt <= 0 and tiny-dt overflow guards. */
+/** Vector-coupled isotropic 2D 1-Euro low-pass filter with dt <= 0 and division-free high-rate stability. */
 export class OneEuroFilter2D {
   #minC: number;
   #beta: number;
@@ -30,35 +30,33 @@ export class OneEuroFilter2D {
   #dy = 0;
 
   constructor(options: OneEuroFilter2DOptions = {}) {
-    this.#minC = positiveOr(options.minCutoff, 1.0);
-    this.#beta = nonNegOr(options.beta, 0.007);
-    this.#dC = positiveOr(options.dCutoff, 1.0);
+    this.#minC = options.minCutoff !== undefined && options.minCutoff > 0 ? options.minCutoff : 1.0;
+    this.#beta = options.beta !== undefined && options.beta >= 0 ? options.beta : 0.007;
+    this.#dC = options.dCutoff !== undefined && options.dCutoff > 0 ? options.dCutoff : 1.0;
   }
 
   /** Filters a `{ x, y, timeStamp }` sample (timeStamp in ms) without mutating the input. */
   filter(sample: FilterSample): FilteredPoint {
     const { x, y, timeStamp } = sample;
-    if (isFin(timeStamp) && isFin(x) && isFin(y)) {
-      if (!this.#init) {
-        this.#init = true;
+    if (!this.#init) {
+      this.#init = true;
+      this.#t = timeStamp;
+      this.#x = x;
+      this.#y = y;
+      this.#dx = this.#dy = 0;
+    } else {
+      const dt = (timeStamp - this.#t) * 0.001;
+      if (dt > 0) {
+        // Division-free exact identity for low-pass derivative avoids (dx / dt) overflow on tiny dt
+        const kd = TAU * this.#dC;
+        const inv = 1 / (1 + kd * dt);
+        this.#dx = (this.#dx + kd * (x - this.#x)) * inv;
+        this.#dy = (this.#dy + kd * (y - this.#y)) * inv;
+        const r = TAU * (this.#minC + this.#beta * Math.hypot(this.#dx, this.#dy)) * dt;
+        const a = r > 0 ? 1 / (1 + 1 / r) : 0;
+        this.#x += a * (x - this.#x);
+        this.#y += a * (y - this.#y);
         this.#t = timeStamp;
-        this.#x = x;
-        this.#y = y;
-        this.#dx = this.#dy = 0;
-      } else {
-        const dt = (timeStamp - this.#t) * 0.001;
-        if (dt > 0) {
-          // Division-free exact identity for low-pass derivative avoids (dx / dt) overflow on tiny dt
-          const kd = TAU * this.#dC;
-          const inv = 1 / (1 + kd * dt);
-          this.#dx = (this.#dx + kd * (x - this.#x)) * inv;
-          this.#dy = (this.#dy + kd * (y - this.#y)) * inv;
-          const r = TAU * (this.#minC + this.#beta * Math.hypot(this.#dx, this.#dy)) * dt;
-          const a = r > 0 ? 1 / (1 + 1 / r) : 0;
-          this.#x += a * (x - this.#x);
-          this.#y += a * (y - this.#y);
-          this.#t = timeStamp;
-        }
       }
     }
     return { x: this.#x, y: this.#y };

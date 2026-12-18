@@ -214,6 +214,20 @@ export function rafSchedulePlugin(): AttachPlugin {
       },
     });
 
+    const flushRecognizer = (id: RecognizerId) => {
+      const queued = pendingChanges.get(id);
+      if (queued) {
+        pendingChanges.delete(id);
+        queued[1](queued[0]);
+      }
+    };
+
+    const nextDispatch = ctx.dispatch;
+    ctx.dispatch = (frame) => {
+      if (frame.kind === 'semantic' && frame.action !== 'cancel') flush();
+      return nextDispatch(frame);
+    };
+
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
       if (snapshot.state === 'cancelled') {
@@ -221,14 +235,18 @@ export function rafSchedulePlugin(): AttachPlugin {
         nextEmit(snapshot);
         return;
       }
-      // Run inner emit wrappers (e.g. coordinatorPlugin) BEFORE flushing queued onChange on 'ended'
-      // so denied arbitration clears pendingChanges before any callback fires, while accepted ends flush before onEnd.
+      // Run inner emit wrappers (e.g. coordinatorPlugin) BEFORE flushing queued onChange
+      // so denied arbitration clears pendingChanges before any callback fires, while accepted ends
+      // and synchronous semantic changes flush queued direct changes in strict chronological order.
       nextEmit(snapshot);
-      if (snapshot.state === 'ended' && !disposed) {
-        const queued = pendingChanges.get(snapshot.recognizerId);
-        if (queued) {
-          pendingChanges.delete(snapshot.recognizerId);
-          queued[1](queued[0]);
+      if (!disposed) {
+        if (snapshot.state === 'ended') {
+          flushRecognizer(snapshot.recognizerId);
+        } else if (
+          snapshot.state === 'changed' &&
+          (snapshot.payload as { readonly deviceKind?: string } | undefined)?.deviceKind === 'semantic'
+        ) {
+          flushRecognizer(snapshot.recognizerId);
         }
       }
     };

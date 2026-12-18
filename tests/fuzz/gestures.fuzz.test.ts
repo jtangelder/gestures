@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  asContactEpoch,
   exclusive,
   GestureSession,
   mergePolicies,
@@ -1205,6 +1206,129 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
         }
       }),
       fuzzOptions(80, { seedOffset: 30 }),
+    );
+  });
+
+  it('fuzzes pan({ axis: "lock", breakoutDistancePx }) rail-lock & breakout continuity and mouse buttons / allowCtrlPrimary routing', () => {
+    // 1. Real-life diagonal/curved drags on axis: 'lock' with breakoutDistancePx
+    fc.assert(
+      fc.property(
+        fc.constantFrom<'x' | 'y'>('x', 'y'),
+        fc.integer({ min: 15, max: 40 }), // breakoutDistancePx
+        fc.integer({ min: 30, max: 90 }), // primary leg distance
+        fc.integer({ min: 0, max: 80 }), // orthogonal veer distance
+        fc.constantFrom(-1, 1),
+        fc.constantFrom(-1, 1),
+        (firstAxis, breakoutPx, primaryDist, orthoDist, dirPrimary, dirOrtho) => {
+          const clock = createManualClock(0);
+          const rec = pan({ id: 'lock-pan', axis: 'lock', slopPx: 8, breakoutDistancePx: breakoutPx });
+          const oracle = new GestureOracle(rec);
+          const session = new GestureSession({ clock, gestures: rec, onEmit: oracle.onEmit });
+
+          try {
+            const x0 = 160;
+            const y0 = 160;
+            const actions: TraceAction[] = [{ kind: 'down', id: 1, x: x0, y: y0, pointerType: 'touch' }];
+            let cx = x0;
+            let cy = y0;
+            // Leg 1: move cleanly along firstAxis to establish rail lock
+            for (let i = 1; i <= 4; i++) {
+              actions.push({ kind: 'wait', ms: 16 });
+              cx = x0 + (firstAxis === 'x' ? dirPrimary * (primaryDist * i) / 4 : 0);
+              cy = y0 + (firstAxis === 'y' ? dirPrimary * (primaryDist * i) / 4 : 0);
+              actions.push({ kind: 'move', id: 1, x: cx, y: cy, pointerType: 'touch' });
+            }
+            // Leg 2: veer purely orthogonally by orthoDist (either staying locked or breaking out past breakoutPx & 45° cone)
+            const leg2StartX = cx;
+            const leg2StartY = cy;
+            for (let i = 1; i <= 5; i++) {
+              actions.push({ kind: 'wait', ms: 16 });
+              cx = leg2StartX + (firstAxis === 'y' ? dirOrtho * (orthoDist * i) / 5 : 0);
+              cy = leg2StartY + (firstAxis === 'x' ? dirOrtho * (orthoDist * i) / 5 : 0);
+              actions.push({ kind: 'move', id: 1, x: cx, y: cy, pointerType: 'touch' });
+            }
+            actions.push({ kind: 'wait', ms: 40 });
+            actions.push({ kind: 'up', id: 1, x: cx, y: cy, pointerType: 'touch' });
+
+            runCoreTrace(session, clock, actions, { autoFinish: true, settleMs: 60 });
+            oracle.assertAll({ checkQuiescence: true, session });
+
+            const ended = oracle.ofKind('pan', 'ended');
+            expect(ended).toHaveLength(1);
+            const payload = ended[0]?.event.payload as { totalX: number; totalY: number; lockedAxis?: string };
+            // While below breakout threshold, orthogonal total MUST stay strictly 0!
+            if (orthoDist < breakoutPx - 1) {
+              if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeLessThan(1e-6);
+              else expect(Math.abs(payload.totalX)).toBeLessThan(1e-6);
+            } else if (orthoDist > Math.max(breakoutPx, primaryDist) + 10) {
+              // Past both breakoutDistancePx and the 45° sticky-rail cone, orthogonal motion MUST break free smoothly!
+              if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeGreaterThan(5);
+              else expect(Math.abs(payload.totalX)).toBeGreaterThan(5);
+            }
+          } finally {
+            session.dispose();
+          }
+        },
+      ),
+      fuzzOptions(100, { seedOffset: 31 }),
+    );
+
+    // 2. Desktop mouse button routing (left / middle / right + macOS Ctrl+Left)
+    fc.assert(
+      fc.property(
+        fc.constantFrom<readonly number[]>([0], [1], [2], [0, 2]),
+        fc.constantFrom<0 | 1 | 2>(0, 1, 2),
+        fc.boolean(), // allowCtrlPrimary
+        fc.boolean(), // ctrlHeld
+        (allowedButtons, pressedButton, allowCtrlPrimary, ctrlHeld) => {
+          const clock = createManualClock(0);
+          const rec = pan({ id: 'mouse-pan', axis: 'both', slopPx: 8, buttons: allowedButtons, allowCtrlPrimary });
+          const oracle = new GestureOracle(rec);
+          const session = new GestureSession({ clock, gestures: rec, onEmit: oracle.onEmit });
+
+          try {
+            const buttonsMask = pressedButton === 0 ? 1 : pressedButton === 1 ? 4 : 2;
+            const mods = ctrlHeld ? 2 : 0; // MOD_CTRL = 2
+            const mk = (x: number, y: number, ts: number, active: boolean) => ({
+              epoch: asContactEpoch(1),
+              pointerId: 1,
+              deviceKind: 'mouse' as const,
+              isPrimary: true,
+              x,
+              y,
+              width: 1,
+              height: 1,
+              pressure: active ? 0.5 : 0,
+              hasPressure: false,
+              altitudeAngle: Math.PI / 2,
+              azimuthAngle: 0,
+              tiltX: 0,
+              tiltY: 0,
+              twist: 0,
+              tangentialPressure: 0,
+              button: pressedButton,
+              buttons: active ? buttonsMask : 0,
+              isEraser: false,
+              timeStamp: ts,
+              isTrusted: true,
+            });
+            const d0 = mk(100, 100, 10, true);
+            session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 10, active: [d0], changed: [d0], coalesced: [d0], predicted: [], isTrusted: true, modifiers: mods });
+            const d1 = mk(160, 110, 26, true);
+            session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 26, active: [d1], changed: [d1], coalesced: [d1], predicted: [], isTrusted: true, modifiers: mods });
+            const d2 = mk(160, 110, 42, false);
+            session.dispatch({ kind: 'direct', phase: 'up', timeStamp: 42, active: [], changed: [d2], coalesced: [d2], predicted: [], isTrusted: true, modifiers: mods });
+
+            oracle.assertAll({ checkQuiescence: true, session });
+            const shouldRecognize =
+              allowedButtons.includes(pressedButton) && !(pressedButton === 0 && ctrlHeld && !allowCtrlPrimary);
+            expect(oracle.ofKind('pan', 'began')).toHaveLength(shouldRecognize ? 1 : 0);
+          } finally {
+            session.dispose();
+          }
+        },
+      ),
+      fuzzOptions(80, { seedOffset: 32 }),
     );
   });
 });

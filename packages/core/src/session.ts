@@ -89,19 +89,7 @@ const isTerminal = (state: RecognizerState | undefined): state is 'failed' | 'ca
   state === 'failed' || state === 'cancelled';
 const isDone = (state: RecognizerState | undefined): boolean => state === 'ended' || isTerminal(state);
 
-/** Returns true iff n is finite and within safe CSS coordinate/delta bounds (< 1e9). */
-const isBounded = (n: number): boolean => Math.abs(n) < 1e9;
-const allValid = (list: readonly DirectContact[]): boolean =>
-  list.every((c) => isBounded(c.x) && isBounded(c.y) && Number.isFinite(c.width + c.height + c.pressure));
 const allTrusted = (list: readonly DirectContact[]): boolean => list.every((c) => c.isTrusted);
-
-/** Rejects hostile NaN/Infinity/out-of-bounds numbers on all frames except cancel. */
-const isValidFrame = (frame: InputFrame, isCancel: boolean): boolean =>
-  Number.isFinite(frame.timeStamp) &&
-  (frame.kind === 'direct'
-    ? allValid(frame.active) &&
-      (isCancel || (allValid(frame.changed) && allValid(frame.coalesced) && allValid(frame.predicted)))
-    : isCancel || Object.entries(frame).every(([k, v]) => typeof v !== 'number' || k === 'timeStamp' || isBounded(v)));
 
 const sameAdj = (a: readonly ReadonlySet<number>[], b: readonly ReadonlySet<number>[]): boolean =>
   a.every((set, i) => {
@@ -541,10 +529,6 @@ export class GestureSession {
           const isSemantic = frame.kind === 'semantic';
           const phase = 'phase' in frame ? frame.phase : '';
           const isEndPhase = phase === 'up' || phase === 'end' || phase === 'cancel';
-          if (!isValidFrame(frame, phase === 'cancel')) {
-            if (isEndPhase) stopAll('platform-cancel');
-            return false;
-          }
           if (frame.timeStamp >= lastTime) clockOffset = (lastTime = frame.timeStamp) - clock.now();
 
           const frameTrusted = (lastTrusted =

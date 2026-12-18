@@ -134,7 +134,7 @@ export class VelocityEngine {
 
   constructor(options: VelocityEngineOptions = {}) {
     const minOr = (v: number | undefined, min: number, fallback: number) =>
-      v !== undefined && Number.isFinite(v) && v >= min ? v : fallback;
+      v !== undefined && v >= min ? v : fallback;
     const strategy = options.strategy ?? lsq2Restricted();
     const horizonMs = options.horizonMs !== undefined && options.horizonMs > 0 ? options.horizonMs : 100;
     const stopMs = minOr(options.assumeStoppedMs, 0, 40);
@@ -165,7 +165,6 @@ export class VelocityEngine {
     return Object.setPrototypeOf(
       {
         addSample(timeMs: number, x: number, y: number) {
-          if (!Number.isFinite(timeMs + x + y)) return;
           let slot = head;
           if (size > 0) {
             const dt = timeMs - lastTime;

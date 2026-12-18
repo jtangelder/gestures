@@ -272,4 +272,40 @@ describe('Ref-Counted SurfacePolicy (Task 13: T36, T37, T47, T53)', () => {
     expect(sAfter.defaultPrevented).toBe(false);
     el.remove();
   });
+
+  it('keeps post-blur root selection lock intact when a stale pre-blur surface deactivates', () => {
+    document.documentElement.style.setProperty('user-select', 'text', 'important');
+    const a = document.createElement('div');
+    const b = document.createElement('div');
+    document.body.append(a, b);
+
+    const leaseA = applySurfacePolicy(a, { claimPanX: true, suppressSelection: 'while-active' });
+    const leaseB = applySurfacePolicy(b, { claimPanX: true, suppressSelection: 'while-active' });
+
+    try {
+      // Surface A locks root selection, then window.blur force-releases the root lock
+      leaseA.setActive(true);
+      expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
+      window.dispatchEvent(new Event('blur'));
+      expect(document.documentElement.style.getPropertyValue('user-select')).toBe('text');
+
+      // Surface B starts a fresh drag after blur, then stale Surface A deactivates
+      leaseB.setActive(true);
+      expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
+      leaseA.setActive(false);
+      expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
+
+      // Only once Surface B finishes does root user-select restore with !important
+      leaseB.setActive(false);
+      expect(document.documentElement.style.getPropertyValue('user-select')).toBe('text');
+      expect(document.documentElement.style.getPropertyPriority('user-select')).toBe('important');
+    } finally {
+      leaseA.release();
+      leaseB.release();
+      a.remove();
+      b.remove();
+      document.documentElement.style.removeProperty('user-select');
+      document.documentElement.style.removeProperty('-webkit-user-select');
+    }
+  });
 });

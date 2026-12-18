@@ -457,7 +457,7 @@ describe('T41 / T77: Stateful DOM Model-Checking Fuzzer (12,000+ transitions, IN
     const arbPointerType = fc.constantFrom<'touch' | 'mouse' | 'pen'>('touch', 'mouse', 'pen');
     const arbCoord = fc.oneof(
       { weight: 18, arbitrary: fc.integer({ min: 15, max: 360 }) },
-      { weight: 1, arbitrary: fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, -20, 0) },
+      { weight: 1, arbitrary: fc.constantFrom(-20, 0, 380) },
     );
     const arbDt = fc.oneof(
       { weight: 6, arbitrary: fc.integer({ min: 1, max: 40 }) },

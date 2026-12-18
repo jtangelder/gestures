@@ -138,15 +138,16 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     expect(scaled.rotationRad).toBeCloseTo(Math.PI / 2, 5);
   });
 
-  it('ignores non-finite coordinates without poisoning geometry state', () => {
-    const geom = new MultiTouchGeometry();
-    geom.update([makeContact(1, 10, 10, 0)]);
-    const bad = geom.update([makeContact(1, Number.NaN, 20, 16)]);
-    expect(Number.isFinite(bad.totalX)).toBe(true);
-    expect(Number.isFinite(bad.deltaX)).toBe(true);
-    const recovered = geom.update([makeContact(1, 50, 50, 32)]);
-    expect(recovered.totalX).toBeCloseTo(40, 6);
-    expect(recovered.deltaX).toBeCloseTo(40, 6);
+  it('updates minSpanPx dynamically and tracks continuous translation across spread', () => {
+    const geom = new MultiTouchGeometry({ minSpanPx: 60 });
+    geom.update([makeContact(1, 100, 100, 0), makeContact(2, 130, 100, 0)]);
+    const held = geom.update([makeContact(1, 105, 100, 16), makeContact(2, 145, 100, 16)]);
+    expect(held.scale).toBe(1);
+    geom.setMinSpanPx(20);
+    const active = geom.update([makeContact(1, 105, 100, 32), makeContact(2, 185, 100, 32)]);
+    expect(active.scale).toBeCloseTo(80 / 30, 5);
+    const zoomed = geom.update([makeContact(1, 65, 100, 48), makeContact(2, 225, 100, 48)]);
+    expect(zoomed.scale).toBeCloseTo(160 / 30, 5);
   });
 
   it('computes rmsScale independently of Procrustes norm under 3-finger reflection', () => {

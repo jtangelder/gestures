@@ -28,9 +28,8 @@ export function projectLogicalAxes(
   };
 }
 
-/** Branch-free shortest signed angular delta mapped into (-pi, pi]; returns 0 for non-finite input. */
+/** Branch-free shortest signed angular delta mapped into (-pi, pi]. */
 export function shortestAngleDelta(deltaRad: number): number {
-  if (!Number.isFinite(deltaRad)) return 0;
   const twoPi = Math.PI * 2;
   const r = (((deltaRad + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
   return r === -Math.PI ? Math.PI : r;
@@ -43,8 +42,8 @@ export function tiltToSpherical(
 ): { readonly altitudeAngle: number; readonly azimuthAngle: number } {
   const d2r = Math.PI / 180;
   const twoPi = Math.PI * 2;
-  const tx = Number.isFinite(tiltX) ? Math.max(-90, Math.min(90, tiltX)) : 0;
-  const ty = Number.isFinite(tiltY) ? Math.max(-90, Math.min(90, tiltY)) : 0;
+  const tx = Math.max(-90, Math.min(90, tiltX));
+  const ty = Math.max(-90, Math.min(90, tiltY));
   if (Math.abs(tx) >= 90 || Math.abs(ty) >= 90) {
     const az = tx === 0 && ty === 0 ? 0 : (Math.atan2(ty, tx) + twoPi) % twoPi;
     return { altitudeAngle: 0, azimuthAngle: az };
@@ -63,12 +62,11 @@ export function sphericalToTilt(
 ): { readonly tiltX: number; readonly tiltY: number } {
   const halfPi = Math.PI / 2;
   const r2d = 180 / Math.PI;
-  const alt = Number.isFinite(altitudeAngle) ? Math.max(0, Math.min(halfPi, altitudeAngle)) : halfPi;
-  const az = Number.isFinite(azimuthAngle) ? azimuthAngle : 0;
+  const alt = Math.max(0, Math.min(halfPi, altitudeAngle));
   if (alt >= halfPi - 1e-6) return { tiltX: 0, tiltY: 0 };
   const tanAlt = Math.tan(alt);
-  const c = Math.cos(az);
-  const s = Math.sin(az);
+  const c = Math.cos(azimuthAngle);
+  const s = Math.sin(azimuthAngle);
   const rawX = Math.abs(c) <= 1e-6 ? 0 : Math.round(Math.atan2(c, tanAlt) * r2d);
   const rawY = Math.abs(s) <= 1e-6 ? 0 : Math.round(Math.atan2(s, tanAlt) * r2d);
   const clamp = (v: number) => {
@@ -148,7 +146,7 @@ function stats(pts: readonly { readonly x: number; readonly y: number }[]) {
   return { cx, cy, span: n >= 2 ? 2 * Math.sqrt(spp / n) : 0, spp };
 }
 
-const safeMinSpan = (v: number | undefined): number => (v !== undefined && Number.isFinite(v) && v >= 0 ? v : 16);
+const safeMinSpan = (v: number | undefined): number => (v !== undefined && v >= 0 ? v : 16);
 
 /** Anchor-rebased multi-touch kinematics using O(N) 2D Procrustes + isotropic RMS span. */
 export class MultiTouchGeometry {
@@ -206,9 +204,6 @@ export class MultiTouchGeometry {
     }
 
     const c = stats(sorted);
-    if (!Number.isFinite(c.cx + c.cy + c.spp)) {
-      return this.#snap(n, this.#acx, this.#acy, 0, 0, this.#aSpan, 1, 1, 0);
-    }
 
     if (!same) {
       // Preserve true translation of surviving contacts on batched finger join/lift before rebasing (zero centroid jump)
@@ -265,7 +260,7 @@ export class MultiTouchGeometry {
 
     if (n >= 2 && this.#aSpp >= minSpp && c.spp >= minSpp) {
       const rStep = this.#aSpan > 0 ? c.span / this.#aSpan : 1;
-      if (Number.isFinite(rStep) && rStep > 0) {
+      if (rStep > 0) {
         const next = this.#brms * rStep;
         drms = this.#lrms > 0 ? next / this.#lrms : 1;
         this.#lrms = next;
@@ -285,7 +280,7 @@ export class MultiTouchGeometry {
       }
       const norm = Math.hypot(dotSum, crossSum);
       const stepScale = norm / this.#aSpp;
-      if (Number.isFinite(stepScale) && stepScale > 0) {
+      if (stepScale > 0) {
         const nextScale = this.#bs * stepScale;
         ds = this.#ls > 0 ? nextScale / this.#ls : 1;
         this.#ls = nextScale;

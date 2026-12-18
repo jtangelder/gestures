@@ -1,4 +1,4 @@
-import { finiteOr, isFin, nonNegOr, TAU } from './shared.js';
+import { TAU } from './shared.js';
 
 export interface SpringPreset {
   readonly durationMs: number;
@@ -45,15 +45,15 @@ export class Spring {
   #reduced: boolean;
 
   constructor(options: SpringOptions) {
-    const durMs = Math.min(1e9, Math.max(0.1, finiteOr(options.durationMs, 500)));
-    const bounce = Math.min(0.99, Math.max(-0.99, finiteOr(options.bounce, 0)));
+    const durMs = Math.max(0.1, options.durationMs ?? 500);
+    const bounce = Math.min(0.99, Math.max(-0.99, options.bounce ?? 0));
     this.#w0 = TAU / (durMs * 0.001);
     this.#zeta = bounce >= 0 ? 1 - bounce : 1 / (1 + bounce);
-    this.#from = finiteOr(options.from, 0);
-    this.#to = finiteOr(options.to, 0);
-    this.#v0 = finiteOr(options.velocity, 0);
-    this.#eps = nonNegOr(options.precision, 1e-2);
-    this.#veps = nonNegOr(options.velocityPrecision, 1e-1);
+    this.#from = options.from;
+    this.#to = options.to;
+    this.#v0 = options.velocity ?? 0;
+    this.#eps = options.precision !== undefined && options.precision >= 0 ? options.precision : 1e-2;
+    this.#veps = options.velocityPrecision !== undefined && options.velocityPrecision >= 0 ? options.velocityPrecision : 1e-1;
     this.#reduced = options.reducedMotion ?? false;
   }
 
@@ -71,8 +71,7 @@ export class Spring {
     if (!this.#reduced) {
       const y0 = this.#from - to;
       const v0 = this.#v0;
-      // Also catches NaN safely without entering transcendental evaluation
-      if (!(timeMs > 0)) {
+      if (timeMs <= 0) {
         y = y0;
         v = v0;
       } else {
@@ -113,7 +112,7 @@ export class Spring {
       }
     }
 
-    if (!isFin(y) || !isFin(v) || (Math.abs(y) <= this.#eps && Math.abs(v) <= this.#veps)) {
+    if (Math.abs(y) <= this.#eps && Math.abs(v) <= this.#veps) {
       return { value: to, velocity: 0, done: true };
     }
     return { value: to + y, velocity: v, done: false };
@@ -126,7 +125,7 @@ export class Spring {
   retarget(nextTo: number, atTimeMs: number, velocity?: number): void {
     const cur = this.evaluate(atTimeMs);
     this.#from = cur.value;
-    this.#v0 = finiteOr(velocity, cur.velocity);
-    if (isFin(nextTo)) this.#to = nextTo;
+    this.#v0 = velocity ?? cur.velocity;
+    this.#to = nextTo;
   }
 }
