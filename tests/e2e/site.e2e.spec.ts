@@ -167,9 +167,9 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   // Gestures & combinators reference lists all 11 recognizers + 5 combinators/wrappers
   expect(await page.locator('#gestures .ref-row').count()).toBe(16);
 
-  // Accessible Quick Start tabs: click + keyboard ArrowRight across all 5 tabs
+  // Accessible Quick Start tabs: click + keyboard ArrowRight across all 6 tabs
   const tabs = page.locator('#codeTabsRoot [role="tab"]');
-  expect(await tabs.count()).toBe(5);
+  expect(await tabs.count()).toBe(6);
   const seqTab = tabs.nth(1);
   await seqTab.click();
   await expect(seqTab).toHaveAttribute('aria-selected', 'true');
@@ -180,9 +180,14 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await expect(page.locator('#qs-panel-physics')).toContainText('withPhysics');
   await tabs.nth(2).press('ArrowRight');
   await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#qs-panel-react')).toBeVisible();
+  await expect(page.locator('#qs-panel-no-mouse')).toBeVisible();
+  await expect(page.locator('#qs-panel-no-mouse')).toContainText('allowedDeviceKinds');
+  await expect(page.locator('#qs-panel-no-mouse')).toContainText('pointerSensor');
   await tabs.nth(3).press('ArrowRight');
   await expect(tabs.nth(4)).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('#qs-panel-react')).toBeVisible();
+  await tabs.nth(4).press('ArrowRight');
+  await expect(tabs.nth(5)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-headless')).toBeVisible();
 
   // Verify responsive Pixel 10 layout (412x915): zero overflow, zero tab clipping, zero layout jumps
@@ -237,8 +242,8 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   expect(Math.abs(duringFling.hudHeight - baseline.hudHeight)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(trackDuring - trackBefore)).toBeLessThanOrEqual(0.5);
 
-  // Switching all 5 Quick Start code tabs must not shift sections below
-  for (let i = 0; i < 5; i++) {
+  // Switching all 6 Quick Start code tabs must not shift sections below
+  for (let i = 0; i < 6; i++) {
     await tabs.nth(i).click();
     const afterTab = await readLayout();
     expect(Math.abs(afterTab.gesturesTop - baseline.gesturesTop)).toBeLessThanOrEqual(0.5);

@@ -876,11 +876,8 @@ a {
 
 .tablist-wrap {
   position: relative;
-  display: flex;
-  overflow-x: auto;
-  scroll-snap-type: inline proximity;
-  gap: 0;
-  padding-inline: 0.35rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   background: var(--surface);
   border-block-end: 1px solid var(--border);
   scrollbar-width: none;
@@ -892,28 +889,20 @@ a {
 
 .tab-btn {
   position: relative;
-  flex: none;
-  scroll-snap-align: start;
   border: 0;
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: 0.81rem;
+  font-size: 0.82rem;
   font-weight: 500;
-  padding: 0.7rem 0.44rem;
+  padding: 0.65rem 0.35rem;
+  text-align: center;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-@media (min-width: 520px) {
-  .tablist-wrap {
-    gap: 0.25rem;
-    padding-inline: 0.7rem;
-  }
-
-  .tab-btn {
-    font-size: 0.86rem;
-    padding: 0.7rem 0.68rem;
-  }
+.tab-btn:nth-child(-n + 3) {
+  border-block-end: 1px solid var(--border);
 }
 
 .tab-btn:hover {
@@ -928,10 +917,35 @@ a {
 .tab-btn[aria-selected='true']::after {
   content: '';
   position: absolute;
-  inset-inline: 0.35rem;
+  inset-inline: 0.65rem;
   inset-block-end: 0;
   block-size: 2px;
   background: var(--accent);
+}
+
+@media (min-width: 600px) {
+  .tablist-wrap {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: inline proximity;
+    gap: 0.25rem;
+    padding-inline: 0.7rem;
+  }
+
+  .tab-btn {
+    flex: none;
+    scroll-snap-align: start;
+    font-size: 0.86rem;
+    padding: 0.7rem 0.68rem;
+  }
+
+  .tab-btn:nth-child(-n + 3) {
+    border-block-end: 0;
+  }
+
+  .tab-btn[aria-selected='true']::after {
+    inset-inline: 0.35rem;
+  }
 }
 
 .tab-panel[hidden] {

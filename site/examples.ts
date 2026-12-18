@@ -86,6 +86,31 @@ attachSurface(canvasEl, {
 resetBtn.onclick = () => motion.animateTo({ x: 0, y: 0, scale: 1 });`,
   },
   {
+    id: 'no-mouse',
+    label: 'No Mouse',
+    install: 'pnpm add @gestures/dom @gestures/recognizers',
+    code: `import { attach, attachSurface, pointerSensor, simultaneous } from '@gestures/dom';
+import { pan, swipe } from '@gestures/recognizers';
+
+// Touch & stylus only — mouse keeps native clicks, text selection & wheel
+attachSurface(carouselEl, {
+  sensorOptions: {
+    pointer: { allowedDeviceKinds: ['touch', 'pen'] },
+    trackpad: false, // omit if you still want trackpad / wheel gestures
+  },
+  gestures: simultaneous(
+    pan({ axis: 'x', onChange: (e) => carousel.offset(e.totalX) }),
+    swipe({ directions: ['left', 'right'], onRecognize: (e) => carousel.step(e.direction) }),
+  ),
+});
+
+// Or with bare attach(): filter pointerSensor directly (e.g. touch-only)
+attach(cardEl, {
+  sensors: [pointerSensor({ allowedDeviceKinds: ['touch'] })],
+  gestures: swipe({ onRecognize: (e) => card.dismiss(e.direction) }),
+});`,
+  },
+  {
     id: 'react',
     label: 'React',
     install: 'pnpm add @gestures/dom @gestures/recognizers',
@@ -148,6 +173,8 @@ const KEYWORDS = new Set([
   'readonly',
   'as',
   'type',
+  'true',
+  'false',
 ]);
 
 const TOKEN_RE =
