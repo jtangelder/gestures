@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  asContactEpoch,
-  GestureSession,
-  type DirectContact,
-  type DirectContactFrame,
-} from '@gestures/core';
+import { asContactEpoch, GestureSession, type DirectContact, type DirectContactFrame } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
   asyncRecognizer,
@@ -14,47 +9,13 @@ import {
   withPalmGuard,
   type EdgePayload,
 } from '../src/index.js';
+import { makeContact, makeDirectFrame } from './helpers.js';
 
-function c(x: number, y: number, t: number, overrides: Partial<DirectContact> = {}): DirectContact {
-  return {
-    epoch: asContactEpoch(overrides.epoch ?? 1),
-    pointerId: overrides.pointerId ?? 1,
-    deviceKind: overrides.deviceKind ?? 'touch',
-    isPrimary: overrides.isPrimary ?? true,
-    x,
-    y,
-    width: overrides.width ?? 10,
-    height: overrides.height ?? 10,
-    pressure: 0.5,
-    hasPressure: false,
-    altitudeAngle: Math.PI / 2,
-    azimuthAngle: 0,
-    tiltX: 0,
-    tiltY: 0,
-    twist: 0,
-    tangentialPressure: 0,
-    button: 0,
-    buttons: 1,
-    isEraser: false,
-    timeStamp: t,
-    isTrusted: true,
-    ...overrides,
-  };
-}
+const c = (x: number, y: number, t: number, overrides: Partial<DirectContact> = {}): DirectContact =>
+  makeContact(x, y, t, overrides.epoch ?? 1, { pointerId: overrides.pointerId ?? 1, isPrimary: overrides.isPrimary ?? true, ...overrides });
 
-function df(phase: DirectContactFrame['phase'], t: number, contacts: DirectContact[]): DirectContactFrame {
-  return {
-    kind: 'direct',
-    phase,
-    timeStamp: t,
-    changed: contacts,
-    active: phase === 'up' || phase === 'cancel' ? [] : contacts,
-    coalesced: contacts,
-    predicted: [],
-    isTrusted: true,
-    modifiers: 0,
-  };
-}
+const df = (phase: DirectContactFrame['phase'], t: number, contacts: DirectContact[]): DirectContactFrame =>
+  makeDirectFrame(phase, t, phase === 'up' || phase === 'cancel' ? [] : contacts, contacts);
 
 describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
   it('edge respects safeInsets deadzone and activates only on inward drags from the configured edge', () => {

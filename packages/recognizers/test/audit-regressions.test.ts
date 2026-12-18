@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asContactEpoch,
   exclusive,
   GestureSession,
   race,
-  type DirectContact,
-  type DirectContactFrame,
   type IndirectPinchFrame,
   type IndirectRotateFrame,
   type IndirectScrollFrame,
@@ -32,60 +29,7 @@ import {
   type TapPayload,
   type TransformPayload,
 } from '../src/index.js';
-
-function pt(
-  x: number,
-  y: number,
-  t: number,
-  epoch = 1,
-  overrides: Partial<DirectContact> = {},
-): DirectContact {
-  return {
-    epoch: asContactEpoch(epoch),
-    pointerId: epoch,
-    deviceKind: 'touch',
-    isPrimary: epoch === 1,
-    x,
-    y,
-    width: 10,
-    height: 10,
-    pressure: 0.5,
-    hasPressure: false,
-    altitudeAngle: Math.PI / 2,
-    azimuthAngle: 0,
-    tiltX: 0,
-    tiltY: 0,
-    twist: 0,
-    tangentialPressure: 0,
-    button: 0,
-    buttons: 1,
-    isEraser: false,
-    timeStamp: t,
-    isTrusted: true,
-    ...overrides,
-  };
-}
-
-function df(
-  phase: DirectContactFrame['phase'],
-  t: number,
-  active: DirectContact[],
-  changed: DirectContact[] = active,
-  overrides: Partial<DirectContactFrame> = {},
-): DirectContactFrame {
-  return {
-    kind: 'direct',
-    phase,
-    timeStamp: t,
-    changed,
-    active,
-    coalesced: changed,
-    predicted: [],
-    isTrusted: true,
-    modifiers: 0,
-    ...overrides,
-  };
-}
+import { makeContact as pt, makeDirectFrame as df } from './helpers.js';
 
 describe('@gestures/recognizers audit regressions', () => {
   it('pan honors 30deg lockAngleDeg, negates trackpad scroll polarity, ends on rejected momentum, preserves wheel release velocity, and avoids canConsume wind-up debt', () => {

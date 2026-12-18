@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asContactEpoch,
   GestureSession,
   type DirectContact,
-  type DirectContactFrame,
   type IndirectPinchFrame,
   type IndirectRotateFrame,
   type SemanticActionFrame,
@@ -19,51 +17,10 @@ import {
   type RotatePayload,
   type TransformPayload,
 } from '../src/index.js';
+import { makeContact, makeDirectFrame as df } from './helpers.js';
 
-function c(x: number, y: number, t: number, epoch: number, kind: DirectContact['deviceKind'] = 'touch'): DirectContact {
-  return {
-    epoch: asContactEpoch(epoch),
-    pointerId: epoch,
-    deviceKind: kind,
-    isPrimary: epoch === 1,
-    x,
-    y,
-    width: 10,
-    height: 10,
-    pressure: 0.5,
-    hasPressure: false,
-    altitudeAngle: Math.PI / 2,
-    azimuthAngle: 0,
-    tiltX: 0,
-    tiltY: 0,
-    twist: 0,
-    tangentialPressure: 0,
-    button: 0,
-    buttons: 1,
-    isEraser: false,
-    timeStamp: t,
-    isTrusted: true,
-  };
-}
-
-function df(
-  phase: DirectContactFrame['phase'],
-  t: number,
-  active: DirectContact[],
-  changed: DirectContact[] = active,
-): DirectContactFrame {
-  return {
-    kind: 'direct',
-    phase,
-    timeStamp: t,
-    changed,
-    active,
-    coalesced: changed,
-    predicted: [],
-    isTrusted: true,
-    modifiers: 0,
-  };
-}
+const c = (x: number, y: number, t: number, epoch: number, deviceKind: DirectContact['deviceKind'] = 'touch'): DirectContact =>
+  makeContact(x, y, t, epoch, { deviceKind });
 
 describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
   it('T25: pinch promotes staggered 1F->2F cleanly using RMS span and supports indirect + semantic zoom', () => {

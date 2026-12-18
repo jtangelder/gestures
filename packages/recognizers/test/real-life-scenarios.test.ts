@@ -7,46 +7,17 @@ import {
   type DirectContact,
   type DirectContactFrame,
 } from '@gestures/core';
-import { createDirectContact, createManualClock } from '@gestures/core/testing';
+import { createManualClock } from '@gestures/core/testing';
 import { edge, hold, pan, pinch, quickScale, rotate, swipe, tap } from '../src/index.js';
+import { makeContact as c, makeDirectFrame } from './helpers.js';
 
-function c(
-  x: number,
-  y: number,
-  t: number,
-  id = 1,
-  overrides: Partial<DirectContact> = {},
-): DirectContact {
-  return createDirectContact({
-    pointerId: id,
-    epoch: id,
-    x,
-    y,
-    timeStamp: t,
-    isPrimary: id === 1,
-    ...overrides,
-  });
-}
-
-function df(
+const df = (
   phase: DirectContactFrame['phase'],
   t: number,
   active: readonly DirectContact[],
   changed: readonly DirectContact[] = active,
   modifiers = 0,
-): DirectContactFrame {
-  return {
-    kind: 'direct',
-    phase,
-    timeStamp: t,
-    active,
-    changed,
-    coalesced: changed,
-    predicted: [],
-    isTrusted: true,
-    modifiers,
-  };
-}
+): DirectContactFrame => makeDirectFrame(phase, t, active, changed, { modifiers });
 
 describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
   it('aborts 2-finger tap when a finger flicks past slop directly on pointerup without an intermediate move', () => {

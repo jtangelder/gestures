@@ -1,6 +1,7 @@
 import type { CDPSession, Page } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
+import { sleep } from './sleep.js';
 import {
   compileToCdpSteps,
   type CdpBatchStep,
@@ -52,8 +53,6 @@ export async function getGesturesBrowserBundle(): Promise<string> {
   cachedBundle = result.outputFiles[0]?.text ?? '';
   return cachedBundle;
 }
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Enables Chromium CDP multi-touch emulation with up to `maxTouchPoints` simultaneous touches (Ch. 37 §38.2). */
 export async function enableCdpTouch(cdp: CDPSession, maxTouchPoints = 5): Promise<void> {

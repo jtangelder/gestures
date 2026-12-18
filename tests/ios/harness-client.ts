@@ -1,6 +1,7 @@
 import { exclusive, race, simultaneous, type GestureNode, type GestureSnapshot } from '@gestures/core';
 import { attach, pointerSensor, standardPlugins, trackpadSensor, webkitGestureSensor, type GestureHandle } from '@gestures/dom';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
+import { sleep } from '../harness/sleep.js';
 import type {
   IosCalibrationHit,
   IosCapturedEvent,
@@ -87,8 +88,6 @@ function nextFrames(count = 2): Promise<void> {
     step(count);
   });
 }
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function checkFiniteNumbers(label: string, obj: unknown): void {
   if (!obj || typeof obj !== 'object') return;

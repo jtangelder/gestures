@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  asContactEpoch,
   GestureSession,
   sequence,
   simultaneous,
@@ -11,47 +10,13 @@ import {
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import { hold, pan, swipe, type PanPayload, type SwipePayload } from '../src/index.js';
+import { makeContact, makeDirectFrame } from './helpers.js';
 
-function c(x: number, y: number, t: number, epoch = 1, kind: DirectContact['deviceKind'] = 'touch'): DirectContact {
-  return {
-    epoch: asContactEpoch(epoch),
-    pointerId: epoch,
-    deviceKind: kind,
-    isPrimary: epoch === 1,
-    x,
-    y,
-    width: 10,
-    height: 10,
-    pressure: 0.5,
-    hasPressure: false,
-    altitudeAngle: Math.PI / 2,
-    azimuthAngle: 0,
-    tiltX: 0,
-    tiltY: 0,
-    twist: 0,
-    tangentialPressure: 0,
-    button: 0,
-    buttons: 1,
-    isEraser: false,
-    timeStamp: t,
-    isTrusted: true,
-  };
-}
+const c = (x: number, y: number, t: number, epoch = 1, deviceKind: DirectContact['deviceKind'] = 'touch'): DirectContact =>
+  makeContact(x, y, t, epoch, { deviceKind });
 
-function df(phase: DirectContactFrame['phase'], t: number, contacts: DirectContact[]): DirectContactFrame {
-  const isEnd = phase === 'up' || phase === 'cancel';
-  return {
-    kind: 'direct',
-    phase,
-    timeStamp: t,
-    changed: contacts,
-    active: isEnd ? [] : contacts,
-    coalesced: contacts,
-    predicted: [],
-    isTrusted: true,
-    modifiers: 0,
-  };
-}
+const df = (phase: DirectContactFrame['phase'], t: number, contacts: DirectContact[]): DirectContactFrame =>
+  makeDirectFrame(phase, t, phase === 'up' || phase === 'cancel' ? [] : contacts, contacts);
 
 describe('pan recognizer (Task 6)', () => {
   it('enforces strict pan-y default policy for horizontal pan and opt-in preservePinchZoom', () => {

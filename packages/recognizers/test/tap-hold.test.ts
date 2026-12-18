@@ -10,38 +10,10 @@ import {
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import { hold, pan, tap, type HoldPayload, type TapPayload } from '../src/index.js';
+import { makeContact, makeDirectFrame } from './helpers.js';
 
-function contact(
-  x: number,
-  y: number,
-  t: number,
-  overrides: Partial<DirectContact> = {},
-): DirectContact {
-  return {
-    epoch: asContactEpoch(overrides.epoch ?? 1),
-    pointerId: overrides.pointerId ?? 1,
-    deviceKind: overrides.deviceKind ?? 'touch',
-    isPrimary: overrides.isPrimary ?? true,
-    x,
-    y,
-    width: 10,
-    height: 10,
-    pressure: 0.5,
-    hasPressure: false,
-    altitudeAngle: Math.PI / 2,
-    azimuthAngle: 0,
-    tiltX: 0,
-    tiltY: 0,
-    twist: 0,
-    tangentialPressure: 0,
-    button: 0,
-    buttons: 1,
-    isEraser: false,
-    timeStamp: t,
-    isTrusted: true,
-    ...overrides,
-  };
-}
+const contact = (x: number, y: number, t: number, overrides: Partial<DirectContact> = {}): DirectContact =>
+  makeContact(x, y, t, overrides.epoch ?? 1, { pointerId: overrides.pointerId ?? 1, isPrimary: overrides.isPrimary ?? true, ...overrides });
 
 function frame(
   phase: DirectContactFrame['phase'],
@@ -51,17 +23,7 @@ function frame(
   overrides: Partial<DirectContact> = {},
 ): DirectContactFrame {
   const c = contact(x, y, t, { ...overrides, buttons: phase === 'up' || phase === 'cancel' ? 0 : 1 });
-  return {
-    kind: 'direct',
-    phase,
-    timeStamp: t,
-    changed: [c],
-    active: phase === 'up' || phase === 'cancel' ? [] : [c],
-    coalesced: [c],
-    predicted: [],
-    isTrusted: c.isTrusted,
-    modifiers: 0,
-  };
+  return makeDirectFrame(phase, t, phase === 'up' || phase === 'cancel' ? [] : [c], [c], { isTrusted: c.isTrusted });
 }
 
 describe('tap recognizer (Task 5: T20, T21, T27)', () => {

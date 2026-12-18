@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { sleep } from '../harness/sleep.js';
 
 const siteDir = resolve(process.cwd(), 'site/dist');
 const siteIndex = resolve(siteDir, 'index.html');
@@ -54,7 +55,6 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await expect(page.locator('#heroGestureLabel')).toContainText(/Pan ended/i);
 
   // Interactive Canvas mode: pan around then fast flick triggers Swipe right on release
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
   const cdp = await page.context().newCDPSession(page);
   let tSec = Date.now() / 1000;
   await cdp.send('Input.dispatchTouchEvent', {

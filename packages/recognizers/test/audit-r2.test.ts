@@ -1,5 +1,4 @@
 import {
-  asContactEpoch,
   GestureSession,
   MOD_CTRL,
   race,
@@ -27,37 +26,10 @@ import {
   type SwipePayload,
   type TransformPayload,
 } from '../src/index.js';
+import { makeContact, makeDirectFrame } from './helpers.js';
 
-const pt = (
-  x: number,
-  y: number,
-  t: number,
-  id = 1,
-  overrides: Partial<DirectContact> = {},
-): DirectContact => ({
-  epoch: asContactEpoch(id),
-  pointerId: id,
-  deviceKind: 'touch',
-  isPrimary: id === 1,
-  x,
-  y,
-  width: 12,
-  height: 12,
-  pressure: 0.5,
-  hasPressure: true,
-  altitudeAngle: Math.PI / 2,
-  azimuthAngle: 0,
-  tiltX: 0,
-  tiltY: 0,
-  twist: 0,
-  tangentialPressure: 0,
-  button: 0,
-  buttons: 1,
-  isEraser: false,
-  timeStamp: t,
-  isTrusted: true,
-  ...overrides,
-});
+const pt = (x: number, y: number, t: number, id = 1, overrides: Partial<DirectContact> = {}): DirectContact =>
+  makeContact(x, y, t, id, { width: 12, height: 12, hasPressure: true, ...overrides });
 
 const df = (
   phase: DirectContactFrame['phase'],
@@ -65,18 +37,7 @@ const df = (
   active: readonly DirectContact[],
   changed: readonly DirectContact[] = active,
   extra: Partial<DirectContactFrame> = {},
-): DirectContactFrame => ({
-  kind: 'direct',
-  phase,
-  timeStamp: t,
-  active,
-  changed,
-  coalesced: [],
-  predicted: [],
-  isTrusted: true,
-  modifiers: 0,
-  ...extra,
-});
+): DirectContactFrame => makeDirectFrame(phase, t, active, changed, { coalesced: [], ...extra });
 
 describe('Round 2 Ch. 32-39 recognizer regressions', () => {
   it('W116 / T76: withPalmGuard preserves live and possible pen strokes when resting palm lands/cancels and latches rejected epochs', () => {

@@ -13,6 +13,7 @@ import {
   arbTapIntent,
 } from '../fuzz/generators.js';
 import type { ElementBox, TraceAction } from '../harness/trace-ir.js';
+import { sleep } from '../harness/sleep.js';
 import { HarnessServer } from './harness-server.js';
 import {
   compileToW3cSegments,
@@ -30,8 +31,6 @@ const HARNESS_PORT = Number.parseInt(process.env['IOS_HARNESS_PORT'] ?? '0', 10)
 const FUZZ_RUNS = Number.parseInt(process.env['IOS_FUZZ_RUNS'] ?? '12', 10) || 12;
 const CHAOTIC_RUNS = Number.parseInt(process.env['IOS_CHAOTIC_RUNS'] ?? '6', 10) || 6;
 const IOS_INTER_SEGMENT_INTERVAL = 1800;
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
   let harness: HarnessServer;

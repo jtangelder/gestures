@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
+import { sleep } from '../harness/sleep.js';
 
 let bundleJs = '';
 
@@ -362,7 +363,6 @@ test('touchActionMode: pan-y preserves native 1F vertical page scroll while reco
   expect(ta).toBe('pan-y');
 
   const cdp = await page.context().newCDPSession(page);
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   // 2. Staggered 2F pinch + vertical drift MUST recognize pinch WITHOUT scrolling the page!
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 160, y: 200 }] });
@@ -477,7 +477,6 @@ test('quickScale under default auto touchActionMode keeps scroll unlocked until 
 
   const getTA = () => page.locator('#surface').evaluate((el) => getComputedStyle(el).touchAction);
   const cdp = await page.context().newCDPSession(page);
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   // 1. Idle touch-action MUST be manipulation (NOT none!) so 1F scroll is completely unlocked
   expect(await getTA()).toBe('manipulation');
@@ -560,8 +559,7 @@ test('sequence(hold, pan) under default auto touchActionMode leaves vertical scr
 
     const getTA = () => page.locator('#surface').evaluate((el) => getComputedStyle(el).touchAction);
     const cdp = await page.context().newCDPSession(page);
-    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
+  
     // 1. Idle touch-action MUST be auto (NOT none!) because pan is locked behind hold
     expect(await getTA()).toBe('auto');
 
@@ -615,7 +613,6 @@ test('mobile touch hold followed by native scrolling cancels hold cleanly in bot
   });
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
-  const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   try {
     // 1. sequence(hold, pan): hold into highlight stage (140ms < 300ms) -> scroll vertically -> page scrolls & hold cancels cleanly
