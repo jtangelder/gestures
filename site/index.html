@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="A tiny, zero-dependency TypeScript gesture engine for touchscreens, trackpads, mice, and pens. Pure ES2022 core that works in the browser or without a DOM."
+      content="A 3.5 KB zero-dependency TypeScript gesture engine for touch, trackpads, mice, pens, and keyboard — works in the browser or without a DOM."
     />
     <title>@gestures — Gestures for every input</title>
     <!-- SITE_STYLES -->
@@ -35,8 +35,8 @@
         <div class="col intro-inner">
           <h1>Gestures for every input.</h1>
           <p class="lead">
-            Touchscreens, trackpads, mice, and pens — one 3.6&nbsp;KB zero-dependency TypeScript
-            engine that also runs without a DOM.
+            Touch, trackpads, mice, pens, and keyboard in one 3.5&nbsp;KB zero-dependency TypeScript
+            engine that works in the browser or without a DOM.
           </p>
 
           <div class="intro-actions">
@@ -168,13 +168,15 @@
         <div class="col">
           <h2>How it works</h2>
           <p>
-            Every input source — touch, mouse, active pen, trackpad wheel, Safari trackpad gestures,
-            Pointer Lock, and keyboard — feeds into the same pure state machine. Pick the
-            recognizers you need, compose how they relate, and attach them to an element.
+            Touch, mouse, active pen, trackpad wheel, Safari trackpad gestures, Pointer Lock, and
+            keyboard all feed into one pure state machine. Pick the recognizers you need, compose
+            how they resolve conflicts, optionally wrap them with <code>withPhysics()</code>, and
+            attach them to any element — in plain JS or any framework.
           </p>
           <p>
-            Need to run inside a Web Worker, OffscreenCanvas, or deterministic test suite? Feed
-            coordinates straight into <code>GestureSession</code> with zero DOM imports.
+            Want to leave mouse input native, or run inside a Web Worker, OffscreenCanvas, or unit
+            test? Filter sensors per device kind, or feed coordinates straight into
+            <code>GestureSession</code> with zero DOM imports.
           </p>
         </div>
 
@@ -267,43 +269,76 @@
 
       <section id="principles" class="chapter">
         <div class="col">
-          <h2>Built without legacy</h2>
+          <h2>What’s different</h2>
 
           <div class="essay-points">
             <article class="essay-point">
-              <h3>Small and dependency-free</h3>
+              <h3>Real gesture composition, not flag juggling</h3>
               <p>
-                <code>@gestures/core</code> is 3.6&nbsp;KB brotli, <code>@gestures/dom</code> is
-                3.9&nbsp;KB, and optional <code>@gestures/physics</code> adds spring, decay, and
-                rubber-band math without pulling in a runtime.
+                Most libraries treat gestures as isolated listeners or rely on imperative
+                <code>requireFailure()</code> wiring. Here, <code>simultaneous()</code>,
+                <code>exclusive()</code>, <code>race()</code>, and <code>sequence()</code> live in
+                the core state machine — including live contact handoff, so
+                <code>sequence(hold(), pan())</code> passes still-pressed fingers straight from
+                hold into drag without lifting.
               </p>
             </article>
 
             <article class="essay-point">
-              <h3>Runs without a DOM</h3>
+              <h3>Doesn’t break mobile scrolling or nested elements</h3>
               <p>
-                <code>@gestures/core</code>, <code>@gestures/recognizers</code>, and
-                <code>@gestures/physics</code> compile as pure ES2022 with zero DOM globals. Run the
-                exact same gesture graph in Web Workers, OffscreenCanvas, SSR, or deterministic Node
-                tests.
+                Nested surfaces arbitrate through a shared <code>Coordinator</code> instead of
+                calling <code>stopPropagation()</code>, supporting 1-finger-to-2-finger escalation
+                and yielding drags at scroll boundaries. Native <code>touch-action</code> is derived
+                from your active gestures and deferred for two-step gestures like
+                <code>hold()</code> and <code>quickScale()</code>, so vertical scrolling, button
+                clicks, and mouse text selection keep working.
               </p>
             </article>
 
             <article class="essay-point">
-              <h3>Scroll-friendly, zero <code>stopPropagation()</code></h3>
+              <h3>Every input and WCAG&nbsp;2.2&nbsp;AA out of the box</h3>
               <p>
-                Native <code>touch-action</code> keeps vertical mobile scrolling responsive — even
-                before a <code>hold()</code> or <code>quickScale()</code> commits. Pointer capture
-                waits until drag slop clears so ordinary button clicks keep working.
+                The same handlers respond to multi-touch, mouse, precision trackpad pinch
+                (<code>ctrl+wheel</code> and Safari <code>GestureEvent</code>), active stylus
+                (pressure, tilt, eraser, and <code>withPalmGuard()</code>), and keyboard controls
+                (<code>a11ySensor</code> plus programmatic <code>handle.trigger()</code> for
+                single-pointer alternatives). Need touch-only? Filter
+                <code>allowedDeviceKinds</code> in one line.
               </p>
             </article>
 
             <article class="essay-point">
-              <h3>No layout reads while moving</h3>
+              <h3>Drop-in motion physics, no framework required</h3>
+              <p>
+                <code>@gestures/core</code> is 3.5&nbsp;KB brotli, <code>@gestures/dom</code> is
+                3.9&nbsp;KB, and optional <code>@gestures/physics</code> adds 1.5&nbsp;KB of
+                springs, iOS/Android fling decay, snap points, and rubber-band bounds via
+                <code>withPhysics()</code>. Zero runtime dependencies and no framework lock-in —
+                works the same in plain JS, React, Vue, Svelte, or Web Components.
+              </p>
+            </article>
+
+            <article class="essay-point">
+              <h3>Accurate on transformed canvases, zero layout reads while moving</h3>
               <p>
                 <code>getBoundingClientRect()</code> and style queries never run inside
-                <code>pointermove</code> or <code>wheel</code>, and multi-touch lifecycles are
-                continuously fuzz-tested in real Chromium.
+                <code>pointermove</code> or <code>wheel</code>. Built-in projectors
+                (<code>elementProjector</code>, <code>planarHomographyProjector</code>,
+                <code>contentRectProjector</code>) map coordinates accurately onto CSS-scaled,
+                3D-transformed, SVG, Shadow DOM, or letterboxed elements.
+              </p>
+            </article>
+
+            <article class="essay-point">
+              <h3>Testable in Node, replayable from real browser bugs</h3>
+              <p>
+                <code>@gestures/core</code>, <code>@gestures/recognizers</code>, and
+                <code>@gestures/physics</code> compile as pure ES2022 with zero DOM globals — drive
+                them deterministically with <code>createManualClock()</code> in unit tests or Web
+                Workers. When a device-specific bug happens in the wild,
+                <code>@gestures/devtools</code> records the browser session as JSONL so you can
+                replay it in Node, backed by continuous real-Chromium fuzz testing.
               </p>
             </article>
           </div>
