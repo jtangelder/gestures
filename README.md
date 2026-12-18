@@ -8,7 +8,7 @@ A greenfield, zero-legacy, modular TypeScript gesture engine for modern web devi
 | --- | --- | --- |
 | [`@gestures/core`](packages/core) | Pure ES2022 (zero DOM) | Canonical 4-variant `InputFrame`, DAG composition algebra (`simultaneous`, `exclusive`, `sequence`, `race`), `GestureSession` (`GestureSnapshot`), plus tree-shakeable subpaths `@gestures/core/velocity` (`VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`), `@gestures/core/geometry` (`MultiTouchGeometry`, `projectLogicalAxes`, `normalizeStylusContact`), and `@gestures/core/testing` (`createManualClock`, `createDirectContact`, `compileGestureTree`) |
 | [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (zero DOM) | Built-in `tap`, `hold`, `pan`, `swipe` (`mode: 'strict' \| 'fling'`), `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard` / `withPalmGuard`, and `asyncRecognizer` |
-| [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Millisecond-standardized analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(durationMs, bounce)` `Spring`, and vector-coupled 2D 1€ filter (`OneEuroFilter2D`) |
+| [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Millisecond-standardized analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(durationMs, bounce)` `Spring`, vector-coupled 2D 1€ filter (`OneEuroFilter2D`), plus `@gestures/physics/motion` (`withPhysics`, `createMotion`) |
 | [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` (defaults to `[pointerSensor()]`) & batteries-included `attachSurface()`, re-exported combinators, opt-in `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`, `selectionArbiterPlugin()`, `viewportStabilizerPlugin()`), hardened sensors, plus `@gestures/dom/projectors` (`viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`) and `@gestures/dom/helpers` (`createDelegatedInkBridge`, WAAPI/dismiss/keyboard helpers) |
 | [`@gestures/devtools`](packages/devtools) | Browser / Node | Passive `DomTraceRecorder`, 20-check WCAG 2.2 / `touch-action` / viewport / selection / stylus `auditSurface()`, and pure-Node `@gestures/devtools/trace` for zero-PII JSONL `TraceLog` replay and 13-rule DOM anomaly analysis (`parseDomTrace`, `analyzeAnomalies`) |
 
@@ -82,6 +82,30 @@ attachSurface(cardEl, {
 ```
 
 When `hold` activates at 300 ms, `sequence()` unlocks `pan` and seeds it with the already-down contact (bypassing drag slop), so movement begins immediately on the next frame. `onChange` fires on both initial activation (`'began'`) and every subsequent update (`'changed'`), so you don't need to duplicate transform code across `onStart` and a move handler.
+
+### Adding Physics (`withPhysics`)
+
+Import `withPhysics` and `createMotion` from `@gestures/physics/motion` to wrap any recognizer or combinator tree with rubber-band overscroll, iOS/Android fling decay, analytical wall bounce, snap detents, and WWDC23 springs — without writing manual `requestAnimationFrame` loops:
+
+```ts
+import { attachSurface, simultaneous } from '@gestures/dom';
+import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { pan, pinch } from '@gestures/recognizers';
+
+const motion = createMotion({
+  bounds: { x: [-200, 200], scale: [0.5, 3] },
+  onUpdate: ({ x, y, scale }) => {
+    cardEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+  },
+});
+
+attachSurface(canvasEl, {
+  gestures: withPhysics(simultaneous(pan(), pinch()), motion),
+});
+
+// Drive the same spring & decay loop imperatively:
+resetBtn.onclick = () => motion.animateTo({ x: 0, y: 0, scale: 1 });
+```
 
 ## Architecture Highlights
 

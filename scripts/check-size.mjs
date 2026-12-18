@@ -9,6 +9,7 @@ const alias = {
   '@gestures/core/geometry': resolve(root, 'packages/core/dist/geometry.mjs'),
   '@gestures/core/velocity': resolve(root, 'packages/core/dist/velocity.mjs'),
   '@gestures/core': resolve(root, 'packages/core/dist/index.mjs'),
+  '@gestures/physics/motion': resolve(root, 'packages/physics/dist/motion.mjs'),
   '@gestures/physics': resolve(root, 'packages/physics/dist/index.mjs'),
   '@gestures/recognizers': resolve(root, 'packages/recognizers/dist/index.mjs'),
   '@gestures/dom/projectors': resolve(root, 'packages/dom/dist/projectors.mjs'),

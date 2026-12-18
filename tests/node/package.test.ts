@@ -164,6 +164,7 @@ const coreTesting = await import('@gestures/core/testing');
 const coreGeometry = await import('@gestures/core/geometry');
 const coreVelocity = await import('@gestures/core/velocity');
 const physics = await import('@gestures/physics');
+const physicsMotion = await import('@gestures/physics/motion');
 const recognizers = await import('@gestures/recognizers');
 const dom = await import('@gestures/dom');
 const domProjectors = await import('@gestures/dom/projectors');
@@ -195,6 +196,8 @@ const checks = [
   ['physics.rubberBand', typeof physics.rubberBand === 'function'],
   ['physics.Spring', typeof physics.Spring === 'function'],
   ['physics.OneEuroFilter2D', typeof physics.OneEuroFilter2D === 'function'],
+  ['physics/motion.createMotion', typeof physicsMotion.createMotion === 'function'],
+  ['physics/motion.withPhysics', typeof physicsMotion.withPhysics === 'function'],
   ['recognizers.pan', typeof recognizers.pan === 'function'],
   ['recognizers.hold', typeof recognizers.hold === 'function'],
   ['recognizers.tap', typeof recognizers.tap === 'function'],
@@ -411,6 +414,11 @@ import {
   rubberBand,
 } from '@gestures/physics';
 import {
+  createMotion,
+  withPhysics,
+  type MotionState,
+} from '@gestures/physics/motion';
+import {
   PalmGuard,
   asyncRecognizer,
   edge,
@@ -472,6 +480,11 @@ export function wireConsumer(el: HTMLElement): () => void {
   const stopDismiss = bindDismiss(el.ownerDocument.defaultView, () => {}, { signal: ac.signal });
   const normStylus: (c: DirectContact) => DirectContact = normalizeStylusContact;
   void normStylus;
+  const motion = createMotion({
+    bounds: { x: [-120, 120], scale: [0.5, 3] },
+    snap: { x: [-120, 0, 120] },
+    onUpdate: (s: MotionState) => void s.x,
+  });
   const handle = attachSurface(el, {
     signal: ac.signal,
     projector,
@@ -485,28 +498,37 @@ export function wireConsumer(el: HTMLElement): () => void {
       if (snap.state === 'cancelled') void snap.payload.reason;
     },
     gestures: [
-      simultaneous(
-        pan({
-          axis: 'both',
-          onChange: (p: PanPayload) => {
-            const pt = filter.filter(p);
-            void rubberBand(pt.x, 200);
-            void projectDecay(pt.x, p.vx);
-            void spring.evaluate(100);
-          },
-        }),
-        pinch({
-          scaleSlop: 0.04,
-          onChange: (p) => {
-            void applyFocalTransform(
-              { x: 0, y: 0, scale: 1, rotationRad: 0 },
-              p,
-              { minScale: 0.5, maxScale: 4 },
-            );
-          },
-        }),
-        rotate(),
+      withPhysics(
+        simultaneous(
+          pan({
+            axis: 'both',
+            onChange: (p: PanPayload) => {
+              const pt = filter.filter(p);
+              void rubberBand(pt.x, 200);
+              void projectDecay(pt.x, p.vx);
+              void spring.evaluate(100);
+            },
+          }),
+          pinch({
+            scaleSlop: 0.04,
+            onChange: (p) => {
+              void applyFocalTransform(
+                { x: 0, y: 0, scale: 1, rotationRad: 0 },
+                p,
+                { minScale: 0.5, maxScale: 4 },
+              );
+            },
+          }),
+          rotate(),
+        ),
+        motion,
       ),
+      withPhysics(pan({ axis: 'x' }), {
+        bounds: { x: [-100, 100] },
+        decay: 'ios',
+        spring: 'snappy',
+        onUpdate: (s) => void s.overscrollX,
+      }),
       exclusive(tap({ taps: 2 }), tap({ taps: 1 })),
       sequence(
         hold({ delayMs: { touch: 300, mouse: 200 }, onStart: (h: HoldPayload) => void h.durationMs }),
@@ -522,6 +544,9 @@ export function wireConsumer(el: HTMLElement): () => void {
   });
 
   handle.trigger({ action: 'nudge', deltaX: 10 });
+  motion.fling({ vx: 900 });
+  motion.animateTo({ x: 0, scale: 1 });
+  motion.jumpTo({ x: 0 });
 
   const clock = createManualClock(0);
   const session = new GestureSession({ clock, gestures: [tap()] });
@@ -539,6 +564,7 @@ export function wireConsumer(el: HTMLElement): () => void {
     ink.dispose();
     stopDpr();
     stopDismiss();
+    motion.dispose();
     session.dispose();
     ac.abort();
     handle.dispose();
@@ -557,13 +583,15 @@ import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
 import { OneEuroFilter2D, projectDecay } from '@gestures/physics';
+import { createMotion, withPhysics } from '@gestures/physics/motion';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
 
 export function runPure(): number {
   const clock = createManualClock(0);
+  const motion = createMotion({ bounds: { x: [-120, 120] }, decay: 'ios' });
   const s = new GestureSession({
     clock,
-    gestures: [sequence(hold({ delayMs: 250 }), pan({ axis: 'both' })), pinch(), tap()],
+    gestures: [withPhysics(sequence(hold({ delayMs: 250 }), pan({ axis: 'both' })), motion), pinch(), tap()],
   });
   const f = new OneEuroFilter2D();
   const pt = f.filter({ x: 10, y: 20, timeStamp: 16 });
@@ -574,6 +602,7 @@ export function runPure(): number {
   const frames = parseTrace(serializeTrace([]));
   replayTrace(frames, s, clock, { flushMs: 20 });
   void analyzeAnomalies(parseDomTrace('').entries);
+  motion.dispose();
   s.dispose();
   return projectDecay(pt.x, 250);
 }
@@ -674,6 +703,11 @@ export function runPure(): number {
           code: `import { hold } from '@gestures/recognizers';\nhold({ delayMs: { tuch: 400 } });\n`,
           expectedCode: 'TS2561',
         },
+        {
+          name: 'invalid-physics-motion.ts',
+          code: `import { createMotion } from '@gestures/physics/motion';\ncreateMotion({ nonExistentPhysicsOption: 1 });\n`,
+          expectedCode: 'TS2353',
+        },
       ];
 
       for (const neg of negativeCases) {
@@ -716,6 +750,7 @@ export function runPure(): number {
           license?: string;
           main?: string;
           types?: string;
+          exports?: Record<string, { types: string; import: string }>;
           publishConfig?: { access?: string };
           repository?: { url?: string; directory?: string };
         };
@@ -736,8 +771,10 @@ export function runPure(): number {
         const filePaths = packed.files.map((f) => f.path);
         expect(filePaths, `${pkg.name} tarball LICENSE`).toContain('LICENSE');
         expect(filePaths, `${pkg.name} tarball README.md`).toContain('README.md');
-        expect(filePaths, `${pkg.name} tarball dist/index.mjs`).toContain('dist/index.mjs');
-        expect(filePaths, `${pkg.name} tarball dist/index.d.ts`).toContain('dist/index.d.ts');
+        for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
+          expect(filePaths, `${pkg.name} (${subpath}) tarball import`).toContain(target.import.replace(/^\.\//, ''));
+          expect(filePaths, `${pkg.name} (${subpath}) tarball types`).toContain(target.types.replace(/^\.\//, ''));
+        }
         expect(filePaths.some((p) => p.endsWith('.d.ts.map')), `${pkg.name} no dangling .d.ts.map`).toBe(false);
         expect(filePaths.some((p) => p.startsWith('src/') || p.startsWith('test/')), `${pkg.name} no src/test leaks`).toBe(false);
 

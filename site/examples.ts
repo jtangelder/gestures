@@ -58,35 +58,32 @@ attachSurface(cardEl, {
     id: 'physics',
     label: 'Physics',
     install: 'pnpm add @gestures/dom @gestures/recognizers @gestures/physics',
-    code: `import { attachSurface } from '@gestures/dom';
-import { projectDecay, rubberBand, Spring, SPRING_SNAPPY } from '@gestures/physics';
-import { pan } from '@gestures/recognizers';
+    code: `import { attachSurface, simultaneous } from '@gestures/dom';
+import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { pan, pinch } from '@gestures/recognizers';
 
-let raw = 0, x = 0, raf = 0;
-const clamp = (v: number) => Math.max(-140, Math.min(140, v));
-const draw = (v: number) => { x = v; puckEl.style.transform = \`translate3d(\${v}px, 0, 0)\`; };
-
+// Inline: wrap any recognizer with rubber-band bounds, fling decay & springs
 attachSurface(trackEl, {
-  gestures: pan({
-    axis: 'x',
-    onStart: () => { cancelAnimationFrame(raf); raw = x; },
-    onChange: (e) => {
-      raw += e.deltaX;
-      const edge = clamp(raw);
-      draw(raw === edge ? raw : edge + rubberBand(raw - edge, 80));
-    },
-    onEnd: (e) => {
-      const spring = new Spring({ ...SPRING_SNAPPY, from: x, to: clamp(projectDecay(x, e.vx)), velocity: e.vx });
-      const t0 = performance.now();
-      const step = (now: number) => {
-        const s = spring.evaluate(now - t0);
-        draw(s.value);
-        if (!s.done) raf = requestAnimationFrame(step);
-      };
-      raf = requestAnimationFrame(step);
+  gestures: withPhysics(pan({ axis: 'x' }), {
+    bounds: { x: [-140, 140] },
+    onUpdate: ({ x }) => {
+      puckEl.style.transform = \`translate3d(\${x.toFixed(1)}px, 0, 0)\`;
     },
   }),
-});`,
+});
+
+// Shared controller: wrap a combinator tree + drive imperative controls
+const motion = createMotion({
+  bounds: { x: [-200, 200], scale: [0.5, 3] },
+  onUpdate: ({ x, y, scale }) => {
+    cardEl.style.transform = \`translate3d(\${x}px, \${y}px, 0) scale(\${scale})\`;
+  },
+});
+
+attachSurface(canvasEl, {
+  gestures: withPhysics(simultaneous(pan(), pinch()), motion),
+});
+resetBtn.onclick = () => motion.animateTo({ x: 0, y: 0, scale: 1 });`,
   },
   {
     id: 'react',

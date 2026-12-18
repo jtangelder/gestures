@@ -8,9 +8,13 @@
       "@gestures/core/geometry": ["../packages/core/dist/geometry.d.ts"],
       "@gestures/core/velocity": ["../packages/core/dist/velocity.d.ts"],
       "@gestures/core": ["../packages/core/dist/index.d.ts"],
+      "@gestures/physics/motion": ["../packages/physics/dist/motion.d.ts"],
       "@gestures/physics": ["../packages/physics/dist/index.d.ts"],
       "@gestures/recognizers": ["../packages/recognizers/dist/index.d.ts"],
+      "@gestures/dom/projectors": ["../packages/dom/dist/projectors.d.ts"],
+      "@gestures/dom/helpers": ["../packages/dom/dist/helpers.d.ts"],
       "@gestures/dom": ["../packages/dom/dist/index.d.ts"],
+      "@gestures/devtools/trace": ["../packages/devtools/dist/trace.d.ts"],
       "@gestures/devtools": ["../packages/devtools/dist/index.d.ts"]
     }
   },

@@ -10,6 +10,7 @@ export default defineConfig({
       '@gestures/core/geometry': resolve(root, 'packages/core/src/geometry.ts'),
       '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),
       '@gestures/core': resolve(root, 'packages/core/src/index.ts'),
+      '@gestures/physics/motion': resolve(root, 'packages/physics/src/motion.ts'),
       '@gestures/physics': resolve(root, 'packages/physics/src/index.ts'),
       '@gestures/recognizers': resolve(root, 'packages/recognizers/src/index.ts'),
       '@gestures/dom/projectors': resolve(root, 'packages/dom/src/projectors.ts'),

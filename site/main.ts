@@ -10,15 +10,8 @@ import {
 } from '@gestures/dom';
 import { observeReducedMotion } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
-import {
-  decayHitBoundary,
-  IOS_DECEL_NORMAL,
-  projectDecay,
-  rubberBand,
-  sampleDecay,
-  Spring,
-  SPRING_SNAPPY,
-} from '@gestures/physics';
+import { IOS_DECEL_NORMAL, projectDecay, Spring } from '@gestures/physics';
+import { createMotion, withPhysics, type MotionController, type MotionState } from '@gestures/physics/motion';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
 import { renderPointerOverlay } from '../playground/overlay.js';
 import { mountCodeTabs } from './examples.js';
@@ -100,17 +93,19 @@ function mountShowcase(): () => void {
   let stageWidth = stage.clientWidth;
   let stageHeight = stage.clientHeight;
   let trackLimit = 110;
-  let rawPuckPos = 0;
-  let displayPuckPos = 0;
-  let isDraggingPuck = false;
-  let flingRaf: number | null = null;
+  let flingMotion: MotionController | null = null;
+  let flingMarkerTarget: number | undefined;
+  let flingSpringLabel = 'Spring rebound';
 
   const stageProjector = elementProjector(stage);
   const trackProjector = elementProjector(flingTrack);
 
   const measureTrack = () => {
     const w = flingTrack.clientWidth;
-    if (w > 0) trackLimit = Math.max(72, Math.round(w * 0.34));
+    if (w > 0) {
+      trackLimit = Math.max(72, Math.round(w * 0.34));
+      flingMotion?.updateOptions({ bounds: { x: [-trackLimit, trackLimit] } });
+    }
   };
 
   const onResize = () => {
@@ -118,12 +113,13 @@ function mountShowcase(): () => void {
       stageWidth = stage.clientWidth;
       stageHeight = stage.clientHeight;
     }
-    if (!isDraggingPuck) measureTrack();
+    if (flingMotion?.state.phase !== 'dragging') measureTrack();
   };
   window.addEventListener('resize', onResize, { passive: true });
 
   const unsubMotion = observeReducedMotion(window, (rm) => {
     reducedMotion = rm;
+    flingMotion?.updateOptions({ reducedMotion: rm });
   });
 
   const announcePolite = (message: string) => {
@@ -156,13 +152,6 @@ function mountShowcase(): () => void {
     if (springRaf !== null) {
       cancelAnimationFrame(springRaf);
       springRaf = null;
-    }
-  };
-
-  const stopFlingAnim = () => {
-    if (flingRaf !== null) {
-      cancelAnimationFrame(flingRaf);
-      flingRaf = null;
     }
   };
 
@@ -224,124 +213,44 @@ function mountShowcase(): () => void {
     delete card.dataset['hold'];
   };
 
-  // --- Spring fling helpers ---
-  const applyRubberBand = (pos: number): number => {
-    if (pos > trackLimit) return trackLimit + rubberBand(pos - trackLimit, RUBBER_DIM);
-    if (pos < -trackLimit) return -trackLimit + rubberBand(pos + trackLimit, RUBBER_DIM);
-    return pos;
-  };
-
-  const renderPuck = (pos: number, vel = 0, target?: number) => {
-    displayPuckPos = pos;
-    const clamped = Math.max(-trackLimit - RUBBER_DIM, Math.min(trackLimit + RUBBER_DIM, pos));
+  // --- Spring fling rendering helpers (driven by @gestures/physics/motion) ---
+  const renderPuck = (s: MotionState, syncHud = true) => {
+    const clamped = Math.max(-trackLimit - RUBBER_DIM, Math.min(trackLimit + RUBBER_DIM, s.x));
     flingPuck.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
-    const overscroll = pos > trackLimit ? pos - trackLimit : pos < -trackLimit ? pos + trackLimit : 0;
+    const overscroll = s.overscrollX;
     flingPuck.dataset['overscroll'] = Math.abs(overscroll) > 1 ? 'true' : 'false';
     flingReadout.textContent =
       Math.abs(overscroll) > 1
-        ? `${Math.round(pos)} px · rubber ${overscroll > 0 ? '+' : ''}${Math.round(overscroll)} px`
-        : `${Math.round(pos)} px · ${Math.round(vel)} px/s`;
+        ? `${Math.round(s.x)} px · rubber ${overscroll > 0 ? '+' : ''}${Math.round(overscroll)} px`
+        : `${Math.round(s.x)} px · ${Math.round(s.vx)} px/s`;
 
-    if (target !== undefined) {
-      const markerX = Math.max(-trackLimit, Math.min(trackLimit, target));
+    if (flingMarkerTarget !== undefined && s.phase !== 'dragging') {
+      const markerX = Math.max(-trackLimit, Math.min(trackLimit, flingMarkerTarget));
       flingMarker.style.transform = `translate3d(${markerX.toFixed(1)}px, 0, 0)`;
       flingMarker.style.opacity = '1';
     } else {
       flingMarker.style.opacity = '0';
     }
+
+    if (!syncHud) return;
+    if (s.phase === 'dragging') {
+      setHud(Math.abs(overscroll) > 1 ? 'Overscroll rubber-banding' : 'Dragging puck', 'changed', 'active');
+    } else if (s.phase === 'decaying') {
+      setHud(`Fling · ${Math.round(s.vx)} px/s`, 'decay', 'active');
+    } else if (s.phase === 'settling') {
+      setHud(flingSpringLabel, 'spring', 'active');
+    }
   };
 
-  const runPuckSpring = (to: number, initialVelocity: number, label: string) => {
-    stopFlingAnim();
-    const clampedTo = Math.max(-trackLimit, Math.min(trackLimit, to));
-    if (reducedMotion) {
-      rawPuckPos = clampedTo;
-      renderPuck(clampedTo, 0, clampedTo);
-      setHud(`${label} → ${Math.round(clampedTo)} px`, 'ended', 'recognized');
+  const prepareFlingMarker = (x: number, vx: number) => {
+    if (x > trackLimit || x < -trackLimit) {
+      flingMarkerTarget = x > trackLimit ? trackLimit : -trackLimit;
+      flingSpringLabel = 'Rubber rebound';
       return;
     }
-    const spring = new Spring({
-      ...SPRING_SNAPPY,
-      from: displayPuckPos,
-      to: clampedTo,
-      velocity: initialVelocity,
-    });
-    const t0 = performance.now();
-    setHud(label, 'spring', 'active');
-
-    const tick = (now: number) => {
-      const elapsedMs = Math.max(0, now - t0);
-      const s = spring.evaluate(elapsedMs);
-      rawPuckPos = s.value;
-      renderPuck(s.value, s.velocity, clampedTo);
-      if (s.done) {
-        rawPuckPos = clampedTo;
-        renderPuck(clampedTo, 0, clampedTo);
-        flingRaf = null;
-        setHud(`Settled at ${Math.round(clampedTo)} px`, 'idle', 'recognized');
-        return;
-      }
-      flingRaf = requestAnimationFrame(tick);
-    };
-    flingRaf = requestAnimationFrame(tick);
-  };
-
-  const launchFling = (velocity: number) => {
-    stopFlingAnim();
-    if (displayPuckPos > trackLimit || displayPuckPos < -trackLimit) {
-      const wall = displayPuckPos > trackLimit ? trackLimit : -trackLimit;
-      runPuckSpring(wall, velocity * 0.35, 'Rubber rebound');
-      return;
-    }
-
-    const v = Math.max(-3600, Math.min(3600, velocity));
-    if (Math.abs(v) < 60) {
-      runPuckSpring(displayPuckPos, 0, 'Settled');
-      return;
-    }
-
-    const projected = projectDecay(displayPuckPos, v, IOS_DECEL_NORMAL);
-    const boundary = v >= 0 ? trackLimit : -trackLimit;
-    const hit = decayHitBoundary(displayPuckPos, v, boundary, IOS_DECEL_NORMAL);
-
-    if (reducedMotion) {
-      const finalPos = Math.max(-trackLimit, Math.min(trackLimit, projected));
-      rawPuckPos = finalPos;
-      renderPuck(finalPos, 0, finalPos);
-      setHud(`Landed at ${Math.round(finalPos)} px`, 'ended', 'recognized');
-      return;
-    }
-
-    const startPos = displayPuckPos;
-    const startMs = performance.now();
-    const targetVisual = Math.max(-trackLimit, Math.min(trackLimit, projected));
-    setHud(
-      hit.hit ? `Fling → wall in ${Math.round(hit.timeMs)} ms` : `Decay → ${Math.round(projected)} px`,
-      'decay',
-      'active',
-    );
-
-    const tickDecay = (now: number) => {
-      const elapsedMs = Math.max(0, now - startMs);
-      if (hit.hit && elapsedMs >= hit.timeMs) {
-        rawPuckPos = boundary;
-        renderPuck(boundary, hit.velocity, boundary);
-        runPuckSpring(boundary, hit.velocity * 0.45, 'Wall bounce');
-        return;
-      }
-      const sample = sampleDecay(startPos, v, elapsedMs, IOS_DECEL_NORMAL);
-      rawPuckPos = sample.value;
-      renderPuck(sample.value, sample.velocity, targetVisual);
-      if (Math.abs(sample.velocity) < 12) {
-        rawPuckPos = sample.value;
-        renderPuck(rawPuckPos, 0, rawPuckPos);
-        flingRaf = null;
-        setHud(`Stopped at ${Math.round(rawPuckPos)} px`, 'idle', 'recognized');
-        return;
-      }
-      flingRaf = requestAnimationFrame(tickDecay);
-    };
-    flingRaf = requestAnimationFrame(tickDecay);
+    const projected = projectDecay(x, vx, IOS_DECEL_NORMAL);
+    flingMarkerTarget = Math.max(-trackLimit, Math.min(trackLimit, projected));
+    flingSpringLabel = Math.abs(projected) >= trackLimit ? 'Wall bounce' : 'Spring rebound';
   };
 
   // --- Stage gestures (Canvas & Hold -> Drag) ---
@@ -555,13 +464,14 @@ function mountShowcase(): () => void {
   const mountMode = (nextMode: DemoMode) => {
     mode = nextMode;
     cancelSpring();
-    stopFlingAnim();
     clearHoldStyles();
     if (idleResetTimer) clearTimeout(idleResetTimer);
     stageHandle?.dispose();
     stageHandle = null;
     flingHandle?.dispose();
     flingHandle = null;
+    flingMotion?.dispose();
+    flingMotion = null;
 
     modeCanvasBtn.setAttribute('aria-pressed', String(mode === 'canvas'));
     modeSequenceBtn.setAttribute('aria-pressed', String(mode === 'sequence'));
@@ -590,50 +500,51 @@ function mountShowcase(): () => void {
       modeDesc.append(c1);
     } else {
       const c1 = document.createElement('code');
-      c1.textContent = "pan({ axis: 'x' })";
-      const c2 = document.createElement('code');
-      c2.textContent = 'rubberBand()';
-      const c3 = document.createElement('code');
-      c3.textContent = 'decayHitBoundary()';
-      const c4 = document.createElement('code');
-      c4.textContent = 'Spring';
-      modeDesc.append(c1, ' + ', c2, ' + ', c3, ' + ', c4);
+      c1.textContent = "withPhysics(pan({ axis: 'x' }), createMotion({ bounds }))";
+      modeDesc.append(c1);
     }
 
-    if (isFling) {
+    if (nextMode === 'fling') {
       measureTrack();
-      rawPuckPos = 0;
-      renderPuck(0, 0);
+      flingMarkerTarget = undefined;
+      flingMotion = createMotion({
+        bounds: { x: [-trackLimit, trackLimit] },
+        rubberBand: RUBBER_DIM,
+        decay: 'ios',
+        spring: 'snappy',
+        reducedMotion,
+        onUpdate: (s) => renderPuck(s),
+        onSettle: (s) => {
+          flingMarkerTarget = s.x;
+          renderPuck(s, false);
+          setHud(`Settled at ${Math.round(s.x)} px`, 'idle', 'recognized');
+        },
+      });
+      renderPuck(flingMotion.state, false);
       setHud('Drag past a wall or flick the puck', 'idle', 'idle');
 
       flingHandle = attachSurface(flingTrack, {
         plugins: [rafSchedulePlugin()],
         projector: trackProjector,
         gestures: [
-          pan({
-            axis: 'x',
-            slopPx: 3,
-            onStart: () => {
-              isDraggingPuck = true;
-              stopFlingAnim();
-              rawPuckPos = displayPuckPos;
-            },
-            onChange: (e) => {
-              rawPuckPos += e.deltaX;
-              const next = applyRubberBand(rawPuckPos);
-              renderPuck(next, e.vx);
-              const over = next > trackLimit || next < -trackLimit;
-              setHud(over ? 'Overscroll rubber-banding' : 'Dragging puck', 'changed', 'active');
-            },
-            onEnd: (e) => {
-              isDraggingPuck = false;
-              launchFling(e.vx);
-            },
-            onCancel: () => {
-              isDraggingPuck = false;
-              runPuckSpring(Math.max(-trackLimit, Math.min(trackLimit, displayPuckPos)), 0, 'Cancelled');
-            },
-          }),
+          withPhysics(
+            pan({
+              axis: 'x',
+              slopPx: 3,
+              onStart: () => {
+                flingMarkerTarget = undefined;
+              },
+              onEnd: (e) => {
+                if (flingMotion && flingMotion.state.phase !== 'idle') {
+                  prepareFlingMarker(flingMotion.state.x, e.vx);
+                }
+              },
+              onCancel: () => {
+                flingSpringLabel = 'Cancelled';
+              },
+            }),
+            flingMotion,
+          ),
         ],
       });
       return;
@@ -641,13 +552,13 @@ function mountShowcase(): () => void {
 
     pose = { ...ZERO_POSE };
     renderPose();
-    cardTitle.textContent = mode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
+    cardTitle.textContent = nextMode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
     cardHint.textContent =
-      mode === 'canvas'
+      nextMode === 'canvas'
         ? 'Touch, trackpad, mouse, or pen'
         : 'Press & hold 300ms to lift, then drag or flick';
     setHud(
-      mode === 'canvas'
+      nextMode === 'canvas'
         ? 'Drag, flick, pinch, rotate, double-tap, or scroll'
         : 'Hold 300ms to lift card, then drag or flick',
       'idle',
@@ -659,7 +570,7 @@ function mountShowcase(): () => void {
     stageHandle = attachSurface(stage, {
       plugins: [rafSchedulePlugin()],
       projector: stageProjector,
-      gestures: buildStageGestures(mode),
+      gestures: buildStageGestures(nextMode),
       onFrame: (frame) => {
         if (frame.kind === 'direct') {
           activeContacts = frame.active;
@@ -675,7 +586,9 @@ function mountShowcase(): () => void {
 
   resetBtn.addEventListener('click', () => {
     if (mode === 'fling') {
-      runPuckSpring(0, 0, 'Reset to center');
+      flingMarkerTarget = 0;
+      flingSpringLabel = 'Reset to center';
+      flingMotion?.animateTo({ x: 0 });
       return;
     }
     clearHoldStyles();
@@ -688,9 +601,11 @@ function mountShowcase(): () => void {
   // Fling impulse buttons
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-fling-action]')) {
     btn.addEventListener('click', () => {
-      if (mode !== 'fling') return;
+      if (mode !== 'fling' || !flingMotion) return;
       const dir = btn.dataset['flingAction'] === 'left' ? -1 : 1;
-      launchFling(dir * 2200);
+      const vx = dir * 2200;
+      prepareFlingMarker(flingMotion.state.x, vx);
+      flingMotion.fling({ vx });
     });
   }
 
@@ -732,10 +647,10 @@ function mountShowcase(): () => void {
   return () => {
     window.removeEventListener('resize', onResize);
     cancelSpring();
-    stopFlingAnim();
     if (idleResetTimer) clearTimeout(idleResetTimer);
     stageHandle?.dispose();
     flingHandle?.dispose();
+    flingMotion?.dispose();
     unsubMotion();
   };
 }

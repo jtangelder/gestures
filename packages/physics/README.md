@@ -8,7 +8,28 @@ Pure ES2022, zero-DOM closed-form gesture physics and kinematics with millisecon
 pnpm add @gestures/physics
 ```
 
-## Example
+## Composable Motion (`@gestures/physics/motion`)
+
+Wrap any recognizer or combinator tree with rubber-band bounds, iOS/Android fling decay, wall bounce, snap detents, and springs:
+
+```ts
+import { attachSurface } from '@gestures/dom';
+import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { pan } from '@gestures/recognizers';
+
+const motion = createMotion({
+  bounds: { x: [-140, 140] },
+  onUpdate: ({ x }) => {
+    puckEl.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+  },
+});
+
+attachSurface(trackEl, {
+  gestures: withPhysics(pan({ axis: 'x' }), motion),
+});
+```
+
+## Low-Level Math Primitives
 
 ```ts
 import { OneEuroFilter2D, Spring, projectDecay, rubberBand } from '@gestures/physics';

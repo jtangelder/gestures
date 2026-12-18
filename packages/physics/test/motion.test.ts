@@ -1,0 +1,767 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  asContactEpoch,
+  exclusive,
+  GestureSession,
+  sequence,
+  simultaneous,
+  type DirectContact,
+  type DirectContactFrame,
+} from '@gestures/core';
+import { createDirectContact, createManualClock } from '@gestures/core/testing';
+import { edge, hold, pan, pinch, quickScale, rotate, tap, transform, withPalmGuard } from '@gestures/recognizers';
+import { SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
+import {
+  createMotion,
+  withPhysics,
+  type MotionState,
+  type MotionTicker,
+} from '../src/motion.js';
+
+interface TestTicker extends MotionTicker {
+  readonly pendingCount: number;
+  advance(dtMs: number, steps?: number): void;
+  drain(maxFrames?: number, stepMs?: number): number;
+}
+
+function createTestTicker(startMs = 0): TestTicker {
+  let now = startMs;
+  let nextId = 1;
+  const queue = new Map<number, (t: number) => void>();
+
+  const stepOne = (dtMs: number) => {
+    now += dtMs;
+    const batch = Array.from(queue.entries());
+    queue.clear();
+    for (const [, cb] of batch) cb(now);
+  };
+
+  return {
+    now: () => now,
+    get pendingCount() {
+      return queue.size;
+    },
+    requestFrame(cb) {
+      const id = nextId++;
+      queue.set(id, cb);
+      return id;
+    },
+    cancelFrame(id) {
+      queue.delete(id);
+    },
+    advance(dtMs, steps = 1) {
+      const step = dtMs / steps;
+      for (let i = 0; i < steps; i++) stepOne(step);
+    },
+    drain(maxFrames = 240, stepMs = 16) {
+      let frames = 0;
+      while (queue.size > 0 && frames < maxFrames) {
+        stepOne(stepMs);
+        frames++;
+      }
+      return frames;
+    },
+  };
+}
+
+function makeContact(
+  id: number,
+  x: number,
+  y: number,
+  timeStamp: number,
+  deviceKind: 'touch' | 'mouse' = 'touch',
+): DirectContact {
+  return createDirectContact({
+    epoch: asContactEpoch(id),
+    pointerId: id,
+    x,
+    y,
+    timeStamp,
+    deviceKind,
+  });
+}
+
+function directFrame(
+  phase: DirectContactFrame['phase'],
+  timeStamp: number,
+  active: readonly DirectContact[],
+  changed: readonly DirectContact[] = active,
+): DirectContactFrame {
+  return {
+    kind: 'direct',
+    phase,
+    timeStamp,
+    active,
+    changed,
+    coalesced: [],
+    predicted: [],
+    isTrusted: true,
+    modifiers: 0,
+  };
+}
+
+describe('createMotion()', () => {
+  it('initializes with default pose and applies rubber-band or hard clamp against bounds', () => {
+    const updates: MotionState[] = [];
+    const motion = createMotion({
+      bounds: { x: [-100, 100], y: [-50, 50] },
+      rubberBand: 80,
+      onUpdate: (s) => updates.push(s),
+    });
+
+    expect(motion.state).toMatchObject({ x: 0, y: 0, scale: 1, rotationRad: 0, phase: 'idle' });
+
+    motion.grab();
+    motion.move({ deltaX: 160, deltaY: -90 });
+    expect(motion.state.phase).toBe('dragging');
+    // Past +100 by 60 px with dim=80 -> damped below raw 160 but above 100
+    expect(motion.state.x).toBeGreaterThan(100);
+    expect(motion.state.x).toBeLessThan(160);
+    expect(motion.state.overscrollX).toBeGreaterThan(0);
+    expect(motion.state.y).toBeLessThan(-50);
+    expect(motion.state.y).toBeGreaterThan(-90);
+    expect(motion.state.overscrollY).toBeLessThan(0);
+    expect(updates.at(-1)?.x).toBeCloseTo(motion.state.x, 6);
+
+    // Hard clamp when rubberBand: false
+    const clamped = createMotion({ bounds: { x: [-100, 100] }, rubberBand: false });
+    clamped.grab();
+    clamped.move({ deltaX: 250 });
+    expect(clamped.state.x).toBe(100);
+    expect(clamped.state.overscrollX).toBe(0);
+  });
+
+  it('rebounds smoothly from overscroll on release without jumping to raw position', () => {
+    const ticker = createTestTicker();
+    const settled = vi.fn();
+    const seen: MotionState[] = [];
+
+    const motion = createMotion({
+      bounds: { x: [-100, 100] },
+      rubberBand: 80,
+      spring: SPRING_SNAPPY,
+      ticker,
+      onUpdate: (s) => seen.push(s),
+      onSettle: settled,
+    });
+
+    motion.grab();
+    motion.move({ deltaX: 200 });
+    const releasedX = motion.state.x;
+    expect(releasedX).toBeGreaterThan(100);
+    expect(releasedX).toBeLessThan(160);
+
+    motion.release({ vx: 0 });
+    expect(motion.state.phase).toBe('settling');
+
+    // First animation tick must start near displayed releasedX, NEVER jump to raw 200
+    ticker.advance(16);
+    expect(motion.state.x).toBeLessThanOrEqual(releasedX + 1);
+
+    const frames = ticker.drain();
+    expect(frames).toBeGreaterThan(2);
+    expect(motion.state.x).toBeCloseTo(100, 2);
+    expect(motion.state.phase).toBe('idle');
+    expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it('coasts with iOS decay, bounces off a boundary with impact velocity, and respects bounceOnBoundary: false', () => {
+    const ticker = createTestTicker();
+    const phases: string[] = [];
+    let peakX = 0;
+
+    const bouncy = createMotion({
+      bounds: { x: [-140, 140] },
+      decay: 'ios',
+      bounceOnBoundary: true,
+      spring: SPRING_BOUNCY,
+      ticker,
+      onUpdate: (s) => {
+        phases.push(s.phase);
+        if (s.x > peakX) peakX = s.x;
+      },
+    });
+
+    bouncy.fling({ vx: 2600 });
+    ticker.drain();
+    expect(phases).toContain('decaying');
+    expect(phases).toContain('settling');
+    // Wall bounce carries impact velocity slightly past 140 before settling back to 140
+    expect(peakX).toBeGreaterThan(140.5);
+    expect(bouncy.state.x).toBeCloseTo(140, 1);
+    expect(bouncy.state.phase).toBe('idle');
+
+    // With bounceOnBoundary: false, decay clamps cleanly at the wall without overshooting
+    const ticker2 = createTestTicker();
+    let maxNoBounce = 0;
+    const clamped = createMotion({
+      bounds: { x: [-140, 140] },
+      decay: 'fast',
+      bounceOnBoundary: false,
+      ticker: ticker2,
+      onUpdate: (s) => {
+        if (s.x > maxNoBounce) maxNoBounce = s.x;
+      },
+    });
+    clamped.fling({ vx: 2600 });
+    ticker2.drain();
+    expect(maxNoBounce).toBeLessThanOrEqual(140.001);
+    expect(clamped.state.x).toBeCloseTo(140, 1);
+  });
+
+  it('supports gentle in-bounds decay, custom decay rate, Android spline decay, and decay: false', () => {
+    // Stops inside bounds without hitting wall
+    const t1 = createTestTicker();
+    const gentle = createMotion({ bounds: { x: [-500, 500] }, decay: { rate: 0.995 }, ticker: t1 });
+    gentle.fling({ vx: 400 });
+    t1.drain();
+    expect(gentle.state.x).toBeGreaterThan(20);
+    expect(gentle.state.x).toBeLessThan(500);
+    expect(gentle.state.phase).toBe('idle');
+
+    // Android OverScroller spline projection
+    const t2 = createTestTicker();
+    const android = createMotion({ bounds: { x: [-400, 400] }, decay: 'android', ticker: t2 });
+    android.fling({ vx: 1200 });
+    t2.drain();
+    expect(android.state.x).toBeGreaterThan(50);
+    expect(android.state.x).toBeLessThanOrEqual(400);
+    expect(android.state.phase).toBe('idle');
+
+    // decay: false stops immediately when inside bounds with no snap
+    const t3 = createTestTicker();
+    const noDecay = createMotion({ bounds: { x: [-400, 400] }, decay: false, ticker: t3 });
+    noDecay.grab();
+    noDecay.move({ deltaX: 40 });
+    noDecay.release({ vx: 1500 });
+    expect(t3.pendingCount).toBe(0);
+    expect(noDecay.state.x).toBe(40);
+    expect(noDecay.state.phase).toBe('idle');
+  });
+
+  it('snaps to nearest array detent or custom snap resolver using projected landing', () => {
+    const t1 = createTestTicker();
+    const carousel = createMotion({
+      snap: { x: [0, 200, 400] },
+      decay: 'ios',
+      spring: SPRING_SNAPPY,
+      ticker: t1,
+    });
+    carousel.grab();
+    carousel.move({ deltaX: 40 });
+    // Strong rightward flick projects past 300 -> snaps to 400
+    carousel.release({ vx: 1400 });
+    t1.drain();
+    expect(carousel.state.x).toBeCloseTo(400, 1);
+
+    // Custom snap function (e.g. swipe-to-dismiss threshold)
+    const t2 = createTestTicker();
+    const drawer = createMotion({
+      snap: {
+        y: (projected, current, v) => (projected > 120 || v > 800 ? 300 : current > 200 ? 300 : 0),
+      },
+      ticker: t2,
+    });
+    drawer.grab();
+    drawer.move({ deltaY: 30 });
+    drawer.release({ vy: 900 });
+    t2.drain();
+    expect(drawer.state.y).toBeCloseTo(300, 1);
+  });
+
+  it('handles scale and rotationRad bounds, rubber-banding, and spring snap', () => {
+    const ticker = createTestTicker();
+    const motion = createMotion({
+      initial: { scale: 1, rotationRad: 0 },
+      bounds: { scale: [0.5, 2], rotationRad: [-Math.PI / 4, Math.PI / 4] },
+      snap: { rotationRad: [0] },
+      rubberBand: 0.5,
+      ticker,
+    });
+
+    motion.grab();
+    motion.move({ deltaScale: 3, deltaRotationRad: 1.2 });
+    expect(motion.state.scale).toBeGreaterThan(2);
+    expect(motion.state.scale).toBeLessThan(3);
+    expect(motion.state.overscrollScale).toBeGreaterThan(0);
+
+    motion.release();
+    ticker.drain();
+    expect(motion.state.scale).toBeCloseTo(2, 2);
+    expect(motion.state.rotationRad).toBeCloseTo(0, 2);
+  });
+
+  it('supports mid-flight grab, animateTo, jumpTo, stop, updateOptions, reducedMotion, and dispose', () => {
+    const ticker = createTestTicker();
+    const motion = createMotion({ ticker, spring: SPRING_SNAPPY });
+
+    motion.animateTo({ x: 200, y: -100 });
+    expect(motion.state.phase).toBe('settling');
+    ticker.advance(64, 4);
+    const midX = motion.state.x;
+    expect(midX).toBeGreaterThan(10);
+    expect(midX).toBeLessThan(200);
+
+    // Grab mid-flight cancels animation and anchors smoothly
+    motion.grab();
+    expect(ticker.pendingCount).toBe(0);
+    expect(motion.state.phase).toBe('dragging');
+    motion.move({ deltaX: 5 });
+    expect(motion.state.x).toBeCloseTo(midX + 5, 4);
+
+    // jumpTo sets immediately with zero pending frames
+    motion.jumpTo({ x: 0, y: 0, scale: 1.5 });
+    expect(motion.state).toMatchObject({ x: 0, y: 0, scale: 1.5, phase: 'idle' });
+    expect(ticker.pendingCount).toBe(0);
+
+    // stop freezes in place
+    motion.animateTo({ x: 100 });
+    ticker.advance(32, 2);
+    const frozenX = motion.state.x;
+    motion.stop();
+    expect(ticker.pendingCount).toBe(0);
+    expect(motion.state.x).toBeCloseTo(frozenX, 4);
+    expect(motion.state.phase).toBe('idle');
+
+    // reducedMotion jumps immediately to target
+    motion.updateOptions({ reducedMotion: true });
+    motion.animateTo({ x: 50, y: 25 });
+    expect(ticker.pendingCount).toBe(0);
+    expect(motion.state).toMatchObject({ x: 50, y: 25, phase: 'idle' });
+
+    // dispose cancels pending frames
+    motion.updateOptions({ reducedMotion: false });
+    motion.animateTo({ x: 0 });
+    expect(ticker.pendingCount).toBe(1);
+    motion.dispose();
+    expect(ticker.pendingCount).toBe(0);
+  });
+});
+
+describe('withPhysics() composition integration', () => {
+  it('wraps pan({ axis: "x" }), preserves touch-action policy, and runs rubber-band + fling + settle', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+    const updates: MotionState[] = [];
+    const innerEnd = vi.fn();
+
+    const session = new GestureSession({
+      clock,
+      gestures: withPhysics(
+        pan({ axis: 'x', slopPx: 4, onEnd: innerEnd }),
+        {
+          bounds: { x: [-100, 100] },
+          rubberBand: 60,
+          decay: 'ios',
+          ticker,
+          onUpdate: (s) => updates.push(s),
+        },
+      ),
+    });
+
+    // Preserves pan({ axis: 'x' }) horizontal-only touch-action policy!
+    expect(session.policy.claimPanX).toBe(true);
+    expect(session.policy.claimPanY).toBeFalsy();
+
+    // Drag quickly rightward and lift
+    const c0 = makeContact(1, 50, 50, 0);
+    session.dispatch(directFrame('down', 0, [c0]));
+    for (let i = 1; i <= 5; i++) {
+      clock.advance(16);
+      const ci = makeContact(1, 50 + i * 24, 50, i * 16);
+      session.dispatch(directFrame('move', i * 16, [ci]));
+    }
+    clock.advance(8);
+    session.dispatch(directFrame('up', 88, [], [makeContact(1, 170, 50, 88)]));
+
+    expect(innerEnd).toHaveBeenCalledTimes(1);
+    // maybeResetIdle() ran right after up — spring/decay MUST still be running!
+    expect(ticker.pendingCount).toBe(1);
+
+    ticker.drain();
+    expect(updates.at(-1)?.x).toBeCloseTo(100, 1);
+    expect(updates.at(-1)?.phase).toBe('idle');
+    session.dispose();
+  });
+
+  it('composes cleanly inside sequence(hold(), withPhysics(pan())) and withPhysics(sequence(hold(), pan()))', () => {
+    for (const wrapOuter of [false, true]) {
+      const clock = createManualClock(0);
+      const ticker = createTestTicker(0);
+      const updates: MotionState[] = [];
+
+      const innerSeq = wrapOuter
+        ? withPhysics(
+            sequence(hold({ delayMs: 200 }), pan({ axis: 'both', slopPx: 4 })),
+            { snap: { x: [0], y: [0] }, ticker, onUpdate: (s) => updates.push(s) },
+          )
+        : sequence(
+            hold({ delayMs: 200 }),
+            withPhysics(pan({ axis: 'both', slopPx: 4 }), {
+              snap: { x: [0], y: [0] },
+              ticker,
+              onUpdate: (s) => updates.push(s),
+            }),
+          );
+
+      const session = new GestureSession({ clock, gestures: innerSeq });
+
+      const c0 = makeContact(1, 100, 100, 0);
+      session.dispatch(directFrame('down', 0, [c0]));
+      clock.advance(210);
+      session.dispatch(directFrame('move', 220, [makeContact(1, 160, 130, 220)]));
+      expect(updates.at(-1)?.x).toBeGreaterThan(20);
+      expect(updates.at(-1)?.y).toBeGreaterThan(10);
+
+      session.dispatch(directFrame('up', 240, [], [makeContact(1, 160, 130, 240)]));
+      expect(ticker.pendingCount).toBe(1);
+      ticker.drain();
+      expect(updates.at(-1)?.x).toBeCloseTo(0, 1);
+      expect(updates.at(-1)?.y).toBeCloseTo(0, 1);
+      session.dispose();
+    }
+  });
+
+  it('unifies simultaneous(pan(), pinch(), rotate()) into one pose and settles only when all active leaves end', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+    const states: MotionState[] = [];
+
+    const session = new GestureSession({
+      clock,
+      gestures: withPhysics(
+        simultaneous(pan({ axis: 'both', slopPx: 4 }), pinch({ scaleSlop: 0.02 }), rotate({ minAngleDeg: 2 })),
+        {
+          bounds: { scale: [0.5, 2] },
+          snap: { x: [0], y: [0], rotationRad: [0] },
+          ticker,
+          onUpdate: (s) => states.push(s),
+        },
+      ),
+    });
+
+    // Two fingers down, expand + rotate + translate
+    const f1a = makeContact(1, 100, 100, 0);
+    const f2a = makeContact(2, 200, 100, 0);
+    session.dispatch(directFrame('down', 0, [f1a, f2a]));
+
+    const f1b = makeContact(1, 80, 130, 20);
+    const f2b = makeContact(2, 320, 70, 20);
+    session.dispatch(directFrame('move', 20, [f1b, f2b]));
+
+    const dragging = states.at(-1);
+    expect(dragging?.scale).toBeGreaterThan(1.2);
+    expect(Math.abs(dragging?.rotationRad ?? 0)).toBeGreaterThan(0.05);
+
+    // Lift finger 2 ONLY -> pinch & rotate end, pan still active -> MUST NOT launch settle ticker yet!
+    session.dispatch(directFrame('up', 40, [f1b], [f2b]));
+    expect(ticker.pendingCount).toBe(0);
+
+    // Lift finger 1 -> now all leaves ended -> ONE settle animation brings pose smoothly to target
+    session.dispatch(directFrame('up', 60, [], [f1b]));
+    expect(ticker.pendingCount).toBe(1);
+    ticker.drain();
+
+    const finalState = states.at(-1);
+    expect(finalState?.x).toBeCloseTo(0, 1);
+    expect(finalState?.y).toBeCloseTo(0, 1);
+    expect(finalState?.scale).toBeLessThanOrEqual(2.01);
+    expect(finalState?.rotationRad).toBeCloseTo(0, 1);
+    session.dispose();
+  });
+
+  it('ignores quickScale vertical deltaY so quickScale only adjusts scale', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+    const states: MotionState[] = [];
+
+    const session = new GestureSession({
+      clock,
+      gestures: withPhysics(quickScale(), {
+        bounds: { scale: [0.5, 3] },
+        ticker,
+        onUpdate: (s) => states.push(s),
+      }),
+    });
+
+    // Tap 1
+    session.dispatch(directFrame('down', 0, [makeContact(1, 150, 150, 0)]));
+    session.dispatch(directFrame('up', 40, [], [makeContact(1, 150, 150, 40)]));
+    // Tap 2 + vertical slide down
+    session.dispatch(directFrame('down', 120, [makeContact(2, 150, 150, 120)]));
+    for (let i = 1; i <= 5; i++) {
+      const t = 120 + i * 16;
+      session.dispatch(directFrame('move', t, [makeContact(2, 150, 150 + i * 12, t)]));
+    }
+    const last = states.at(-1);
+    expect(last?.scale).toBeGreaterThan(1.1);
+    expect(last?.y).toBe(0);
+    expect(last?.x).toBe(0);
+    session.dispose();
+  });
+
+  it('supports shared MotionController, double-tap reset, transform(), edge(), withPalmGuard(), and handle.update() preservation', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+    const motion = createMotion({
+      bounds: { x: [-200, 200] },
+      decay: false,
+      ticker,
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: [
+        withPalmGuard(withPhysics(pan({ axis: 'x', slopPx: 4 }), motion)),
+        exclusive(
+          tap({ taps: 2, onRecognize: () => motion.animateTo({ x: 0 }) }),
+          tap({ taps: 1 }),
+        ),
+      ],
+    });
+
+    // Drag to x ~= 60
+    session.dispatch(directFrame('down', 0, [makeContact(1, 50, 50, 0)]));
+    session.dispatch(directFrame('move', 16, [makeContact(1, 114, 50, 16)]));
+    session.dispatch(directFrame('up', 32, [], [makeContact(1, 114, 50, 32)]));
+    const afterDragX = motion.state.x;
+    expect(afterDragX).toBeGreaterThan(40);
+
+    // Double tap triggers motion.animateTo({ x: 0 }) on the SAME controller
+    session.dispatch(directFrame('down', 200, [makeContact(2, 80, 80, 200)]));
+    session.dispatch(directFrame('up', 220, [], [makeContact(2, 80, 80, 220)]));
+    session.dispatch(directFrame('down', 280, [makeContact(3, 80, 80, 280)]));
+    session.dispatch(directFrame('up', 300, [], [makeContact(3, 80, 80, 300)]));
+    expect(ticker.pendingCount).toBe(1);
+    ticker.drain();
+    expect(motion.state.x).toBeCloseTo(0, 1);
+
+    // Also verifies transform() and edge() type-check and run cleanly with withPhysics
+    const t2 = createTestTicker(0);
+    const ownedUpdates: MotionState[] = [];
+    const s2 = new GestureSession({
+      clock: createManualClock(0),
+      metrics: { width: 400, height: 600 },
+      gestures: [
+        withPhysics(transform(), { ticker: t2, onUpdate: (s) => ownedUpdates.push(s) }),
+        withPhysics(edge({ edge: 'left' }), { bounds: { x: [0, 300] }, ticker: t2 }),
+      ],
+    });
+
+    // Reconcile options in place via updateOptions without resetting live pose
+    s2.dispatch(directFrame('down', 0, [makeContact(10, 100, 100, 0)]));
+    s2.dispatch(directFrame('move', 16, [makeContact(10, 150, 120, 16)]));
+    const liveX = ownedUpdates.at(-1)?.x ?? 0;
+    expect(liveX).toBeGreaterThan(30);
+
+    const nextCb = vi.fn();
+    s2.updateOptions({
+      gestures: [
+        withPhysics(transform(), { ticker: t2, onUpdate: nextCb }),
+        withPhysics(edge({ edge: 'left' }), { bounds: { x: [0, 300] }, ticker: t2 }),
+      ],
+    });
+    s2.dispatch(directFrame('move', 32, [makeContact(10, 170, 120, 32)]));
+    expect(nextCb).toHaveBeenCalled();
+    expect((nextCb.mock.calls.at(-1)?.[0] as MotionState).x).toBeCloseTo(liveX + 20, 1);
+
+    session.dispose();
+    s2.dispose();
+  });
+
+  it('auto-syncs reducedMotion from GestureSession and cancels active springs on session.dispose()', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+    const updates: MotionState[] = [];
+
+    const session = new GestureSession({
+      clock,
+      gestures: withPhysics(pan({ axis: 'x', slopPx: 4 }), {
+        bounds: { x: [-100, 100] },
+        decay: 'ios',
+        ticker,
+        onUpdate: (s) => updates.push(s),
+      }),
+    });
+
+    // Fling then immediately dispose synchronously -> must cancel pending frame!
+    session.dispatch(directFrame('down', 0, [makeContact(1, 50, 50, 0)]));
+    session.dispatch(directFrame('move', 16, [makeContact(1, 130, 50, 16)]));
+    session.dispatch(directFrame('up', 24, [], [makeContact(1, 130, 50, 24)]));
+    expect(ticker.pendingCount).toBe(1);
+
+    // Quick non-pan tap while spring is still active must NOT cancel the spring
+    session.dispatch(directFrame('down', 40, [makeContact(2, 50, 50, 40)]));
+    session.dispatch(directFrame('up', 50, [], [makeContact(2, 50, 50, 50)]));
+    expect(ticker.pendingCount).toBe(1);
+
+    // session.dispose() MUST stop the active spring immediately
+    session.dispose();
+    expect(ticker.pendingCount).toBe(0);
+
+    // Separate session verifying reducedMotion syncs from session.updateMetrics
+    const t2 = createTestTicker(0);
+    const s2Updates: MotionState[] = [];
+    const s2 = new GestureSession({
+      clock: createManualClock(0),
+      gestures: withPhysics(pan({ axis: 'x', slopPx: 4 }), {
+        bounds: { x: [-100, 100] },
+        snap: { x: [0] },
+        ticker: t2,
+        onUpdate: (s) => s2Updates.push(s),
+      }),
+    });
+    s2.updateMetrics({ reducedMotion: true });
+    s2.dispatch(directFrame('down', 0, [makeContact(1, 50, 50, 0)]));
+    s2.dispatch(directFrame('move', 16, [makeContact(1, 110, 50, 16)]));
+    s2.dispatch(directFrame('up', 32, [], [makeContact(1, 110, 50, 32)]));
+    expect(t2.pendingCount).toBe(0);
+    expect(s2Updates.at(-1)?.x).toBe(0);
+    s2.dispose();
+  });
+
+  it('rebounds smoothly on mid-drag platform-cancel and stops cleanly on mid-drag dispose', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+    const updates: MotionState[] = [];
+
+    const session = new GestureSession({
+      clock,
+      gestures: withPhysics(pan({ axis: 'x', slopPx: 4 }), {
+        bounds: { x: [-80, 80] },
+        rubberBand: true,
+        spring: 'smooth',
+        ticker,
+        onUpdate: (s) => updates.push(s),
+      }),
+    });
+
+    // Overscroll past +80 then receive platform cancel frame (e.g. incoming phone call)
+    session.dispatch(directFrame('down', 0, [makeContact(1, 50, 50, 0)]));
+    session.dispatch(directFrame('move', 16, [makeContact(1, 220, 50, 16)]));
+    expect(updates.at(-1)?.x).toBeGreaterThan(80);
+
+    session.dispatch(directFrame('cancel', 24, [], [makeContact(1, 220, 50, 24)]));
+    expect(ticker.pendingCount).toBe(1);
+    ticker.drain();
+    expect(updates.at(-1)?.x).toBeCloseTo(80, 1);
+
+    // Session-level cancelAll('window-blur') during active overscroll also rebounds cleanly
+    session.dispatch(directFrame('down', 100, [makeContact(2, 50, 50, 100)]));
+    session.dispatch(directFrame('move', 116, [makeContact(2, 220, 50, 116)]));
+    session.cancelAll('window-blur');
+    expect(ticker.pendingCount).toBe(1);
+    ticker.drain();
+    expect(updates.at(-1)?.x).toBeCloseTo(80, 1);
+
+    // Mid-drag dispose stops immediately without launching a rebound
+    session.dispatch(directFrame('down', 200, [makeContact(3, 50, 50, 200)]));
+    session.dispatch(directFrame('move', 216, [makeContact(3, 220, 50, 216)]));
+    session.dispose();
+    expect(ticker.pendingCount).toBe(0);
+  });
+
+  it('covers spring preset strings, reducedMotion across decay/overscroll, default tickers, and post-dispose guards', () => {
+    // 1. Preset strings ('smooth', 'bouncy'), default rubberBand on scale/rotation, empty snap array, min scale floor
+    const t1 = createTestTicker(0);
+    const m1 = createMotion({
+      bounds: { x: [-100, 100], scale: [0.5, 2], rotationRad: [-1, 1] },
+      snap: { x: [] },
+      rubberBand: true,
+      spring: 'bouncy',
+      ticker: t1,
+    });
+    m1.grab();
+    m1.move({ deltaX: -160, deltaScale: 0.01, deltaRotationRad: -2 });
+    expect(m1.state.scale).toBeGreaterThanOrEqual(0.05);
+    expect(m1.state.x).toBeLessThan(-100);
+    m1.release({ vx: -500 });
+    t1.drain();
+    expect(m1.state.x).toBeCloseTo(-100, 1);
+    expect(m1.state.scale).toBeCloseTo(0.5, 2);
+
+    // Move while animating cancels running spring and switches back to dragging
+    m1.animateTo({ x: 80, scale: 1.5, rotationRad: 0.5 }, { vx: 100 });
+    expect(t1.pendingCount).toBe(1);
+    m1.move({ deltaX: 5 });
+    expect(t1.pendingCount).toBe(0);
+    expect(m1.state.phase).toBe('dragging');
+
+    // reducedMotion instant settle across overscroll, iOS decay, and Android decay
+    const t2 = createTestTicker(0);
+    const rmIos = createMotion({
+      bounds: { x: [-100, 100] },
+      decay: 'ios',
+      reducedMotion: true,
+      ticker: t2,
+    });
+    rmIos.grab();
+    rmIos.move({ deltaX: 180 });
+    rmIos.release({ vx: 400 });
+    expect(t2.pendingCount).toBe(0);
+    expect(rmIos.state.x).toBe(100);
+
+    rmIos.jumpTo({ x: 0 });
+    rmIos.fling({ vx: 500 });
+    expect(t2.pendingCount).toBe(0);
+    expect(rmIos.state.x).toBeGreaterThan(20);
+
+    rmIos.updateOptions({ decay: 'android', spring: 'smooth' });
+    rmIos.jumpTo({ x: 0 });
+    rmIos.fling({ vx: 900 });
+    expect(t2.pendingCount).toBe(0);
+    expect(rmIos.state.x).toBeGreaterThan(20);
+
+    // Post-dispose no-op guards
+    rmIos.dispose();
+    const frozen = rmIos.state;
+    rmIos.grab();
+    rmIos.move({ deltaX: 50 });
+    rmIos.release({ vx: 500 });
+    rmIos.fling({ vx: 500 });
+    rmIos.animateTo({ x: 0 });
+    rmIos.jumpTo({ x: 0 });
+    expect(rmIos.state).toEqual(frozen);
+
+    // Default ticker: Node setTimeout fallback + mocked browser rAF path
+    vi.useFakeTimers();
+    try {
+      const nodeMotion = createMotion({ spring: 'snappy' });
+      nodeMotion.animateTo({ x: 100 });
+      vi.advanceTimersByTime(64);
+      expect(nodeMotion.state.x).toBeGreaterThan(0);
+      nodeMotion.dispose();
+
+      // Mock browser requestAnimationFrame / cancelAnimationFrame path
+      const host = globalThis as unknown as {
+        requestAnimationFrame?: (cb: (now: number) => void) => number;
+        cancelAnimationFrame?: (id: number) => void;
+      };
+      const prevRaf = host.requestAnimationFrame;
+      const prevCaf = host.cancelAnimationFrame;
+      let rafCb: ((t: number) => void) | null = null;
+      const cafSpy = vi.fn(() => {
+        rafCb = null;
+      });
+      host.requestAnimationFrame = (cb) => {
+        rafCb = cb;
+        return 7;
+      };
+      host.cancelAnimationFrame = cafSpy;
+      try {
+        const browserMotion = createMotion({ spring: 'snappy' });
+        browserMotion.animateTo({ x: 100 });
+        expect(rafCb).not.toBeNull();
+        browserMotion.stop();
+        expect(cafSpy).toHaveBeenCalledWith(7);
+      } finally {
+        if (prevRaf) host.requestAnimationFrame = prevRaf;
+        else delete host.requestAnimationFrame;
+        if (prevCaf) host.cancelAnimationFrame = prevCaf;
+        else delete host.cancelAnimationFrame;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -148,15 +148,24 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await expect(page.locator('#heroGestureLabel')).toContainText(/Hold → Swipe right/i);
   await cdp.detach();
 
-  // Switch showcase to Fling mode and verify physics impulse + readout
+  // Switch showcase to Fling mode and verify physics drag + impulse + readout
   await page.locator('#modeFlingBtn').click();
   await expect(page.locator('#flingPane')).toBeVisible();
+  const trackBox = await page.locator('#flingTrack').boundingBox();
+  expect(trackBox).not.toBeNull();
+  const tx = (trackBox?.x ?? 0) + (trackBox?.width ?? 200) / 2;
+  const ty = (trackBox?.y ?? 0) + (trackBox?.height ?? 80) / 2;
+  await page.mouse.move(tx, ty);
+  await page.mouse.down();
+  await page.mouse.move(tx + 90, ty, { steps: 6 });
+  await expect(page.locator('#heroGestureLabel')).toContainText(/Dragging puck|Overscroll/);
+  await page.mouse.up();
   await page.locator('[data-fling-action="right"]').click();
   await expect(page.locator('#heroGestureLabel')).toContainText(/Fling|Wall bounce|Decay|Settled|Stopped/);
   await expect(page.locator('#flingReadout')).toContainText('px');
 
-  // Gestures & combinators reference lists all 11 recognizers + 4 combinators
-  expect(await page.locator('#gestures .ref-row').count()).toBe(15);
+  // Gestures & combinators reference lists all 11 recognizers + 5 combinators/wrappers
+  expect(await page.locator('#gestures .ref-row').count()).toBe(16);
 
   // Accessible Quick Start tabs: click + keyboard ArrowRight across all 5 tabs
   const tabs = page.locator('#codeTabsRoot [role="tab"]');
@@ -168,7 +177,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await seqTab.press('ArrowRight');
   await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-physics')).toBeVisible();
-  await expect(page.locator('#qs-panel-physics')).toContainText('projectDecay');
+  await expect(page.locator('#qs-panel-physics')).toContainText('withPhysics');
   await tabs.nth(2).press('ArrowRight');
   await expect(tabs.nth(3)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-react')).toBeVisible();
