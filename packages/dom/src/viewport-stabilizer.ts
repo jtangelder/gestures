@@ -28,7 +28,7 @@ interface VirtualKeyboardLike extends EventTarget {
 }
 
 /**
- * Three-tier virtual keyboard & visualViewport stabilizer (W111 / W112 / W113 / T73 / T74):
+ * Three-tier virtual keyboard & visualViewport stabilizer:
  * - Tier 1: VirtualKeyboard API (`navigator.virtualKeyboard` `geometrychange`)
  * - Tier 2: Pinch-zoom-safe `visualViewport` (`resize` + `scroll`, ignoring `scale > 1.01`)
  * - Tier 3: `window.resize` layout-viewport fallback (`resizes-content`)
@@ -170,7 +170,7 @@ function shiftContacts(contacts: readonly DirectContact[], dx: number, dy: numbe
 
 /**
  * Opt-in AttachPlugin compensating mid-gesture visualViewport/keyboard shifts on direct contact frames
- * and setting `suppressVelocity: true` on shifted frames so velocity estimators never spike (W113 / T73).
+ * and setting `suppressVelocity: true` on shifted frames so velocity estimators never spike.
  */
 export function viewportStabilizerPlugin(options: Omit<ViewportStabilizerOptions, 'signal'> = {}): AttachPlugin {
   return Object.assign(
@@ -239,7 +239,7 @@ export function viewportStabilizerPlugin(options: Omit<ViewportStabilizerOptions
 
 /**
  * Synchronously focuses an input element inside a user gesture without triggering an iOS Safari
- * scroll jump (`focus({ preventScroll: true })`, W112 / T74).
+ * scroll jump (`focus({ preventScroll: true }`).
  */
 export function focusInputSynchronously(input: HTMLElement | null | undefined): void {
   if (!input || typeof input.focus !== 'function') return;
@@ -252,7 +252,7 @@ export function focusInputSynchronously(input: HTMLElement | null | undefined): 
 
 /**
  * Blurs the active element only if it is a text-editable control that holds a software keyboard open,
- * avoiding unintended focus loss on buttons/sliders and preserving scroll offsets (W112 / T74).
+ * avoiding unintended focus loss on buttons/sliders and preserving scroll offsets.
  */
 export function dismissKeyboardWithoutJump(doc: Document | null | undefined): boolean {
   if (!doc) return false;

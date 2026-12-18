@@ -29,13 +29,13 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
             readonly azimuthAngle?: number;
             readonly persistentDeviceId?: number;
           };
-          // W119: read live ownerDocument so cross-realm adoption checks the active realm's pointerLockElement
+          // read live ownerDocument so cross-realm adoption checks the active realm's pointerLockElement
           const doc = target.ownerDocument;
           if (event.buttons !== 0 || doc?.pointerLockElement) return;
           const deviceKind = (event.pointerType || 'unknown') as DeviceKind;
           if (!allowedKinds.includes(deviceKind)) return;
           if (deviceKind === 'mouse') {
-            // W16 / W102: Drop synthetic mouse hover within 500ms of any document touch (without Chromium-only firesTouchEvents)
+            // Drop synthetic mouse hover within 500ms of any document touch (without Chromium-only firesTouchEvents)
             const localTouch =
               elState.lastPointerType === 'touch'
                 ? Math.max(elState.lastPointerDownTime ?? -Infinity, elState.lastPointerUpTime ?? -Infinity)
@@ -44,7 +44,7 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
             const dt = event.timeStamp - lastTouch;
             if (dt >= 0 && dt < W16_POST_TOUCH_MS) return;
           } else if (deviceKind === 'pen' && (elState.activePenCount ?? 0) > 0) {
-            // W114: Suppress iPadOS Pencil split-pipeline hover events while a pen contact is active on this surface
+            // Suppress iPadOS Pencil split-pipeline hover events while a pen contact is active on this surface
             return;
           }
           const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY, false) : undefined;

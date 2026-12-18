@@ -16,7 +16,7 @@ export interface SelectionHitOptions {
 export interface SelectionArbiterOptions extends SelectionHitOptions {
   /** Explicit drag handle CSS selector that always allows gestures even over text. */
   readonly handleSelector?: string;
-  /** Allow touch swipes initiated over static text (yielding only on active selections / long-press selectionchange; W108). */
+  /** Allow touch swipes initiated over static text (yielding only on active selections / long-press selectionchange). */
   readonly allowTouchSwipeOnText?: boolean;
   /** Glyph hit-test padding in CSS px (default: 2). */
   readonly glyphPaddingPx?: number;
@@ -38,7 +38,7 @@ type SelectionWithComposed = Selection & {
 
 /**
  * Cross-browser caret hit-test preferring standard `document.caretPositionFromPoint` (Firefox/Chrome 128+)
- * with WebKit/Blink `document.caretRangeFromPoint` fallback (W108 / T71).
+ * with WebKit/Blink `document.caretRangeFromPoint` fallback.
  */
 export function getCaretPoint(
   doc: Document | null | undefined,
@@ -61,7 +61,7 @@ export function getCaretPoint(
 
 /**
  * Returns true ONLY when `(x, y)` lands directly on rendered text glyphs (within `paddingPx`),
- * avoiding false positives on blank whitespace next to a text block (W108).
+ * avoiding false positives on blank whitespace next to a text block.
  */
 export function isPointDirectlyOnTextGlyph(
   doc: Document | null | undefined,
@@ -101,7 +101,7 @@ function hitRect(rect: { left: number; top: number; right: number; bottom: numbe
 
 /**
  * Checks whether `(x, y)` intersects an active non-collapsed selection or lies within the
- * `handleZonePx` (default 44 px) touch selection-handle hit zone (W108 / W110 / T71).
+ * `handleZonePx` (default 44 px) touch selection-handle hit zone.
  */
 export function isPointInOrNearActiveSelection(
   doc: Document | null | undefined,
@@ -151,7 +151,7 @@ export function isPointInOrNearActiveSelection(
 
 /**
  * Opt-in AttachPlugin arbitrating gestures vs. native text selection, selection handles,
- * editable descendants, and touch long-press `selectionchange` (W108 / W110 / T71).
+ * editable descendants, and touch long-press `selectionchange`.
  */
 export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): AttachPlugin {
   const handleSelector = options.handleSelector;

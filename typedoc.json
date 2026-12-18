@@ -26,6 +26,10 @@
   "excludeInternal": true,
   "hideGenerator": true,
   "categorizeByGroup": true,
+  "navigation": {
+    "includeFolders": false,
+    "compactFolders": false
+  },
   "navigationLinks": {
     "Home": "../index.html",
     "Playground": "../playground.html",

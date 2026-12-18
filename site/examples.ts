@@ -349,7 +349,7 @@ export function mountCodeTabs(root: HTMLElement): () => void {
 
   root.append(tablist, panelsHost, statusLive);
 
-  // Touch/pen swipe between example tabs while preserving active text selection (W108)
+  // Touch/pen swipe between example tabs while preserving active text selection
   const swipeHandle = attach(panelsHost, {
     sensors: [pointerSensor({ allowedDeviceKinds: ['touch', 'pen'] })],
     plugins: [selectionArbiterPlugin({ allowTouchSwipeOnText: true })],

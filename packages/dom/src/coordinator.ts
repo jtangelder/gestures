@@ -185,7 +185,7 @@ export class DocumentCoordinator {
   }
 
   #purgeSurfaceFromEpochs(id: SurfaceId): void {
-    // T51: Auto-release all pending barriers & claims held by a disposing/GC'd surface
+    // Auto-release all pending barriers & claims held by a disposing/GC'd surface
     for (const [epoch, rec] of this.#epochs) {
       rec.barriers.delete(id);
       rec.states.delete(id);

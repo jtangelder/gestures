@@ -36,7 +36,7 @@ function isActivatableElement(el: Element): boolean {
   );
 }
 
-/** Walks the flat tree from `origin` up to (excluding) `stopAt` so clicks on icons inside nested buttons are not hijacked (W104). */
+/** Walks the flat tree from `origin` up to (excluding) `stopAt` so clicks on icons inside nested buttons are not hijacked. */
 function hasNativeActivatableAncestor(origin: EventTarget | null, stopAt: Element): boolean {
   if (!origin || typeof origin !== 'object') return false;
   let cur: Element | null =
@@ -54,7 +54,7 @@ function hasNativeActivatableAncestor(origin: EventTarget | null, stopAt: Elemen
 
 /**
  * Progressive dismiss bridge using CloseWatcher (Chrome 126+, Firefox 149+, Safari 27.3+) for
- * Android TalkBack L-gesture Back + iOS VoiceOver Z-scrub, with Escape keydown fallback (W107 / T70).
+ * Android TalkBack L-gesture Back + iOS VoiceOver Z-scrub, with Escape keydown fallback.
  */
 export function bindDismiss(
   win: Window | null | undefined,
@@ -135,7 +135,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           (ev.width === 0 && ev.height === 0) ||
           (ev.pointerType === 'mouse' && ev.width === 1 && ev.height === 1 && ev.pressure === 0 && ev.detail === 0));
 
-      // Self-contained W104 pairing: capture-phase passive tracking works even without pointerSensor
+      // Self-contained pairing: capture-phase passive tracking works even without pointerSensor
       target.addEventListener(
         'pointerdown',
         (raw) => {
@@ -162,7 +162,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         { capture: true, passive: true, signal: ac.signal },
       );
 
-      // W104 / T69: Route orphan AT/keyboard clicks to semantic tap while strictly deduplicating paired pointerup -> click
+      // Route orphan AT/keyboard clicks to semantic tap while strictly deduplicating paired pointerup -> click
       target.addEventListener(
         'click',
         (raw) => {
@@ -232,7 +232,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           'keydown',
           (raw) => {
             const ev = raw as KeyboardEvent;
-            // W107: Respect prior handlers, IME composition, and browser/OS modifier shortcuts
+            // Respect prior handlers, IME composition, and browser/OS modifier shortcuts
             if (
               ev.defaultPrevented ||
               ev.isComposing ||

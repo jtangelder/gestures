@@ -39,10 +39,10 @@ type ExtendedPointerEvent = PointerEvent & {
 };
 
 const isMouseOrPen = (kind: DeviceKind): boolean => kind === 'mouse' || kind === 'pen';
-// E4: empty pointerType represents an unrecognized device kind, never mislabeled as mouse
+// empty pointerType represents an unrecognized device kind, never mislabeled as mouse
 const deviceKindOf = (event: PointerEvent): DeviceKind => (event.pointerType || 'unknown') as DeviceKind;
 
-/** W01 / W115: avoids false flat-pen altitudeAngle===0 when tilt/azimuth are absent (internal to pointer/hover sensors). */
+/** avoids false flat-pen altitudeAngle===0 when tilt/azimuth are absent (internal to pointer/hover sensors). */
 export function normalizeAltitudeAngle(event: ExtendedPointerEvent): number {
   const raw = event.altitudeAngle;
   if (raw && raw > 0) return raw;
@@ -55,9 +55,9 @@ let epochSeq = 0;
 const eventEpochs = /* @__PURE__ */ new WeakMap<Event, ContactEpoch>();
 
 /**
- * Hardened Pointer Events L3 sensor with W02 stale primary purge, T03 synthetic cancel coords,
- * W05 multi-touch detached-target reaping, W101 time-bucketed coalescing, W115 stylus normalization,
- * W119 cross-realm rebinding, W124 LRU eviction cancel, and 32-contact cap.
+ * Hardened Pointer Events L3 sensor with stale primary purge, synthetic cancel coords,
+ * multi-touch detached-target reaping, time-bucketed coalescing, stylus normalization,
+ * cross-realm rebinding, LRU eviction cancel, and 32-contact cap.
  */
 export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Element> {
   return {
@@ -81,7 +81,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         trustedOverride?: boolean,
         forceEraser?: boolean,
       ): DirectContact | null => {
-        // T82: pass clamp=true on move/up so active drags stay clamped inside letterboxed content rects
+        // pass clamp=true on move/up so active drags stay clamped inside letterboxed content rects
         const projected = elState.projector?.projectPoint(event.clientX, event.clientY, !!prev);
         // Guard null homography / out-of-content-rect projection: retain previous coords on move/up or drop down
         if (projected === null && !prev) return null;
@@ -92,7 +92,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const rawPressure = Number.isFinite(event.pressure) ? Math.max(0, Math.min(1, event.pressure)) : 0;
         const isUpOrCancel = event.type === 'pointerup' || event.type === 'pointercancel';
         const isContact = !isUpOrCancel && (event.buttons !== 0 || event.type === 'pointerdown');
-        // W115: Apple Pencil (USB-C) & non-pressure iOS touch report pressure===0 during active contact -> 0.5 fallback
+        // Apple Pencil (USB-C) & non-pressure iOS touch report pressure===0 during active contact -> 0.5 fallback
         const pressure = isContact && rawPressure === 0 ? 0.5 : rawPressure;
         // Monotonic hardware pressure detection: never flicker false when crossing exact 0.5 mid-stroke
         const hasPressure = !!prev?.hasPressure || (rawPressure > 0 && rawPressure !== 0.5);
@@ -201,7 +201,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         sink(frame);
       };
 
-      /** T03: Synthesize cancel coordinates from last valid sample (never bogus browser (0, 0)). */
+      /** Synthesize cancel coordinates from last valid sample (never bogus browser (0, 0)). */
       const cancelEntries = (
         entries: readonly (readonly [string, DirectContact])[],
         reason: CancelReason,
@@ -221,7 +221,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       const cancelOne = (key: string, contact: DirectContact, event: PointerEvent, reason: CancelReason = 'platform-cancel') =>
         cancelEntries([[key, contact]], reason, event.timeStamp, event);
 
-      /** W101 / T68: single-pass >=4ms time-bucketed coalesced downsampling preserving oldest [0] and newest [last]. */
+      /** single-pass >=4ms time-bucketed coalesced downsampling preserving oldest [0] and newest [last]. */
       const extractCoalesced = (event: ExtendedPointerEvent, prev: DirectContact, next: DirectContact): DirectContact[] => {
         const raw = event.getCoalescedEvents?.();
         if (!raw || raw.length <= 1) return [next];
@@ -253,7 +253,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         return mapped.length ? mapped : [next];
       };
 
-      // W72: Deferred post-slop pointer capture registered in multi-handle Set
+      // Deferred post-slop pointer capture registered in multi-handle Set
       const captureCb = (epoch: ContactEpoch) => {
         contactsByKey.forEach((contact, key) => {
           if (contact.epoch === epoch && !capturedKeys.has(key) && target.isConnected && contact.buttons && contact.isTrusted) {
@@ -278,7 +278,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         }
 
         const eventType = event.type;
-        // W5: Detaching target while multi-touch is active cancels ALL tracked contacts on this surface
+        // Detaching target while multi-touch is active cancels ALL tracked contacts on this surface
         if (eventType === 'lostpointercapture' && !target.isConnected) {
           cancelEntries([...contactsByKey], 'lost-capture', event.timeStamp, event);
           return;
@@ -301,7 +301,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           const buttons = event.buttons;
           const startMask = startMaskByKey.get(key) ?? 0;
 
-          // W7 / W115: emit up when non-chorded pointer lifts OR initial button drops mid-chord
+          // emit up when non-chorded pointer lifts OR initial button drops mid-chord
           const primaryReleased = isUp
             ? !(canChord && buttons && (!startMask || (buttons & startMask) !== 0))
             : canChord && startMask && buttons && (buttons & startMask) === 0;
@@ -313,7 +313,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             return;
           }
           if (!isUp && canChord && !buttons && prev.buttons) {
-            // Mouse/pen button released outside the window while uncaptured -> cancel cleanly (W7)
+            // Mouse/pen button released outside the window while uncaptured -> cancel cleanly
             cancelOne(key, prev, event);
             return;
           }
@@ -328,7 +328,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         } else if (eventType === 'pointercancel') {
           cancelOne(key, prev, event);
         } else {
-          // lostpointercapture: reap detached nodes (W5), detached child target === doc, or surface capture loss
+          // lostpointercapture: reap detached nodes, detached child target === doc, or surface capture loss
           const rawTarget = eventOrigin(event) as Node | null;
           const eventTarget = rawTarget === doc ? (event.target as Node | null) : rawTarget;
           if (
@@ -342,7 +342,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
 
       const onPointerDown = (raw: Event) => {
         const event = raw as ExtendedPointerEvent;
-        // W119 / T78: Silent cross-document adoption recovery if adoptNode() moved target without calling handle.adopt()
+        // Silent cross-document adoption recovery if adoptNode() moved target without calling handle.adopt()
         if (target.ownerDocument && target.ownerDocument !== doc) {
           clearAll();
           dispatcher = getDocumentDispatcher((doc = target.ownerDocument));
@@ -376,7 +376,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           cancelOne(key, existing, event);
         }
 
-        // W2: A fresh primary down of a deviceKind invalidates stale stranded primary contacts of that deviceKind (preserving non-primary finger-walking)
+        // A fresh primary down of a deviceKind invalidates stale stranded primary contacts of that deviceKind (preserving non-primary finger-walking)
         if (event.isPrimary) {
           cancelEntries(
             [...contactsByKey].filter(([, contact]) => contact.isPrimary && contact.deviceKind === deviceKind && canReplace(contact)),
@@ -386,7 +386,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           );
         }
 
-        // W124: Evict oldest contact with explicit cancel frame when active count hits MAX_ACTIVE_CONTACTS
+        // Evict oldest contact with explicit cancel frame when active count hits MAX_ACTIVE_CONTACTS
         if (contactsByKey.size >= MAX_ACTIVE_CONTACTS) {
           const victim = [...contactsByKey].find(([, c]) => canReplace(c));
           if (!victim) return;

@@ -9,7 +9,7 @@ const FORCE_CLICK = 1.0;
 const FORCE_DEEP = 2.0;
 const BUTTONS_PRIMARY_MASK = 1;
 
-/** Safari Force Touch sensor with sync Look Up suppression, W55 zero-spike filter, and lazy release cleanup. */
+/** Safari Force Touch sensor with sync Look Up suppression, zero-spike filter, and lazy release cleanup. */
 export function forceTouchSensor(): Sensor<Element> {
   return {
     id: 'force-touch',
@@ -105,7 +105,7 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcechanged',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          // W55: Ignore bogus zero-force spikes while primary button remains pressed
+          // Ignore bogus zero-force spikes while primary button remains pressed
           if ((ev.webkitForce ?? 0) === 0 && (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
           const phase = active ? 'move' : 'start';
           if (!active) sessionTrusted = ev.isTrusted;
@@ -137,7 +137,7 @@ export function forceTouchSensor(): Sensor<Element> {
         (raw) => {
           const ev = raw as WebKitForceEvent;
           const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
-          // W55: Ignore bogus webkitForce === 0 spike on MouseForceUp while primary button stays held!
+          // Ignore bogus webkitForce === 0 spike on MouseForceUp while primary button stays held!
           if ((ev.webkitForce ?? 0) === 0 && primaryHeld) return;
           if (!active) return;
           if (primaryHeld) {

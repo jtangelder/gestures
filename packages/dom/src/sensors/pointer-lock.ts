@@ -4,7 +4,7 @@ import { bindPageVisibilityCancel, readModifiers } from '../sensor-state.js';
 const WARP_WINDOW_MS = 50;
 const WARP_SPIKE_PX = 300;
 
-/** Requests Pointer Lock with unadjustedMovement:true, Safari void return support, and W93 NotSupportedError fallback. */
+/** Requests Pointer Lock with unadjustedMovement:true, Safari void return support, and NotSupportedError fallback. */
 export async function requestSmartPointerLock(target: Element): Promise<void> {
   const fn = (target as Element & { requestPointerLock?: (opts?: { unadjustedMovement?: boolean }) => Promise<void> | void })
     .requestPointerLock;
@@ -26,8 +26,8 @@ export async function requestSmartPointerLock(target: Element): Promise<void> {
 
 /**
  * Pointer Lock relative-delta sensor lazily binding document pointermove only while locked,
- * guarding warp spikes and NaN/(0,0) pings (W123), synchronous moveBefore lock drops (W121),
- * and blur/pagehide/visibility/pointerlockerror failsafes (W125).
+ * guarding warp spikes and NaN/(0,0) pings, synchronous moveBefore lock drops,
+ * and blur/pagehide/visibility/pointerlockerror failsafes.
  */
 export function pointerLockSensor(): Sensor<Element> {
   return {
@@ -86,14 +86,14 @@ export function pointerLockSensor(): Sensor<Element> {
           (raw) => {
             if (!locked) return;
             const ev = raw as PointerEvent;
-            // W121: Blink moveBefore() can synchronously drop pointer lock before pointerlockchange fires
+            // Blink moveBefore() can synchronously drop pointer lock before pointerlockchange fires
             if (!isLockedToTarget()) {
               terminateLock('end', ev.timeStamp, ev);
               return;
             }
             const dx = ev.movementX ?? 0;
             const dy = ev.movementY ?? 0;
-            // W123: drop non-finite deltas and initial (0, 0) lock-entry pings before seenFirstMove
+            // drop non-finite deltas and initial (0, 0) lock-entry pings before seenFirstMove
             if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
             if (!seenFirstMove && dx === 0 && dy === 0) return;
             const isFirst = !seenFirstMove;
@@ -121,7 +121,7 @@ export function pointerLockSensor(): Sensor<Element> {
           { passive: true, signal: sig },
         );
 
-        // W125: Focus loss / pagehide / tab hide / pointerlockerror cancel active relative streams
+        // Focus loss / pagehide / tab hide / pointerlockerror cancel active relative streams
         const onCancel = (ev: Event) => terminateLock('cancel', ev.timeStamp, ev);
         bindPageVisibilityCancel(doc, onCancel, sig);
         doc.addEventListener('pointerlockerror', onCancel, { passive: true, signal: sig });

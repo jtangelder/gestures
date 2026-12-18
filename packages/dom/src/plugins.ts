@@ -195,7 +195,7 @@ export function rafSchedulePlugin(): AttachPlugin {
       const win = ctx.target.ownerDocument.defaultView;
       if (win && typeof win.requestAnimationFrame === 'function') {
         rafWin = win;
-        // Invoke as method on owner window to avoid cross-realm Illegal invocation (W119)
+        // Invoke as method on owner window to avoid cross-realm Illegal invocation
         rafId = win.requestAnimationFrame(flush);
       } else if (typeof globalThis.requestAnimationFrame === 'function') {
         rafWin = null;
@@ -280,8 +280,8 @@ export function reducedMotionPlugin(): AttachPlugin {
 
 /**
  * Tracks ResizeObserver bounds, visualViewport.scale, initial writing-mode/direction,
- * DPR transitions (W119), `<video>` intrinsic resizes (T82), and cold-boundary projector
- * syncing (W113 / T73) with zero pointermove, wheel, or scroll-tick reflows.
+ * DPR transitions, `<video>` intrinsic resizes, and cold-boundary projector
+ * syncing with zero pointermove, wheel, or scroll-tick reflows.
  */
 export function viewportMetricsPlugin(): AttachPlugin {
   return tagPlugin('viewport-metrics', (ctx) => {
@@ -307,7 +307,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
     // Upgrade GestureSession from horizontal LTR/RTL default to full 10-combo CSS writing-mode projection
     ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
 
-    // W113 / T73: Defer projector invalidation & sync while a gesture or touch/pen contact is active; scroll ticks only mark dirty (zero layout reads)
+    // Defer projector invalidation & sync while a gesture or touch/pen contact is active; scroll ticks only mark dirty (zero layout reads)
     let pendingSync = false;
     const isStrokeBusy = () =>
       ctx.session.isActive || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
@@ -360,13 +360,13 @@ export function viewportMetricsPlugin(): AttachPlugin {
     doc.addEventListener('scrollend', syncWhenIdle, { capture: true, passive: true, signal: ctx.signal });
     doc.addEventListener('fullscreenchange', syncWhenIdle, { passive: true, signal: ctx.signal });
 
-    // T82: Re-sync content-rect projectors when `<video>` intrinsic stream dimensions arrive or change
+    // Re-sync content-rect projectors when `<video>` intrinsic stream dimensions arrive or change
     if (ctx.target.tagName === 'VIDEO') {
       ctx.target.addEventListener('resize', syncWhenIdle, { passive: true, signal: ctx.signal });
       ctx.target.addEventListener('loadedmetadata', syncWhenIdle, { passive: true, signal: ctx.signal });
     }
 
-    // W119 / TCR04: Re-sync cached metrics when moving windows across HiDPI displays or zooming
+    // Re-sync cached metrics when moving windows across HiDPI displays or zooming
     let firstDpr = true;
     observeDevicePixelRatio(
       win,
@@ -403,8 +403,8 @@ const DOC_INPUT_GUARDS = /* @__PURE__ */ new WeakMap<Document, SharedInputGuards
 
 /**
  * Internal ref-counted per-Document IME composition blocking (+ detached-target recovery & 100ms post-guard),
- * editable-descendant yield (W108), stacked top-layer dialog:modal blocking (Shadow DOM safe),
- * and environment/dragstart/top-layer-toggle cancel guards (W119).
+ * editable-descendant yield, stacked top-layer dialog:modal blocking (Shadow DOM safe),
+ * and environment/dragstart/top-layer-toggle cancel guards.
  */
 export function bindInputGuards(doc: Document, signal: AbortSignal): () => void {
   if (signal.aborted) return () => {};
@@ -412,7 +412,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
   let shared = DOC_INPUT_GUARDS.get(doc);
   if (!shared) {
     const dispatcher = getDocumentDispatcher(doc);
-    // W119: never fall back to opener globalThis on detached documents
+    // never fall back to opener globalThis on detached documents
     const win = doc.defaultView;
     const controller = new AbortController();
     const captureOpts: AddEventListenerOptions = { capture: true, passive: true, signal: controller.signal };
@@ -491,7 +491,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       if (composing || (postImeDt >= 0 && postImeDt < IME_POST_GUARD_MS)) return true;
 
       const originNode = (event.composedPath?.()[0] ?? event.target) as Node | null;
-      // W108 / W110: Yield when pointerdown originates inside a nested editable control inside a non-editable gesture surface
+      // Yield when pointerdown originates inside a nested editable control inside a non-editable gesture surface
       if (originNode && originNode !== target && !isEditableElement(target) && isEditableElement(originNode)) {
         return true;
       }
@@ -533,7 +533,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
 /**
  * Full multi-property ref-counted SurfacePolicy plugin (touch-action, user-select, -webkit-user-select,
  * root drag selection lock, -webkit-touch-callout, -webkit-user-drag, editable exclusions, dragstart,
- * touch/pen contextmenu suppression, TS04 micro-selection cleanup, and W96 post-drag mouse click suppression).
+ * touch/pen contextmenu suppression, micro-selection cleanup, and post-drag mouse click suppression).
  */
 export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachPlugin {
   return tagPlugin('surface-policy', (ctx) => {
@@ -551,7 +551,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       onPolicyChange: (policy) => lease.update(policy, { touchActionMode: activeMode }),
     });
 
-    // W96 / T62: One-shot post-drag desktop mouse click suppressor (preserves keyboard & AT clicks, auto-disarms next macrotask)
+    // One-shot post-drag desktop mouse click suppressor (preserves keyboard & AT clicks, auto-disarms next macrotask)
     let armedClickSuppress = false;
     let disarmTimer: ReturnType<typeof setTimeout> | null = null;
     let wasActiveNonTouch = false;
@@ -577,13 +577,13 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       (raw) => {
         if (!armedClickSuppress) return;
         const ev = raw as MouseEvent & { readonly pointerId?: number; readonly pointerType?: string };
-        // Never suppress keyboard Enter/Space or AT synthetic clicks (W96 / W104)
+        // Never suppress keyboard Enter/Space or AT synthetic clicks
         const isVirtualOrAT =
           ev.detail === 0 || ev.pointerId === -1 || ev.pointerType === '' || ev.buttons === 1;
         if (isVirtualOrAT) return;
         disarmClickSuppress();
         if (ev.cancelable) ev.preventDefault();
-        // W96: Isolated one-shot post-drag click suppression (NOT cross-tree pointer arbitration)
+        // Isolated one-shot post-drag click suppression (NOT cross-tree pointer arbitration)
         ev.stopImmediatePropagation();
       },
       { capture: true, signal: ctx.signal },
@@ -600,7 +600,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
 
     const syncActiveState = () => {
       const active = ctx.session.isActive;
-      // TS04: Clear accidental slop-window micro-selection upon gesture commit if no selection existed before down
+      // Clear accidental slop-window micro-selection upon gesture commit if no selection existed before down
       if (active && !wasActive && !hadSelectionAtDown && !elState.selectionYielded) {
         const doc = target.ownerDocument;
         const sel = doc.defaultView?.getSelection?.() ?? doc.getSelection?.();

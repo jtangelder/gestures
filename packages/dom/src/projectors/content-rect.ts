@@ -18,7 +18,7 @@ export interface ContentRectProjectorOptions {
 }
 
 /**
- * Computes the active rendered content box inside a container for CSS `object-fit: contain | cover | fill` (T82).
+ * Computes the active rendered content box inside a container for CSS `object-fit: contain | cover | fill`.
  * Returns box-local offset `(x, y)`, rendered `(width, height)`, and `CSS px / intrinsic px` scale factors.
  */
 export function computeContentRect(
@@ -81,7 +81,7 @@ function readIntrinsicSize(
 }
 
 /**
- * Zero-hot-path-reflow projector for letterboxed `<video>`, `<img>`, and `<canvas>` streaming surfaces (T82).
+ * Zero-hot-path-reflow projector for letterboxed `<video>`, `<img>`, and `<canvas>` streaming surfaces.
  * Maps viewport coordinates into intrinsic stream coordinates `[0, intrinsicWidth] x [0, intrinsicHeight]`,
  * rejecting letterbox gutter hits when `clamp` is falsy and clamping active drags cleanly when `clamp === true`.
  */

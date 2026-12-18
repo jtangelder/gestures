@@ -19,7 +19,7 @@ export interface DelegatedInkBridge {
 
 /**
  * Progressive Web Ink API (`navigator.ink.requestPresenter`) bridge for OS-composited wet-ink trails
- * on Chrome/Edge (W117 / T75), enforcing `diameter >= 1`, `isTrusted`, `isConnected`, and async-dispose safety.
+ * on Chrome/Edge, enforcing `diameter >= 1`, `isTrusted`, `isConnected`, and async-dispose safety.
  */
 export function createDelegatedInkBridge(
   presentationArea: Element | null,
@@ -55,7 +55,7 @@ export function createDelegatedInkBridge(
       if (!presenter || disabled || disposed) return false;
       if (!event.isTrusted) return false;
       if (presentationArea && !presentationArea.isConnected) return false;
-      // W117: Chromium throws RangeError if diameter <= 0 or non-finite
+      // Chromium throws RangeError if diameter <= 0 or non-finite
       const diameter = Number.isFinite(diameterPx) ? Math.max(1, diameterPx) : 1;
       try {
         presenter.updateInkTrailStartPoint(event, { color, diameter });

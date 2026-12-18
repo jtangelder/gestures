@@ -16,7 +16,7 @@ const DEG_TO_RAD = Math.PI / 180;
 const WEBKIT_GESTURE_EVENTS = ['gesturestart', 'gesturechange', 'gestureend'] as const;
 
 /**
- * Safari macOS/iPadOS trackpad GestureEvent sensor with W46 feature check (`'GestureEvent' in win`),
+ * Safari macOS/iPadOS trackpad GestureEvent sensor with feature check (`'GestureEvent' in win`),
  * document-wide touchscreen exclusion, blur cleanup, and paired wheel double-zoom suppression.
  */
 export function webkitGestureSensor(): Sensor<Element> {
@@ -26,7 +26,7 @@ export function webkitGestureSensor(): Sensor<Element> {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
       const win = doc.defaultView;
-      // W46 / W119: Check 'GestureEvent' in owner window (NOT 'ongesturestart' and never opener globalThis)
+      // Check 'GestureEvent' in owner window (NOT 'ongesturestart' and never opener globalThis)
       if (!win || !('GestureEvent' in win)) return;
 
       const elState = getElementState(target);
@@ -100,7 +100,7 @@ export function webkitGestureSensor(): Sensor<Element> {
 
         const clientX = event.clientX ?? 0;
         const clientY = event.clientY ?? 0;
-        // T82: Reject out-of-content-rect starts before claiming/preventing native GestureEvent
+        // Reject out-of-content-rect starts before claiming/preventing native GestureEvent
         const projected = elState.projector?.projectPoint(clientX, clientY, !isStart);
         if (isStart && projected === null) return;
 

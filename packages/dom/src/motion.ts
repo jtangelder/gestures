@@ -26,7 +26,7 @@ export function observeReducedMotion(
 
 /**
  * Observes cross-monitor / zoom `devicePixelRatio` transitions via chained `matchMedia('(resolution: Xdppx)')`
- * listeners without polling (W119 / TCR04).
+ * listeners without polling.
  */
 export function observeDevicePixelRatio(
   win: (Pick<Window, 'matchMedia'> & { readonly devicePixelRatio?: number }) | null | undefined,

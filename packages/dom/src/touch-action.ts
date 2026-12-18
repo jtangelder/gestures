@@ -2,7 +2,7 @@ import type { SurfacePolicyRequirements } from '@gestures/core';
 
 export type TouchActionMode = 'auto' | 'pan-y' | 'pan-x' | 'manual';
 
-/** Strict minimal touch-action lattice: avoids W20 directional tokens and W23 standalone pinch-zoom. */
+/** Strict minimal touch-action lattice: avoids directional tokens and standalone pinch-zoom. */
 export function computeTouchAction(
   req: SurfacePolicyRequirements,
   mode: Exclude<TouchActionMode, 'manual'> = 'auto',

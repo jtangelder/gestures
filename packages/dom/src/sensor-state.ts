@@ -62,7 +62,7 @@ export function getElementState(el: Element): ElementSensorState {
   return state;
 }
 
-/** Cross-realm Document lookup safe across iframes, Document PiP, and detached nodes (W119). */
+/** Cross-realm Document lookup safe across iframes, Document PiP, and detached nodes. */
 export function getOwnerDocument(target: EventTarget | null | undefined): Document | null {
   if (!target || typeof target !== 'object') return null;
   if ('nodeType' in target) {
@@ -73,7 +73,7 @@ export function getOwnerDocument(target: EventTarget | null | undefined): Docume
   return null;
 }
 
-/** Cross-realm Window lookup returning null for detached documents instead of leaking onto opener globalThis (W119). */
+/** Cross-realm Window lookup returning null for detached documents instead of leaking onto opener globalThis. */
 export function getOwnerWindow(target: EventTarget | null | undefined): Window | null {
   if (!target || typeof target !== 'object') return null;
   if ('document' in target && 'addEventListener' in target) return target as Window;
@@ -85,7 +85,7 @@ export function docNow(doc: Document | null | undefined): number {
   return (doc?.defaultView?.performance ?? performance)?.now() ?? 0;
 }
 
-/** Binds cross-realm blur, pagehide, and visibilitychange (hidden) listeners cleanly under one AbortSignal (W119 / W125). */
+/** Binds cross-realm blur, pagehide, and visibilitychange (hidden) listeners cleanly under one AbortSignal. */
 export function bindPageVisibilityCancel(doc: Document, onCancel: (ev: Event) => void, signal: AbortSignal): void {
   const opts: AddEventListenerOptions = { passive: true, signal };
   const win = doc.defaultView;
@@ -109,7 +109,7 @@ export function getDocumentTouchCount(doc: Document | null | undefined): number 
   return doc ? (DOC_TOUCH_COUNTS.get(doc) ?? 0) : 0;
 }
 
-/** Records the latest touch timestamp on a Document for W16 document-wide post-touch hover suppression. */
+/** Records the latest touch timestamp on a Document for document-wide post-touch hover suppression. */
 export function recordDocumentTouchTime(doc: Document | null | undefined, timeStamp: number): void {
   if (doc && Number.isFinite(timeStamp)) {
     DOC_TOUCH_TIMES.set(doc, Math.max(DOC_TOUCH_TIMES.get(doc) ?? -Infinity, timeStamp));
@@ -138,7 +138,7 @@ function resolveElement(target: EventTarget | null | undefined): Element | null 
 
 /**
  * Cross-realm editable check walking the flat tree from Text/Element targets and honoring
- * `contenteditable="false"` islands, `plaintext-only`, and `inherit` (W108 / W110).
+ * `contenteditable="false"` islands, `plaintext-only`, and `inherit`.
  */
 export function isEditableElement(target: EventTarget | null | undefined): boolean {
   let cur = resolveElement(target);
@@ -156,7 +156,7 @@ export function isEditableElement(target: EventTarget | null | undefined): boole
   return false;
 }
 
-/** Narrower editable check matching controls that summon a software keyboard (excludes checkboxes, ranges, selects; W112). */
+/** Narrower editable check matching controls that summon a software keyboard (excludes checkboxes, ranges, selects). */
 export function isTextEditableElement(target: EventTarget | null | undefined): boolean {
   const el = resolveElement(target);
   if (!el || el.tagName === 'SELECT') return false;

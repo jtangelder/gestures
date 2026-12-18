@@ -30,7 +30,7 @@ function acquireCtrlTracker(doc: Document): { readonly isDown: () => boolean; re
   if (!tracker) {
     const ac = new AbortController();
     const t: DocCtrlTracker = { down: false, refs: 0, ac };
-    // W119: never fall back to opener globalThis on detached documents
+    // never fall back to opener globalThis on detached documents
     const win = doc.defaultView;
     const onKey = (ev: Event) => {
       if ((ev as KeyboardEvent).key === 'Control') t.down = ev.type === 'keydown';
@@ -61,9 +61,9 @@ const numOr = (v: number | undefined, fallback: number, allowZero?: boolean): nu
   v !== undefined && Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) ? v : fallback;
 
 /**
- * Hardened trackpad & mouse wheel sensor with W48 deltaMode-first read, W98 Shift+Wheel horizontal
- * mapping, Tick-#1 synchronous wheel interception + W89 passthrough latch, W50/W51 momentum classification,
- * W125 blur/pagehide/visibility cancel, and T82 null-projection rejection.
+ * Hardened trackpad & mouse wheel sensor with deltaMode-first read, Shift+Wheel horizontal
+ * mapping, Tick-#1 synchronous wheel interception + passthrough latch, momentum classification,
+ * blur/pagehide/visibility cancel, and null-projection rejection.
  */
 export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Element> {
   const pxPerLine = numOr(options.pixelsPerLine, 40);
@@ -92,7 +92,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         resizeObserver.observe(target);
       }
 
-      // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (W51 Chrome Linux guard), else 4-sample ring
+      // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (Chrome Linux guard), else 4-sample ring
       const MOMENTUM_WINDOW = 4;
       const MOMENTUM_MASK = MOMENTUM_WINDOW - 1;
       let sawNativeMomentum = false;
@@ -132,7 +132,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         if (nativeEvent) {
           let intercept: boolean;
           if (frame.modality === 'scroll') {
-            // W89: Latch Tick-#1 passthrough so we never hijack an ongoing native scroll mid-stream
+            // Latch Tick-#1 passthrough so we never hijack an ongoing native scroll mid-stream
             if (scrollIntercepted === false) return;
             intercept = shouldIntercept(frame);
             if (scrollIntercepted === null) scrollIntercepted = intercept;
@@ -182,7 +182,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const classifyMomentum = (event: NativeMomentumWheelEvent, dx: number, dy: number): boolean => {
         const native = event.momentum;
-        // W51: Only latch sawNativeMomentum on truthy non-'none' values (Chrome Linux reports false on ALL ticks)
+        // Only latch sawNativeMomentum on truthy non-'none' values (Chrome Linux reports false on ALL ticks)
         if (native !== undefined && Boolean(native) && native !== 'none') {
           sawNativeMomentum = true;
           return true;
@@ -215,7 +215,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const onWheel = (raw: Event) => {
         const event = raw as NativeMomentumWheelEvent;
-        // CRITICAL W48: Line 1 MUST read deltaMode BEFORE deltaX / deltaY / deltaZ (Firefox unit lock-in)
+        // CRITICAL: Line 1 MUST read deltaMode BEFORE deltaX / deltaY / deltaZ (Firefox unit lock-in)
         const deltaMode = event.deltaMode;
         const rawX = event.deltaX;
         const rawY = event.deltaY;
@@ -239,7 +239,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         // Ignore zero-delta ctrl+wheel pings (macOS smartMagnify / kGesturePinchEnd)
         if (isCtrl && deltaX === 0 && deltaY === 0) return;
 
-        // T82: Reject out-of-content-rect wheel starts before preventDefault(); clamp/retain while active
+        // Reject out-of-content-rect wheel starts before preventDefault(); clamp/retain while active
         const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
         const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
         const projected = elState.projector?.projectPoint(clientX, clientY, activeMode !== null);
@@ -284,7 +284,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           cumulativeScale *= deltaScale;
           dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
         } else {
-          // W98 / T64: Normalize desktop Shift+Wheel vertical ticks to horizontal scroll before projection
+          // Normalize desktop Shift+Wheel vertical ticks to horizontal scroll before projection
           if (event.shiftKey && deltaX === 0 && deltaY !== 0) {
             deltaX = deltaY;
             deltaY = 0;
@@ -306,7 +306,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       // Element-scoped ONLY — never attach passive: false on window or document
       target.addEventListener('wheel', onWheel, { passive: false, signal: controller.signal });
 
-      // W125: Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
+      // Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
       bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), controller.signal);
 
       signal.addEventListener(

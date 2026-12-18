@@ -72,7 +72,7 @@ export interface GestureHandle {
     action: SemanticActionInput,
     sourceEvent?: { readonly isTrusted?: boolean; readonly timeStamp?: number },
   ): boolean;
-  /** Rebinds sensors and plugins after cross-document adoption (iframe / Document PiP, W119 / T78). */
+  /** Rebinds sensors and plugins after cross-document adoption (iframe / Document PiP). */
   adopt(): void;
   dispose(): void;
 }
@@ -106,7 +106,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
   const elState = getElementState(target);
   const sessions = (elState.sessions ??= new Set());
-  // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline 90 / W120)
+  // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline Chrome/Firefox 90)
   let bindingController!: AbortController;
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as HTMLElement).style : null;

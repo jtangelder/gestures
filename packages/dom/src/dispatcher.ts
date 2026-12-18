@@ -80,11 +80,11 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
         DOC_POINTER_EVENTS.forEach((eventType) => listen(eventType, onDocumentPointer, true));
 
-        // W9 / W92 / w3c/pointerevents#408: Cancel active contacts if an unprevented native contextmenu opens
+        // w3c/pointerevents#408: Cancel active contacts if an unprevented native contextmenu opens
         listen('contextmenu', (event) => {
           if (!event.defaultPrevented) broadcastCancel('platform-cancel', event.timeStamp);
         });
-        // W125: Entering or exiting pointer lock invalidates in-flight direct contacts
+        // Entering or exiting pointer lock invalidates in-flight direct contacts
         listen('pointerlockchange', (event) => broadcastCancel('environment-change', event.timeStamp));
         bindPageVisibilityCancel(doc, (event) => broadcastCancel('window-blur', event.timeStamp), signal);
       } else if (activeListeners.size === 0 && armedController) {

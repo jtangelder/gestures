@@ -6,11 +6,11 @@ export { computeTouchAction, type TouchActionMode };
 
 export interface SurfacePolicyOptions {
   readonly touchActionMode?: TouchActionMode;
-  /** Suppress middle-click autoscroll and auxclick paste on non-editable surfaces (W97 / T63). */
+  /** Suppress middle-click autoscroll and auxclick paste on non-editable surfaces. */
   readonly suppressMiddleClickAutoscroll?: boolean;
-  /** Suppress browser back/forward navigation on mouse side buttons 3 & 4 (W100 / T67). */
+  /** Suppress browser back/forward navigation on mouse side buttons 3 & 4. */
   readonly suppressSideButtonNavigation?: boolean;
-  /** Suppress contextmenu triggered immediately after an active right-button drag (W92 / T65). */
+  /** Suppress contextmenu triggered immediately after an active right-button drag. */
   readonly suppressRightDragContextMenu?: boolean;
 }
 
@@ -97,7 +97,7 @@ function applyOrRestoreProp(
 }
 
 /**
- * Per-Document root selection lock on `document.documentElement` (W108 / W109 / T71 / T72):
+ * Per-Document root selection lock on `document.documentElement`:
  * tracks active PolicyStack holders in a Set so off-surface drags never highlight sibling text,
  * and fail-safe release on blur/pagehide/hide clears every holder cleanly without stale ref-count drift.
  */
@@ -190,7 +190,7 @@ function syncElementListener(
   return current;
 }
 
-/** W100 / T67: Opt-in side-button (back/forward buttons 3 & 4) navigation suppression. */
+/** Opt-in side-button (back/forward buttons 3 & 4) navigation suppression. */
 function suppressSideButton(raw: Event): void {
   const ev = raw as MouseEvent;
   if ((ev.button === 3 || ev.button === 4) && ev.cancelable) ev.preventDefault();
@@ -309,7 +309,7 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
 }
 
 function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
-  // Restore every managed inline property and priority once the final lease releases (T53)
+  // Restore every managed inline property and priority once the final lease releases
   if (stack.rightDragTimer !== null) {
     clearTimeout(stack.rightDragTimer);
     stack.rightDragTimer = null;
@@ -344,7 +344,7 @@ function syncPolicyListeners(
   const dragMode = merged.suppressNativeDrag ?? 'none';
   stack.dragMode = dragMode;
 
-  // Track right-button drag suppression state specifically (button 2) and auto-disarm after release (W92 / T65)
+  // Track right-button drag suppression state specifically (button 2) and auto-disarm after release
   stack.suppressRightDragCtx = optRightDrag;
   if (optRightDrag && anyActive && elState.lastPointerType === 'mouse' && (elState.lastMouseButton === 2 || elState.lastMouseButton === undefined)) {
     if (stack.rightDragTimer !== null) {
@@ -360,7 +360,7 @@ function syncPolicyListeners(
     }, 50);
   }
 
-  // W104 / WP07 / W92: Suppress touch & pen contextmenu (NEVER keyboard/AT pointerType === '') and optional post-right-drag contextmenu
+  // Suppress touch & pen contextmenu (NEVER keyboard/AT pointerType === '') and optional post-right-drag contextmenu
   stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
   stack.ctxListener = syncElementListener(
     el,
@@ -392,7 +392,7 @@ function syncPolicyListeners(
     },
   );
 
-  // W110 / T71: Suppress native HTML5 dragstart unless selectionArbiterPlugin yielded to native text drag
+  // Suppress native HTML5 dragstart unless selectionArbiterPlugin yielded to native text drag
   stack.dragListener = syncElementListener(el, 'dragstart', dragMode !== 'none', stack.dragListener, () => (ev) => {
     if (!ev.cancelable || getElementState(el).selectionYielded) return;
     const origin = ev.composedPath?.()[0] ?? ev.target;
@@ -400,7 +400,7 @@ function syncPolicyListeners(
     ev.preventDefault();
   });
 
-  // WM08 / T66 (double-click selection) + W97 / T63 (middle-click autoscroll) share one mousedown listener
+  // Double-click selection + middle-click autoscroll share one mousedown listener
   stack.suppressDblClick = !editable && selMode !== 'none';
   stack.suppressMiddleClick = !editable && (Boolean(merged.suppressMiddleClickAutoscroll) || optMiddle);
   stack.mousedownListener = syncElementListener(
@@ -423,7 +423,7 @@ function syncPolicyListeners(
     },
   );
 
-  // W97 / T63: Prevent Linux/browser middle-click auxclick paste/navigation on middle-drag pan surfaces
+  // Prevent Linux/browser middle-click auxclick paste/navigation on middle-drag pan surfaces
   stack.auxclickListener = syncElementListener(
     el,
     'auxclick',
@@ -479,7 +479,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   const style = el.style;
   stack.anyActive = anyActive;
 
-  // W29: Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
+  // Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
   const cssMode: Exclude<TouchActionMode, 'manual'> =
     hasAuto || (hasPanY && hasPanX) ? 'auto' : hasPanY ? 'pan-y' : hasPanX ? 'pan-x' : 'auto';
   const managedMerged = managedReqs.length > 0 ? mergePolicies(managedReqs) : null;
@@ -499,7 +499,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
     (Boolean(managedMerged?.deferTouch) ||
       (cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
       (cssMode === 'pan-x' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
-  // Keep an already-armed conditional touch guard attached until the active touch lifts (W25: mid-touch CSS touch-action narrowing doesn't take effect until next touchstart)
+  // Keep an already-armed conditional touch guard attached until the active touch lifts (mid-touch CSS touch-action narrowing doesn't take effect until next touchstart)
   const needTouchGuard =
     wantsGuard || (Boolean(stack.touchGuardAc) && (anyActive || (elState.activeTouchCount ?? 0) > 0));
   stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
@@ -529,7 +529,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   applyOrRestoreProp(style, stack.saved, '-webkit-user-select', selValue);
   applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
 
-  // W108 / W109 / T72 / W119: Hold per-Document root selection lock on the exact Document where acquired
+  // Hold per-Document root selection lock on the exact Document where acquired
   const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;
   if (targetDoc !== stack.rootLockDoc) {
     if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, stack, false);
@@ -537,7 +537,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
     if (targetDoc) setRootSelectionLock(targetDoc, stack, true);
   }
 
-  // W73: Suppress Safari -webkit-user-drag on images/links when native drag suppression is active
+  // Suppress Safari -webkit-user-drag on images/links when native drag suppression is active
   const dragMode = merged.suppressNativeDrag ?? 'none';
   applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
 
