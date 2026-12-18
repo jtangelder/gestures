@@ -55,6 +55,40 @@ attachSurface(cardEl, {
 });`,
   },
   {
+    id: 'physics',
+    label: 'Physics',
+    install: 'pnpm add @gestures/dom @gestures/recognizers @gestures/physics',
+    code: `import { attachSurface } from '@gestures/dom';
+import { projectDecay, rubberBand, Spring, SPRING_SNAPPY } from '@gestures/physics';
+import { pan } from '@gestures/recognizers';
+
+let raw = 0, x = 0, raf = 0;
+const clamp = (v: number) => Math.max(-140, Math.min(140, v));
+const draw = (v: number) => { x = v; puckEl.style.transform = \`translate3d(\${v}px, 0, 0)\`; };
+
+attachSurface(trackEl, {
+  gestures: pan({
+    axis: 'x',
+    onStart: () => { cancelAnimationFrame(raf); raw = x; },
+    onChange: (e) => {
+      raw += e.deltaX;
+      const edge = clamp(raw);
+      draw(raw === edge ? raw : edge + rubberBand(raw - edge, 80));
+    },
+    onEnd: (e) => {
+      const spring = new Spring({ ...SPRING_SNAPPY, from: x, to: clamp(projectDecay(x, e.vx)), velocity: e.vx });
+      const t0 = performance.now();
+      const step = (now: number) => {
+        const s = spring.evaluate(now - t0);
+        draw(s.value);
+        if (!s.done) raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+    },
+  }),
+});`,
+  },
+  {
     id: 'react',
     label: 'React',
     install: 'pnpm add @gestures/dom @gestures/recognizers',

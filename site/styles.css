@@ -879,8 +879,8 @@ a {
   display: flex;
   overflow-x: auto;
   scroll-snap-type: inline proximity;
-  gap: 0.15rem;
-  padding-inline: 0.65rem;
+  gap: 0;
+  padding-inline: 0.35rem;
   background: var(--surface);
   border-block-end: 1px solid var(--border);
   scrollbar-width: none;
@@ -898,10 +898,22 @@ a {
   background: transparent;
   color: var(--muted);
   font-family: inherit;
-  font-size: 0.85rem;
+  font-size: 0.81rem;
   font-weight: 500;
-  padding: 0.7rem 0.62rem;
+  padding: 0.7rem 0.44rem;
   cursor: pointer;
+}
+
+@media (min-width: 520px) {
+  .tablist-wrap {
+    gap: 0.25rem;
+    padding-inline: 0.7rem;
+  }
+
+  .tab-btn {
+    font-size: 0.86rem;
+    padding: 0.7rem 0.68rem;
+  }
 }
 
 .tab-btn:hover {
@@ -916,7 +928,7 @@ a {
 .tab-btn[aria-selected='true']::after {
   content: '';
   position: absolute;
-  inset-inline: 0.4rem;
+  inset-inline: 0.35rem;
   inset-block-end: 0;
   block-size: 2px;
   background: var(--accent);
