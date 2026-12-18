@@ -179,6 +179,19 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           }
           return { state: 'possible' };
         }
+        const emitScale = (state: 'began' | 'changed'): RecognizerResult<QuickScalePayload> => {
+          const totalY = pt.y - dragOriginY;
+          const deltaY = totalY - lastTotalY;
+          lastTotalY = totalY;
+          const scale = Math.exp(totalY * sens);
+          const deltaScale = scale / lastScale;
+          lastScale = scale;
+          return {
+            state,
+            payload: { scale, deltaScale, focalX, focalY, deltaY, totalY, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
+          };
+        };
+
         if (stage === 'tap2-down') {
           const dx = pt.x - dragStartX;
           const dy = pt.y - dragStartY;
@@ -193,29 +206,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           dragOriginY = dragStartY + Math.sign(dy) * Math.min(Math.abs(dy), dragSlop);
           stage = 'scaling';
           ctx.requestCapture(pt.epoch);
-          const totalY = pt.y - dragOriginY;
-          const stepY = totalY - lastTotalY;
-          lastTotalY = totalY;
-          const scale = Math.exp(totalY * sens);
-          const deltaScale = scale / lastScale;
-          lastScale = scale;
-          return {
-            state: 'began',
-            payload: { scale, deltaScale, focalX, focalY, deltaY: stepY, totalY, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
-          };
+          return emitScale('began');
         }
-        if (stage === 'scaling') {
-          const totalY = pt.y - dragOriginY;
-          const stepY = totalY - lastTotalY;
-          lastTotalY = totalY;
-          const scale = Math.exp(totalY * sens);
-          const deltaScale = scale / lastScale;
-          lastScale = scale;
-          return {
-            state: 'changed',
-            payload: { scale, deltaScale, focalX, focalY, deltaY: stepY, totalY, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
-          };
-        }
+        if (stage === 'scaling') return emitScale('changed');
         return { state: 'possible' };
       }
 

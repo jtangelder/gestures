@@ -266,36 +266,25 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           if (activeMode !== 'indirect') return { state: 'idle' };
           const fx = 'x' in frame ? frame.x : 0;
           const fy = 'y' in frame ? frame.y : 0;
-          const trusted = streamTrusted && frame.isTrusted;
-          const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, trusted);
+          const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted);
           resetGesture();
           return frame.phase === 'cancel' ? { state: 'cancelled' } : { state: 'ended', payload };
         }
         const first = activeMode === 'none';
-        if (frame.modality === 'pinch' && cfg.acceptIndirect !== false) {
+        if ((frame.modality === 'pinch' || frame.modality === 'rotate') && cfg.acceptIndirect !== false) {
+          const dScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
+          const dRot = frame.deltaRotationRad ?? 0;
           streamTrusted = streamTrusted && frame.isTrusted;
-          if (first && Math.abs(frame.deltaScale - 1) < 1e-6 && Math.abs(frame.deltaRotationRad ?? 0) < 1e-6) {
+          if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
             return { state: 'possible' };
           }
           if (first) syncExternalState();
           activeMode = 'indirect';
           const { ox, oy } = resolveOrigin(ctx);
-          const s = applyStep(frame.x, frame.y, frame.x, frame.y, frame.deltaScale, frame.deltaRotationRad ?? 0, ox, oy);
+          const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, ox, oy);
           return {
             state: first ? 'began' : 'changed',
             payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
-          };
-        }
-        if (frame.modality === 'rotate' && cfg.acceptIndirect !== false) {
-          streamTrusted = streamTrusted && frame.isTrusted;
-          if (first && Math.abs(frame.deltaRotationRad) < 1e-6) return { state: 'possible' };
-          if (first) syncExternalState();
-          activeMode = 'indirect';
-          const { ox, oy } = resolveOrigin(ctx);
-          const s = applyStep(frame.x, frame.y, frame.x, frame.y, 1, frame.deltaRotationRad, ox, oy);
-          return {
-            state: first ? 'began' : 'changed',
-            payload: makePayload(s.dx, s.dy, 1, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
           };
         }
         const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
@@ -374,33 +363,33 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         };
       }
 
-      if (frame.phase === 'up') {
+      if (frame.phase === 'up' || frame.phase === 'cancel') {
         if (frame.active.length >= minPtrs) {
           const snap = geom.update(frame.active);
           prevFX = snap.centroidX;
           prevFY = snap.centroidY;
           return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         }
-        if (activeMode === 'direct') {
-          const trusted = streamTrusted && isDirectFrameTrusted(frame);
-          const payload = makePayload(0, 0, 1, 0, prevFX, prevFY, frame.active.length, 'direct', frame.timeStamp, trusted);
+        const wasActive = activeMode === 'direct';
+        if (frame.phase === 'up' && wasActive) {
+          const payload = makePayload(
+            0,
+            0,
+            1,
+            0,
+            prevFX,
+            prevFY,
+            frame.active.length,
+            'direct',
+            frame.timeStamp,
+            streamTrusted && isDirectFrameTrusted(frame),
+          );
           resetGesture();
           return { state: 'ended', payload };
         }
         resetGesture();
+        if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
         return { state: frame.active.length > 0 ? 'idle' : 'failed' };
-      }
-
-      if (frame.phase === 'cancel') {
-        if (frame.active.length >= minPtrs) {
-          const snap = geom.update(frame.active);
-          prevFX = snap.centroidX;
-          prevFY = snap.centroidY;
-          return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
-        }
-        const was = activeMode === 'direct';
-        resetGesture();
-        return { state: was ? 'cancelled' : 'failed' };
       }
 
       return holdState();

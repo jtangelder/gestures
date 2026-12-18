@@ -176,9 +176,9 @@ function syncElementListener(
   eventName: string,
   enabled: boolean,
   current: ((ev: Event) => void) | null,
-  factory: () => (ev: Event) => void,
+  factory?: () => (ev: Event) => void,
 ): ((ev: Event) => void) | null {
-  if (enabled && !current) {
+  if (enabled && !current && factory) {
     const listener = factory();
     el.addEventListener(eventName, listener);
     return listener;
@@ -188,6 +188,12 @@ function syncElementListener(
     return null;
   }
   return current;
+}
+
+/** W100 / T67: Opt-in side-button (back/forward buttons 3 & 4) navigation suppression. */
+function suppressSideButton(raw: Event): void {
+  const ev = raw as MouseEvent;
+  if ((ev.button === 3 || ev.button === 4) && ev.cancelable) ev.preventDefault();
 }
 
 /**
@@ -302,118 +308,41 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
   );
 }
 
-function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: boolean): void {
-  const style = el.style;
-  if (stack.leases.size === 0) {
-    // Restore every managed inline property and priority once the final lease releases (T53)
-    if (stack.rightDragTimer !== null) {
-      clearTimeout(stack.rightDragTimer);
-      stack.rightDragTimer = null;
-    }
-    if (stack.rootLockDoc) {
-      setRootSelectionLock(stack.rootLockDoc, stack, false);
-      stack.rootLockDoc = null;
-    }
-    syncTouchScrollGuard(el, stack, false);
-    for (const prop of stack.saved.keys()) applyOrRestoreProp(style, stack.saved, prop, '');
-    stack.ctxListener = syncElementListener(el, 'contextmenu', false, stack.ctxListener, () => () => {});
-    stack.dragListener = syncElementListener(el, 'dragstart', false, stack.dragListener, () => () => {});
-    stack.mousedownListener = syncElementListener(el, 'mousedown', false, stack.mousedownListener, () => () => {});
-    stack.auxclickListener = syncElementListener(el, 'auxclick', false, stack.auxclickListener, () => () => {});
-    stack.sideUpListener = syncElementListener(el, 'mouseup', false, stack.sideUpListener, () => () => {});
-    stack.sidePointerUpListener = syncElementListener(el, 'pointerup', false, stack.sidePointerUpListener, () => () => {});
-    POLICY_STACKS.delete(el);
-    return;
+function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
+  // Restore every managed inline property and priority once the final lease releases (T53)
+  if (stack.rightDragTimer !== null) {
+    clearTimeout(stack.rightDragTimer);
+    stack.rightDragTimer = null;
   }
-
-  const allReqs: SurfacePolicyRequirements[] = [];
-  const managedReqs: SurfacePolicyRequirements[] = [];
-  let hasAuto = false;
-  let hasPanY = false;
-  let hasPanX = false;
-  let anyActive = false;
-  let optMiddle = false;
-  let optSide = false;
-  let optRightDrag = false;
-  for (const lease of stack.leases) {
-    allReqs.push(lease.req);
-    if (lease.mode !== 'manual') {
-      managedReqs.push(lease.req);
-      if (lease.mode === 'auto') hasAuto = true;
-      else if (lease.mode === 'pan-y') hasPanY = true;
-      else if (lease.mode === 'pan-x') hasPanX = true;
-    }
-    if (lease.active) anyActive = true;
-    if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
-    if (lease.opts.suppressSideButtonNavigation) optSide = true;
-    if (lease.opts.suppressRightDragContextMenu) optRightDrag = true;
+  if (stack.rootLockDoc) {
+    setRootSelectionLock(stack.rootLockDoc, stack, false);
+    stack.rootLockDoc = null;
   }
-  const merged = mergePolicies(allReqs);
-  const editable = isEditableElement(el);
-  stack.anyActive = anyActive;
+  syncTouchScrollGuard(el, stack, false);
+  for (const prop of stack.saved.keys()) applyOrRestoreProp(el.style, stack.saved, prop, '');
+  stack.ctxListener = syncElementListener(el, 'contextmenu', false, stack.ctxListener);
+  stack.dragListener = syncElementListener(el, 'dragstart', false, stack.dragListener);
+  stack.mousedownListener = syncElementListener(el, 'mousedown', false, stack.mousedownListener);
+  stack.auxclickListener = syncElementListener(el, 'auxclick', false, stack.auxclickListener);
+  stack.sideUpListener = syncElementListener(el, 'mouseup', false, stack.sideUpListener);
+  stack.sidePointerUpListener = syncElementListener(el, 'pointerup', false, stack.sidePointerUpListener);
+  POLICY_STACKS.delete(el);
+}
 
-  // W29: Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
-  const cssMode: Exclude<TouchActionMode, 'manual'> =
-    hasAuto || (hasPanY && hasPanX) ? 'auto' : hasPanY ? 'pan-y' : hasPanX ? 'pan-x' : 'auto';
-  const managedMerged = managedReqs.length > 0 ? mergePolicies(managedReqs) : null;
-  if (managedMerged && !editable) {
-    stack.managedTouchAction = true;
-    applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
-  } else if (stack.managedTouchAction) {
-    stack.managedTouchAction = false;
-    applyOrRestoreProp(style, stack.saved, 'touch-action', '');
-  }
-
+function syncPolicyListeners(
+  el: StyleableElement,
+  stack: PolicyStack,
+  merged: SurfacePolicyRequirements,
+  editable: boolean,
+  anyActive: boolean,
+  optMiddle: boolean,
+  optSide: boolean,
+  optRightDrag: boolean,
+): void {
   const elState = getElementState(el);
-  const wasTap2Lock = stack.touchNeedTap2Lock;
-  const wantsGuard =
-    Boolean(managedMerged) &&
-    !editable &&
-    (Boolean(managedMerged?.deferTouch) ||
-      (cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
-      (cssMode === 'pan-x' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
-  // Keep an already-armed conditional touch guard attached until the active touch lifts (W25: mid-touch CSS touch-action narrowing doesn't take effect until next touchstart)
-  const needTouchGuard =
-    wantsGuard || (Boolean(stack.touchGuardAc) && (anyActive || (elState.activeTouchCount ?? 0) > 0));
-  stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
-  stack.touchNeedTap2Lock = Boolean(managedMerged?.claimPinchZoom);
-  syncTouchScrollGuard(el, stack, needTouchGuard);
-  if (
-    fromUpdate &&
-    !wasTap2Lock &&
-    stack.touchNeedTap2Lock &&
-    !(elState.activeTouchCount ?? 0) &&
-    !stack.lastTapEnd &&
-    elState.lastPointerUpTime !== undefined
-  ) {
-    // Two-step recognizer (e.g. quickScale) armed after Tap #1 lifted: seed Tap #1 end timestamp so Tap #2 touchstart locks scroll
-    stack.lastTapEnd = {
-      x: stack.tap1Down?.x ?? Number.NaN,
-      y: stack.tap1Down?.y ?? Number.NaN,
-      t: elState.lastPointerUpTime,
-    };
-  }
-
-  // Never suppress selection inside editable fields (<input>, <textarea>, [contenteditable])
   const selMode = merged.suppressSelection ?? 'none';
-  const suppressSel = !editable && (selMode === 'surface' || (selMode === 'while-active' && anyActive));
-  const selValue = suppressSel ? 'none' : '';
-  applyOrRestoreProp(style, stack.saved, 'user-select', selValue);
-  applyOrRestoreProp(style, stack.saved, '-webkit-user-select', selValue);
-  applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
-
-  // W108 / W109 / T72 / W119: Hold per-Document root selection lock on the exact Document where acquired
-  const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;
-  if (targetDoc !== stack.rootLockDoc) {
-    if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, stack, false);
-    stack.rootLockDoc = targetDoc;
-    if (targetDoc) setRootSelectionLock(targetDoc, stack, true);
-  }
-
-  // W73: Suppress Safari -webkit-user-drag on images/links when native drag suppression is active
   const dragMode = merged.suppressNativeDrag ?? 'none';
   stack.dragMode = dragMode;
-  applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
 
   // Track right-button drag suppression state specifically (button 2) and auto-disarm after release (W92 / T65)
   stack.suppressRightDragCtx = optRightDrag;
@@ -507,19 +436,112 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
     },
   );
 
-  // W100 / T67: Opt-in side-button (back/forward buttons 3 & 4) navigation suppression
-  const suppressSide = (raw: Event) => {
-    const ev = raw as MouseEvent;
-    if ((ev.button === 3 || ev.button === 4) && ev.cancelable) ev.preventDefault();
-  };
-  stack.sideUpListener = syncElementListener(el, 'mouseup', optSide, stack.sideUpListener, () => suppressSide);
+  stack.sideUpListener = syncElementListener(el, 'mouseup', optSide, stack.sideUpListener, () => suppressSideButton);
   stack.sidePointerUpListener = syncElementListener(
     el,
     'pointerup',
     optSide,
     stack.sidePointerUpListener,
-    () => suppressSide,
+    () => suppressSideButton,
   );
+}
+
+function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: boolean): void {
+  if (stack.leases.size === 0) {
+    teardownPolicyStack(el, stack);
+    return;
+  }
+
+  const allReqs: SurfacePolicyRequirements[] = [];
+  const managedReqs: SurfacePolicyRequirements[] = [];
+  let hasAuto = false;
+  let hasPanY = false;
+  let hasPanX = false;
+  let anyActive = false;
+  let optMiddle = false;
+  let optSide = false;
+  let optRightDrag = false;
+  for (const lease of stack.leases) {
+    allReqs.push(lease.req);
+    if (lease.mode !== 'manual') {
+      managedReqs.push(lease.req);
+      if (lease.mode === 'auto') hasAuto = true;
+      else if (lease.mode === 'pan-y') hasPanY = true;
+      else if (lease.mode === 'pan-x') hasPanX = true;
+    }
+    if (lease.active) anyActive = true;
+    if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
+    if (lease.opts.suppressSideButtonNavigation) optSide = true;
+    if (lease.opts.suppressRightDragContextMenu) optRightDrag = true;
+  }
+  const merged = mergePolicies(allReqs);
+  const editable = isEditableElement(el);
+  const style = el.style;
+  stack.anyActive = anyActive;
+
+  // W29: Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
+  const cssMode: Exclude<TouchActionMode, 'manual'> =
+    hasAuto || (hasPanY && hasPanX) ? 'auto' : hasPanY ? 'pan-y' : hasPanX ? 'pan-x' : 'auto';
+  const managedMerged = managedReqs.length > 0 ? mergePolicies(managedReqs) : null;
+  if (managedMerged && !editable) {
+    stack.managedTouchAction = true;
+    applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
+  } else if (stack.managedTouchAction) {
+    stack.managedTouchAction = false;
+    applyOrRestoreProp(style, stack.saved, 'touch-action', '');
+  }
+
+  const elState = getElementState(el);
+  const wasTap2Lock = stack.touchNeedTap2Lock;
+  const wantsGuard =
+    Boolean(managedMerged) &&
+    !editable &&
+    (Boolean(managedMerged?.deferTouch) ||
+      (cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
+      (cssMode === 'pan-x' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
+  // Keep an already-armed conditional touch guard attached until the active touch lifts (W25: mid-touch CSS touch-action narrowing doesn't take effect until next touchstart)
+  const needTouchGuard =
+    wantsGuard || (Boolean(stack.touchGuardAc) && (anyActive || (elState.activeTouchCount ?? 0) > 0));
+  stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
+  stack.touchNeedTap2Lock = Boolean(managedMerged?.claimPinchZoom);
+  syncTouchScrollGuard(el, stack, needTouchGuard);
+  if (
+    fromUpdate &&
+    !wasTap2Lock &&
+    stack.touchNeedTap2Lock &&
+    !(elState.activeTouchCount ?? 0) &&
+    !stack.lastTapEnd &&
+    elState.lastPointerUpTime !== undefined
+  ) {
+    // Two-step recognizer (e.g. quickScale) armed after Tap #1 lifted: seed Tap #1 end timestamp so Tap #2 touchstart locks scroll
+    stack.lastTapEnd = {
+      x: stack.tap1Down?.x ?? Number.NaN,
+      y: stack.tap1Down?.y ?? Number.NaN,
+      t: elState.lastPointerUpTime,
+    };
+  }
+
+  // Never suppress selection inside editable fields (<input>, <textarea>, [contenteditable])
+  const selMode = merged.suppressSelection ?? 'none';
+  const suppressSel = !editable && (selMode === 'surface' || (selMode === 'while-active' && anyActive));
+  const selValue = suppressSel ? 'none' : '';
+  applyOrRestoreProp(style, stack.saved, 'user-select', selValue);
+  applyOrRestoreProp(style, stack.saved, '-webkit-user-select', selValue);
+  applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
+
+  // W108 / W109 / T72 / W119: Hold per-Document root selection lock on the exact Document where acquired
+  const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;
+  if (targetDoc !== stack.rootLockDoc) {
+    if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, stack, false);
+    stack.rootLockDoc = targetDoc;
+    if (targetDoc) setRootSelectionLock(targetDoc, stack, true);
+  }
+
+  // W73: Suppress Safari -webkit-user-drag on images/links when native drag suppression is active
+  const dragMode = merged.suppressNativeDrag ?? 'none';
+  applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
+
+  syncPolicyListeners(el, stack, merged, editable, anyActive, optMiddle, optSide, optRightDrag);
 }
 
 /** Applies ref-counted SurfacePolicy on HTMLElement, SVGElement, or MathMLElement, restoring exact inline styles & !important on final release. */

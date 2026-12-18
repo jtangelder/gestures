@@ -177,13 +177,21 @@ export class GestureSession {
     const hasLive = () => states.some(isLive);
     const currentTime = () => (lastTime = Math.max(lastTime, clock.now() + clockOffset));
     const minContactsOf = (slot: number) => (leaves[slot] as Recognizer<unknown>).policy.minContacts ?? 1;
-    const hasSeqAnc = (node: number, target: number): boolean =>
-      [...(seqPreds[node] as ReadonlySet<number>)].some((p) => p === target || hasSeqAnc(p, target));
+    const hasSeqAnc = (node: number, target: number): boolean => {
+      for (const pred of seqPreds[node] as ReadonlySet<number>) {
+        if (pred === target || hasSeqAnc(pred, target)) return true;
+      }
+      return false;
+    };
     const isCompeting = (a: number, b: number) =>
       a !== b && !(simultaneousWith[a] as ReadonlySet<number>).has(b) && !hasSeqAnc(a, b) && !hasSeqAnc(b, a);
 
-    const hasBlocker = (slot: number, predicate: (state: RecognizerState | undefined) => boolean) =>
-      [...(blockedBy[slot] as ReadonlySet<number>)].some((blockerSlot) => predicate(states[blockerSlot]));
+    const hasBlocker = (slot: number, predicate: (state: RecognizerState | undefined) => boolean) => {
+      for (const blockerSlot of blockedBy[slot] as ReadonlySet<number>) {
+        if (predicate(states[blockerSlot])) return true;
+      }
+      return false;
+    };
 
     const canRunSlot = (slot: number, allowDone?: boolean) =>
       unlocked[slot] && (allowDone || !isDone(states[slot])) && !hasBlocker(slot, isWinning);
@@ -467,6 +475,24 @@ export class GestureSession {
       }
     };
 
+    const isSameTopology = (nextPlan: CompiledGesturePlan): boolean => {
+      const nextLeaves = nextPlan.leaves;
+      if (
+        nextLeaves.length !== leaves.length ||
+        !sameAdj(simultaneousWith, nextPlan.simultaneousWith) ||
+        !sameAdj(blockedBy, nextPlan.blockedBy) ||
+        !sameAdj(seqPreds, nextPlan.sequencePredecessors)
+      ) {
+        return false;
+      }
+      return leaves.every((existing, i) => {
+        const incoming = nextLeaves[i] as Recognizer<unknown>;
+        const matchesIdentity =
+          existing.id === incoming.id || (!existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind);
+        return matchesIdentity && (existing === incoming || Boolean(existing.updateOptions && incoming.config));
+      });
+    };
+
     bindPlan(compileGestureTree(options.gestures));
 
     return Object.setPrototypeOf(
@@ -490,29 +516,16 @@ export class GestureSession {
           setCallbacks(patch);
           if (!patch.gestures) return;
           const nextPlan = compileGestureTree(patch.gestures);
-          const nextLeaves = nextPlan.leaves;
-          const sameTopology =
-            nextLeaves.length === leaves.length &&
-            sameAdj(simultaneousWith, nextPlan.simultaneousWith) &&
-            sameAdj(blockedBy, nextPlan.blockedBy) &&
-            sameAdj(seqPreds, nextPlan.sequencePredecessors) &&
-            leaves.every((existing, i) => {
-              const incoming = nextLeaves[i] as Recognizer<unknown>;
-              return (
-                (existing.id === incoming.id ||
-                  (!existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind)) &&
-                (existing === incoming || (existing.updateOptions && incoming.config))
-              );
-            });
-          if (sameTopology) {
+          const preserve = isSameTopology(nextPlan);
+          if (preserve) {
             leaves.forEach((existing, i) => {
-              const incoming = nextLeaves[i] as Recognizer<unknown>;
+              const incoming = nextPlan.leaves[i] as Recognizer<unknown>;
               if (existing !== incoming) existing.updateOptions?.(incoming.config as Readonly<Record<string, unknown>>);
             });
           } else {
             stopAll('reconfigured');
           }
-          bindPlan(nextPlan, sameTopology);
+          bindPlan(nextPlan, preserve);
         },
         shouldInterceptWheel: (frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' =>
           !isStopped() &&

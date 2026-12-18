@@ -56,6 +56,27 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
   let indirectPossible = false;
   let streamTrusted = true;
 
+  const makePayload = (
+    rotationRad: number,
+    deltaRotationRad: number,
+    focalX: number,
+    focalY: number,
+    pointers: number,
+    modality: RotatePayload['modality'],
+    timeStamp: number,
+    isTrusted: boolean,
+  ): RotatePayload => ({
+    rotationRad,
+    deltaRotationRad,
+    rotationDeg: rotationRad * RAD_TO_DEG,
+    focalX,
+    focalY,
+    pointers,
+    modality,
+    timeStamp,
+    isTrusted,
+  });
+
   const reset = () => {
     geom.reset();
     phase = 'idle';
@@ -103,22 +124,21 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
 
       if (frame.kind === 'semantic') {
         if (frame.action === 'rotate' && cfg.acceptSemantic !== false) {
-          const dRot = Number.isFinite(frame.deltaRotationRad) ? frame.deltaRotationRad : 0;
+          const dRot = frame.deltaRotationRad;
           lastRot += dRot;
           if (phase === 'active') emittedRot += dRot;
           return {
             state: 'changed',
-            payload: {
-              rotationRad: lastRot,
-              deltaRotationRad: dRot,
-              rotationDeg: lastRot * RAD_TO_DEG,
-              focalX: frame.x ?? ctx.metrics.width * 0.5,
-              focalY: frame.y ?? ctx.metrics.height * 0.5,
-              pointers: 0,
-              modality: 'semantic',
-              timeStamp: frame.timeStamp,
-              isTrusted: frame.isTrusted,
-            },
+            payload: makePayload(
+              lastRot,
+              dRot,
+              frame.x ?? ctx.metrics.width * 0.5,
+              frame.y ?? ctx.metrics.height * 0.5,
+              0,
+              'semantic',
+              frame.timeStamp,
+              frame.isTrusted,
+            ),
           };
         }
         return holdState();
@@ -130,8 +150,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         (frame.modality === 'rotate' || (frame.modality === 'pinch' && frame.deltaRotationRad !== undefined))
       ) {
         if (phase === 'active' && !indirectActive) return { state: 'unchanged' };
-        const dRotRaw = frame.modality === 'rotate' ? frame.deltaRotationRad : (frame.deltaRotationRad ?? 0);
-        const dRot = Number.isFinite(dRotRaw) ? dRotRaw : 0;
+        const dRot = frame.deltaRotationRad ?? 0;
         if (frame.phase === 'cancel') {
           if (!indirectActive && !indirectPossible) return holdState();
           const was = indirectActive;
@@ -146,19 +165,16 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
             return { state: wasPossible ? 'failed' : 'idle' };
           }
           const finalRot = frame.modality === 'rotate' ? frame.rotationRad : lastRot + dRot;
-          const deltaRot = finalRot - emittedRot;
-          const trusted = streamTrusted && frame.isTrusted;
-          const payload: RotatePayload = {
-            rotationRad: finalRot,
-            deltaRotationRad: deltaRot,
-            rotationDeg: finalRot * RAD_TO_DEG,
-            focalX: frame.x,
-            focalY: frame.y,
-            pointers: 0,
-            modality: 'indirect',
-            timeStamp: frame.timeStamp,
-            isTrusted: trusted,
-          };
+          const payload = makePayload(
+            finalRot,
+            finalRot - emittedRot,
+            frame.x,
+            frame.y,
+            0,
+            'indirect',
+            frame.timeStamp,
+            streamTrusted && frame.isTrusted,
+          );
           reset();
           return { state: 'ended', payload };
         }
@@ -178,23 +194,12 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         indirectPossible = false;
         phase = 'active';
         const deltaRot = nextRot - emittedRot;
-        emittedRot = nextRot;
-        lastRot = nextRot;
+        emittedRot = lastRot = nextRot;
         lastFocalX = frame.x;
         lastFocalY = frame.y;
         return {
           state: first ? 'began' : 'changed',
-          payload: {
-            rotationRad: lastRot,
-            deltaRotationRad: deltaRot,
-            rotationDeg: lastRot * RAD_TO_DEG,
-            focalX: frame.x,
-            focalY: frame.y,
-            pointers: 0,
-            modality: 'indirect',
-            timeStamp: frame.timeStamp,
-            isTrusted: streamTrusted,
-          },
+          payload: makePayload(lastRot, deltaRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
         };
       }
 
@@ -224,7 +229,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           phase = 'possible';
           return { state: 'possible' };
         }
-        if (phase === 'possible') {
+        const first = phase === 'possible';
+        if (first) {
           const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
           const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD;
           const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD;
@@ -233,74 +239,47 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           if (Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
           phase = 'active';
           for (const c of frame.active) ctx.requestCapture(c.epoch);
-          const deltaRot = snap.rotationRad - emittedRot;
-          emittedRot = snap.rotationRad;
-          return {
-            state: 'began',
-            payload: {
-              rotationRad: snap.rotationRad,
-              deltaRotationRad: deltaRot,
-              rotationDeg: snap.rotationRad * RAD_TO_DEG,
-              focalX: snap.centroidX,
-              focalY: snap.centroidY,
-              pointers: frame.active.length,
-              modality: 'direct',
-              timeStamp: frame.timeStamp,
-              isTrusted: streamTrusted,
-            },
-          };
         }
         const deltaRot = snap.rotationRad - emittedRot;
         emittedRot = snap.rotationRad;
         return {
-          state: 'changed',
-          payload: {
-            rotationRad: snap.rotationRad,
-            deltaRotationRad: deltaRot,
-            rotationDeg: snap.rotationRad * RAD_TO_DEG,
-            focalX: snap.centroidX,
-            focalY: snap.centroidY,
-            pointers: frame.active.length,
-            modality: 'direct',
-            timeStamp: frame.timeStamp,
-            isTrusted: streamTrusted,
-          },
+          state: first ? 'began' : 'changed',
+          payload: makePayload(
+            snap.rotationRad,
+            deltaRot,
+            snap.centroidX,
+            snap.centroidY,
+            frame.active.length,
+            'direct',
+            frame.timeStamp,
+            streamTrusted,
+          ),
         };
       }
 
-      if (frame.phase === 'up') {
+      if (frame.phase === 'up' || frame.phase === 'cancel') {
         if (frame.active.length >= 2) {
           geom.update(frame.active);
           return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
-        if (phase === 'active') {
-          const trusted = streamTrusted && isDirectFrameTrusted(frame);
-          const payload: RotatePayload = {
-            rotationRad: lastRot,
-            deltaRotationRad: 0,
-            rotationDeg: lastRot * RAD_TO_DEG,
-            focalX: lastFocalX,
-            focalY: lastFocalY,
-            pointers: frame.active.length,
-            modality: 'direct',
-            timeStamp: frame.timeStamp,
-            isTrusted: trusted,
-          };
+        const wasActive = phase === 'active';
+        if (frame.phase === 'up' && wasActive) {
+          const payload = makePayload(
+            lastRot,
+            0,
+            lastFocalX,
+            lastFocalY,
+            frame.active.length,
+            'direct',
+            frame.timeStamp,
+            streamTrusted && isDirectFrameTrusted(frame),
+          );
           reset();
           return { state: 'ended', payload };
         }
         reset();
+        if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
         return { state: frame.active.length > 0 ? 'idle' : 'failed' };
-      }
-
-      if (frame.phase === 'cancel') {
-        if (frame.active.length >= 2) {
-          geom.update(frame.active);
-          return { state: phase === 'active' ? 'unchanged' : 'possible' };
-        }
-        const was = phase === 'active';
-        reset();
-        return { state: was ? 'cancelled' : 'failed' };
       }
 
       return holdState();

@@ -239,15 +239,12 @@ export function rafSchedulePlugin(): AttachPlugin {
       // so denied arbitration clears pendingChanges before any callback fires, while accepted ends
       // and synchronous semantic changes flush queued direct changes in strict chronological order.
       nextEmit(snapshot);
-      if (!disposed) {
-        if (snapshot.state === 'ended') {
-          flushRecognizer(snapshot.recognizerId);
-        } else if (
-          snapshot.state === 'changed' &&
-          (snapshot.payload as { readonly deviceKind?: string } | undefined)?.deviceKind === 'semantic'
-        ) {
-          flushRecognizer(snapshot.recognizerId);
-        }
+      if (disposed) return;
+      const payload = snapshot.payload as { readonly modality?: string; readonly deviceKind?: string } | undefined;
+      const isSemanticChange =
+        snapshot.state === 'changed' && (payload?.modality === 'semantic' || payload?.deviceKind === 'semantic');
+      if (snapshot.state === 'ended' || isSemanticChange) {
+        flushRecognizer(snapshot.recognizerId);
       }
     };
 

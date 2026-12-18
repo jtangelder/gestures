@@ -98,30 +98,19 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   };
 
   const inZone = (x: number, y: number, phys: PhysicalEdgeSide, ctx: RecognizerContext): boolean => {
-    const w = ctx.metrics.width;
-    const h = ctx.metrics.height;
+    const { width: w, height: h, safeInsets } = ctx.metrics;
     if (w <= 0 || h <= 0) return false;
     const zone = Math.max(0, cfg.edgeWidthPx ?? 24);
-    const safe = ctx.metrics.safeInsets;
-    const excl = cfg.excludeSafeArea !== false;
-    switch (phys) {
-      case 'left': {
-        const inset = excl ? safe.left : 0;
-        return x >= inset && x <= inset + zone;
-      }
-      case 'right': {
-        const inset = excl ? safe.right : 0;
-        return x <= w - inset && x >= w - inset - zone;
-      }
-      case 'top': {
-        const inset = excl ? safe.top : 0;
-        return y >= inset && y <= inset + zone;
-      }
-      case 'bottom': {
-        const inset = excl ? safe.bottom : 0;
-        return y <= h - inset && y >= h - inset - zone;
-      }
-    }
+    const inset = cfg.excludeSafeArea !== false ? safeInsets[phys] : 0;
+    const coord = phys === 'left' || phys === 'right' ? x : y;
+    const distFromEdge = phys === 'left' || phys === 'top' ? coord : (phys === 'right' ? w : h) - coord;
+    return distFromEdge >= inset && distFromEdge <= inset + zone;
+  };
+
+  const cancelOrFail = (): RecognizerResult<EdgePayload> => {
+    const wasActive = phase === 'active';
+    reset();
+    return { state: wasActive ? 'cancelled' : 'failed' };
   };
 
   const inwardDelta = (phys: PhysicalEdgeSide, dx: number, dy: number): number => {
@@ -236,11 +225,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
           return { state: phase === 'active' ? 'unchanged' : 'failed' };
         }
-        if (frame.active.length !== 1 || phase === 'active') {
-          const was = phase === 'active';
-          reset();
-          return { state: was ? 'cancelled' : 'failed' };
-        }
+        if (frame.active.length !== 1 || phase === 'active') return cancelOrFail();
         const pt = frame.active[0];
         if (!pt || !inZone(pt.x, pt.y, phys, ctx)) return { state: 'failed' };
         phase = 'possible';
@@ -255,11 +240,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
         if (phase === 'idle') return { state: 'idle' };
-        if (frame.active.length !== 1) {
-          const was = phase === 'active';
-          reset();
-          return { state: was ? 'cancelled' : 'failed' };
-        }
+        if (frame.active.length !== 1) return cancelOrFail();
         const pt = frame.active[0] as NonNullable<(typeof frame.active)[0]>;
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         feedVelocity(vel, frame, pt.x, pt.y);
@@ -310,9 +291,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         if (phase !== 'idle' && frame.active.length > 0) {
           return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
-        const was = phase === 'active';
-        reset();
-        return { state: was ? 'cancelled' : 'failed' };
+        return cancelOrFail();
       }
 
       return holdState();

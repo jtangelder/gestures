@@ -57,6 +57,30 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   let indirectPossible = false;
   let streamTrusted = true;
 
+  const makePayload = (
+    scale: number,
+    deltaScale: number,
+    focalX: number,
+    focalY: number,
+    span: number,
+    pointers: number,
+    modality: PinchPayload['modality'],
+    isDiscrete: boolean,
+    timeStamp: number,
+    isTrusted: boolean,
+  ): PinchPayload => ({
+    scale,
+    deltaScale,
+    focalX,
+    focalY,
+    span,
+    pointers,
+    modality,
+    isDiscrete,
+    timeStamp,
+    isTrusted,
+  });
+
   const reset = () => {
     geom.reset();
     phase = 'idle';
@@ -112,23 +136,23 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
 
       if (frame.kind === 'semantic') {
         if (frame.action === 'zoom' && cfg.acceptSemantic !== false) {
-          const factor = Number.isFinite(frame.scaleFactor) && frame.scaleFactor > 0 ? frame.scaleFactor : 1;
+          const factor = frame.scaleFactor > 0 ? frame.scaleFactor : 1;
           lastScale *= factor;
           if (phase === 'active') emittedScale *= factor;
           return {
             state: 'changed',
-            payload: {
-              scale: lastScale,
-              deltaScale: factor,
-              focalX: frame.x ?? ctx.metrics.width * 0.5,
-              focalY: frame.y ?? ctx.metrics.height * 0.5,
-              span: 0,
-              pointers: 0,
-              modality: 'semantic',
-              isDiscrete: true,
-              timeStamp: frame.timeStamp,
-              isTrusted: frame.isTrusted,
-            },
+            payload: makePayload(
+              lastScale,
+              factor,
+              frame.x ?? ctx.metrics.width * 0.5,
+              frame.y ?? ctx.metrics.height * 0.5,
+              0,
+              0,
+              'semantic',
+              true,
+              frame.timeStamp,
+              frame.isTrusted,
+            ),
           };
         }
         return holdState();
@@ -149,33 +173,24 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
             if (phase === 'possible') phase = 'idle';
             return { state: wasPossible ? 'failed' : 'idle' };
           }
-          const rawDScale = Number.isFinite(frame.deltaScale) && frame.deltaScale > 0 ? frame.deltaScale : 1;
-          const endScale = Number.isFinite(frame.scale) && frame.scale > 0 ? frame.scale : lastScale * rawDScale;
+          const endScale = frame.scale > 0 ? frame.scale : lastScale * (frame.deltaScale > 0 ? frame.deltaScale : 1);
           const dScale = emittedScale > 0 ? endScale / emittedScale : 1;
-          const trusted = streamTrusted && frame.isTrusted;
-          const payload: PinchPayload = {
-            scale: endScale,
-            deltaScale: dScale,
-            focalX: frame.x,
-            focalY: frame.y,
-            span: 0,
-            pointers: 0,
-            modality: 'indirect',
-            isDiscrete: frame.isDiscrete,
-            timeStamp: frame.timeStamp,
-            isTrusted: trusted,
-          };
+          const payload = makePayload(
+            endScale,
+            dScale,
+            frame.x,
+            frame.y,
+            0,
+            0,
+            'indirect',
+            frame.isDiscrete,
+            frame.timeStamp,
+            streamTrusted && frame.isTrusted,
+          );
           reset();
           return { state: 'ended', payload };
         }
-        if (
-          !Number.isFinite(frame.deltaScale) ||
-          !(frame.deltaScale > 0) ||
-          !Number.isFinite(frame.scale) ||
-          !(frame.scale > 0)
-        ) {
-          return holdState();
-        }
+        if (!(frame.deltaScale > 0) || !(frame.scale > 0)) return holdState();
         streamTrusted = streamTrusted && frame.isTrusted;
         const hasScaleChange = Math.abs(frame.deltaScale - 1) > 1e-6 || Math.abs(frame.scale - 1) > 1e-6;
         if (!indirectActive && !hasScaleChange) {
@@ -190,24 +205,23 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         indirectPossible = false;
         phase = 'active';
         const dScale = emittedScale > 0 ? frame.scale / emittedScale : frame.deltaScale;
-        emittedScale = frame.scale;
-        lastScale = frame.scale;
+        emittedScale = lastScale = frame.scale;
         lastFocalX = frame.x;
         lastFocalY = frame.y;
         return {
           state: first ? 'began' : 'changed',
-          payload: {
-            scale: frame.scale,
-            deltaScale: dScale,
-            focalX: frame.x,
-            focalY: frame.y,
-            span: 0,
-            pointers: 0,
-            modality: 'indirect',
-            isDiscrete: frame.isDiscrete,
-            timeStamp: frame.timeStamp,
-            isTrusted: streamTrusted,
-          },
+          payload: makePayload(
+            frame.scale,
+            dScale,
+            frame.x,
+            frame.y,
+            0,
+            0,
+            'indirect',
+            frame.isDiscrete,
+            frame.timeStamp,
+            streamTrusted,
+          ),
         };
       }
 
@@ -241,7 +255,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           startSpan = snap.span;
           return { state: 'possible' };
         }
-        if (phase === 'possible') {
+        const first = phase === 'possible';
+        if (first) {
           const slop = (cfg.slopPx ?? 8) / Math.max(1, ctx.metrics.visualScale);
           const sSlop = cfg.scaleSlop ?? 0.05;
           if (Math.abs(snap.span - startSpan) < slop && Math.abs(snap.rmsScale - 1) < sSlop) {
@@ -249,79 +264,52 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           }
           phase = 'active';
           for (const c of frame.active) ctx.requestCapture(c.epoch);
-          const deltaScale = emittedScale > 0 ? snap.rmsScale / emittedScale : snap.rmsScale;
-          emittedScale = snap.rmsScale;
-          return {
-            state: 'began',
-            payload: {
-              scale: snap.rmsScale,
-              deltaScale,
-              focalX: snap.centroidX,
-              focalY: snap.centroidY,
-              span: snap.span,
-              pointers: frame.active.length,
-              modality: 'direct',
-              isDiscrete: false,
-              timeStamp: frame.timeStamp,
-              isTrusted: streamTrusted,
-            },
-          };
         }
         const deltaScale = emittedScale > 0 ? snap.rmsScale / emittedScale : snap.deltaRmsScale;
         emittedScale = snap.rmsScale;
         return {
-          state: 'changed',
-          payload: {
-            scale: snap.rmsScale,
+          state: first ? 'began' : 'changed',
+          payload: makePayload(
+            snap.rmsScale,
             deltaScale,
-            focalX: snap.centroidX,
-            focalY: snap.centroidY,
-            span: snap.span,
-            pointers: frame.active.length,
-            modality: 'direct',
-            isDiscrete: false,
-            timeStamp: frame.timeStamp,
-            isTrusted: streamTrusted,
-          },
+            snap.centroidX,
+            snap.centroidY,
+            snap.span,
+            frame.active.length,
+            'direct',
+            false,
+            frame.timeStamp,
+            streamTrusted,
+          ),
         };
       }
 
-      if (frame.phase === 'up') {
+      if (frame.phase === 'up' || frame.phase === 'cancel') {
         if (frame.active.length >= 2) {
           const snap = geom.update(frame.active);
           if (phase === 'possible') startSpan = snap.span;
           return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
-        if (phase === 'active') {
-          const trusted = streamTrusted && isDirectFrameTrusted(frame);
-          const payload: PinchPayload = {
-            scale: lastScale,
-            deltaScale: 1,
-            focalX: lastFocalX,
-            focalY: lastFocalY,
-            span: 0,
-            pointers: frame.active.length,
-            modality: 'direct',
-            isDiscrete: false,
-            timeStamp: frame.timeStamp,
-            isTrusted: trusted,
-          };
+        const wasActive = phase === 'active';
+        if (frame.phase === 'up' && wasActive) {
+          const payload = makePayload(
+            lastScale,
+            1,
+            lastFocalX,
+            lastFocalY,
+            0,
+            frame.active.length,
+            'direct',
+            false,
+            frame.timeStamp,
+            streamTrusted && isDirectFrameTrusted(frame),
+          );
           reset();
           return { state: 'ended', payload };
         }
         reset();
+        if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
         return { state: frame.active.length > 0 ? 'idle' : 'failed' };
-      }
-
-      if (frame.phase === 'cancel') {
-        if (frame.active.length >= 2) {
-          const snap = geom.update(frame.active);
-          if (phase === 'possible') startSpan = snap.span;
-          return { state: phase === 'active' ? 'unchanged' : 'possible' };
-        }
-        const was = phase === 'active';
-        reset();
-        return { state: was ? 'cancelled' : 'failed' };
       }
 
       return holdState();

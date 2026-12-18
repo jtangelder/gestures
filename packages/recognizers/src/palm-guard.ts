@@ -27,19 +27,16 @@ export interface WithPalmGuardOptions extends PalmGuardOptions {
 
 /** Rejects palm touches during active stylus use (+cooldown), pen-only mode, and >45px contact area with epoch latching. */
 export class PalmGuard {
-  #cooldown: number;
-  #maxDiam: number;
-  #penOnly: boolean;
-  #allowMultiTouch: boolean;
+  #cooldown = 300;
+  #maxDiam = 45;
+  #penOnly = false;
+  #allowMultiTouch = false;
   #lastPenTime = -Infinity;
   #penActive = false;
   #rejectedEpochs = new Set<ContactEpoch>();
 
   constructor(options: PalmGuardOptions = {}) {
-    this.#cooldown = options.penCooldownMs ?? 300;
-    this.#maxDiam = options.maxTouchDiameterPx ?? 45;
-    this.#penOnly = Boolean(options.penOnly);
-    this.#allowMultiTouch = Boolean(options.allowMultiTouchDuringCooldown);
+    this.updateOptions(options);
   }
 
   updateOptions(options: PalmGuardOptions = {}): void {
@@ -64,6 +61,15 @@ export class PalmGuard {
     return this.#penOnly || this.#penActive || now - this.#lastPenTime <= this.#cooldown;
   }
 
+  #keepNonPalm(contacts: readonly DirectContact[], timeStamp: number, validTouchCount: number): DirectContact[] {
+    const kept: DirectContact[] = [];
+    for (const c of contacts) {
+      if (this.isPalm(c, timeStamp, validTouchCount)) this.#rejectedEpochs.add(c.epoch);
+      else kept.push(c);
+    }
+    return kept;
+  }
+
   filterFrame(frame: DirectContactFrame): DirectContactFrame | null {
     const hasPenActive = frame.active.some((c) => c.deviceKind === 'pen');
     const hasPenChanged = frame.changed.some((c) => c.deviceKind === 'pen');
@@ -80,22 +86,8 @@ export class PalmGuard {
       }
     }
 
-    const active: DirectContact[] = [];
-    for (const c of frame.active) {
-      if (this.isPalm(c, frame.timeStamp, validTouchCount)) {
-        this.#rejectedEpochs.add(c.epoch);
-      } else {
-        active.push(c);
-      }
-    }
-    const changed: DirectContact[] = [];
-    for (const c of frame.changed) {
-      if (this.isPalm(c, frame.timeStamp, validTouchCount)) {
-        this.#rejectedEpochs.add(c.epoch);
-      } else {
-        changed.push(c);
-      }
-    }
+    const active = this.#keepNonPalm(frame.active, frame.timeStamp, validTouchCount);
+    const changed = this.#keepNonPalm(frame.changed, frame.timeStamp, validTouchCount);
 
     if (frame.phase === 'up' || frame.phase === 'cancel') {
       for (const c of frame.changed) this.#rejectedEpochs.delete(c.epoch);

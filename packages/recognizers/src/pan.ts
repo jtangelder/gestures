@@ -256,6 +256,227 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     return (axis === 'x' && absX < absY) || (axis === 'y' && absY < absX);
   };
 
+  const holdState = (): RecognizerResult<PanPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
+
+  const onSemantic = (frame: Extract<InputFrame, { kind: 'semantic' }>, ctx: RecognizerContext): RecognizerResult<PanPayload> => {
+    if (frame.action !== 'nudge' || cfg.acceptSemantic === false) return holdState();
+    const [dx, dy] = projectAxis(frame.deltaX, frame.deltaY);
+    if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
+    totalX += dx;
+    totalY += dy;
+    return buildResult('changed', ctx, frame, 0, 0, dx, dy, ZERO_VEL, 1, 'semantic', frame.isTrusted, frame.boundary);
+  };
+
+  const onIndirect = (
+    frame: Extract<InputFrame, { kind: 'indirect' }>,
+    ctx: RecognizerContext,
+    axis: PanAxis,
+  ): RecognizerResult<PanPayload> => {
+    const isWheel = frame.modality === 'scroll' && cfg.acceptWheel !== false;
+    const isDelta = frame.modality === 'delta' && cfg.acceptDelta !== false;
+    if (!isWheel && !isDelta) return holdState();
+    const mode = isWheel ? 'wheel' : 'delta';
+    if (activeModality && activeModality !== mode) return { state: 'unchanged' };
+
+    const isActive = activeModality === mode;
+    const px = isWheel ? frame.x : 0;
+    const py = isWheel ? frame.y : 0;
+    const ptrs = isWheel ? 0 : 1;
+
+    const isMomentumStop = isWheel && frame.isMomentum && !cfg.acceptMomentum;
+    if (frame.phase === 'cancel' || frame.phase === 'end' || isMomentumStop) {
+      if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
+      if (frame.phase === 'cancel') return cancelOrFail(true);
+      const velAt = isWheel ? lastWheelTime : frame.timeStamp;
+      const result = buildResult(
+        'ended',
+        ctx,
+        frame,
+        px,
+        py,
+        0,
+        0,
+        velocity.compute(velAt),
+        ptrs,
+        mode,
+        streamTrusted && frame.isTrusted,
+      );
+      reset();
+      return result;
+    }
+
+    const inDx = isWheel ? -frame.deltaX : frame.deltaX;
+    const inDy = isWheel ? -frame.deltaY : frame.deltaY;
+
+    if (!isActive) {
+      if (!inDx && !inDy) return { state: 'idle' };
+      if (isAxisMismatch(axis, inDx, inDy)) return { state: 'failed' };
+      totalX = 0;
+      totalY = 0;
+      velocity.reset();
+      lockedAxis = axis === 'lock' ? (Math.abs(inDx) >= Math.abs(inDy) ? 'x' : 'y') : axis;
+    }
+
+    streamTrusted = streamTrusted && frame.isTrusted;
+    const [axisDx, axisDy] = projectAxis(inDx, inDy);
+    const consumed = isWheel ? tryConsumeOrYield(ctx, axisDx, axisDy) : ([axisDx, axisDy] as const);
+    if (!consumed) {
+      reset();
+      return { state: 'cancelled', cancelReason: 'yielded' };
+    }
+    const [dx, dy] = consumed;
+    totalX += dx;
+    totalY += dy;
+    if (isWheel) lastWheelTime = frame.timeStamp;
+    velocity.addSample(frame.timeStamp, totalX, totalY);
+    activeModality = mode;
+    phase = 'active';
+    return buildResult(isActive ? 'changed' : 'began', ctx, frame, px, py, dx, dy, velocity.compute(frame.timeStamp), ptrs, mode, streamTrusted);
+  };
+
+  const onDirect = (
+    frame: Extract<InputFrame, { kind: 'direct' }>,
+    ctx: RecognizerContext,
+    axis: PanAxis,
+  ): RecognizerResult<PanPayload> => {
+    if (activeModality && activeModality !== 'direct') return { state: 'unchanged' };
+
+    const minPtrs = Math.max(1, cfg.pointers ?? 1);
+    const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
+
+    if (frame.phase === 'down') {
+      if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+        return { state: phase === 'active' ? 'unchanged' : 'failed' };
+      }
+      if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
+      if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
+      if (frame.active.length >= minPtrs) {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        updateCentroid(frame.active);
+        deviceKind = frame.active[0]?.deviceKind ?? 'touch';
+        if (phase === 'idle') {
+          totalX = totalY = 0;
+          phase = 'possible';
+          velocity.addSample(frame.timeStamp, rawX, rawY);
+        }
+      }
+      return holdState();
+    }
+
+    if (frame.phase === 'move' || frame.phase === 'chord') {
+      if (phase === 'idle' || frame.active.length < minPtrs) return holdState();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const center = updateCentroid(frame.active);
+      feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
+
+      const dist = Math.hypot(rawX, rawY);
+      const isFirstActive = phase === 'possible';
+      if (isFirstActive) {
+        const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
+        if (dist === 0 || dist < slop) return { state: 'possible' };
+        const angleDeg = cfg.lockAngleDeg ?? 30;
+        const tanCone = angleDeg >= 90 ? Infinity : Math.tan((Math.max(1, angleDeg) * Math.PI) / 180);
+        const absX = Math.abs(rawX);
+        const absY = Math.abs(rawY);
+        if ((axis === 'x' && absY > absX * tanCone) || (axis === 'y' && absX > absY * tanCone)) {
+          return cancelOrFail(false);
+        }
+        if (axis === 'lock') {
+          lockedAxis = absX >= absY ? 'x' : 'y';
+          lockRawX = rawX;
+          lockRawY = rawY;
+        } else {
+          lockedAxis = axis;
+        }
+        slopDist = slop;
+        catchUpMax = dist;
+        slopX = (rawX / dist) * slop;
+        slopY = (rawY / dist) * slop;
+        totalX = 0;
+        totalY = 0;
+        phase = 'active';
+        activeModality = 'direct';
+        const primary = frame.active[0];
+        if (primary) ctx.requestCapture(primary.epoch);
+      } else if (axis === 'lock' && lockedAxis !== 'both' && cfg.breakoutDistancePx !== undefined) {
+        const dLockX = rawX - lockRawX;
+        const dLockY = rawY - lockRawY;
+        const orthogonal = lockedAxis === 'x' ? Math.abs(dLockY) : Math.abs(dLockX);
+        const along = lockedAxis === 'x' ? Math.abs(dLockX) : Math.abs(dLockY);
+        if (orthogonal >= cfg.breakoutDistancePx && orthogonal > along * TAN_BREAKOUT_ANGLE) {
+          if (lockedAxis === 'x') {
+            railOffsetY = lockRawY + Math.sign(dLockY) * cfg.breakoutDistancePx;
+          } else {
+            railOffsetX = lockRawX + Math.sign(dLockX) * cfg.breakoutDistancePx;
+          }
+          lockedAxis = 'both';
+        }
+      }
+
+      if (dist > catchUpMax) catchUpMax = dist;
+      const catchUp = cfg.catchUpDistancePx ?? 32;
+      const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
+      const blend = t * t * (3 - 2 * t);
+      const [targetX, targetY] = projectAxis(
+        rawX - railOffsetX - slopX * (1 - blend),
+        rawY - railOffsetY - slopY * (1 - blend),
+      );
+      const stepX = targetX - prevTargetX;
+      const stepY = targetY - prevTargetY;
+      prevTargetX = targetX;
+      prevTargetY = targetY;
+      const consumed = tryConsumeOrYield(ctx, stepX, stepY);
+      if (!consumed) {
+        reset();
+        return { state: 'cancelled', cancelReason: 'yielded' };
+      }
+      const [dx, dy] = consumed;
+      totalX += dx;
+      totalY += dy;
+      return buildResult(
+        isFirstActive ? 'began' : 'changed',
+        ctx,
+        frame,
+        center.x,
+        center.y,
+        dx,
+        dy,
+        velocity.compute(frame.timeStamp, deviceKind === 'mouse'),
+        frame.active.length,
+        'direct',
+        streamTrusted,
+      );
+    }
+
+    if (frame.phase === 'up' || frame.phase === 'cancel') {
+      if (frame.active.length >= minPtrs && phase !== 'idle') {
+        updateCentroid(frame.active);
+        return holdState();
+      }
+      if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
+      const isMouse = deviceKind === 'mouse';
+      velocity.endSample(frame.timeStamp, isMouse);
+      const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
+      const result = buildResult(
+        'ended',
+        ctx,
+        frame,
+        endCenter.x,
+        endCenter.y,
+        0,
+        0,
+        velocity.compute(frame.timeStamp, isMouse),
+        frame.active.length,
+        'direct',
+        streamTrusted && isDirectFrameTrusted(frame),
+      );
+      reset();
+      return result;
+    }
+
+    return holdState();
+  };
+
   return {
     id,
     explicitId,
@@ -311,218 +532,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PanPayload> {
       const axis = cfg.axis ?? 'both';
-      const holdState = (): RecognizerResult<PanPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
-
-      if (frame.kind === 'semantic') {
-        if (frame.action === 'nudge' && cfg.acceptSemantic !== false) {
-          const [dx, dy] = projectAxis(frame.deltaX, frame.deltaY);
-          if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
-          totalX += dx;
-          totalY += dy;
-          return buildResult('changed', ctx, frame, 0, 0, dx, dy, ZERO_VEL, 1, 'semantic', frame.isTrusted, frame.boundary);
-        }
-        return holdState();
-      }
-
-      if (frame.kind === 'indirect') {
-        const isWheel = frame.modality === 'scroll' && cfg.acceptWheel !== false;
-        const isDelta = frame.modality === 'delta' && cfg.acceptDelta !== false;
-        if (!isWheel && !isDelta) return holdState();
-        const mode = isWheel ? 'wheel' : 'delta';
-        if (activeModality && activeModality !== mode) return { state: 'unchanged' };
-
-        const isActive = activeModality === mode;
-        const px = isWheel ? frame.x : 0;
-        const py = isWheel ? frame.y : 0;
-        const ptrs = isWheel ? 0 : 1;
-
-        const isMomentumStop = isWheel && frame.isMomentum && !cfg.acceptMomentum;
-        if (frame.phase === 'cancel' || frame.phase === 'end' || isMomentumStop) {
-          if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
-          if (frame.phase === 'cancel') return cancelOrFail(true);
-          const velAt = isWheel ? lastWheelTime : frame.timeStamp;
-          const result = buildResult(
-            'ended',
-            ctx,
-            frame,
-            px,
-            py,
-            0,
-            0,
-            velocity.compute(velAt),
-            ptrs,
-            mode,
-            streamTrusted && frame.isTrusted,
-          );
-          reset();
-          return result;
-        }
-
-        const inDx = isWheel ? -frame.deltaX : frame.deltaX;
-        const inDy = isWheel ? -frame.deltaY : frame.deltaY;
-
-        if (!isActive) {
-          if (!inDx && !inDy) return { state: 'idle' };
-          if (isAxisMismatch(axis, inDx, inDy)) return { state: 'failed' };
-          totalX = 0;
-          totalY = 0;
-          velocity.reset();
-          lockedAxis = axis === 'lock' ? (Math.abs(inDx) >= Math.abs(inDy) ? 'x' : 'y') : axis;
-        }
-
-        streamTrusted = streamTrusted && frame.isTrusted;
-        const [axisDx, axisDy] = projectAxis(inDx, inDy);
-        const consumed = isWheel ? tryConsumeOrYield(ctx, axisDx, axisDy) : ([axisDx, axisDy] as const);
-        if (!consumed) {
-          reset();
-          return { state: 'cancelled', cancelReason: 'yielded' };
-        }
-        const [dx, dy] = consumed;
-        totalX += dx;
-        totalY += dy;
-        if (isWheel) lastWheelTime = frame.timeStamp;
-        velocity.addSample(frame.timeStamp, totalX, totalY);
-        activeModality = mode;
-        phase = 'active';
-        return buildResult(isActive ? 'changed' : 'began', ctx, frame, px, py, dx, dy, velocity.compute(frame.timeStamp), ptrs, mode, streamTrusted);
-      }
-
-      if (frame.kind !== 'direct') return holdState();
-      if (activeModality && activeModality !== 'direct') return { state: 'unchanged' };
-
-      const minPtrs = Math.max(1, cfg.pointers ?? 1);
-      const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
-
-      if (frame.phase === 'down') {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          return { state: phase === 'active' ? 'unchanged' : 'failed' };
-        }
-        if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
-        if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
-        if (frame.active.length >= minPtrs) {
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          updateCentroid(frame.active);
-          deviceKind = frame.active[0]?.deviceKind ?? 'touch';
-          if (phase === 'idle') {
-            totalX = totalY = 0;
-            phase = 'possible';
-            velocity.addSample(frame.timeStamp, rawX, rawY);
-          }
-        }
-        return holdState();
-      }
-
-      if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (phase === 'idle' || frame.active.length < minPtrs) return holdState();
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        const center = updateCentroid(frame.active);
-        feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
-
-        const dist = Math.hypot(rawX, rawY);
-        const isFirstActive = phase === 'possible';
-        if (isFirstActive) {
-          const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-          if (dist === 0 || dist < slop) return { state: 'possible' };
-          const angleDeg = cfg.lockAngleDeg ?? 30;
-          const tanCone = angleDeg >= 90 ? Infinity : Math.tan((Math.max(1, angleDeg) * Math.PI) / 180);
-          const absX = Math.abs(rawX);
-          const absY = Math.abs(rawY);
-          if ((axis === 'x' && absY > absX * tanCone) || (axis === 'y' && absX > absY * tanCone)) {
-            return cancelOrFail(false);
-          }
-          if (axis === 'lock') {
-            lockedAxis = absX >= absY ? 'x' : 'y';
-            lockRawX = rawX;
-            lockRawY = rawY;
-          } else {
-            lockedAxis = axis;
-          }
-          slopDist = slop;
-          catchUpMax = dist;
-          slopX = (rawX / dist) * slop;
-          slopY = (rawY / dist) * slop;
-          totalX = 0;
-          totalY = 0;
-          phase = 'active';
-          activeModality = 'direct';
-          const primary = frame.active[0];
-          if (primary) ctx.requestCapture(primary.epoch);
-        } else if (axis === 'lock' && lockedAxis !== 'both' && cfg.breakoutDistancePx !== undefined) {
-          const dLockX = rawX - lockRawX;
-          const dLockY = rawY - lockRawY;
-          const orthogonal = lockedAxis === 'x' ? Math.abs(dLockY) : Math.abs(dLockX);
-          const along = lockedAxis === 'x' ? Math.abs(dLockX) : Math.abs(dLockY);
-          if (orthogonal >= cfg.breakoutDistancePx && orthogonal > along * TAN_BREAKOUT_ANGLE) {
-            if (lockedAxis === 'x') {
-              railOffsetY = lockRawY + Math.sign(dLockY) * cfg.breakoutDistancePx;
-            } else {
-              railOffsetX = lockRawX + Math.sign(dLockX) * cfg.breakoutDistancePx;
-            }
-            lockedAxis = 'both';
-          }
-        }
-
-        if (dist > catchUpMax) catchUpMax = dist;
-        const catchUp = cfg.catchUpDistancePx ?? 32;
-        const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
-        const blend = t * t * (3 - 2 * t);
-        const [targetX, targetY] = projectAxis(
-          rawX - railOffsetX - slopX * (1 - blend),
-          rawY - railOffsetY - slopY * (1 - blend),
-        );
-        const stepX = targetX - prevTargetX;
-        const stepY = targetY - prevTargetY;
-        prevTargetX = targetX;
-        prevTargetY = targetY;
-        const consumed = tryConsumeOrYield(ctx, stepX, stepY);
-        if (!consumed) {
-          reset();
-          return { state: 'cancelled', cancelReason: 'yielded' };
-        }
-        const [dx, dy] = consumed;
-        totalX += dx;
-        totalY += dy;
-        return buildResult(
-          isFirstActive ? 'began' : 'changed',
-          ctx,
-          frame,
-          center.x,
-          center.y,
-          dx,
-          dy,
-          velocity.compute(frame.timeStamp, deviceKind === 'mouse'),
-          frame.active.length,
-          'direct',
-          streamTrusted,
-        );
-      }
-
-      if (frame.phase === 'up' || frame.phase === 'cancel') {
-        if (frame.active.length >= minPtrs && phase !== 'idle') {
-          updateCentroid(frame.active);
-          return holdState();
-        }
-        if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
-        const isMouse = deviceKind === 'mouse';
-        velocity.endSample(frame.timeStamp, isMouse);
-        const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
-        const result = buildResult(
-          'ended',
-          ctx,
-          frame,
-          endCenter.x,
-          endCenter.y,
-          0,
-          0,
-          velocity.compute(frame.timeStamp, isMouse),
-          frame.active.length,
-          'direct',
-          streamTrusted && isDirectFrameTrusted(frame),
-        );
-        reset();
-        return result;
-      }
-
+      if (frame.kind === 'semantic') return onSemantic(frame, ctx);
+      if (frame.kind === 'indirect') return onIndirect(frame, ctx, axis);
+      if (frame.kind === 'direct') return onDirect(frame, ctx, axis);
       return holdState();
     },
     onCancel() {
