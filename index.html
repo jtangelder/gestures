@@ -1404,12 +1404,11 @@ a {
             <article class="essay-point">
               <h3>Real gesture composition, not flag juggling</h3>
               <p>
-                Most libraries treat gestures as isolated listeners or rely on imperative
-                <code>requireFailure()</code> wiring. Here, <code>simultaneous()</code>,
-                <code>exclusive()</code>, <code>race()</code>, and <code>sequence()</code> live in
-                the core state machine — including live contact handoff, so
-                <code>sequence(hold(), pan())</code> passes still-pressed fingers straight from
-                hold into drag without lifting.
+                Instead of isolated listeners or manual failure flags,
+                <code>simultaneous()</code>, <code>exclusive()</code>, <code>race()</code>, and
+                <code>sequence()</code> live in the core state machine — including live contact
+                handoff, so <code>sequence(hold(), pan())</code> passes still-pressed fingers
+                straight from hold into drag without lifting.
               </p>
             </article>
 
