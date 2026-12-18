@@ -7,6 +7,7 @@ import {
   sequence,
   simultaneous,
   type GestureHandle,
+  type SemanticActionInput,
 } from '@gestures/dom';
 import { observeReducedMotion } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
@@ -17,6 +18,7 @@ import { renderPointerOverlay } from '../playground/overlay.js';
 import { mountCodeTabs } from './examples.js';
 
 type DemoMode = 'canvas' | 'sequence' | 'fling';
+type HudState = 'idle' | 'active' | 'recognized' | 'pressing';
 
 interface CardPose {
   x: number;
@@ -25,59 +27,123 @@ interface CardPose {
   rotDeg: number;
 }
 
+interface ModeCopy {
+  readonly title: string;
+  readonly hint: string;
+  readonly idleHud: string;
+  readonly desc: readonly (string | readonly ['code', string])[];
+}
+
 const RAD_TO_DEG = 180 / Math.PI;
 const ZERO_POSE: CardPose = { x: 0, y: 0, scale: 1, rotDeg: 0 };
 const RUBBER_DIM = 84;
+const MIN_SCALE = 0.4;
+const MAX_SCALE = 3;
+const MAX_SPRING_VEL = 900;
+
+const MODE_COPY: Record<DemoMode, ModeCopy> = {
+  canvas: {
+    title: 'Try a gesture',
+    hint: 'Touch, trackpad, mouse, or pen',
+    idleHud: 'Drag, flick, pinch, rotate, double-tap, or scroll',
+    desc: [
+      ['code', 'simultaneous(pan, swipe, pinch, rotate)'],
+      ' + ',
+      ['code', 'exclusive(dblTap, tap)'],
+      ' + ',
+      ['code', 'quickScale'],
+    ],
+  },
+  sequence: {
+    title: 'Hold 300ms → Drag',
+    hint: 'Press & hold 300ms to lift, then drag or flick',
+    idleHud: 'Hold 300ms to lift card, then drag or flick',
+    desc: [['code', 'sequence(hold({ delayMs: 300 }), simultaneous(pan, swipe))']],
+  },
+  fling: {
+    title: '',
+    hint: '',
+    idleHud: 'Drag past a wall or flick the puck',
+    desc: [['code', "withPhysics(pan({ axis: 'x' }), createMotion({ bounds }))"]],
+  },
+};
+
+const HERO_ACTIONS: Record<string, SemanticActionInput> = {
+  'pan-left': { action: 'nudge', deltaX: -24 },
+  'pan-right': { action: 'nudge', deltaX: 24 },
+  'pan-up': { action: 'nudge', deltaY: -24 },
+  'pan-down': { action: 'nudge', deltaY: 24 },
+  'zoom-in': { action: 'zoom', scaleFactor: 1.2 },
+  'zoom-out': { action: 'zoom', scaleFactor: 1 / 1.2 },
+  'rot-cw': { action: 'rotate', deltaRotationRad: Math.PI / 12 },
+  'rot-ccw': { action: 'rotate', deltaRotationRad: -Math.PI / 12 },
+};
+
+// --- Small DOM & math utilities ---
+
+const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+
+const byId = <T extends Element = HTMLElement>(id: string): T | null => document.getElementById(id) as T | null;
+
+function requireElements<T extends Record<string, string>>(ids: T): { [K in keyof T]: HTMLElement } | null {
+  const out = {} as { [K in keyof T]: HTMLElement };
+  for (const key of Object.keys(ids) as (keyof T)[]) {
+    const el = document.getElementById(ids[key] as string);
+    if (!el) return null;
+    out[key] = el;
+  }
+  return out;
+}
+
+function renderRichText(target: HTMLElement, parts: ModeCopy['desc']): void {
+  target.replaceChildren(
+    ...parts.map((part) => {
+      if (typeof part === 'string') return part;
+      const node = document.createElement(part[0]);
+      node.textContent = part[1];
+      return node;
+    }),
+  );
+}
+
+const setTransformX = (el: HTMLElement, x: number): void => {
+  el.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+};
+
+// --- Showcase mount ---
 
 function mountShowcase(): () => void {
-  const stage = document.getElementById('heroStage') as HTMLDivElement | null;
-  const overlay = document.getElementById('heroOverlay') as SVGSVGElement | null;
-  const card = document.getElementById('heroCard') as HTMLDivElement | null;
-  const cardTitle = document.getElementById('heroCardTitle') as HTMLElement | null;
-  const cardMeta = document.getElementById('heroCardMeta') as HTMLElement | null;
-  const cardHint = document.getElementById('heroCardHint') as HTMLElement | null;
-  const hud = document.getElementById('heroHud') as HTMLDivElement | null;
-  const hudLabel = document.getElementById('heroGestureLabel') as HTMLElement | null;
-  const hudBadge = document.getElementById('heroStateBadge') as HTMLElement | null;
-  const announcer = document.getElementById('heroAnnouncer') as HTMLElement | null;
-  const announcerB = document.getElementById('heroAnnouncerB') as HTMLElement | null;
-  const modeDesc = document.getElementById('heroModeDesc') as HTMLElement | null;
-  const modeCanvasBtn = document.getElementById('modeCanvasBtn') as HTMLButtonElement | null;
-  const modeSequenceBtn = document.getElementById('modeSequenceBtn') as HTMLButtonElement | null;
-  const modeFlingBtn = document.getElementById('modeFlingBtn') as HTMLButtonElement | null;
-  const resetBtn = document.getElementById('heroResetBtn') as HTMLButtonElement | null;
-  const controlsDisclosure = document.getElementById('stageControlsDisclosure') as HTMLDetailsElement | null;
+  const els = requireElements({
+    stage: 'heroStage',
+    overlay: 'heroOverlay',
+    card: 'heroCard',
+    cardTitle: 'heroCardTitle',
+    cardMeta: 'heroCardMeta',
+    cardHint: 'heroCardHint',
+    hud: 'heroHud',
+    hudLabel: 'heroGestureLabel',
+    hudBadge: 'heroStateBadge',
+    modeDesc: 'heroModeDesc',
+    modeCanvasBtn: 'modeCanvasBtn',
+    modeSequenceBtn: 'modeSequenceBtn',
+    modeFlingBtn: 'modeFlingBtn',
+    resetBtn: 'heroResetBtn',
+    flingPane: 'flingPane',
+    flingTrack: 'flingTrack',
+    flingPuck: 'flingPuck',
+    flingMarker: 'flingMarker',
+    flingReadout: 'flingReadout',
+  });
+  if (!els) return () => {};
 
-  // Fling mode elements
-  const flingPane = document.getElementById('flingPane') as HTMLDivElement | null;
-  const flingTrack = document.getElementById('flingTrack') as HTMLDivElement | null;
-  const flingPuck = document.getElementById('flingPuck') as HTMLDivElement | null;
-  const flingMarker = document.getElementById('flingMarker') as HTMLDivElement | null;
-  const flingReadout = document.getElementById('flingReadout') as HTMLElement | null;
-
-  if (
-    !stage ||
-    !overlay ||
-    !card ||
-    !cardTitle ||
-    !cardMeta ||
-    !cardHint ||
-    !hud ||
-    !hudLabel ||
-    !hudBadge ||
-    !modeDesc ||
-    !modeCanvasBtn ||
-    !modeSequenceBtn ||
-    !modeFlingBtn ||
-    !resetBtn ||
-    !flingPane ||
-    !flingTrack ||
-    !flingPuck ||
-    !flingMarker ||
-    !flingReadout
-  ) {
-    return () => {};
-  }
+  const overlaySvg = els.overlay as unknown as SVGSVGElement;
+  const controlsDisclosure = byId<HTMLDetailsElement>('stageControlsDisclosure');
+  const announcers = [byId('heroAnnouncer'), byId('heroAnnouncerB')].filter((el): el is HTMLElement => el !== null);
+  const modeButtons: Record<DemoMode, HTMLElement> = {
+    canvas: els.modeCanvasBtn,
+    sequence: els.modeSequenceBtn,
+    fling: els.modeFlingBtn,
+  };
 
   let mode: DemoMode = 'canvas';
   let pose: CardPose = { ...ZERO_POSE };
@@ -90,28 +156,27 @@ function mountShowcase(): () => void {
   let announcerSlot = 0;
 
   // Cached stage & track dimensions refreshed only on cold mount/resize (zero hot-path layout reads)
-  let stageWidth = stage.clientWidth;
-  let stageHeight = stage.clientHeight;
+  let stageWidth = els.stage.clientWidth;
+  let stageHeight = els.stage.clientHeight;
   let trackLimit = 110;
   let flingMotion: MotionController | null = null;
   let flingMarkerTarget: number | undefined;
   let flingSpringLabel = 'Spring rebound';
 
-  const stageProjector = elementProjector(stage);
-  const trackProjector = elementProjector(flingTrack);
+  const stageProjector = elementProjector(els.stage);
+  const trackProjector = elementProjector(els.flingTrack);
 
   const measureTrack = () => {
-    const w = flingTrack.clientWidth;
-    if (w > 0) {
-      trackLimit = Math.max(72, Math.round(w * 0.34));
-      flingMotion?.updateOptions({ bounds: { x: [-trackLimit, trackLimit] } });
-    }
+    const w = els.flingTrack.clientWidth;
+    if (w <= 0) return;
+    trackLimit = Math.max(72, Math.round(w * 0.34));
+    flingMotion?.updateOptions({ bounds: { x: [-trackLimit, trackLimit] } });
   };
 
   const onResize = () => {
     if (activeContacts.length === 0) {
-      stageWidth = stage.clientWidth;
-      stageHeight = stage.clientHeight;
+      stageWidth = els.stage.clientWidth;
+      stageHeight = els.stage.clientHeight;
     }
     if (flingMotion?.state.phase !== 'dragging') measureTrack();
   };
@@ -132,19 +197,18 @@ function mountShowcase(): () => void {
         // Fall through to dual-slot live region
       }
     }
-    const slots = [announcer, announcerB].filter((el): el is HTMLElement => el !== null);
-    if (slots.length === 0) return;
-    const slot = slots[announcerSlot % slots.length] as HTMLElement;
-    const other = slots[(announcerSlot + 1) % slots.length];
+    if (announcers.length === 0) return;
+    const slot = announcers[announcerSlot % announcers.length] as HTMLElement;
+    const other = announcers[(announcerSlot + 1) % announcers.length];
     announcerSlot++;
     if (other && other !== slot) other.textContent = '';
     slot.textContent = message;
   };
 
-  const setHud = (label: string, badge: string, state: 'idle' | 'active' | 'recognized' | 'pressing') => {
-    hud.dataset['state'] = state;
-    hudLabel.textContent = label;
-    hudBadge.textContent = badge;
+  const setHud = (label: string, badge: string, state: HudState) => {
+    els.hud.dataset['state'] = state;
+    els.hudLabel.textContent = label;
+    els.hudBadge.textContent = badge;
     if (state === 'recognized') announcePolite(label);
   };
 
@@ -155,12 +219,14 @@ function mountShowcase(): () => void {
     }
   };
 
-  const renderPose = () => {
-    card.style.transform = `translate3d(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px, 0) scale(${pose.scale.toFixed(3)}) rotate(${pose.rotDeg.toFixed(1)}deg)`;
-    cardMeta.textContent = `(${Math.round(pose.x)}, ${Math.round(pose.y)}) · ${pose.scale.toFixed(2)}× · ${Math.round(pose.rotDeg)}°`;
+  const clearHoldStyles = () => {
+    delete els.card.dataset['hold'];
   };
 
-  const clampSpringVel = (v: number) => Math.max(-900, Math.min(900, v));
+  const renderPose = () => {
+    els.card.style.transform = `translate3d(${pose.x.toFixed(1)}px, ${pose.y.toFixed(1)}px, 0) scale(${pose.scale.toFixed(3)}) rotate(${pose.rotDeg.toFixed(1)}deg)`;
+    els.cardMeta.textContent = `(${Math.round(pose.x)}, ${Math.round(pose.y)}) · ${pose.scale.toFixed(2)}× · ${Math.round(pose.rotDeg)}°`;
+  };
 
   const springToRest = (vx = 0, vy = 0) => {
     cancelSpring();
@@ -198,43 +264,49 @@ function mountShowcase(): () => void {
     if (idleResetTimer) clearTimeout(idleResetTimer);
     idleResetTimer = setTimeout(() => {
       if (activeContacts.length === 0 && mode !== 'fling') {
-        setHud(
-          mode === 'canvas'
-            ? 'Drag, flick, pinch, rotate, double-tap, or scroll'
-            : 'Hold 300ms to lift card, then drag or flick',
-          'idle',
-          'idle',
-        );
+        setHud(MODE_COPY[mode].idleHud, 'idle', 'idle');
       }
     }, 1600);
   };
 
-  const clearHoldStyles = () => {
-    delete card.dataset['hold'];
+  const resetCardTitle = (targetMode: DemoMode = mode) => {
+    els.cardTitle.textContent = MODE_COPY[targetMode].title;
+  };
+
+  const settleIfIdle = (vx = 0, vy = 0, force = false) => {
+    if (force || activeContacts.length === 0) {
+      springToRest(clamp(vx, -MAX_SPRING_VEL, MAX_SPRING_VEL), clamp(vy, -MAX_SPRING_VEL, MAX_SPRING_VEL));
+    }
+    scheduleIdleHud();
+  };
+
+  const applyPoseDelta = (patch: Partial<CardPose>) => {
+    pose = {
+      x: pose.x + (patch.x ?? 0),
+      y: pose.y + (patch.y ?? 0),
+      scale: patch.scale === undefined ? pose.scale : clamp(patch.scale, MIN_SCALE, MAX_SCALE),
+      rotDeg: pose.rotDeg + (patch.rotDeg ?? 0),
+    };
+    renderPose();
   };
 
   // --- Spring fling rendering helpers (driven by @gestures/physics/motion) ---
-  const renderPuck = (s: MotionState, syncHud = true) => {
-    const clamped = Math.max(-trackLimit - RUBBER_DIM, Math.min(trackLimit + RUBBER_DIM, s.x));
-    flingPuck.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
-    const overscroll = s.overscrollX;
-    flingPuck.dataset['overscroll'] = Math.abs(overscroll) > 1 ? 'true' : 'false';
-    flingReadout.textContent =
-      Math.abs(overscroll) > 1
-        ? `${Math.round(s.x)} px · rubber ${overscroll > 0 ? '+' : ''}${Math.round(overscroll)} px`
-        : `${Math.round(s.x)} px · ${Math.round(s.vx)} px/s`;
 
-    if (flingMarkerTarget !== undefined && s.phase !== 'dragging') {
-      const markerX = Math.max(-trackLimit, Math.min(trackLimit, flingMarkerTarget));
-      flingMarker.style.transform = `translate3d(${markerX.toFixed(1)}px, 0, 0)`;
-      flingMarker.style.opacity = '1';
-    } else {
-      flingMarker.style.opacity = '0';
-    }
+  const renderPuck = (s: MotionState, syncHud = true) => {
+    setTransformX(els.flingPuck, clamp(s.x, -trackLimit - RUBBER_DIM, trackLimit + RUBBER_DIM));
+    const isOverscroll = Math.abs(s.overscrollX) > 1;
+    els.flingPuck.dataset['overscroll'] = String(isOverscroll);
+    els.flingReadout.textContent = isOverscroll
+      ? `${Math.round(s.x)} px · rubber ${s.overscrollX > 0 ? '+' : ''}${Math.round(s.overscrollX)} px`
+      : `${Math.round(s.x)} px · ${Math.round(s.vx)} px/s`;
+
+    const showMarker = flingMarkerTarget !== undefined && s.phase !== 'dragging';
+    if (showMarker) setTransformX(els.flingMarker, clamp(flingMarkerTarget as number, -trackLimit, trackLimit));
+    els.flingMarker.style.opacity = showMarker ? '1' : '0';
 
     if (!syncHud) return;
     if (s.phase === 'dragging') {
-      setHud(Math.abs(overscroll) > 1 ? 'Overscroll rubber-banding' : 'Dragging puck', 'changed', 'active');
+      setHud(isOverscroll ? 'Overscroll rubber-banding' : 'Dragging puck', 'changed', 'active');
     } else if (s.phase === 'decaying') {
       setHud(`Fling · ${Math.round(s.vx)} px/s`, 'decay', 'active');
     } else if (s.phase === 'settling') {
@@ -249,65 +321,53 @@ function mountShowcase(): () => void {
       return;
     }
     const projected = projectDecay(x, vx, IOS_DECEL_NORMAL);
-    flingMarkerTarget = Math.max(-trackLimit, Math.min(trackLimit, projected));
+    flingMarkerTarget = clamp(projected, -trackLimit, trackLimit);
     flingSpringLabel = Math.abs(projected) >= trackLimit ? 'Wall bounce' : 'Spring rebound';
   };
 
   // --- Stage gestures (Canvas & Hold -> Drag) ---
+
   const buildStageGestures = (targetMode: 'canvas' | 'sequence'): GestureNode[] => {
     if (targetMode === 'sequence') {
+      const endSequence = (label: string, badge: string, state: HudState, vx = 0, vy = 0) => {
+        clearHoldStyles();
+        resetCardTitle('sequence');
+        setHud(label, badge, state);
+        settleIfIdle(vx, vy, true);
+      };
+
       return [
         sequence(
           hold({
             delayMs: 300,
             highlightDelayMs: 90,
             onHighlight: () => {
-              card.dataset['hold'] = 'pressing';
-              cardTitle.textContent = 'Keep holding…';
+              els.card.dataset['hold'] = 'pressing';
+              els.cardTitle.textContent = 'Keep holding…';
               setHud('Hold highlighting…', 'pressing', 'pressing');
             },
             onStart: () => {
               cancelSpring();
-              card.dataset['hold'] = 'lifted';
-              pose = { ...pose, scale: 1.06 };
-              renderPose();
-              cardTitle.textContent = 'Lifted — drag now';
+              els.card.dataset['hold'] = 'lifted';
+              applyPoseDelta({ scale: 1.06 });
+              els.cardTitle.textContent = 'Lifted — drag now';
               setHud('Hold → Pan unlocked', 'began', 'recognized');
             },
-            onEnd: () => {
-              clearHoldStyles();
-              cardTitle.textContent = 'Hold 300ms → Drag';
-              setHud('Sequence ended', 'ended', 'recognized');
-              springToRest();
-              scheduleIdleHud();
-            },
-            onCancel: () => {
-              clearHoldStyles();
-              cardTitle.textContent = 'Hold 300ms → Drag';
-              setHud('Hold cancelled', 'cancelled', 'idle');
-              springToRest();
-              scheduleIdleHud();
-            },
+            onEnd: () => endSequence('Sequence ended', 'ended', 'recognized'),
+            onCancel: () => endSequence('Hold cancelled', 'cancelled', 'idle'),
           }),
           simultaneous(
             pan({
               axis: 'both',
               onStart: cancelSpring,
               onChange: (e) => {
-                pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
-                renderPose();
+                applyPoseDelta({ x: e.deltaX, y: e.deltaY });
                 setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
               },
-              onEnd: (e) => {
-                clearHoldStyles();
-                cardTitle.textContent = 'Hold 300ms → Drag';
-                setHud(`Hold → Pan (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
-                springToRest(clampSpringVel(e.vx * 0.15), clampSpringVel(e.vy * 0.15));
-                scheduleIdleHud();
-              },
+              onEnd: (e) => endSequence(`Hold → Pan (${Math.round(e.speed)} px/s)`, 'ended', 'recognized', e.vx * 0.15, e.vy * 0.15),
               onCancel: () => {
                 clearHoldStyles();
-                cardTitle.textContent = 'Hold 300ms → Drag';
+                resetCardTitle('sequence');
                 springToRest();
               },
             }),
@@ -315,10 +375,9 @@ function mountShowcase(): () => void {
               mode: 'fling',
               onRecognize: (e) => {
                 clearHoldStyles();
-                cardTitle.textContent = `Swipe ${e.direction}`;
+                els.cardTitle.textContent = `Swipe ${e.direction}`;
                 setHud(`Hold → Swipe ${e.direction} (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
-                springToRest(clampSpringVel(e.vx * 0.3), clampSpringVel(e.vy * 0.3));
-                scheduleIdleHud();
+                settleIfIdle(e.vx * 0.3, e.vy * 0.3, true);
               },
             }),
           ),
@@ -333,17 +392,16 @@ function mountShowcase(): () => void {
             id: 'hero-dbltap',
             taps: 2,
             onRecognize: () => {
-              cardTitle.textContent = 'Double Tap — Reset';
+              els.cardTitle.textContent = 'Double Tap — Reset';
               setHud('Double Tap recognized', 'ended', 'recognized');
-              springToRest();
-              scheduleIdleHud();
+              settleIfIdle(0, 0, true);
             },
           }),
           tap({
             id: 'hero-tap',
             taps: 1,
             onRecognize: (e) => {
-              cardTitle.textContent = `Tap (${e.deviceKind})`;
+              els.cardTitle.textContent = `Tap (${e.deviceKind})`;
               setHud(`Tap (${e.deviceKind})`, 'ended', 'recognized');
               scheduleIdleHud();
             },
@@ -352,15 +410,13 @@ function mountShowcase(): () => void {
         quickScale({
           onStart: cancelSpring,
           onChange: (e) => {
-            pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
-            renderPose();
-            cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
+            applyPoseDelta({ scale: pose.scale * e.deltaScale });
+            els.cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
             setHud(`Quick Scale ${pose.scale.toFixed(2)}×`, 'changed', 'active');
           },
           onEnd: () => {
             setHud('Quick Scale ended', 'ended', 'recognized');
-            springToRest();
-            scheduleIdleHud();
+            settleIfIdle(0, 0, true);
           },
         }),
         simultaneous(
@@ -369,9 +425,8 @@ function mountShowcase(): () => void {
             slopPx: 8,
             onStart: cancelSpring,
             onChange: (e) => {
-              pose = { ...pose, x: pose.x + e.deltaX, y: pose.y + e.deltaY };
-              renderPose();
-              cardTitle.textContent = `Pan (${e.modality})`;
+              applyPoseDelta({ x: e.deltaX, y: e.deltaY });
+              els.cardTitle.textContent = `Pan (${e.modality})`;
               setHud(
                 `Pan Δ(${Math.round(e.totalX)}, ${Math.round(e.totalY)}) · ${Math.round(e.speed)} px/s`,
                 'changed',
@@ -380,10 +435,7 @@ function mountShowcase(): () => void {
             },
             onEnd: (e) => {
               setHud(`Pan ended (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
-              if (activeContacts.length === 0) {
-                springToRest(clampSpringVel(e.vx * 0.15), clampSpringVel(e.vy * 0.15));
-              }
-              scheduleIdleHud();
+              settleIfIdle(e.vx * 0.15, e.vy * 0.15);
             },
             onCancel: () => {
               if (activeContacts.length === 0) springToRest();
@@ -392,66 +444,59 @@ function mountShowcase(): () => void {
           swipe({
             mode: 'fling',
             onRecognize: (e) => {
-              cardTitle.textContent = `Swipe ${e.direction}`;
+              els.cardTitle.textContent = `Swipe ${e.direction}`;
               setHud(`Swipe ${e.direction} (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
-              if (activeContacts.length === 0) {
-                springToRest(clampSpringVel(e.vx * 0.3), clampSpringVel(e.vy * 0.3));
-              }
-              scheduleIdleHud();
+              settleIfIdle(e.vx * 0.3, e.vy * 0.3);
             },
           }),
           pinch({
             scaleSlop: 0.04,
             onStart: cancelSpring,
             onChange: (e) => {
-              pose = { ...pose, scale: Math.max(0.4, Math.min(3, pose.scale * e.deltaScale)) };
-              renderPose();
-              cardTitle.textContent = `Pinch ${pose.scale.toFixed(2)}×`;
+              applyPoseDelta({ scale: pose.scale * e.deltaScale });
+              els.cardTitle.textContent = `Pinch ${pose.scale.toFixed(2)}×`;
               setHud(`Pinch (${e.modality}) ${pose.scale.toFixed(2)}×`, 'changed', 'active');
             },
             onEnd: () => {
               setHud(`Pinch ended (${pose.scale.toFixed(2)}×)`, 'ended', 'recognized');
-              if (activeContacts.length === 0) springToRest();
-              scheduleIdleHud();
+              settleIfIdle();
             },
           }),
           rotate({
             minAngleDeg: 5,
             onStart: cancelSpring,
             onChange: (e) => {
-              pose = { ...pose, rotDeg: pose.rotDeg + e.deltaRotationRad * RAD_TO_DEG };
-              renderPose();
-              cardTitle.textContent = `Rotate ${Math.round(pose.rotDeg)}°`;
+              applyPoseDelta({ rotDeg: e.deltaRotationRad * RAD_TO_DEG });
+              els.cardTitle.textContent = `Rotate ${Math.round(pose.rotDeg)}°`;
               setHud(`Rotate ${pose.rotDeg.toFixed(1)}°`, 'changed', 'active');
             },
             onEnd: () => {
               setHud(`Rotate ended (${pose.rotDeg.toFixed(1)}°)`, 'ended', 'recognized');
-              if (activeContacts.length === 0) springToRest();
-              scheduleIdleHud();
+              settleIfIdle();
             },
           }),
         ),
         hold({
           delayMs: 420,
           onHighlight: () => {
-            card.dataset['hold'] = 'pressing';
+            els.card.dataset['hold'] = 'pressing';
           },
           onStart: () => {
-            card.dataset['hold'] = 'lifted';
-            cardTitle.textContent = 'Hold active';
+            els.card.dataset['hold'] = 'lifted';
+            els.cardTitle.textContent = 'Hold active';
             setHud('Hold recognized', 'began', 'recognized');
           },
           onEnd: () => {
             clearHoldStyles();
-            cardTitle.textContent = 'Try a gesture';
+            resetCardTitle('canvas');
             setHud('Hold ended', 'ended', 'recognized');
             scheduleIdleHud();
           },
           onCancel: ({ reason }) => {
-            const wasLifted = card.dataset['hold'] === 'lifted';
+            const wasLifted = els.card.dataset['hold'] === 'lifted';
             clearHoldStyles();
             if (wasLifted && reason !== 'arbitration-denied' && reason !== 'escalated') {
-              cardTitle.textContent = 'Try a gesture';
+              resetCardTitle('canvas');
               setHud('Hold cancelled', 'cancelled', 'idle');
               scheduleIdleHud();
             }
@@ -461,8 +506,9 @@ function mountShowcase(): () => void {
     ];
   };
 
-  const mountMode = (nextMode: DemoMode) => {
-    mode = nextMode;
+  // --- Mode switching ---
+
+  const disposeActive = () => {
     cancelSpring();
     clearHoldStyles();
     if (idleResetTimer) clearTimeout(idleResetTimer);
@@ -472,37 +518,26 @@ function mountShowcase(): () => void {
     flingHandle = null;
     flingMotion?.dispose();
     flingMotion = null;
+  };
 
-    modeCanvasBtn.setAttribute('aria-pressed', String(mode === 'canvas'));
-    modeSequenceBtn.setAttribute('aria-pressed', String(mode === 'sequence'));
-    modeFlingBtn.setAttribute('aria-pressed', String(mode === 'fling'));
+  const mountMode = (nextMode: DemoMode) => {
+    mode = nextMode;
+    disposeActive();
+
+    for (const [m, btn] of Object.entries(modeButtons) as [DemoMode, HTMLElement][]) {
+      btn.setAttribute('aria-pressed', String(m === mode));
+    }
 
     const isFling = mode === 'fling';
-    stage.hidden = isFling;
-    flingPane.hidden = !isFling;
+    els.stage.hidden = isFling;
+    els.flingPane.hidden = !isFling;
     if (controlsDisclosure) {
       controlsDisclosure.open = false;
       controlsDisclosure.dataset['inactive'] = String(isFling);
     }
 
-    modeDesc.replaceChildren();
-    if (mode === 'canvas') {
-      const c1 = document.createElement('code');
-      c1.textContent = 'simultaneous(pan, swipe, pinch, rotate)';
-      const c2 = document.createElement('code');
-      c2.textContent = 'exclusive(dblTap, tap)';
-      const c3 = document.createElement('code');
-      c3.textContent = 'quickScale';
-      modeDesc.append(c1, ' + ', c2, ' + ', c3);
-    } else if (mode === 'sequence') {
-      const c1 = document.createElement('code');
-      c1.textContent = 'sequence(hold({ delayMs: 300 }), simultaneous(pan, swipe))';
-      modeDesc.append(c1);
-    } else {
-      const c1 = document.createElement('code');
-      c1.textContent = "withPhysics(pan({ axis: 'x' }), createMotion({ bounds }))";
-      modeDesc.append(c1);
-    }
+    const copy = MODE_COPY[mode];
+    renderRichText(els.modeDesc, copy.desc);
 
     if (nextMode === 'fling') {
       measureTrack();
@@ -521,9 +556,9 @@ function mountShowcase(): () => void {
         },
       });
       renderPuck(flingMotion.state, false);
-      setHud('Drag past a wall or flick the puck', 'idle', 'idle');
+      setHud(copy.idleHud, 'idle', 'idle');
 
-      flingHandle = attachSurface(flingTrack, {
+      flingHandle = attachSurface(els.flingTrack, {
         plugins: [rafSchedulePlugin()],
         projector: trackProjector,
         gestures: [
@@ -552,39 +587,30 @@ function mountShowcase(): () => void {
 
     pose = { ...ZERO_POSE };
     renderPose();
-    cardTitle.textContent = nextMode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
-    cardHint.textContent =
-      nextMode === 'canvas'
-        ? 'Touch, trackpad, mouse, or pen'
-        : 'Press & hold 300ms to lift, then drag or flick';
-    setHud(
-      nextMode === 'canvas'
-        ? 'Drag, flick, pinch, rotate, double-tap, or scroll'
-        : 'Hold 300ms to lift card, then drag or flick',
-      'idle',
-      'idle',
-    );
+    els.cardTitle.textContent = copy.title;
+    els.cardHint.textContent = copy.hint;
+    setHud(copy.idleHud, 'idle', 'idle');
 
-    stageWidth = stage.clientWidth;
-    stageHeight = stage.clientHeight;
-    stageHandle = attachSurface(stage, {
+    stageWidth = els.stage.clientWidth;
+    stageHeight = els.stage.clientHeight;
+    stageHandle = attachSurface(els.stage, {
       plugins: [rafSchedulePlugin()],
       projector: stageProjector,
       gestures: buildStageGestures(nextMode),
       onFrame: (frame) => {
         if (frame.kind === 'direct') {
           activeContacts = frame.active;
-          renderPointerOverlay(overlay, stageWidth, stageHeight, activeContacts);
+          renderPointerOverlay(overlaySvg, stageWidth, stageHeight, activeContacts);
         }
       },
     });
   };
 
-  modeCanvasBtn.addEventListener('click', () => mountMode('canvas'));
-  modeSequenceBtn.addEventListener('click', () => mountMode('sequence'));
-  modeFlingBtn.addEventListener('click', () => mountMode('fling'));
+  for (const [m, btn] of Object.entries(modeButtons) as [DemoMode, HTMLElement][]) {
+    btn.addEventListener('click', () => mountMode(m));
+  }
 
-  resetBtn.addEventListener('click', () => {
+  els.resetBtn.addEventListener('click', () => {
     if (mode === 'fling') {
       flingMarkerTarget = 0;
       flingSpringLabel = 'Reset to center';
@@ -592,7 +618,7 @@ function mountShowcase(): () => void {
       return;
     }
     clearHoldStyles();
-    cardTitle.textContent = mode === 'canvas' ? 'Try a gesture' : 'Hold 300ms → Drag';
+    resetCardTitle();
     setHud('Reset to origin', 'idle', 'idle');
     announcePolite('Reset to origin');
     springToRest();
@@ -602,8 +628,7 @@ function mountShowcase(): () => void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-fling-action]')) {
     btn.addEventListener('click', () => {
       if (mode !== 'fling' || !flingMotion) return;
-      const dir = btn.dataset['flingAction'] === 'left' ? -1 : 1;
-      const vx = dir * 2200;
+      const vx = (btn.dataset['flingAction'] === 'left' ? -1 : 1) * 2200;
       prepareFlingMarker(flingMotion.state.x, vx);
       flingMotion.fling({ vx });
     });
@@ -613,31 +638,23 @@ function mountShowcase(): () => void {
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-hero-action]')) {
     btn.addEventListener('click', (ev) => {
       if (!stageHandle) return;
-      const action = btn.dataset['heroAction'];
-      let handled = false;
-      if (action === 'pan-left') handled = stageHandle.trigger({ action: 'nudge', deltaX: -24 }, ev);
-      else if (action === 'pan-right') handled = stageHandle.trigger({ action: 'nudge', deltaX: 24 }, ev);
-      else if (action === 'pan-up') handled = stageHandle.trigger({ action: 'nudge', deltaY: -24 }, ev);
-      else if (action === 'pan-down') handled = stageHandle.trigger({ action: 'nudge', deltaY: 24 }, ev);
-      else if (action === 'zoom-in') handled = stageHandle.trigger({ action: 'zoom', scaleFactor: 1.2 }, ev);
-      else if (action === 'zoom-out') handled = stageHandle.trigger({ action: 'zoom', scaleFactor: 1 / 1.2 }, ev);
-      else if (action === 'rot-cw') handled = stageHandle.trigger({ action: 'rotate', deltaRotationRad: Math.PI / 12 }, ev);
-      else if (action === 'rot-ccw') handled = stageHandle.trigger({ action: 'rotate', deltaRotationRad: -Math.PI / 12 }, ev);
+      const key = btn.dataset['heroAction'] ?? '';
+      const semantic = HERO_ACTIONS[key];
+      const handled = semantic ? stageHandle.trigger(semantic, ev) : false;
 
-      if (!handled) {
+      if (!handled && semantic) {
         cancelSpring();
-        if (action === 'zoom-in') pose = { ...pose, scale: Math.min(3, pose.scale * 1.2) };
-        else if (action === 'zoom-out') pose = { ...pose, scale: Math.max(0.4, pose.scale / 1.2) };
-        else if (action === 'rot-cw') pose = { ...pose, rotDeg: pose.rotDeg + 15 };
-        else if (action === 'rot-ccw') pose = { ...pose, rotDeg: pose.rotDeg - 15 };
-        renderPose();
+        if (semantic.action === 'zoom') applyPoseDelta({ scale: pose.scale * semantic.scaleFactor });
+        else if (semantic.action === 'rotate') applyPoseDelta({ rotDeg: semantic.deltaRotationRad * RAD_TO_DEG });
       }
-      const label = btn.getAttribute('aria-label') ?? action ?? 'Transform';
+      const label = btn.getAttribute('aria-label') ?? (key || 'Transform');
       if (!handled) {
-        cardTitle.textContent = label;
+        els.cardTitle.textContent = label;
         setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)})`, 'changed', 'recognized');
       } else {
-        announcePolite(`${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`);
+        announcePolite(
+          `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
+        );
       }
     });
   }
@@ -646,18 +663,14 @@ function mountShowcase(): () => void {
 
   return () => {
     window.removeEventListener('resize', onResize);
-    cancelSpring();
-    if (idleResetTimer) clearTimeout(idleResetTimer);
-    stageHandle?.dispose();
-    flingHandle?.dispose();
-    flingMotion?.dispose();
+    disposeActive();
     unsubMotion();
   };
 }
 
 function mountHeroInstallCopy(): void {
-  const btn = document.getElementById('heroCopyInstallBtn') as HTMLButtonElement | null;
-  const tag = document.getElementById('heroCopyInstallTag');
+  const btn = byId<HTMLButtonElement>('heroCopyInstallBtn');
+  const tag = byId('heroCopyInstallTag');
   if (!btn || !tag) return;
   let timer: ReturnType<typeof setTimeout> | null = null;
   btn.addEventListener('click', () => {
@@ -682,7 +695,7 @@ function mountHeroInstallCopy(): void {
 function boot(): void {
   mountHeroInstallCopy();
   mountShowcase();
-  const codeTabsRoot = document.getElementById('codeTabsRoot');
+  const codeTabsRoot = byId('codeTabsRoot');
   if (codeTabsRoot) mountCodeTabs(codeTabsRoot);
 }
 
