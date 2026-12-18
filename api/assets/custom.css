@@ -8,7 +8,7 @@
   --light-color-link: #c83224;
   --light-color-focus-outline: #e63b34;
   --light-color-accent: #e5e7eb;
-  --light-color-active-menu-item: #e63b34;
+  --light-color-active-menu-item: rgba(230, 59, 52, 0.12);
 
   --dark-color-background: #131416;
   --dark-color-background-secondary: #1b1d20;
@@ -18,7 +18,7 @@
   --dark-color-link: #ff6b63;
   --dark-color-focus-outline: #ff6b63;
   --dark-color-accent: #2a2d33;
-  --dark-color-active-menu-item: #c83224;
+  --dark-color-active-menu-item: rgba(255, 107, 99, 0.18);
 }
 
 body {
@@ -73,11 +73,17 @@ pre,
   color: #ffffff;
 }
 
+.tsd-navigation a {
+  font-size: 0.85rem;
+}
+
 .tsd-navigation a.current {
-  color: #ffffff;
+  color: var(--color-link);
   font-weight: 600;
 }
 
-.tsd-navigation a.current svg {
-  filter: brightness(0) invert(1);
+@media (min-width: 1200px) {
+  .container-main {
+    grid-template-columns: minmax(0, 17rem) minmax(0, 1fr) minmax(0, 15rem);
+  }
 }
