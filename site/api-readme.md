@@ -10,4 +10,4 @@ Auto-generated TypeScript API reference for all `@gestures/*` packages and tree-
 | **`@gestures/dom`** | `/projectors`, `/helpers` | Browser (Chrome/Edge ≥ 90, Firefox ≥ 90, Safari/iOS ≥ 15.0) |
 | **`@gestures/devtools`** | `/trace` | Node ≥ 22 & browser |
 
-Use the sidebar on the left or press `/` to search any recognizer, option interface, sensor, projector, or helper.
+Use the navigation menu or press `/` to search any recognizer, option interface, sensor, projector, or helper.

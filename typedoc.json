@@ -35,6 +35,7 @@
     "Playground": "../playground.html",
     "GitHub": "https://github.com/jtangelder/gestures"
   },
+  "titleLink": "../index.html",
   "validation": {
     "notExported": false,
     "invalidLink": true,

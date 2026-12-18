@@ -293,6 +293,14 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
     await expect(page).toHaveTitle(/@gestures/);
     await expect(page.locator('body')).toContainText('@gestures/core');
     await expect(page.locator('body')).toContainText('@gestures/recognizers');
+    await expect(page.locator('body')).toContainText('Use the navigation menu');
+
+    // Verify nested API page links back to main site root (not api/index.html)
+    await page.goto(`http://127.0.0.1:${port}/api/functions/_gestures_dom.pointerSensor.html`);
+    await expect(page.locator('#tsd-toolbar-links a').first()).toHaveAttribute('href', '../../index.html');
+    await expect(page.locator('.tsd-toolbar-contents .title')).toHaveAttribute('href', '../../index.html');
+    await page.locator('#tsd-toolbar-links a').first().click();
+    await expect(page.locator('h1')).toContainText('Gestures for every input.');
   } finally {
     await new Promise<void>((r) => server.close(() => r()));
   }
