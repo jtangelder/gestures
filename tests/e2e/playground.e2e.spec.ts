@@ -144,5 +144,77 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   await expect(page.locator('#payloadCode')).toContainText('"scale"');
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
+  // 6. Unified 2D Transform preset: centered pinch/rotate keep position pinned, off-center pinch pins focal point, zero TypeErrors
+  await page.locator('.preset-chip[data-preset="canvas-transform"]').click();
+  await expect(page.locator('#activePresetTag')).toHaveText('canvas-transform');
+  await page.locator('#persistToggle').check();
+  await page.locator('#centerBtn').click();
+  await expect(page.locator('#cardTransformMeta')).toHaveText('(0, 0) px · 1.00× · 0.0°');
+
+  const transformCardBox = await page.locator('#transformCard').boundingBox();
+  expect(transformCardBox).not.toBeNull();
+  const cardCx = Math.round((transformCardBox?.x ?? 0) + (transformCardBox?.width ?? 200) * 0.5);
+  const cardCy = Math.round((transformCardBox?.y ?? 0) + (transformCardBox?.height ?? 100) * 0.5);
+
+  // 6a. 2-finger 2x pinch right at card center -> scale ~2.00x with ~0px position drift
+  tSec = Date.now() / 1000 + 1;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    timestamp: tSec,
+    touchPoints: [
+      { id: 10, x: cardCx - 40, y: cardCy },
+      { id: 11, x: cardCx + 40, y: cardCy },
+    ],
+  });
+  tSec += 0.02;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    timestamp: tSec,
+    touchPoints: [
+      { id: 10, x: cardCx - 80, y: cardCy },
+      { id: 11, x: cardCx + 80, y: cardCy },
+    ],
+  });
+  await expect(page.locator('#hudGestureName')).toContainText('Transform');
+  await expect(page.locator('#payloadCode')).toContainText('"rotationDeg"');
+  await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-?[0-2], -?[0-2]\) px · 2\.00× · 0\.0°$/);
+
+  // 6b. 2-finger 90deg rotate right at card center -> ~0px position drift and 90.0deg
+  tSec += 0.02;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    timestamp: tSec,
+    touchPoints: [
+      { id: 10, x: cardCx, y: cardCy - 80 },
+      { id: 11, x: cardCx, y: cardCy + 80 },
+    ],
+  });
+  await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-?[0-2], -?[0-2]\) px · 2\.00× · 90\.0°$/);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec + 0.02, touchPoints: [] });
+
+  // 6c. Reset via centerBtn (syncs via getState), then off-center 2x pinch at (+80, 0) pins focal -> (-80, 0)
+  await page.locator('#centerBtn').click();
+  await expect(page.locator('#cardTransformMeta')).toHaveText('(0, 0) px · 1.00× · 0.0°');
+  tSec += 0.5;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    timestamp: tSec,
+    touchPoints: [
+      { id: 12, x: cardCx + 40, y: cardCy },
+      { id: 13, x: cardCx + 120, y: cardCy },
+    ],
+  });
+  tSec += 0.02;
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchMove',
+    timestamp: tSec,
+    touchPoints: [
+      { id: 12, x: cardCx, y: cardCy },
+      { id: 13, x: cardCx + 160, y: cardCy },
+    ],
+  });
+  await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-(79|80|81), -?[0-2]\) px · 2\.00× · 0\.0°$/);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec + 0.02, touchPoints: [] });
+
   expect(errors).toEqual([]);
 });

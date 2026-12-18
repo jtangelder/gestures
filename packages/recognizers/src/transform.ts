@@ -21,7 +21,10 @@ export interface TransformState {
   readonly rotationRad: number;
 }
 
+export type TransformOrigin = 'center' | 'top-left' | { readonly x: number; readonly y: number };
+
 export interface TransformPayload extends TransformState {
+  readonly rotationDeg: number;
   readonly deltaX: number;
   readonly deltaY: number;
   readonly deltaScale: number;
@@ -39,6 +42,16 @@ export interface TransformPayload extends TransformState {
 export interface TransformOptions {
   readonly id?: string;
   readonly initial?: Partial<TransformState>;
+  /**
+   * Resting CSS `transform-origin` in projected surface coordinates (default: `'center'`, matching CSS default `50% 50%`).
+   * Pass `'top-left'` for `transform-origin: 0 0` canvases, or `{ x, y }` for a custom element pivot.
+   */
+  readonly origin?: TransformOrigin;
+  /**
+   * Optional external pose reader synced when a gesture starts (or on semantic actions while idle),
+   * keeping focal-pinning math aligned after external springs, bounds clamping, or reset buttons.
+   */
+  readonly getState?: () => Partial<TransformState>;
   readonly minScale?: number;
   readonly maxScale?: number;
   readonly allowRotate?: boolean;
@@ -59,6 +72,7 @@ export interface TransformOptions {
   readonly onSync?: (payload: TransformPayload, state: GestureEmitState) => void;
 }
 
+const RAD_TO_DEG = 180 / Math.PI;
 const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
 
 /** Unified 2D affine pan+pinch+rotate camera manipulator with pre-clamped focal math (zero zoom-limit drift). */
@@ -79,6 +93,22 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
 
+  const resolveOrigin = (ctx: RecognizerContext): { readonly ox: number; readonly oy: number } => {
+    const o = cfg.origin;
+    if (o === 'top-left') return { ox: 0, oy: 0 };
+    if (typeof o === 'object' && o !== null) return { ox: finiteOr(o.x, 0), oy: finiteOr(o.y, 0) };
+    return { ox: ctx.metrics.width * 0.5, oy: ctx.metrics.height * 0.5 };
+  };
+
+  const syncExternalState = () => {
+    const ext = cfg.getState?.();
+    if (!ext) return;
+    if (ext.x !== undefined && Number.isFinite(ext.x)) camX = ext.x;
+    if (ext.y !== undefined && Number.isFinite(ext.y)) camY = ext.y;
+    if (ext.scale !== undefined && Number.isFinite(ext.scale) && ext.scale > 0) camScale = ext.scale;
+    if (ext.rotationRad !== undefined && Number.isFinite(ext.rotationRad)) camRot = ext.rotationRad;
+  };
+
   const applyStep = (
     pFX: number,
     pFY: number,
@@ -86,6 +116,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     fy: number,
     dScaleRaw: number,
     dRotRaw: number,
+    ox: number,
+    oy: number,
   ): { readonly dx: number; readonly dy: number; readonly effScale: number; readonly effRot: number } => {
     const minS = Math.max(1e-4, finiteOr(cfg.minScale, 1e-4));
     const maxS = cfg.maxScale !== undefined && Number.isFinite(cfg.maxScale) ? Math.max(minS, cfg.maxScale) : Infinity;
@@ -95,10 +127,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     const ratio = camScale > 0 ? nextScale / camScale : 1;
     const cos = Math.cos(dRot);
     const sin = Math.sin(dRot);
-    const vx = camX - pFX;
-    const vy = camY - pFY;
-    const nextX = fx + (vx * cos - vy * sin) * ratio;
-    const nextY = fy + (vx * sin + vy * cos) * ratio;
+    // Solve focal-pinning around resting transform-origin (ox, oy): (ox + next) + r*R(dRot)*(p - (ox + cam)) keeps local point under f
+    const vx = camX + ox - pFX;
+    const vy = camY + oy - pFY;
+    const nextX = fx - ox + (vx * cos - vy * sin) * ratio;
+    const nextY = fy - oy + (vx * sin + vy * cos) * ratio;
     const dx = nextX - camX;
     const dy = nextY - camY;
     camX = nextX;
@@ -132,6 +165,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     y: camY,
     scale: camScale,
     rotationRad: camRot,
+    rotationDeg: camRot * RAD_TO_DEG,
     deltaX: dx,
     deltaY: dy,
     deltaScale: dScale,
@@ -183,6 +217,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     },
     onActivate(seed: ActivationSeed) {
       resetGesture();
+      syncExternalState();
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
       if (seed.activeContacts.length >= minPtrs) {
         const snap = geom.update(seed.activeContacts);
@@ -196,26 +231,30 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       const holdState = (): RecognizerResult<TransformPayload> => ({ state: activeMode !== 'none' ? 'unchanged' : 'idle' });
       if (frame.kind === 'semantic') {
         if (cfg.acceptSemantic === false) return holdState();
+        if (activeMode === 'none') syncExternalState();
+        const { ox, oy } = resolveOrigin(ctx);
         const cx = ctx.metrics.width * 0.5;
         const cy = ctx.metrics.height * 0.5;
+        const defaultFX = typeof cfg.origin === 'object' && cfg.origin !== null ? ox : cx;
+        const defaultFY = typeof cfg.origin === 'object' && cfg.origin !== null ? oy : cy;
         if (frame.action === 'nudge') {
           camX += frame.deltaX;
           camY += frame.deltaY;
           return {
             state: 'changed',
-            payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, cx, cy, 0, 'semantic', frame.timeStamp, frame.isTrusted, frame.boundary),
+            payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, defaultFX, defaultFY, 0, 'semantic', frame.timeStamp, frame.isTrusted, frame.boundary),
           };
         }
         if (frame.action === 'zoom') {
-          const fx = frame.x ?? cx;
-          const fy = frame.y ?? cy;
-          const s = applyStep(fx, fy, fx, fy, frame.scaleFactor, 0);
+          const fx = frame.x ?? defaultFX;
+          const fy = frame.y ?? defaultFY;
+          const s = applyStep(fx, fy, fx, fy, frame.scaleFactor, 0, ox, oy);
           return { state: 'changed', payload: makePayload(s.dx, s.dy, s.effScale, 0, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
         }
         if (frame.action === 'rotate') {
-          const fx = frame.x ?? cx;
-          const fy = frame.y ?? cy;
-          const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad);
+          const fx = frame.x ?? defaultFX;
+          const fy = frame.y ?? defaultFY;
+          const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, ox, oy);
           return { state: 'changed', payload: makePayload(s.dx, s.dy, 1, s.effRot, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
         }
         return holdState();
@@ -238,8 +277,10 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           if (first && Math.abs(frame.deltaScale - 1) < 1e-6 && Math.abs(frame.deltaRotationRad ?? 0) < 1e-6) {
             return { state: 'possible' };
           }
+          if (first) syncExternalState();
           activeMode = 'indirect';
-          const s = applyStep(frame.x, frame.y, frame.x, frame.y, frame.deltaScale, frame.deltaRotationRad ?? 0);
+          const { ox, oy } = resolveOrigin(ctx);
+          const s = applyStep(frame.x, frame.y, frame.x, frame.y, frame.deltaScale, frame.deltaRotationRad ?? 0, ox, oy);
           return {
             state: first ? 'began' : 'changed',
             payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
@@ -248,8 +289,10 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (frame.modality === 'rotate' && cfg.acceptIndirect !== false) {
           streamTrusted = streamTrusted && frame.isTrusted;
           if (first && Math.abs(frame.deltaRotationRad) < 1e-6) return { state: 'possible' };
+          if (first) syncExternalState();
           activeMode = 'indirect';
-          const s = applyStep(frame.x, frame.y, frame.x, frame.y, 1, frame.deltaRotationRad);
+          const { ox, oy } = resolveOrigin(ctx);
+          const s = applyStep(frame.x, frame.y, frame.x, frame.y, 1, frame.deltaRotationRad, ox, oy);
           return {
             state: first ? 'began' : 'changed',
             payload: makePayload(s.dx, s.dy, 1, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
@@ -266,6 +309,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             return { state: 'idle' };
           }
           if (first && frame.deltaX === 0 && frame.deltaY === 0) return { state: 'idle' };
+          if (first) syncExternalState();
           streamTrusted = streamTrusted && frame.isTrusted;
           activeMode = 'indirect';
           const dx = -frame.deltaX;
@@ -289,6 +333,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           return { state: activeMode === 'direct' ? 'unchanged' : 'failed' };
         }
         if (frame.active.length >= minPtrs) {
+          if (activeMode === 'none' && !hasPrevFocal) syncExternalState();
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           deviceKind = frame.active[0]?.deviceKind ?? 'touch';
           const snap = geom.update(frame.active);
@@ -304,15 +349,21 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
         if (!hasPrevFocal) {
+          if (activeMode === 'none') syncExternalState();
           prevFX = snap.centroidX;
           prevFY = snap.centroidY;
           hasPrevFocal = true;
           return { state: 'possible' };
         }
-        const s = applyStep(prevFX, prevFY, snap.centroidX, snap.centroidY, snap.deltaRmsScale, snap.deltaRotationRad);
+        const first = activeMode === 'none';
+        if (first) syncExternalState();
+        // Derive previous focal from MultiTouchGeometry's rebase-safe delta so contact join/lift/chord never jumps centroid
+        const pFX = snap.centroidX - snap.deltaX;
+        const pFY = snap.centroidY - snap.deltaY;
+        const { ox, oy } = resolveOrigin(ctx);
+        const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, snap.deltaRmsScale, snap.deltaRotationRad, ox, oy);
         prevFX = snap.centroidX;
         prevFY = snap.centroidY;
-        const first = activeMode === 'none';
         activeMode = 'direct';
         if (first) {
           for (const c of frame.active) ctx.requestCapture(c.epoch);

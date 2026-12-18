@@ -4,7 +4,7 @@ export { pan, type PanAxis, type PanOptions, type PanPayload } from './pan.js';
 export { swipe, type SwipeDirection, type SwipeOptions, type SwipePayload } from './swipe.js';
 export { pinch, type PinchOptions, type PinchPayload } from './pinch.js';
 export { rotate, type RotateOptions, type RotatePayload } from './rotate.js';
-export { transform, type TransformOptions, type TransformPayload, type TransformState } from './transform.js';
+export { transform, type TransformOptions, type TransformOrigin, type TransformPayload, type TransformState } from './transform.js';
 export { quickScale, type QuickScaleOptions, type QuickScalePayload } from './quick-scale.js';
 export { edge, type EdgeOptions, type EdgePayload, type EdgeSide, type PhysicalEdgeSide } from './edge.js';
 export { PalmGuard, withPalmGuard, type PalmGuardOptions, type WithPalmGuardOptions } from './palm-guard.js';

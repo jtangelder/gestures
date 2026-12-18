@@ -183,6 +183,112 @@ describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
     expect(out.at(-1)?.y).toBeCloseTo(0, 8);
   });
 
+  it('transform defaults to centered origin (zero center-pinch/rotate/semantic drift), supports explicit top-left & custom origins, and emits rotationDeg', () => {
+    const out: TransformPayload[] = [];
+    const session = new GestureSession({
+      metrics: { width: 600, height: 400 },
+      gestures: transform({
+        minScale: 0.25,
+        maxScale: 4,
+        onChange: (p) => out.push(p),
+      }),
+    });
+
+    // 1. 2-finger pinch 2x centered at (300, 200) -> zero translation drift!
+    session.dispatch(df('down', 0, [c(250, 200, 0, 1), c(350, 200, 0, 2)]));
+    session.dispatch(df('move', 16, [c(200, 200, 16, 1), c(400, 200, 16, 2)]));
+    expect(out.at(-1)?.scale).toBeCloseTo(2, 5);
+    expect(out.at(-1)?.x).toBeCloseTo(0, 5);
+    expect(out.at(-1)?.y).toBeCloseTo(0, 5);
+    expect(out.at(-1)?.deltaX).toBeCloseTo(0, 5);
+    expect(out.at(-1)?.deltaY).toBeCloseTo(0, 5);
+
+    // 2. 2-finger rotate 90deg centered at (300, 200) -> zero translation drift + rotationDeg === 90!
+    session.dispatch(df('move', 32, [c(300, 100, 32, 1), c(300, 300, 32, 2)]));
+    expect(out.at(-1)?.x).toBeCloseTo(0, 5);
+    expect(out.at(-1)?.y).toBeCloseTo(0, 5);
+    expect(out.at(-1)?.rotationDeg).toBeCloseTo(90, 4);
+    session.dispatch(df('up', 48, [], [c(300, 100, 48, 1), c(300, 300, 48, 2)]));
+
+    // 3. Semantic zoom at default surface center keeps (x, y) pinned at (0, 0)
+    session.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.5, timeStamp: 60, isTrusted: true });
+    expect(out.at(-1)?.scale).toBeCloseTo(3, 5);
+    expect(out.at(-1)?.x).toBeCloseTo(0, 5);
+    expect(out.at(-1)?.y).toBeCloseTo(0, 5);
+
+    // 4. Off-center pinch 2x at (400, 200) on fresh centered transform pins (400, 200) -> x = -100, y = 0
+    const offOut: TransformPayload[] = [];
+    const offSession = new GestureSession({
+      metrics: { width: 600, height: 400 },
+      gestures: transform({ onChange: (p) => offOut.push(p) }),
+    });
+    offSession.dispatch(df('down', 0, [c(350, 200, 0, 1), c(450, 200, 0, 2)]));
+    offSession.dispatch(df('move', 16, [c(300, 200, 16, 1), c(500, 200, 16, 2)]));
+    expect(offOut.at(-1)?.scale).toBeCloseTo(2, 5);
+    expect(offOut.at(-1)?.x).toBeCloseTo(-100, 5);
+    expect(offOut.at(-1)?.y).toBeCloseTo(0, 5);
+
+    // 5. Explicit origin: 'top-left' preserves CSS transform-origin: 0 0 camera behavior
+    const tlOut: TransformPayload[] = [];
+    const tlSession = new GestureSession({
+      metrics: { width: 600, height: 400 },
+      gestures: transform({ origin: 'top-left', onChange: (p) => tlOut.push(p) }),
+    });
+    tlSession.dispatch(df('down', 0, [c(250, 200, 0, 1), c(350, 200, 0, 2)]));
+    tlSession.dispatch(df('move', 16, [c(200, 200, 16, 1), c(400, 200, 16, 2)]));
+    expect(tlOut.at(-1)?.x).toBeCloseTo(-300, 5);
+    expect(tlOut.at(-1)?.y).toBeCloseTo(-200, 5);
+
+    // 6. Custom origin: { x, y } pins around that exact resting pivot
+    const customOut: TransformPayload[] = [];
+    const customSession = new GestureSession({
+      metrics: { width: 600, height: 400 },
+      gestures: transform({ origin: { x: 300, y: 220 }, onChange: (p) => customOut.push(p) }),
+    });
+    customSession.dispatch(df('down', 0, [c(250, 220, 0, 1), c(350, 220, 0, 2)]));
+    customSession.dispatch(df('move', 16, [c(200, 220, 16, 1), c(400, 220, 16, 2)]));
+    expect(customOut.at(-1)?.x).toBeCloseTo(0, 5);
+    expect(customOut.at(-1)?.y).toBeCloseTo(0, 5);
+  });
+
+  it('transform rebases cleanly on mid-gesture contact-set changes (chord) and syncs external resets via getState()', () => {
+    const external = { x: 0, y: 0, scale: 1, rotationRad: 0 };
+    const out: TransformPayload[] = [];
+    const session = new GestureSession({
+      metrics: { width: 600, height: 400 },
+      gestures: transform({
+        getState: () => external,
+        onChange: (p) => {
+          external.x = p.x;
+          external.y = p.y;
+          external.scale = p.scale;
+          external.rotationRad = p.rotationRad;
+          out.push(p);
+        },
+      }),
+    });
+
+    // 1F drag (+20, 0), then a chord frame joins finger 2 200px away while finger 1 moves +5px -> zero centroid jump!
+    session.dispatch(df('down', 0, [c(100, 200, 0, 1)]));
+    session.dispatch(df('move', 16, [c(120, 200, 16, 1)]));
+    expect(out.at(-1)?.x).toBeCloseTo(20, 5);
+    session.dispatch(df('chord', 32, [c(125, 200, 32, 1), c(325, 200, 32, 2)]));
+    expect(out.at(-1)?.deltaX).toBeCloseTo(5, 5);
+    expect(out.at(-1)?.x).toBeCloseTo(25, 5);
+    session.dispatch(df('up', 48, [], [c(125, 200, 48, 1), c(325, 200, 48, 2)]));
+
+    // External spring/reset restores pose to (0, 0, 1, 0) between gestures; next pinch at center must NOT drift!
+    external.x = 0;
+    external.y = 0;
+    external.scale = 1;
+    external.rotationRad = 0;
+    session.dispatch(df('down', 100, [c(250, 200, 100, 3), c(350, 200, 100, 4)]));
+    session.dispatch(df('move', 116, [c(200, 200, 116, 3), c(400, 200, 116, 4)]));
+    expect(out.at(-1)?.scale).toBeCloseTo(2, 5);
+    expect(out.at(-1)?.x).toBeCloseTo(0, 5);
+    expect(out.at(-1)?.y).toBeCloseTo(0, 5);
+  });
+
   it('quickScale recognizes 40..300ms tap-and-a-half vertical drag and aborts on release without drag', () => {
     const clock = createManualClock(0);
     const out: QuickScalePayload[] = [];

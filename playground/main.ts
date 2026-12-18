@@ -123,12 +123,16 @@ function boot(): void {
   const projector = elementProjector(stage);
   let stageWidth = stage.clientWidth;
   let stageHeight = stage.clientHeight;
+  let cardOriginX = transformCard.offsetLeft + transformCard.offsetWidth * 0.5;
+  let cardOriginY = transformCard.offsetTop + transformCard.offsetHeight * 0.5;
   window.addEventListener(
     'resize',
     () => {
       if (activeContacts.length === 0) {
         stageWidth = stage.clientWidth;
         stageHeight = stage.clientHeight;
+        cardOriginX = transformCard.offsetLeft + transformCard.offsetWidth * 0.5;
+        cardOriginY = transformCard.offsetTop + transformCard.offsetHeight * 0.5;
       }
     },
     { passive: true, signal: pageAc.signal },
@@ -606,15 +610,29 @@ function boot(): void {
           id: 'transform',
           minScale: 0.35,
           maxScale: 4,
+          origin: {
+            get x() {
+              return cardOriginX;
+            },
+            get y() {
+              return cardOriginY;
+            },
+          },
+          getState: () => ({
+            x: stageCtrl.current.tx,
+            y: stageCtrl.current.ty,
+            scale: stageCtrl.current.scale,
+            rotationRad: (stageCtrl.current.rotDeg * Math.PI) / 180,
+          }),
           onStart: (p: TransformPayload) => {
             pushLog('lifecycle', 'Transform:start', `modality=${p.modality}`);
           },
           onChange: (p: TransformPayload) => {
             stageCtrl.apply({
-              tx: stageCtrl.current.tx + p.deltaX,
-              ty: stageCtrl.current.ty + p.deltaY,
-              scale: stageCtrl.current.scale * p.deltaScale,
-              rotDeg: stageCtrl.current.rotDeg + (p.deltaRotationRad * 180) / Math.PI,
+              tx: p.x,
+              ty: p.y,
+              scale: p.scale,
+              rotDeg: p.rotationDeg,
             });
             showDetected('Transform (2D Camera)', 'changed', p.modality, p, {
               delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
