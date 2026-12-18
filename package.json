@@ -8,7 +8,7 @@
   },
   "scripts": {
     "floor-guard": "node scripts/floor-guard.mjs",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc --project site/tsconfig.json --noEmit && tsc --project playground/tsconfig.json --noEmit",
     "lint": "eslint --no-error-on-unmatched-pattern packages tests scripts playground site",
     "depcruise": "depcruise --config .dependency-cruiser.cjs packages",
     "check:compat": "node scripts/check-compat.mjs",

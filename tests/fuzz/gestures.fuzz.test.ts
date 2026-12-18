@@ -16,6 +16,7 @@ import { projectLogicalAxes } from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
 import { computeTouchAction } from '@gestures/dom';
 import {
+  edge,
   hold,
   pan,
   pinch,
@@ -24,26 +25,32 @@ import {
   swipe,
   tap,
   transform,
+  type EdgePayload,
   type PanPayload,
   type PinchPayload,
   type QuickScalePayload,
   type RotatePayload,
   type SwipePayload,
   type TapPayload,
+  type TransformPayload,
 } from '@gestures/recognizers';
+import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics/motion';
 import { runCoreTrace, type ActiveCorePointer } from '../harness/trace.js';
 import { fuzzOptions } from './config.js';
 import {
   arbChaoticTrace,
+  arbEdgeIntent,
   arbHoldIntent,
   arbLongMultiTouchSessionIntent,
   arbMultiPointerRebaseIntent,
   arbPanIntent,
+  arbPhysicsMotionIntent,
   arbPinchIntent,
   arbQuickScaleIntent,
   arbRotateIntent,
   arbSwipeIntent,
   arbTapIntent,
+  arbTransformSessionIntent,
 } from './generators.js';
 import { GestureOracle, verifyCoreSentinelRecovery } from './oracle.js';
 
@@ -949,6 +956,255 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
         }
       }),
       fuzzOptions(50, { seedOffset: 27 }),
+    );
+  });
+
+  it('fuzzes real-life unified transform() sessions with Sticky-Finger focal pinning, centered zero-drift, and external getState() resets', () => {
+    fc.assert(
+      fc.property(arbTransformSessionIntent({ minStrokes: 2, maxStrokes: 4 }), (intent) => {
+        const clock = createManualClock(0);
+        const liveState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
+        const origin =
+          intent.originMode === 'top-left'
+            ? ('top-left' as const)
+            : intent.originMode === 'custom'
+              ? { x: intent.originX, y: intent.originY }
+              : ('center' as const);
+
+        const gestures = transform({
+          id: 'xform',
+          origin,
+          minScale: 0.1,
+          maxScale: 20,
+          getState: () => liveState,
+          onChange: (p: TransformPayload) => {
+            liveState.x = p.x;
+            liveState.y = p.y;
+            liveState.scale = p.scale;
+            liveState.rotationRad = p.rotationRad;
+          },
+        });
+
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({
+          clock,
+          metrics: { width: intent.width, height: intent.height },
+          gestures,
+          onEmit: oracle.onEmit,
+        });
+        const epochCounter = { value: 0 };
+
+        try {
+          for (const stroke of intent.strokes) {
+            if (stroke.resetBefore) {
+              liveState.x = 0;
+              liveState.y = 0;
+              liveState.scale = 1;
+              liveState.rotationRad = 0;
+            }
+            const before = { ...liveState };
+            const ox = intent.originX;
+            const oy = intent.originY;
+
+            // Local element coordinates under initial focal point before stroke
+            const dx0 = stroke.startFocalX - (ox + before.x);
+            const dy0 = stroke.startFocalY - (oy + before.y);
+            const c0 = Math.cos(-before.rotationRad);
+            const s0 = Math.sin(-before.rotationRad);
+            const localU = (dx0 * c0 - dy0 * s0) / before.scale;
+            const localV = (dx0 * s0 + dy0 * c0) / before.scale;
+
+            runCoreTrace(session, clock, stroke.actions, {
+              timeOffsetMs: clock.now() + 250,
+              autoFinish: true,
+              settleMs: 140,
+              epochCounter,
+            });
+
+            // Sticky-Finger Invariant: exact local point (localU, localV) stays pinned under final focal point!
+            const c1 = Math.cos(liveState.rotationRad);
+            const s1 = Math.sin(liveState.rotationRad);
+            const pinnedX = ox + liveState.x + (localU * c1 - localV * s1) * liveState.scale;
+            const pinnedY = oy + liveState.y + (localU * s1 + localV * c1) * liveState.scale;
+            expect(Math.abs(pinnedX - stroke.endFocalX)).toBeLessThan(1e-3);
+            expect(Math.abs(pinnedY - stroke.endFocalY)).toBeLessThan(1e-3);
+
+            // Centered pinch/rotate from rest MUST produce zero translation drift
+            if (stroke.kind === 'centered_pinch_rotate') {
+              expect(Math.abs(liveState.x)).toBeLessThan(1e-3);
+              expect(Math.abs(liveState.y)).toBeLessThan(1e-3);
+              expect(Math.abs(liveState.scale - stroke.expectedScaleRatio)).toBeLessThan(1e-3);
+            }
+          }
+          oracle.assertAll({ checkQuiescence: true, session });
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 28 }),
+    );
+  });
+
+  it('fuzzes real-life edge() drawer swipes across physical/RTL sides, safe-area insets, aborts, and INV-8 continuity', () => {
+    fc.assert(
+      fc.property(arbEdgeIntent(), (intent) => {
+        const clock = createManualClock(0);
+        const gestures = edge({ edge: intent.edge, edgeWidthPx: 28, slopPx: 8 });
+        const oracle = new GestureOracle(gestures);
+        const session = new GestureSession({
+          clock,
+          metrics: {
+            width: intent.width,
+            height: intent.height,
+            direction: intent.direction,
+            safeInsets: {
+              top: intent.safeInset,
+              right: intent.safeInset,
+              bottom: intent.safeInset,
+              left: intent.safeInset,
+            },
+          },
+          gestures,
+          onEmit: oracle.onEmit,
+        });
+
+        try {
+          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 80 });
+          oracle.assertAll({ checkQuiescence: true, session });
+
+          const starts = oracle.ofKind('edge', 'began');
+          const ends = oracle.ofKind('edge', 'ended');
+          const cancels = oracle.ofKind('edge', 'cancelled');
+
+          if (intent.positive) {
+            expect(starts).toHaveLength(1);
+            expect(ends).toHaveLength(1);
+            const endPayload = ends[0]?.event.payload as EdgePayload;
+            expect(endPayload.progress).toBeGreaterThan(0);
+            expect(endPayload.progress).toBeLessThanOrEqual(1);
+          } else if (intent.reason === 'two_finger_abort') {
+            expect(ends).toHaveLength(0);
+            if (starts.length > 0) expect(cancels).toHaveLength(1);
+          } else {
+            expect(starts).toHaveLength(0);
+            expect(ends).toHaveLength(0);
+          }
+        } finally {
+          session.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 29 }),
+    );
+  });
+
+  it('fuzzes real-life withPhysics() & createMotion() overscroll, mid-rebound catch continuity, bounds settlement, and transform() sync', () => {
+    fc.assert(
+      fc.property(arbPhysicsMotionIntent(), (intent) => {
+        let nowMs = 0;
+        let nextFrameId = 1;
+        const frames = new Map<number, (now: number) => void>();
+        const ticker: MotionTicker = {
+          now: () => nowMs,
+          requestFrame: (cb) => {
+            const id = nextFrameId++;
+            frames.set(id, cb);
+            return id;
+          },
+          cancelFrame: (id) => {
+            frames.delete(id);
+          },
+        };
+        const stepFrame = (dt = 16) => {
+          nowMs += dt;
+          const batch = [...frames.entries()];
+          frames.clear();
+          for (const [, cb] of batch) cb(nowMs);
+        };
+
+        const history: MotionState[] = [];
+        const validSnaps = intent.snapStops
+          ? intent.snapStops.map((s) => Math.max(-intent.boundX, Math.min(intent.boundX, s)))
+          : undefined;
+        const motion = createMotion({
+          bounds: { x: [-intent.boundX, intent.boundX] },
+          rubberBand: intent.rubberDim,
+          ...(validSnaps ? { snap: { x: validSnaps } } : {}),
+          ticker,
+          onUpdate: (s) => history.push(s),
+        });
+
+        try {
+          // 1. Pull past upper bound into overscroll
+          motion.grab();
+          motion.move({ deltaX: intent.boundX + intent.overPullPx });
+          expect(motion.state.x).toBeGreaterThan(intent.boundX);
+          expect(motion.state.x).toBeLessThan(intent.boundX + intent.rubberDim);
+
+          // 2. Release so spring starts rebounding, advance a few frames while still overscrolled, then RE-GRAB!
+          motion.release({ vx: 0 });
+          for (let i = 0; i < intent.reboundAdvanceFrames; i++) stepFrame(16);
+          const beforeCatchX = motion.state.x;
+
+          motion.grab();
+          motion.move({ deltaX: intent.catchStepPx });
+          const afterCatchX = motion.state.x;
+
+          // Real-life continuity invariant: catching mid-rebound & pushing +catchStepPx MUST move forward (never teleport backward!)
+          expect(afterCatchX).toBeGreaterThanOrEqual(beforeCatchX - 1e-6);
+          expect(afterCatchX - beforeCatchX).toBeLessThanOrEqual(intent.catchStepPx + 1e-6);
+
+          // 3. Fling and settle completely -> must land strictly inside bounds (or on a snap stop) with phase='idle'
+          motion.fling({ vx: intent.flingVelocity });
+          for (let i = 0; i < 400 && frames.size > 0; i++) stepFrame(16);
+
+          expect(motion.state.phase).toBe('idle');
+          expect(motion.state.x).toBeGreaterThanOrEqual(-intent.boundX - 1e-4);
+          expect(motion.state.x).toBeLessThanOrEqual(intent.boundX + 1e-4);
+          expect(Math.abs(motion.state.vx)).toBeLessThan(1e-4);
+          if (validSnaps) {
+            expect(validSnaps.some((stop) => Math.abs(motion.state.x - stop) < 1e-3)).toBe(true);
+          }
+
+          // 4. withPhysics(transform(), motion2) stays synced after imperative motion2.animateTo(origin) reset
+          const clock = createManualClock(0);
+          const tMotion = createMotion({ bounds: { x: [-200, 200], scale: [0.5, 4] }, ticker });
+          const tSession = new GestureSession({
+            clock,
+            metrics: { width: 600, height: 400 },
+            gestures: withPhysics(transform({ minScale: 0.5, maxScale: 4 }), tMotion),
+          });
+          try {
+            // Drag +80px, then imperative reset to (0, 0, 1, 0), then centered 2x pinch -> x MUST stay 0!
+            runCoreTrace(tSession, clock, [
+              { kind: 'down', id: 1, x: 300, y: 200, pointerType: 'touch' },
+              { kind: 'wait', ms: 16 },
+              { kind: 'move', id: 1, x: 380, y: 200, pointerType: 'touch' },
+              { kind: 'wait', ms: 80 },
+              { kind: 'up', id: 1, x: 380, y: 200, pointerType: 'touch' },
+            ], { autoFinish: true, settleMs: 60 });
+            tMotion.jumpTo({ x: 0, y: 0, scale: 1, rotationRad: 0 });
+            runCoreTrace(tSession, clock, [
+              { kind: 'down', id: 2, x: 250, y: 200, pointerType: 'touch' },
+              { kind: 'down', id: 3, x: 350, y: 200, pointerType: 'touch' },
+              { kind: 'wait', ms: 16 },
+              { kind: 'move', id: 2, x: 200, y: 200, pointerType: 'touch' },
+              { kind: 'move', id: 3, x: 400, y: 200, pointerType: 'touch' },
+              { kind: 'wait', ms: 16 },
+              { kind: 'up', id: 3, pointerType: 'touch' },
+              { kind: 'up', id: 2, pointerType: 'touch' },
+            ], { timeOffsetMs: clock.now() + 200, autoFinish: true, settleMs: 60 });
+            expect(Math.abs(tMotion.state.x)).toBeLessThan(1e-3);
+            expect(Math.abs(tMotion.state.y)).toBeLessThan(1e-3);
+            expect(Math.abs(tMotion.state.scale - 2)).toBeLessThan(1e-2);
+          } finally {
+            tSession.dispose();
+            tMotion.dispose();
+          }
+        } finally {
+          motion.dispose();
+        }
+      }),
+      fuzzOptions(80, { seedOffset: 30 }),
     );
   });
 });

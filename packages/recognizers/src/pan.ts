@@ -364,6 +364,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         if (!isActive) {
           if (!inDx && !inDy) return { state: 'idle' };
           if (isAxisMismatch(axis, inDx, inDy)) return { state: 'failed' };
+          totalX = 0;
+          totalY = 0;
+          velocity.reset();
           lockedAxis = axis === 'lock' ? (Math.abs(inDx) >= Math.abs(inDy) ? 'x' : 'y') : axis;
         }
 
@@ -438,6 +441,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
           catchUpMax = dist;
           slopX = (rawX / dist) * slop;
           slopY = (rawY / dist) * slop;
+          totalX = 0;
+          totalY = 0;
           phase = 'active';
           activeModality = 'direct';
           const primary = frame.active[0];

@@ -450,4 +450,118 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     session.dispatch(df('up', 380, [], [c(150, 200, 380, 4, { isPrimary: true })]));
     expect(log).toEqual([]);
   });
+
+  it('maintains exact INV-8 delta-vs-cumulative continuity for pinch, rotate, edge liftoff drift, and semantic->wheel/direct pan', () => {
+    // 1. Pinch & Rotate: prod(deltaScale) === scale and sum(deltaRotationRad) === rotationRad even across multi-frame slop ramp
+    const clock = createManualClock(0);
+    let prodScale = 1;
+    let lastPinchScale = 1;
+    let sumRot = 0;
+    let lastRot = 0;
+    const prSession = new GestureSession({
+      clock,
+      gestures: simultaneous(
+        pinch({
+          scaleSlop: 0.08,
+          slopPx: 10,
+          onChange: (p) => {
+            prodScale *= p.deltaScale;
+            lastPinchScale = p.scale;
+          },
+          onEnd: (p) => {
+            prodScale *= p.deltaScale;
+            lastPinchScale = p.scale;
+          },
+        }),
+        rotate({
+          minAngleDeg: 8,
+          arcSlopPx: 12,
+          onChange: (p) => {
+            sumRot += p.deltaRotationRad;
+            lastRot = p.rotationRad;
+          },
+          onEnd: (p) => {
+            sumRot += p.deltaRotationRad;
+            lastRot = p.rotationRad;
+          },
+        }),
+      ),
+    });
+
+    prSession.dispatch(df('down', 0, [c(100, 150, 0, 1), c(200, 150, 0, 2)]));
+    // Gradual sub-slop steps before crossing threshold -> began MUST emit full accumulated delta from 1.0 / 0 rad!
+    for (let i = 1; i <= 8; i++) {
+      const ang = (i * 4 * Math.PI) / 180;
+      const r = 50 + i * 4;
+      prSession.dispatch(
+        df('move', i * 16, [
+          c(150 - Math.cos(ang) * r, 150 - Math.sin(ang) * r, i * 16, 1),
+          c(150 + Math.cos(ang) * r, 150 + Math.sin(ang) * r, i * 16, 2),
+        ]),
+      );
+    }
+    prSession.dispatch(df('up', 144, [], [c(100, 150, 144, 1), c(200, 150, 144, 2)]));
+    expect(prodScale).toBeCloseTo(lastPinchScale, 5);
+    expect(sumRot).toBeCloseTo(lastRot, 5);
+    expect(lastPinchScale).toBeGreaterThan(1.4);
+    expect(Math.abs(lastRot)).toBeGreaterThan(0.4);
+    prSession.dispose();
+
+    // 2. Edge: liftoff coordinate drift must NOT break sum(deltaX) === ended.totalX
+    let edgeSumX = 0;
+    let edgeEndTotalX = 0;
+    const edgeSession = new GestureSession({
+      clock: createManualClock(0),
+      metrics: { width: 320, height: 320 },
+      gestures: edge({
+        edge: 'left',
+        edgeWidthPx: 28,
+        slopPx: 8,
+        onChange: (p) => {
+          edgeSumX += p.deltaX;
+        },
+        onEnd: (p) => {
+          edgeSumX += p.deltaX;
+          edgeEndTotalX = p.totalX;
+        },
+      }),
+    });
+    edgeSession.dispatch(df('down', 0, [c(8, 160, 0, 1)]));
+    edgeSession.dispatch(df('move', 16, [c(48, 160, 16, 1)]));
+    edgeSession.dispatch(df('up', 32, [], [c(54, 160, 32, 1)]));
+    expect(edgeSumX).toBeCloseTo(edgeEndTotalX, 5);
+    edgeSession.dispose();
+
+    // 3. Pan: idle semantic nudge must NOT pollute totalX/totalY of a subsequent wheel or direct pan
+    let wheelSumX = 0;
+    let wheelTotalX = 0;
+    const panSession = new GestureSession({
+      clock: createManualClock(0),
+      gestures: pan({
+        axis: 'both',
+        onChange: (p) => {
+          if (p.modality !== 'semantic') {
+            wheelSumX += p.deltaX;
+            wheelTotalX = p.totalX;
+          }
+        },
+      }),
+    });
+    panSession.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 25, deltaY: -10, timeStamp: 10, isTrusted: true });
+    panSession.dispatch({
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'change',
+      x: 100,
+      y: 100,
+      deltaX: -12,
+      deltaY: 0,
+      isMomentum: false,
+      timeStamp: 30,
+      isTrusted: true,
+    });
+    expect(wheelSumX).toBeCloseTo(12, 5);
+    expect(wheelTotalX).toBeCloseTo(12, 5);
+    panSession.dispose();
+  });
 });

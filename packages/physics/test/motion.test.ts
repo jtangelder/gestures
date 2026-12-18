@@ -764,4 +764,79 @@ describe('withPhysics() composition integration', () => {
       vi.useRealTimers();
     }
   });
+
+  it('catches rebounding overscroll continuously without backward jump on both positive and negative bounds', () => {
+    const ticker = createTestTicker(0);
+    const motion = createMotion({
+      bounds: { x: [-80, 80], y: [-80, 80], scale: [0.5, 2] },
+      rubberBand: 60,
+      spring: SPRING_SNAPPY,
+      ticker,
+    });
+
+    // Positive bound overscroll -> release -> catch mid-rebound with grab() -> push +2px moves forward
+    motion.grab();
+    motion.move({ deltaX: 180 });
+    expect(motion.state.x).toBeGreaterThan(80);
+    motion.release({ vx: 0 });
+    ticker.advance(32, 2);
+    const posMid = motion.state.x;
+    expect(posMid).toBeGreaterThan(80);
+    motion.grab();
+    motion.move({ deltaX: 2 });
+    expect(motion.state.x).toBeGreaterThan(posMid);
+    expect(motion.state.x - posMid).toBeLessThan(2);
+
+    // Negative bound overscroll -> release -> catch mid-rebound via direct move() -> push -2px moves further negative
+    motion.jumpTo({ x: 0, y: 0, scale: 1 });
+    motion.grab();
+    motion.move({ deltaY: -180, deltaScale: 0.01 });
+    expect(motion.state.y).toBeLessThan(-80);
+    expect(motion.state.scale).toBeLessThan(0.5);
+    motion.release({ vy: 0 });
+    ticker.advance(32, 2);
+    const negMidY = motion.state.y;
+    const negMidScale = motion.state.scale;
+    expect(negMidY).toBeLessThan(-80);
+    motion.move({ deltaY: -2, deltaScale: 0.98 });
+    expect(motion.state.y).toBeLessThan(negMidY);
+    expect(motion.state.scale).toBeLessThanOrEqual(negMidScale + 1e-6);
+    motion.dispose();
+  });
+
+  it('auto-syncs transform() state with withPhysics() across jumpTo() resets and session.updateOptions()', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+    const motion = createMotion({ bounds: { x: [-200, 200], scale: [0.5, 4] }, decay: false, ticker });
+    const session = new GestureSession({
+      clock,
+      metrics: { width: 600, height: 400 },
+      gestures: withPhysics(transform({ minScale: 0.5, maxScale: 4 }), motion),
+    });
+
+    // 1. Pan +90px, then imperative jumpTo(origin), then centered 2x pinch -> x must remain 0
+    session.dispatch(directFrame('down', 0, [makeContact(1, 300, 200, 0)]));
+    session.dispatch(directFrame('move', 16, [makeContact(1, 390, 200, 16)]));
+    session.dispatch(directFrame('up', 32, [], [makeContact(1, 390, 200, 32)]));
+    expect(motion.state.x).toBeCloseTo(90, 3);
+
+    motion.jumpTo({ x: 0, y: 0, scale: 1, rotationRad: 0 });
+
+    // Reconcile options in-place to confirm auto-sync still points to the surviving motion controller
+    session.updateOptions({
+      gestures: withPhysics(transform({ minScale: 0.5, maxScale: 4 }), createMotion({ ticker })),
+    });
+
+    const a0 = makeContact(2, 250, 200, 100);
+    const b0 = makeContact(3, 350, 200, 100);
+    session.dispatch(directFrame('down', 100, [a0, b0]));
+    session.dispatch(directFrame('move', 116, [makeContact(2, 200, 200, 116), makeContact(3, 400, 200, 116)]));
+    session.dispatch(directFrame('up', 132, [], [makeContact(2, 200, 200, 132), makeContact(3, 400, 200, 132)]));
+
+    expect(motion.state.x).toBeCloseTo(0, 3);
+    expect(motion.state.y).toBeCloseTo(0, 3);
+    expect(motion.state.scale).toBeCloseTo(2, 2);
+    session.dispose();
+    motion.dispose();
+  });
 });

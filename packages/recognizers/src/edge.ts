@@ -254,8 +254,13 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        const pt = frame.active[0];
-        if (!pt || phase === 'idle') return { state: 'idle' };
+        if (phase === 'idle') return { state: 'idle' };
+        if (frame.active.length !== 1) {
+          const was = phase === 'active';
+          reset();
+          return { state: was ? 'cancelled' : 'failed' };
+        }
+        const pt = frame.active[0] as NonNullable<(typeof frame.active)[0]>;
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         feedVelocity(vel, frame, pt.x, pt.y);
         const dx = pt.x - lastX;
@@ -291,12 +296,9 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
 
       if (frame.phase === 'up') {
         if (phase === 'active') {
-          const pt = frame.changed[0];
-          const x = pt?.x ?? lastX;
-          const y = pt?.y ?? lastY;
           const trusted = streamTrusted && isDirectFrameTrusted(frame);
           vel.endSample(frame.timeStamp, deviceKind === 'mouse');
-          const payload = makePayload(phys, ctx, x, y, 0, 0, frame.timeStamp, trusted);
+          const payload = makePayload(phys, ctx, lastX, lastY, 0, 0, frame.timeStamp, trusted);
           reset();
           return { state: 'ended', payload };
         }

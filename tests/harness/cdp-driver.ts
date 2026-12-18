@@ -20,10 +20,12 @@ export async function getGesturesBrowserBundle(): Promise<string> {
       contents: `
         import * as core from '@gestures/core';
         import * as physics from '@gestures/physics';
+        import * as physicsMotion from '@gestures/physics/motion';
         import * as recognizers from '@gestures/recognizers';
         import * as dom from '@gestures/dom';
+        import * as domProjectors from '@gestures/dom/projectors';
         import * as devtools from '@gestures/devtools';
-        window.__G = { core, physics, recognizers, dom, devtools };
+        window.__G = { core, physics, physicsMotion, recognizers, dom, domProjectors, devtools };
       `,
       resolveDir: root,
       loader: 'ts',
@@ -37,6 +39,7 @@ export async function getGesturesBrowserBundle(): Promise<string> {
       '@gestures/core/geometry': resolve(root, 'packages/core/src/geometry.ts'),
       '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),
       '@gestures/core': resolve(root, 'packages/core/src/index.ts'),
+      '@gestures/physics/motion': resolve(root, 'packages/physics/src/motion.ts'),
       '@gestures/physics': resolve(root, 'packages/physics/src/index.ts'),
       '@gestures/recognizers': resolve(root, 'packages/recognizers/src/index.ts'),
       '@gestures/dom/projectors': resolve(root, 'packages/dom/src/projectors.ts'),

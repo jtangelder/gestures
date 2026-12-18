@@ -49,6 +49,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
 
   let phase: 'idle' | 'possible' | 'active' = 'idle';
   let lastRot = 0;
+  let emittedRot = 0;
   let lastFocalX = 0;
   let lastFocalY = 0;
   let indirectActive = false;
@@ -58,7 +59,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
   const reset = () => {
     geom.reset();
     phase = 'idle';
-    lastRot = lastFocalX = lastFocalY = 0;
+    lastRot = emittedRot = lastFocalX = lastFocalY = 0;
     indirectActive = false;
     indirectPossible = false;
     streamTrusted = true;
@@ -104,6 +105,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         if (frame.action === 'rotate' && cfg.acceptSemantic !== false) {
           const dRot = Number.isFinite(frame.deltaRotationRad) ? frame.deltaRotationRad : 0;
           lastRot += dRot;
+          if (phase === 'active') emittedRot += dRot;
           return {
             state: 'changed',
             payload: {
@@ -144,10 +146,11 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
             return { state: wasPossible ? 'failed' : 'idle' };
           }
           const finalRot = frame.modality === 'rotate' ? frame.rotationRad : lastRot + dRot;
+          const deltaRot = finalRot - emittedRot;
           const trusted = streamTrusted && frame.isTrusted;
           const payload: RotatePayload = {
             rotationRad: finalRot,
-            deltaRotationRad: dRot,
+            deltaRotationRad: deltaRot,
             rotationDeg: finalRot * RAD_TO_DEG,
             focalX: frame.x,
             focalY: frame.y,
@@ -160,7 +163,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           return { state: 'ended', payload };
         }
         streamTrusted = streamTrusted && frame.isTrusted;
-        const nextRot = frame.modality === 'rotate' ? frame.rotationRad : lastRot + dRot;
+        const baseRot = indirectActive ? lastRot : 0;
+        const nextRot = frame.modality === 'rotate' ? frame.rotationRad : baseRot + dRot;
         const hasRotChange = Math.abs(dRot) > 1e-6 || Math.abs(nextRot) > 1e-6;
         if (!indirectActive && !hasRotChange) {
           indirectPossible = true;
@@ -173,6 +177,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         indirectActive = true;
         indirectPossible = false;
         phase = 'active';
+        const deltaRot = nextRot - emittedRot;
+        emittedRot = nextRot;
         lastRot = nextRot;
         lastFocalX = frame.x;
         lastFocalY = frame.y;
@@ -180,7 +186,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           state: first ? 'began' : 'changed',
           payload: {
             rotationRad: lastRot,
-            deltaRotationRad: dRot,
+            deltaRotationRad: deltaRot,
             rotationDeg: lastRot * RAD_TO_DEG,
             focalX: frame.x,
             focalY: frame.y,
@@ -227,11 +233,13 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           if (Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
           phase = 'active';
           for (const c of frame.active) ctx.requestCapture(c.epoch);
+          const deltaRot = snap.rotationRad - emittedRot;
+          emittedRot = snap.rotationRad;
           return {
             state: 'began',
             payload: {
               rotationRad: snap.rotationRad,
-              deltaRotationRad: snap.deltaRotationRad,
+              deltaRotationRad: deltaRot,
               rotationDeg: snap.rotationRad * RAD_TO_DEG,
               focalX: snap.centroidX,
               focalY: snap.centroidY,
@@ -242,11 +250,13 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
             },
           };
         }
+        const deltaRot = snap.rotationRad - emittedRot;
+        emittedRot = snap.rotationRad;
         return {
           state: 'changed',
           payload: {
             rotationRad: snap.rotationRad,
-            deltaRotationRad: snap.deltaRotationRad,
+            deltaRotationRad: deltaRot,
             rotationDeg: snap.rotationRad * RAD_TO_DEG,
             focalX: snap.centroidX,
             focalY: snap.centroidY,

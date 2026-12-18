@@ -6,7 +6,7 @@ import {
   projectDecay,
   sampleDecay,
 } from './decay.js';
-import { rubberBand } from './rubber-band.js';
+import { rubberBand, rubberBandInverse } from './rubber-band.js';
 import { Spring, SPRING_BOUNCY, SPRING_SMOOTH, SPRING_SNAPPY, type SpringPreset } from './spring.js';
 
 export interface MotionPose {
@@ -101,6 +101,7 @@ export type WithPhysicsOptions = MotionOptions;
 
 const MOTION_CONTROLLER_TAG: unique symbol = Symbol('gestures.motionController');
 const PHYSICS_CONFIG_TAG: unique symbol = Symbol('gestures.physicsConfig');
+const AUTO_GET_STATE_TAG: unique symbol = Symbol('gestures.autoMotionGetState');
 
 export interface MotionController {
   readonly [MOTION_CONTROLLER_TAG]: true;
@@ -261,6 +262,20 @@ function applyBound(
     return { value, overscroll: value - min };
   }
   return { value: raw, overscroll: 0 };
+}
+
+function invertBound(
+  value: number,
+  bounds: AxisBounds | undefined,
+  rubberDim: number,
+  minFloor?: number,
+): number {
+  if (!bounds || rubberDim <= 0) return value;
+  const [min, max] = bounds;
+  let raw = value;
+  if (value > max) raw = max + rubberBandInverse(value - max, rubberDim);
+  else if (value < min) raw = min + rubberBandInverse(value - min, rubberDim);
+  return minFloor !== undefined && raw < minFloor ? minFloor : raw;
 }
 
 function resolveSnap(snap: SnapAxis, projected: number, current: number, velocity: number): number {
@@ -550,6 +565,22 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     };
   };
 
+  const syncRawFromPos = () => {
+    raw.x = invertBound(pos.x, opts.bounds?.x, resolveRubberDim(opts.rubberBand, 'x', opts.bounds?.x));
+    raw.y = invertBound(pos.y, opts.bounds?.y, resolveRubberDim(opts.rubberBand, 'y', opts.bounds?.y));
+    raw.scale = invertBound(
+      pos.scale,
+      opts.bounds?.scale,
+      resolveRubberDim(opts.rubberBand, 'scale', opts.bounds?.scale),
+      MIN_SCALE_FLOOR,
+    );
+    raw.rotationRad = invertBound(
+      pos.rotationRad,
+      opts.bounds?.rotationRad,
+      resolveRubberDim(opts.rubberBand, 'rotationRad', opts.bounds?.rotationRad),
+    );
+  };
+
   const controller: MotionController = {
     [MOTION_CONTROLLER_TAG]: true,
     get state() {
@@ -558,10 +589,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     grab() {
       if (disposed) return;
       clearAnims();
-      raw.x = pos.x;
-      raw.y = pos.y;
-      raw.scale = pos.scale;
-      raw.rotationRad = pos.rotationRad;
+      syncRawFromPos();
       vel.x = 0;
       vel.y = 0;
       vel.scale = 0;
@@ -570,7 +598,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     },
     move(delta) {
       if (disposed) return;
-      if (frameId !== null) clearAnims();
+      if (frameId !== null) {
+        clearAnims();
+        syncRawFromPos();
+      }
       phase = 'dragging';
 
       if (delta.deltaX) raw.x += delta.deltaX;
@@ -713,6 +744,17 @@ interface WrappedPhysicsConfig {
 function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBinding, physicsOptions?: MotionOptions): PhysicsRecognizerLike {
   const leafToken = {};
   const isQuickScale = inner.kind.endsWith('quick-scale');
+  const isTransform = inner.kind === 'transform';
+  const motionGetState = Object.assign(() => shared.motion.state, { [AUTO_GET_STATE_TAG]: true as const });
+  const ensureTransformStateSync = (cfg?: Readonly<Record<string, unknown>>) => {
+    if (!isTransform) return;
+    const gs = cfg?.['getState'];
+    if (gs === undefined || (typeof gs === 'function' && AUTO_GET_STATE_TAG in gs)) {
+      inner.updateOptions?.({ ...(cfg ?? {}), getState: motionGetState });
+    }
+  };
+  ensureTransformStateSync(inner.config);
+
   let leafState = 'idle';
   let expectIdleReset = false;
   let optsSnapshot = physicsOptions;
@@ -817,9 +859,11 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
         }
         if (wrappedNext.innerConfig !== undefined) {
           inner.updateOptions?.(wrappedNext.innerConfig);
+          ensureTransformStateSync(wrappedNext.innerConfig);
         }
       } else {
         inner.updateOptions?.(next);
+        ensureTransformStateSync(next);
       }
     },
     onFrame(frame, ctx) {

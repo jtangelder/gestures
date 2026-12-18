@@ -1025,3 +1025,347 @@ export function arbLongMultiTouchSessionIntent(opts?: {
       };
     });
 }
+
+export interface TransformSessionStroke {
+  readonly kind: 'pan1f' | 'centered_pinch_rotate' | 'offcenter_transform' | 'wheel_zoom' | 'semantic_zoom';
+  readonly resetBefore: boolean;
+  readonly expectedScaleRatio: number;
+  readonly expectedRotDeg: number;
+  readonly startFocalX: number;
+  readonly startFocalY: number;
+  readonly endFocalX: number;
+  readonly endFocalY: number;
+  readonly actions: readonly TraceAction[];
+}
+
+export interface TransformSessionIntent {
+  readonly width: number;
+  readonly height: number;
+  readonly originMode: 'center' | 'top-left' | 'custom';
+  readonly originX: number;
+  readonly originY: number;
+  readonly strokes: readonly TransformSessionStroke[];
+}
+
+/**
+ * Real-life multi-stroke 2D Canvas `transform()` generator:
+ * combines 1F drags, centered pinch/rotate (must keep `(x, y)` pinned at `(0, 0)`),
+ * off-center pan+pinch+rotate (must satisfy the exact Sticky-Finger focal invariant),
+ * `ctrl+wheel` zoom, semantic zoom, and external spring-back resets (`getState()`).
+ */
+export function arbTransformSessionIntent(opts?: {
+  readonly stepMs?: number;
+  readonly minStrokes?: number;
+  readonly maxStrokes?: number;
+}): fc.Arbitrary<TransformSessionIntent> {
+  const stepMs = opts?.stepMs ?? 16;
+  const minStrokes = opts?.minStrokes ?? 2;
+  const maxStrokes = opts?.maxStrokes ?? 4;
+
+  const arbStrokeSpec = fc.record({
+    kind: fc.constantFrom<TransformSessionStroke['kind']>(
+      'pan1f',
+      'centered_pinch_rotate',
+      'offcenter_transform',
+      'wheel_zoom',
+      'semantic_zoom',
+    ),
+    resetBefore: fc.boolean(),
+    dx: fc.integer({ min: -80, max: 80 }),
+    dy: fc.integer({ min: -60, max: 60 }),
+    scaleRatio: fc.double({ min: 0.65, max: 1.85, noNaN: true, noDefaultInfinity: true }).filter((s) => Math.abs(s - 1) > 0.12),
+    rotDeg: fc.integer({ min: -90, max: 90 }).filter((d) => Math.abs(d) >= 12),
+    offX: fc.integer({ min: -90, max: 90 }),
+    offY: fc.integer({ min: -60, max: 60 }),
+  });
+
+  return fc
+    .record({
+      width: fc.integer({ min: 420, max: 760 }),
+      height: fc.integer({ min: 300, max: 520 }),
+      originMode: fc.constantFrom<'center' | 'top-left' | 'custom'>('center', 'center', 'top-left', 'custom'),
+      customShiftX: fc.integer({ min: -24, max: 24 }),
+      customShiftY: fc.integer({ min: -24, max: 24 }),
+      specs: fc.array(arbStrokeSpec, { minLength: minStrokes, maxLength: maxStrokes }),
+    })
+    .map((cfg) => {
+      const originX =
+        cfg.originMode === 'top-left'
+          ? 0
+          : cfg.originMode === 'custom'
+            ? Math.round(cfg.width * 0.5 + cfg.customShiftX)
+            : cfg.width * 0.5;
+      const originY =
+        cfg.originMode === 'top-left'
+          ? 0
+          : cfg.originMode === 'custom'
+            ? Math.round(cfg.height * 0.5 + cfg.customShiftY)
+            : cfg.height * 0.5;
+
+      let nextId = 1;
+      const strokes: TransformSessionStroke[] = cfg.specs.map((spec) => {
+        const actions: TraceAction[] = [];
+        const steps = 5;
+
+        if (spec.kind === 'pan1f') {
+          const id = nextId++;
+          const sx = Math.round(cfg.width * 0.5 + spec.offX * 0.5);
+          const sy = Math.round(cfg.height * 0.5 + spec.offY * 0.5);
+          const ex = sx + spec.dx;
+          const ey = sy + spec.dy;
+          actions.push({ kind: 'down', id, x: sx, y: sy, pointerType: 'touch' });
+          for (let i = 1; i <= steps; i++) {
+            actions.push({ kind: 'wait', ms: stepMs });
+            actions.push({
+              kind: 'move',
+              id,
+              x: sx + (spec.dx * i) / steps,
+              y: sy + (spec.dy * i) / steps,
+              pointerType: 'touch',
+            });
+          }
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'up', id, x: ex, y: ey, pointerType: 'touch' });
+          return {
+            kind: spec.kind,
+            resetBefore: spec.resetBefore,
+            expectedScaleRatio: 1,
+            expectedRotDeg: 0,
+            startFocalX: sx,
+            startFocalY: sy,
+            endFocalX: ex,
+            endFocalY: ey,
+            actions,
+          };
+        }
+
+        if (spec.kind === 'centered_pinch_rotate' || spec.kind === 'offcenter_transform') {
+          const idA = nextId++;
+          const idB = nextId++;
+          const isCentered = spec.kind === 'centered_pinch_rotate';
+          const sx = isCentered ? originX : Math.max(135, Math.min(cfg.width - 135, Math.round(cfg.width * 0.5 + spec.offX)));
+          const sy = isCentered ? originY : Math.max(125, Math.min(cfg.height - 125, Math.round(cfg.height * 0.5 + spec.offY)));
+          const moveDx = isCentered ? 0 : spec.dx * 0.5;
+          const moveDy = isCentered ? 0 : spec.dy * 0.5;
+          const r0 = 48;
+          const r1 = r0 * spec.scaleRatio;
+          const rotRad = (spec.rotDeg * Math.PI) / 180;
+
+          actions.push({ kind: 'down', id: idA, x: sx - r0, y: sy, pointerType: 'touch' });
+          actions.push({ kind: 'down', id: idB, x: sx + r0, y: sy, pointerType: 'touch' });
+          for (let i = 1; i <= steps; i++) {
+            const t = i / steps;
+            const r = r0 + (r1 - r0) * t;
+            const ang = rotRad * t;
+            const fx = sx + moveDx * t;
+            const fy = sy + moveDy * t;
+            actions.push({ kind: 'wait', ms: stepMs });
+            actions.push({ kind: 'move', id: idA, x: fx - Math.cos(ang) * r, y: fy - Math.sin(ang) * r, pointerType: 'touch' });
+            actions.push({ kind: 'move', id: idB, x: fx + Math.cos(ang) * r, y: fy + Math.sin(ang) * r, pointerType: 'touch' });
+          }
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'up', id: idB, pointerType: 'touch' });
+          actions.push({ kind: 'up', id: idA, pointerType: 'touch' });
+          return {
+            kind: spec.kind,
+            resetBefore: isCentered ? true : spec.resetBefore,
+            expectedScaleRatio: spec.scaleRatio,
+            expectedRotDeg: spec.rotDeg,
+            startFocalX: sx,
+            startFocalY: sy,
+            endFocalX: sx + moveDx,
+            endFocalY: sy + moveDy,
+            actions,
+          };
+        }
+
+        if (spec.kind === 'wheel_zoom') {
+          const fx = Math.max(40, Math.min(cfg.width - 40, Math.round(originX + spec.offX * 0.5)));
+          const fy = Math.max(40, Math.min(cfg.height - 40, Math.round(originY + spec.offY * 0.5)));
+          const dy = spec.scaleRatio > 1 ? -60 : 60;
+          actions.push({ kind: 'wheel', x: fx, y: fy, deltaX: 0, deltaY: dy, ctrlKey: true });
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'wheel', x: fx, y: fy, deltaX: 0, deltaY: dy, ctrlKey: true });
+          return {
+            kind: spec.kind,
+            resetBefore: spec.resetBefore,
+            expectedScaleRatio: Math.exp(-dy * 2 * 0.01),
+            expectedRotDeg: 0,
+            startFocalX: fx,
+            startFocalY: fy,
+            endFocalX: fx,
+            endFocalY: fy,
+            actions,
+          };
+        }
+
+        // semantic_zoom
+        actions.push({ kind: 'semantic', action: 'zoom', scaleFactor: spec.scaleRatio });
+        return {
+          kind: spec.kind,
+          resetBefore: spec.resetBefore,
+          expectedScaleRatio: spec.scaleRatio,
+          expectedRotDeg: 0,
+          startFocalX: cfg.originMode === 'custom' ? originX : cfg.width * 0.5,
+          startFocalY: cfg.originMode === 'custom' ? originY : cfg.height * 0.5,
+          endFocalX: cfg.originMode === 'custom' ? originX : cfg.width * 0.5,
+          endFocalY: cfg.originMode === 'custom' ? originY : cfg.height * 0.5,
+          actions,
+        };
+      });
+
+      return {
+        width: cfg.width,
+        height: cfg.height,
+        originMode: cfg.originMode,
+        originX,
+        originY,
+        strokes,
+      };
+    });
+}
+
+export type EdgeSideName = 'left' | 'right' | 'top' | 'bottom' | 'inline-start' | 'inline-end';
+
+export interface EdgeIntent {
+  readonly edge: EdgeSideName;
+  readonly direction: 'ltr' | 'rtl';
+  readonly safeInset: number;
+  readonly width: number;
+  readonly height: number;
+  readonly positive: boolean;
+  readonly reason: 'valid' | 'outside_zone' | 'wrong_direction' | 'two_finger_abort';
+  readonly actions: readonly TraceAction[];
+}
+
+/** Real-life screen-edge drawer swipe generator covering physical/RTL edges, safe-area insets, and negative aborts. */
+export function arbEdgeIntent(opts?: {
+  readonly stepMs?: number;
+  readonly width?: number;
+  readonly height?: number;
+}): fc.Arbitrary<EdgeIntent> {
+  const stepMs = opts?.stepMs ?? 14;
+  const width = opts?.width ?? 320;
+  const height = opts?.height ?? 320;
+  const edgeWidthPx = 28;
+
+  return fc
+    .record({
+      edge: fc.constantFrom<EdgeSideName>('left', 'right', 'top', 'bottom', 'inline-start', 'inline-end'),
+      direction: fc.constantFrom<'ltr' | 'rtl'>('ltr', 'rtl'),
+      safeInset: fc.constantFrom(0, 16),
+      reason: fc.constantFrom<EdgeIntent['reason']>('valid', 'valid', 'valid', 'outside_zone', 'wrong_direction', 'two_finger_abort'),
+      travel: fc.integer({ min: 48, max: 110 }),
+      upDrift: fc.integer({ min: 0, max: 6 }),
+    })
+    .map((cfg) => {
+      const phys =
+        cfg.edge === 'inline-start'
+          ? cfg.direction === 'rtl'
+            ? 'right'
+            : 'left'
+          : cfg.edge === 'inline-end'
+            ? cfg.direction === 'rtl'
+              ? 'left'
+              : 'right'
+            : cfg.edge;
+
+      const midX = Math.round(width * 0.5);
+      const midY = Math.round(height * 0.5);
+      const inset = cfg.safeInset;
+
+      let startX = midX;
+      let startY = midY;
+      let dirX = 0;
+      let dirY = 0;
+      if (phys === 'left') {
+        startX = cfg.reason === 'outside_zone' ? inset + edgeWidthPx + 24 : inset + 10;
+        dirX = 1;
+      } else if (phys === 'right') {
+        startX = cfg.reason === 'outside_zone' ? width - inset - edgeWidthPx - 24 : width - inset - 10;
+        dirX = -1;
+      } else if (phys === 'top') {
+        startY = cfg.reason === 'outside_zone' ? inset + edgeWidthPx + 24 : inset + 10;
+        dirY = 1;
+      } else {
+        startY = cfg.reason === 'outside_zone' ? height - inset - edgeWidthPx - 24 : height - inset - 10;
+        dirY = -1;
+      }
+
+      // Wrong direction pulls orthogonally along the edge rather than inward
+      const moveDx = cfg.reason === 'wrong_direction' ? dirY * cfg.travel : dirX * cfg.travel;
+      const moveDy = cfg.reason === 'wrong_direction' ? dirX * cfg.travel : dirY * cfg.travel;
+
+      const actions: TraceAction[] = [{ kind: 'down', id: 1, x: startX, y: startY, pointerType: 'touch' }];
+      const steps = 5;
+      for (let i = 1; i <= steps; i++) {
+        actions.push({ kind: 'wait', ms: stepMs });
+        actions.push({
+          kind: 'move',
+          id: 1,
+          x: startX + (moveDx * i) / steps,
+          y: startY + (moveDy * i) / steps,
+          pointerType: 'touch',
+        });
+        if (cfg.reason === 'two_finger_abort' && i === 3) {
+          actions.push({ kind: 'down', id: 2, x: midX, y: midY, pointerType: 'touch' });
+          actions.push({ kind: 'wait', ms: stepMs });
+          actions.push({ kind: 'up', id: 2, x: midX, y: midY, pointerType: 'touch' });
+          actions.push({ kind: 'up', id: 1, x: startX + (moveDx * i) / steps, y: startY + (moveDy * i) / steps, pointerType: 'touch' });
+          return {
+            edge: cfg.edge,
+            direction: cfg.direction,
+            safeInset: cfg.safeInset,
+            width,
+            height,
+            positive: false,
+            reason: cfg.reason,
+            actions,
+          };
+        }
+      }
+      actions.push({ kind: 'wait', ms: stepMs });
+      // Include slight finger drift on liftoff to verify INV-8 (sum(delta) === ended.total)
+      actions.push({
+        kind: 'up',
+        id: 1,
+        x: startX + moveDx + dirX * cfg.upDrift,
+        y: startY + moveDy + dirY * cfg.upDrift,
+        pointerType: 'touch',
+      });
+
+      return {
+        edge: cfg.edge,
+        direction: cfg.direction,
+        safeInset: cfg.safeInset,
+        width,
+        height,
+        positive: cfg.reason === 'valid',
+        reason: cfg.reason,
+        actions,
+      };
+    });
+}
+
+export interface PhysicsMotionIntent {
+  readonly boundX: number;
+  readonly rubberDim: number;
+  readonly overPullPx: number;
+  readonly reboundAdvanceFrames: number;
+  readonly catchStepPx: number;
+  readonly flingVelocity: number;
+  readonly snapStops: readonly number[] | null;
+}
+
+/** Real-life overscroll -> release -> mid-rebound re-grab -> drag -> fling -> settle generator for `withPhysics`/`createMotion`. */
+export function arbPhysicsMotionIntent(): fc.Arbitrary<PhysicsMotionIntent> {
+  return fc.record({
+    boundX: fc.integer({ min: 80, max: 200 }),
+    rubberDim: fc.integer({ min: 40, max: 120 }),
+    overPullPx: fc.integer({ min: 40, max: 180 }),
+    reboundAdvanceFrames: fc.integer({ min: 1, max: 4 }),
+    catchStepPx: fc.integer({ min: 1, max: 12 }),
+    flingVelocity: fc.integer({ min: -2400, max: 2400 }),
+    snapStops: fc.constantFrom<readonly number[] | null>(null, [-100, 0, 100], [-80, 0, 80]),
+  });
+}

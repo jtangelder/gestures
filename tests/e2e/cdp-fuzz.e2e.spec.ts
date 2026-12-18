@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import { fuzzOptions, resolveFuzzRuns } from '../fuzz/config.js';
 import {
   arbChaoticTrace,
+  arbEdgeIntent,
   arbHoldIntent,
   arbLongMultiTouchSessionIntent,
   arbPanIntent,
@@ -11,6 +12,7 @@ import {
   arbRotateIntent,
   arbSwipeIntent,
   arbTapIntent,
+  arbTransformSessionIntent,
 } from '../fuzz/generators.js';
 import {
   getGesturesBrowserBundle,
@@ -33,13 +35,29 @@ interface CollectStageResult {
   readonly touchAction: string;
 }
 
+interface TransformReadResult {
+  readonly state: { readonly x: number; readonly y: number; readonly scale: number; readonly rotationRad: number };
+  readonly stageRect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+  readonly cardRect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number };
+}
+
 const HARNESS_STAGE_SCRIPT = `
 (() => {
-  const CONTINUOUS = new Set(['pan', 'pinch', 'rotate', 'quick-scale', 'transform', 'hold']);
+  const CONTINUOUS = new Set(['pan', 'edge', 'pinch', 'rotate', 'quick-scale', 'transform', 'hold']);
   let handle = null;
+  let xMotion = null;
+  let xState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
+  let xCard = null;
   let events = [];
   let violations = [];
   let activeLifecycles = new Set();
+  let deltaAccum = new Map();
+
+  function renderCard() {
+    if (!xCard) return;
+    xCard.style.transform =
+      'translate3d(' + xState.x + 'px, ' + xState.y + 'px, 0) scale(' + xState.scale + ') rotate(' + xState.rotationRad + 'rad)';
+  }
 
   function checkFinite(label, obj) {
     if (!obj || typeof obj !== 'object') return;
@@ -53,27 +71,66 @@ const HARNESS_STAGE_SCRIPT = `
   }
 
   function recordEmit(ev) {
+    const baseKind = ev.kind.startsWith('physics:') ? ev.kind.slice(8) : ev.kind;
     const label = ev.kind + ':' + ev.state;
-    if (!ev.isTrusted) {
+    const p = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
+    const isSemanticOneShot = p.modality === 'semantic' && ev.state === 'changed';
+    if (!isSemanticOneShot && !ev.isTrusted) {
       violations.push(label + ': expected isTrusted=true');
     }
     checkFinite(label, ev.payload);
-    const p = ev.payload && typeof ev.payload === 'object' ? ev.payload : {};
-    if (CONTINUOUS.has(ev.kind) && p.modality !== 'semantic') {
+    if (baseKind === 'transform' && (ev.state === 'began' || ev.state === 'changed' || ev.state === 'ended')) {
+      const deg = Number(p.rotationDeg);
+      const rad = Number(p.rotationRad);
+      if (!Number.isFinite(deg) || Math.abs(deg - rad * (180 / Math.PI)) > 1e-3) {
+        violations.push(label + ': rotationDeg mismatch (' + deg + ' vs ' + (rad * 180 / Math.PI) + ')');
+      }
+    }
+    if (CONTINUOUS.has(baseKind) && !isSemanticOneShot) {
       if (ev.state === 'began') {
         if (activeLifecycles.has(ev.recognizerId)) {
           violations.push(label + ': duplicate began');
         }
         activeLifecycles.add(ev.recognizerId);
+        const dx = typeof p.deltaX === 'number' ? p.deltaX : 0;
+        const dy = typeof p.deltaY === 'number' ? p.deltaY : 0;
+        const dScale = typeof p.deltaScale === 'number' && p.deltaScale > 0 ? p.deltaScale : 1;
+        const dRot = typeof p.deltaRotationRad === 'number' ? p.deltaRotationRad : 0;
+        const initX = baseKind === 'transform' ? Number(p.x) - dx : 0;
+        const initY = baseKind === 'transform' ? Number(p.y) - dy : 0;
+        const initScale = baseKind === 'transform' ? (dScale > 0 ? Number(p.scale) / dScale : Number(p.scale)) : 1;
+        const initRot = baseKind === 'transform' ? Number(p.rotationRad) - dRot : 0;
+        const acc = { dx, dy, scale: dScale, rot: dRot, initX, initY, initScale, initRot };
+        deltaAccum.set(ev.recognizerId, acc);
+        checkDeltaAccum(baseKind, label, p, acc);
       } else if (ev.state === 'changed') {
         if (!activeLifecycles.has(ev.recognizerId)) {
           violations.push(label + ': changed without began');
+        }
+        const acc = deltaAccum.get(ev.recognizerId);
+        if (acc) {
+          if (typeof p.deltaX === 'number') acc.dx += p.deltaX;
+          if (typeof p.deltaY === 'number') acc.dy += p.deltaY;
+          if (typeof p.deltaScale === 'number' && p.deltaScale > 0) acc.scale *= p.deltaScale;
+          if (typeof p.deltaRotationRad === 'number') acc.rot += p.deltaRotationRad;
+          checkDeltaAccum(baseKind, label, p, acc);
         }
       } else if (ev.state === 'ended' || ev.state === 'cancelled') {
         if (!activeLifecycles.has(ev.recognizerId)) {
           violations.push(label + ': ' + ev.state + ' without began');
         }
+        if (ev.state === 'ended') {
+          const acc = deltaAccum.get(ev.recognizerId);
+          if (acc) {
+            if (typeof p.deltaX === 'number') acc.dx += p.deltaX;
+            if (typeof p.deltaY === 'number') acc.dy += p.deltaY;
+            if (typeof p.deltaScale === 'number' && p.deltaScale > 0) acc.scale *= p.deltaScale;
+            if (typeof p.deltaRotationRad === 'number') acc.rot += p.deltaRotationRad;
+            checkDeltaAccum(baseKind, label, p, acc);
+          }
+        }
         activeLifecycles.delete(ev.recognizerId);
+        deltaAccum.delete(ev.recognizerId);
       }
     }
     events.push({
@@ -84,15 +141,110 @@ const HARNESS_STAGE_SCRIPT = `
     });
   }
 
+  function checkDeltaAccum(baseKind, label, p, acc) {
+    if (baseKind === 'pan' || baseKind === 'edge') {
+      if (Math.abs(acc.dx - Number(p.totalX)) > 1e-2 || Math.abs(acc.dy - Number(p.totalY)) > 1e-2) {
+        violations.push('INV-8 (' + label + '): sum(delta)=(' + acc.dx.toFixed(3) + ',' + acc.dy.toFixed(3) + ') != total=(' + p.totalX + ',' + p.totalY + ')');
+      }
+    } else if (baseKind === 'pinch') {
+      const s = Number(p.scale);
+      if (Math.abs(acc.scale - s) > 1e-2 * Math.max(1, s)) {
+        violations.push('INV-8 (' + label + '): prod(deltaScale)=' + acc.scale.toFixed(4) + ' != scale=' + s.toFixed(4));
+      }
+    } else if (baseKind === 'rotate') {
+      const r = Number(p.rotationRad);
+      if (Math.abs(acc.rot - r) > 1e-2) {
+        violations.push('INV-8 (' + label + '): sum(deltaRot)=' + acc.rot.toFixed(4) + ' != rot=' + r.toFixed(4));
+      }
+    } else if (baseKind === 'quick-scale') {
+      const s = Number(p.scale);
+      if (Math.abs(acc.dy - Number(p.totalY)) > 1e-2 || Math.abs(acc.scale - s) > 1e-2 * Math.max(1, s)) {
+        violations.push('INV-8 (' + label + '): quick-scale mismatch');
+      }
+    } else if (baseKind === 'transform') {
+      const s = Number(p.scale);
+      if (
+        Math.abs(acc.initX + acc.dx - Number(p.x)) > 1e-2 ||
+        Math.abs(acc.initY + acc.dy - Number(p.y)) > 1e-2 ||
+        Math.abs(acc.initScale * acc.scale - s) > 1e-2 * Math.max(1, s) ||
+        Math.abs(acc.initRot + acc.rot - Number(p.rotationRad)) > 1e-2
+      ) {
+        violations.push('INV-8 (' + label + '): transform delta mismatch');
+      }
+    }
+  }
+
   window.__STAGE = {
     mount(cfg) {
       if (handle) { handle.dispose(); handle = null; }
+      if (xMotion) { xMotion.dispose(); xMotion = null; }
+      xCard = null;
       events = [];
       violations = [];
       activeLifecycles = new Set();
+      deltaAccum = new Map();
 
       const el = document.querySelector(cfg.selector || '#box');
-      const { core, recognizers, dom } = window.__G;
+      if (el) el.dir = cfg.dir || 'ltr';
+      const { core, recognizers, dom, domProjectors, physicsMotion } = window.__G;
+
+      if (cfg.preset === 'transformCard') {
+        xCard = document.querySelector('#card');
+        xState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
+        renderCard();
+        let gestures;
+        if (cfg.mode === 'physics') {
+          xMotion = physicsMotion.createMotion({
+            decay: false,
+            onUpdate: (s) => {
+              xState = { x: s.x, y: s.y, scale: s.scale, rotationRad: s.rotationRad };
+              renderCard();
+            },
+          });
+          gestures = physicsMotion.withPhysics(
+            recognizers.transform({
+              id: 'xform',
+              origin: cfg.origin || 'center',
+              minScale: 0.2,
+              maxScale: 10,
+            }),
+            xMotion,
+          );
+        } else {
+          gestures = recognizers.transform({
+            id: 'xform',
+            origin: cfg.origin || 'center',
+            minScale: 0.2,
+            maxScale: 10,
+            getState: () => xState,
+            onChange: (p) => {
+              xState = { x: p.x, y: p.y, scale: p.scale, rotationRad: p.rotationRad };
+              renderCard();
+            },
+            onEnd: (p) => {
+              xState = { x: p.x, y: p.y, scale: p.scale, rotationRad: p.rotationRad };
+              renderCard();
+            },
+          });
+        }
+        handle = dom.attachSurface(el, {
+          projector: domProjectors.elementProjector(el),
+          plugins: [dom.rafSchedulePlugin()],
+          gestures,
+          onEmit: recordEmit,
+        });
+        return { touchAction: getComputedStyle(el).touchAction };
+      }
+
+      if (cfg.preset === 'edge') {
+        handle = dom.attachSurface(el, {
+          projector: domProjectors.elementProjector(el),
+          gestures: recognizers.edge(cfg.opts || {}),
+          onEmit: recordEmit,
+        });
+        return { touchAction: getComputedStyle(el).touchAction };
+      }
+
       let gestures;
       if (cfg.preset === 'full') {
         gestures = core.race(
@@ -132,11 +284,34 @@ const HARNESS_STAGE_SCRIPT = `
       });
       return { touchAction: getComputedStyle(el).touchAction };
     },
+    resetTransform() {
+      if (xMotion) {
+        xMotion.jumpTo({ x: 0, y: 0, scale: 1, rotationRad: 0 });
+      } else {
+        xState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
+        renderCard();
+      }
+    },
+    triggerZoom(scaleFactor) {
+      if (handle) handle.trigger({ action: 'zoom', scaleFactor });
+    },
+    async readTransform() {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      const stageEl = handle ? handle.element : document.querySelector('#stage');
+      const sr = stageEl.getBoundingClientRect();
+      const cr = xCard ? xCard.getBoundingClientRect() : sr;
+      return {
+        state: { ...xState },
+        stageRect: { left: sr.left, top: sr.top, width: sr.width, height: sr.height },
+        cardRect: { left: cr.left, top: cr.top, width: cr.width, height: cr.height },
+      };
+    },
     clear() {
       if (handle && handle.session.isActive) handle.session.cancelAll('reconfigured');
       events = [];
       violations = [];
       activeLifecycles = new Set();
+      deltaAccum = new Map();
     },
     async collect(waitQuiescentMs = 420) {
       const deadline = performance.now() + waitQuiescentMs;
@@ -156,6 +331,8 @@ const HARNESS_STAGE_SCRIPT = `
     },
     dispose() {
       if (handle) { handle.dispose(); handle = null; }
+      if (xMotion) { xMotion.dispose(); xMotion = null; }
+      xCard = null;
     },
   };
 })();
@@ -168,8 +345,8 @@ test.beforeAll(async () => {
 });
 
 test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () => {
-  test('fuzzes randomized real-browser intents across all 7 recognizers via reused CDPSession', async ({ page }) => {
-    const runs = resolveFuzzRuns(14, true);
+  test('fuzzes randomized real-browser intents across all 8 recognizers via reused CDPSession', async ({ page }) => {
+    const runs = resolveFuzzRuns(16, true);
     test.setTimeout(Math.max(60_000, runs * 2_500));
 
     await page.setViewportSize({ width: 420, height: 520 });
@@ -194,6 +371,9 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         arbRotateIntent({ stepMs: 14, maxSweep: 160 }).map((intent) => ({ kind: 'rotate' as const, intent })),
         arbQuickScaleIntent({ pointerTypes: ['touch', 'mouse'], stepMs: 14 })
           .map((intent) => ({ kind: 'quickScale' as const, intent })),
+        arbEdgeIntent({ width: 320, height: 320, stepMs: 14 })
+          .filter((i) => i.safeInset === 0)
+          .map((intent) => ({ kind: 'edge' as const, intent })),
       );
 
       await fc.assert(
@@ -232,10 +412,20 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
                 opts: { minAngleDeg: 6, arcSlopPx: 10 },
               }),
             );
-          } else {
+          } else if (scenario.kind === 'quickScale') {
             await page.evaluate(
               (opts) => (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({ preset: 'quickScale', opts }),
               { sensitivity: scenario.intent.sensitivity },
+            );
+          } else {
+            await page.evaluate(
+              ({ edge, dir }) =>
+                (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({
+                  preset: 'edge',
+                  dir,
+                  opts: { edge, edgeWidthPx: 28, slopPx: 8 },
+                }),
+              { edge: scenario.intent.edge, dir: scenario.intent.direction },
             );
           }
 
@@ -315,6 +505,19 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
                 }
               } else {
                 expect(ofState('quick-scale', 'began')).toHaveLength(0);
+              }
+              break;
+            case 'edge':
+              if (scenario.intent.positive) {
+                expect(ofState('edge', 'began')).toHaveLength(1);
+                expect(ofState('edge', 'ended')).toHaveLength(1);
+              } else if (scenario.intent.reason === 'two_finger_abort') {
+                expect(ofState('edge', 'ended')).toHaveLength(0);
+                if (ofState('edge', 'began').length > 0) {
+                  expect(ofState('edge', 'cancelled')).toHaveLength(1);
+                }
+              } else {
+                expect(ofState('edge', 'began')).toHaveLength(0);
               }
               break;
           }
@@ -528,6 +731,136 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         }),
         fuzzOptions(runs, { cdp: true, seedOffset: 104 }),
       );
+    } finally {
+      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
+      await cdp.detach();
+    }
+  });
+
+  test('fuzzes real-life 2D transform() & withPhysics(transform()) on a CSS-transformed DOM card (Sticky-Finger, centered zero-drift, resets, INV-8)', async ({
+    page,
+  }) => {
+    const runs = resolveFuzzRuns(8, true);
+    test.setTimeout(Math.max(60_000, runs * 4_000));
+
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.setViewportSize({ width: 820, height: 600 });
+    await page.setContent(`
+      <div id="stage" style="width:600px;height:400px;margin:24px auto;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#f1f5f9;">
+        <div id="card" style="width:180px;height:120px;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;will-change:transform;">Card</div>
+      </div>
+    `);
+    await page.addScriptTag({ content: bundleJs });
+    await page.addScriptTag({ content: HARNESS_STAGE_SCRIPT });
+
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.constantFrom<'direct' | 'physics'>('direct', 'physics'),
+          arbTransformSessionIntent({ minStrokes: 2, maxStrokes: 3, stepMs: 14 }).filter(
+            (i) => i.originMode === 'center',
+          ),
+          async (mode, intent) => {
+            await page.evaluate(
+              ({ w, h, m }) => {
+                const st = document.getElementById('stage') as HTMLElement;
+                st.style.width = `${w}px`;
+                st.style.height = `${h}px`;
+                (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({
+                  selector: '#stage',
+                  preset: 'transformCard',
+                  mode: m,
+                  origin: 'center',
+                });
+              },
+              { w: intent.width, h: intent.height, m: mode },
+            );
+
+            for (const stroke of intent.strokes) {
+              await page.evaluate(() => (window as unknown as { __STAGE: { clear(): void } }).__STAGE.clear());
+              if (stroke.resetBefore) {
+                await page.evaluate(() =>
+                  (window as unknown as { __STAGE: { resetTransform(): void } }).__STAGE.resetTransform(),
+                );
+              }
+              const before = await page.evaluate(() =>
+                (window as unknown as { __STAGE: { readTransform(): Promise<TransformReadResult> } }).__STAGE.readTransform(),
+              );
+              const ox = before.stageRect.width * 0.5;
+              const oy = before.stageRect.height * 0.5;
+              const beforeDomCX = before.cardRect.left + before.cardRect.width * 0.5 - before.stageRect.left;
+              const beforeDomCY = before.cardRect.top + before.cardRect.height * 0.5 - before.stageRect.top;
+
+              // Local element point pinned under initial focal coordinates before stroke
+              const dx0 = stroke.startFocalX - (ox + before.state.x);
+              const dy0 = stroke.startFocalY - (oy + before.state.y);
+              const c0 = Math.cos(-before.state.rotationRad);
+              const s0 = Math.sin(-before.state.rotationRad);
+              const localU = (dx0 * c0 - dy0 * s0) / before.state.scale;
+              const localV = (dx0 * s0 + dy0 * c0) / before.state.scale;
+
+              if (stroke.kind === 'semantic_zoom') {
+                await page.evaluate(
+                  (sf) => (window as unknown as { __STAGE: { triggerZoom(f: number): void } }).__STAGE.triggerZoom(sf),
+                  stroke.expectedScaleRatio,
+                );
+              } else {
+                await runCdpTrace(cdp, page, '#stage', stroke.actions, {
+                  settleMs: stroke.kind === 'wheel_zoom' ? 180 : 40,
+                });
+              }
+
+              const res = await page.evaluate(() =>
+                (window as unknown as { __STAGE: { collect(m: number): Promise<CollectStageResult> } }).__STAGE.collect(450),
+              );
+              const after = await page.evaluate(() =>
+                (window as unknown as { __STAGE: { readTransform(): Promise<TransformReadResult> } }).__STAGE.readTransform(),
+              );
+
+              expect(res.violations).toEqual([]);
+              expect(res.isActive).toBe(false);
+
+              const afterDomCX = after.cardRect.left + after.cardRect.width * 0.5 - after.stageRect.left;
+              const afterDomCY = after.cardRect.top + after.cardRect.height * 0.5 - after.stageRect.top;
+
+              // 1. Rendered CSS DOM center must match logical transform state
+              expect(Math.abs(afterDomCX - (ox + after.state.x))).toBeLessThan(1.5);
+              expect(Math.abs(afterDomCY - (oy + after.state.y))).toBeLessThan(1.5);
+
+              // 2. Real-browser Sticky-Finger focal invariant (accounts for integer CDP touch rounding)
+              const c1 = Math.cos(after.state.rotationRad);
+              const s1 = Math.sin(after.state.rotationRad);
+              const pinnedX = ox + after.state.x + (localU * c1 - localV * s1) * after.state.scale;
+              const pinnedY = oy + after.state.y + (localU * s1 + localV * c1) * after.state.scale;
+              expect(Math.abs(pinnedX - stroke.endFocalX)).toBeLessThan(4.5);
+              expect(Math.abs(pinnedY - stroke.endFocalY)).toBeLessThan(4.5);
+
+              // 3. Real DOM center pinning invariants per gesture type
+              if (stroke.kind === 'centered_pinch_rotate') {
+                expect(Math.abs(after.state.x)).toBeLessThan(3.0);
+                expect(Math.abs(after.state.y)).toBeLessThan(3.0);
+                expect(Math.abs(afterDomCX - ox)).toBeLessThan(3.0);
+                expect(Math.abs(afterDomCY - oy)).toBeLessThan(3.0);
+                expect(Math.abs(after.state.scale - stroke.expectedScaleRatio)).toBeLessThan(0.15);
+              } else if (stroke.kind === 'pan1f') {
+                expect(Math.abs((afterDomCX - beforeDomCX) - (stroke.endFocalX - stroke.startFocalX))).toBeLessThan(3.0);
+                expect(Math.abs((afterDomCY - beforeDomCY) - (stroke.endFocalY - stroke.startFocalY))).toBeLessThan(3.0);
+              } else if (stroke.kind === 'wheel_zoom') {
+                if (stroke.expectedScaleRatio > 1) {
+                  expect(after.state.scale).toBeGreaterThan(before.state.scale);
+                } else {
+                  expect(after.state.scale).toBeLessThan(before.state.scale);
+                }
+              }
+            }
+          },
+        ),
+        fuzzOptions(runs, { cdp: true, seedOffset: 105 }),
+      );
+      expect(pageErrors).toEqual([]);
     } finally {
       await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
       await cdp.detach();

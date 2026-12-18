@@ -50,6 +50,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   let phase: 'idle' | 'possible' | 'active' = 'idle';
   let startSpan = 0;
   let lastScale = 1;
+  let emittedScale = 1;
   let lastFocalX = 0;
   let lastFocalY = 0;
   let indirectActive = false;
@@ -61,6 +62,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     phase = 'idle';
     startSpan = 0;
     lastScale = 1;
+    emittedScale = 1;
     lastFocalX = lastFocalY = 0;
     indirectActive = false;
     indirectPossible = false;
@@ -112,6 +114,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         if (frame.action === 'zoom' && cfg.acceptSemantic !== false) {
           const factor = Number.isFinite(frame.scaleFactor) && frame.scaleFactor > 0 ? frame.scaleFactor : 1;
           lastScale *= factor;
+          if (phase === 'active') emittedScale *= factor;
           return {
             state: 'changed',
             payload: {
@@ -146,8 +149,9 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
             if (phase === 'possible') phase = 'idle';
             return { state: wasPossible ? 'failed' : 'idle' };
           }
-          const dScale = Number.isFinite(frame.deltaScale) && frame.deltaScale > 0 ? frame.deltaScale : 1;
-          const endScale = Number.isFinite(frame.scale) && frame.scale > 0 ? frame.scale : lastScale * dScale;
+          const rawDScale = Number.isFinite(frame.deltaScale) && frame.deltaScale > 0 ? frame.deltaScale : 1;
+          const endScale = Number.isFinite(frame.scale) && frame.scale > 0 ? frame.scale : lastScale * rawDScale;
+          const dScale = emittedScale > 0 ? endScale / emittedScale : 1;
           const trusted = streamTrusted && frame.isTrusted;
           const payload: PinchPayload = {
             scale: endScale,
@@ -185,6 +189,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         indirectActive = true;
         indirectPossible = false;
         phase = 'active';
+        const dScale = emittedScale > 0 ? frame.scale / emittedScale : frame.deltaScale;
+        emittedScale = frame.scale;
         lastScale = frame.scale;
         lastFocalX = frame.x;
         lastFocalY = frame.y;
@@ -192,7 +198,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           state: first ? 'began' : 'changed',
           payload: {
             scale: frame.scale,
-            deltaScale: frame.deltaScale,
+            deltaScale: dScale,
             focalX: frame.x,
             focalY: frame.y,
             span: 0,
@@ -243,11 +249,13 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           }
           phase = 'active';
           for (const c of frame.active) ctx.requestCapture(c.epoch);
+          const deltaScale = emittedScale > 0 ? snap.rmsScale / emittedScale : snap.rmsScale;
+          emittedScale = snap.rmsScale;
           return {
             state: 'began',
             payload: {
               scale: snap.rmsScale,
-              deltaScale: snap.deltaRmsScale,
+              deltaScale,
               focalX: snap.centroidX,
               focalY: snap.centroidY,
               span: snap.span,
@@ -259,11 +267,13 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
             },
           };
         }
+        const deltaScale = emittedScale > 0 ? snap.rmsScale / emittedScale : snap.deltaRmsScale;
+        emittedScale = snap.rmsScale;
         return {
           state: 'changed',
           payload: {
             scale: snap.rmsScale,
-            deltaScale: snap.deltaRmsScale,
+            deltaScale,
             focalX: snap.centroidX,
             focalY: snap.centroidY,
             span: snap.span,

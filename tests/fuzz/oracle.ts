@@ -14,8 +14,21 @@ export interface RecordedEmit {
   readonly snapshot: Record<string, unknown>;
 }
 
-const CONTINUOUS_KINDS = new Set(['pan', 'pinch', 'rotate', 'quick-scale', 'transform', 'hold']);
+const CONTINUOUS_KINDS = new Set(['pan', 'pinch', 'rotate', 'quick-scale', 'transform', 'hold', 'edge']);
 const DISCRETE_KINDS = new Set(['tap', 'swipe']);
+
+interface DeltaAccum {
+  startX: number;
+  startY: number;
+  startScale: number;
+  startRot: number;
+  sumDx: number;
+  sumDy: number;
+  prodScale: number;
+  sumDRot: number;
+}
+
+const RAD_TO_DEG = 180 / Math.PI;
 
 function cloneFlatSnapshot(payload: unknown): Record<string, unknown> {
   if (!payload || typeof payload !== 'object') return { __primitive: payload };
@@ -60,19 +73,21 @@ export interface OracleOptions {
 }
 
 /**
- * Multi-layer continuous invariant oracle for `@gestures/core` `GestureSession` (Ch. 37 `INV-1`–`INV-7`):
+ * Multi-layer continuous invariant oracle for `@gestures/core` `GestureSession` (Ch. 37 `INV-1`–`INV-8`):
  * 1. Finite numeric bounds & velocity hypot consistency (`INV-6`)
- * 2. Scoped payload field isolation (no leaked fields across recognizer kinds)
+ * 2. Scoped payload field isolation across all recognizer kinds (including `transform` and `edge`)
  * 3. Strict FSM lifecycle grammar (`began -> changed* -> ended|cancelled`, zero post-dispose emits — `INV-3`)
  * 4. Pairwise combinator exclusivity & sequence validation
  * 5. Zero `(0, 0)` teleportation on browser-zeroed `pointercancel` (`INV-4`)
  * 6. Post-emit payload immutability, active-contact quiescence (`INV-2`), rebase continuity (`INV-5`), and lifecycle teardown (`INV-7`)
+ * 7. Incremental-to-cumulative continuity (`INV-8`: `sum(delta) === total`, `prod(deltaScale) === scale`, `rotationDeg === rad * 180/pi`)
  */
 export class GestureOracle {
   readonly records: RecordedEmit[] = [];
   readonly violations: string[] = [];
   readonly #activeContinuous = new Map<RecognizerId, string>();
   readonly #lastActiveCoords = new Map<RecognizerId, { x: number; y: number }>();
+  readonly #deltaAccum = new Map<RecognizerId, DeltaAccum>();
   readonly #plan: CompiledGesturePlan;
   readonly #indexById = new Map<RecognizerId, number>();
   readonly #allowMidEmitInterrupt: boolean;
@@ -96,6 +111,7 @@ export class GestureOracle {
     this.#disposed = false;
     this.#activeContinuous.clear();
     this.#lastActiveCoords.clear();
+    this.#deltaAccum.clear();
   }
 
   /** Pass as `onEmit` (or invoke from `onEmit`) on `GestureSession`. */
@@ -139,7 +155,7 @@ export class GestureOracle {
         this.violations.push(`${label}: negative pointers=${p['pointers']}`);
       }
 
-      // Layer 2: Scoped payload isolation across recognizer kinds
+      // Layer 2: Scoped payload isolation across all recognizer kinds
       if (ev.kind === 'tap') {
         if (typeof p['taps'] !== 'number' || p['taps'] < 1) this.violations.push(`${label}: invalid taps`);
         if ('scale' in p || 'rotationRad' in p || 'direction' in p) {
@@ -151,6 +167,21 @@ export class GestureOracle {
         }
         if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
           this.violations.push(`${label}: leaked non-pan fields`);
+        }
+      } else if (ev.kind === 'edge') {
+        if (
+          typeof p['deltaX'] !== 'number' ||
+          typeof p['deltaY'] !== 'number' ||
+          typeof p['totalX'] !== 'number' ||
+          typeof p['totalY'] !== 'number' ||
+          typeof p['progress'] !== 'number' ||
+          p['progress'] < 0 ||
+          p['progress'] > 1
+        ) {
+          this.violations.push(`${label}: invalid edge payload fields`);
+        }
+        if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
+          this.violations.push(`${label}: leaked non-edge fields`);
         }
       } else if (ev.kind === 'swipe') {
         if (!['left', 'right', 'up', 'down'].includes(String(p['direction']))) {
@@ -169,9 +200,32 @@ export class GestureOracle {
       } else if (ev.kind === 'rotate') {
         if (typeof p['rotationRad'] !== 'number' || typeof p['rotationDeg'] !== 'number') {
           this.violations.push(`${label}: missing rotate angles`);
+        } else if (Math.abs(p['rotationDeg'] - p['rotationRad'] * RAD_TO_DEG) > 1e-4) {
+          this.violations.push(`${label}: rotationDeg=${p['rotationDeg']} inconsistent with rotationRad=${p['rotationRad']}`);
         }
         if ('scale' in p || 'taps' in p || 'direction' in p) {
           this.violations.push(`${label}: leaked non-rotate fields`);
+        }
+      } else if (ev.kind === 'transform') {
+        if (
+          typeof p['x'] !== 'number' ||
+          typeof p['y'] !== 'number' ||
+          typeof p['scale'] !== 'number' ||
+          typeof p['rotationRad'] !== 'number' ||
+          typeof p['rotationDeg'] !== 'number' ||
+          typeof p['deltaX'] !== 'number' ||
+          typeof p['deltaY'] !== 'number' ||
+          typeof p['deltaScale'] !== 'number' ||
+          typeof p['deltaRotationRad'] !== 'number' ||
+          typeof p['focalX'] !== 'number' ||
+          typeof p['focalY'] !== 'number'
+        ) {
+          this.violations.push(`${label}: missing transform fields`);
+        } else if (Math.abs(p['rotationDeg'] - p['rotationRad'] * RAD_TO_DEG) > 1e-4) {
+          this.violations.push(`${label}: rotationDeg=${p['rotationDeg']} inconsistent with rotationRad=${p['rotationRad']}`);
+        }
+        if ('taps' in p || 'direction' in p) {
+          this.violations.push(`${label}: leaked non-transform fields`);
         }
       } else if (ev.kind === 'quick-scale') {
         if (typeof p['scale'] !== 'number' || typeof p['deltaY'] !== 'number') {
@@ -208,10 +262,14 @@ export class GestureOracle {
         );
       }
       this.#lastActiveCoords.delete(ev.recognizerId);
+      this.#deltaAccum.delete(ev.recognizerId);
     }
 
-    // Layer 3 (INV-3): Strict FSM lifecycle grammar
-    const isSemanticOneShot = p?.['modality'] === 'semantic';
+    // Layer 3 (INV-3): Strict FSM lifecycle grammar + Layer 7 (INV-8): Incremental <-> cumulative continuity
+    const isSemanticOneShot = p?.['modality'] === 'semantic' || p?.['deviceKind'] === 'semantic';
+    if (isSemanticOneShot && this.#activeContinuous.has(ev.recognizerId) && p && ev.state === 'changed') {
+      this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'changed', p);
+    }
     if (CONTINUOUS_KINDS.has(ev.kind) && !isSemanticOneShot) {
       if (ev.state === 'began') {
         if (this.#activeContinuous.has(ev.recognizerId)) {
@@ -235,16 +293,20 @@ export class GestureOracle {
           }
         }
         this.#activeContinuous.set(ev.recognizerId, ev.kind);
+        if (p) this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'began', p);
       } else if (ev.state === 'changed') {
         if (!this.#activeContinuous.has(ev.recognizerId)) {
           this.violations.push(`${label}: changed without prior began`);
         }
+        if (p) this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'changed', p);
       } else if (ev.state === 'ended' || ev.state === 'cancelled') {
         if (!this.#activeContinuous.has(ev.recognizerId)) {
           this.violations.push(`${label}: ${ev.state} without prior began`);
         }
+        if (ev.state === 'ended' && p) this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'ended', p);
         this.#activeContinuous.delete(ev.recognizerId);
         this.#lastActiveCoords.delete(ev.recognizerId);
+        this.#deltaAccum.delete(ev.recognizerId);
       }
     } else if (DISCRETE_KINDS.has(ev.kind)) {
       if (ev.state !== 'ended') {
@@ -252,6 +314,89 @@ export class GestureOracle {
       }
     }
   };
+
+  #checkDeltaContinuity(
+    kind: string,
+    id: RecognizerId,
+    label: string,
+    state: 'began' | 'changed' | 'ended',
+    p: Record<string, unknown>,
+  ): void {
+    const tol = 1e-3;
+    const dx = typeof p['deltaX'] === 'number' ? p['deltaX'] : 0;
+    const dy = typeof p['deltaY'] === 'number' ? p['deltaY'] : 0;
+    const dScale = typeof p['deltaScale'] === 'number' && p['deltaScale'] > 0 ? p['deltaScale'] : 1;
+    const dRot = typeof p['deltaRotationRad'] === 'number' ? p['deltaRotationRad'] : 0;
+
+    let acc = this.#deltaAccum.get(id);
+    if (state === 'began') {
+      const startX = kind === 'transform' && typeof p['x'] === 'number' ? p['x'] - dx : 0;
+      const startY = kind === 'transform' && typeof p['y'] === 'number' ? p['y'] - dy : 0;
+      const startScale = kind === 'transform' && typeof p['scale'] === 'number' ? p['scale'] / dScale : 1;
+      const startRot = kind === 'transform' && typeof p['rotationRad'] === 'number' ? p['rotationRad'] - dRot : 0;
+      acc = { startX, startY, startScale, startRot, sumDx: dx, sumDy: dy, prodScale: dScale, sumDRot: dRot };
+      this.#deltaAccum.set(id, acc);
+    } else if (acc) {
+      acc.sumDx += dx;
+      acc.sumDy += dy;
+      acc.prodScale *= dScale;
+      acc.sumDRot += dRot;
+    }
+    if (!acc) return;
+
+    if (kind === 'pan' || kind === 'edge') {
+      const tx = p['totalX'] as number;
+      const ty = p['totalY'] as number;
+      if (Math.abs(acc.sumDx - tx) > tol || Math.abs(acc.sumDy - ty) > tol) {
+        this.violations.push(
+          `INV-8 violation (${label}): sum(delta)=(${acc.sumDx.toFixed(4)}, ${acc.sumDy.toFixed(4)}) != total=(${tx.toFixed(4)}, ${ty.toFixed(4)})`,
+        );
+      }
+    } else if (kind === 'pinch') {
+      const s = p['scale'] as number;
+      if (Math.abs(acc.prodScale - s) > tol * Math.max(1, s)) {
+        this.violations.push(
+          `INV-8 violation (${label}): prod(deltaScale)=${acc.prodScale.toFixed(5)} != scale=${s.toFixed(5)}`,
+        );
+      }
+    } else if (kind === 'rotate') {
+      const r = p['rotationRad'] as number;
+      if (Math.abs(acc.sumDRot - r) > tol * Math.max(1, Math.abs(r))) {
+        this.violations.push(
+          `INV-8 violation (${label}): sum(deltaRotationRad)=${acc.sumDRot.toFixed(5)} != rotationRad=${r.toFixed(5)}`,
+        );
+      }
+    } else if (kind === 'quick-scale') {
+      const ty = p['totalY'] as number;
+      const s = p['scale'] as number;
+      if (Math.abs(acc.sumDy - ty) > tol) {
+        this.violations.push(`INV-8 violation (${label}): sum(deltaY)=${acc.sumDy.toFixed(4)} != totalY=${ty.toFixed(4)}`);
+      }
+      if (Math.abs(acc.prodScale - s) > tol * Math.max(1, s)) {
+        this.violations.push(`INV-8 violation (${label}): prod(deltaScale)=${acc.prodScale.toFixed(5)} != scale=${s.toFixed(5)}`);
+      }
+    } else if (kind === 'transform') {
+      const x = p['x'] as number;
+      const y = p['y'] as number;
+      const s = p['scale'] as number;
+      const r = p['rotationRad'] as number;
+      const expX = acc.startX + acc.sumDx;
+      const expY = acc.startY + acc.sumDy;
+      const expS = acc.startScale * acc.prodScale;
+      const expR = acc.startRot + acc.sumDRot;
+      if (Math.abs(expX - x) > tol * Math.max(1, Math.abs(x)) || Math.abs(expY - y) > tol * Math.max(1, Math.abs(y))) {
+        this.violations.push(
+          `INV-8 violation (${label}): x0+sum(delta)=(${expX.toFixed(4)}, ${expY.toFixed(4)}) != (${x.toFixed(4)}, ${y.toFixed(4)})`,
+        );
+      }
+      if (Math.abs(expS - s) > tol * Math.max(1, s)) {
+        this.violations.push(`INV-8 violation (${label}): s0*prod(deltaScale)=${expS.toFixed(5)} != scale=${s.toFixed(5)}`);
+      }
+      if (Math.abs(expR - r) > tol * Math.max(1, Math.abs(r))) {
+        this.violations.push(`INV-8 violation (${label}): r0+sum(deltaRot)=${expR.toFixed(5)} != rotationRad=${r.toFixed(5)}`);
+      }
+    }
+  }
 
   /** INV-5: Assert anchor-rebase continuity (adding/removing a finger without motion <= 0.001 px jump). */
   checkAnchorRebase(
@@ -290,6 +435,7 @@ export class GestureOracle {
   notifyExternalReset(): void {
     this.#activeContinuous.clear();
     this.#lastActiveCoords.clear();
+    this.#deltaAccum.clear();
   }
 
   ofKind(kind: string, state?: GestureSnapshot['state']): RecordedEmit[] {

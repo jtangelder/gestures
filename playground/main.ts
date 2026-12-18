@@ -253,7 +253,7 @@ function boot(): void {
   };
 
   const settleIfNotPersisting = (vx = 0, vy = 0) => {
-    if (!persist) {
+    if (!persist && activeContacts.length === 0) {
       stageCtrl.springTo({ tx: 0, ty: 0, scale: 1, rotDeg: 0 }, vx * 0.25, vy * 0.25);
     }
   };
@@ -578,14 +578,15 @@ function boot(): void {
     }
 
     if (cfg.panSimultaneousMulti && panRec && (pinchRec || rotateRec)) {
-      const simGroup: GestureNode[] = [panRec];
+      const rest: GestureNode[] = [];
       if (swipeRec && !swipePlaced) {
-        simGroup.push(swipeRec);
+        rest.push(swipeRec);
         swipePlaced = true;
       }
-      if (pinchRec) simGroup.push(pinchRec);
-      if (rotateRec) simGroup.push(rotateRec);
-      nodes.push(simultaneous(...simGroup));
+      if (pinchRec) rest.push(pinchRec);
+      if (rotateRec) rest.push(rotateRec);
+      const [second, ...more] = rest;
+      if (second) nodes.push(simultaneous(panRec, second, ...more));
     } else {
       if (panRec) {
         if (swipeRec && !swipePlaced) {
