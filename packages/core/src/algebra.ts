@@ -30,7 +30,7 @@ export interface CompiledGesturePlan {
  */
 export function compileGestureTree(root: GestureNode | readonly GestureNode[]): CompiledGesturePlan {
   const leaves: Recognizer<unknown>[] = [];
-  // Tracks active combinator ancestors (deleted on exit) and registered leaves/IDs (disjoint types)
+  // Tracks active combinator ancestors (objects, deleted on exit), registered leaves/IDs (objects/strings), and sequenced leaf indices (numbers)
   const seen = new Set<unknown>();
   const simultaneousWith: Set<number>[] = [];
   const blockedBy: Set<number>[] = [];
@@ -54,16 +54,22 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     const combinator = node.combinator;
 
     if (combinator === 'sequence') {
-      let prevNonEmpty: number[] | undefined;
+      let prevExits: number[] | undefined;
       for (const group of childGroups) {
-        if (prevNonEmpty) {
+        if (prevExits) {
           for (const leafIndex of group) {
             const preds = sequencePredecessors[leafIndex] as Set<number>;
-            // Never overwrite a deeper nested sequence()'s inner predecessor
-            if (!preds.size) prevNonEmpty.forEach((p) => preds.add(p));
+            // Wire only terminal exits of the previous step into entry leaves (never overwriting inner sequences)
+            if (!preds.size) {
+              for (const p of prevExits) {
+                preds.add(p);
+                seen.add(p);
+              }
+            }
           }
         }
-        if (group.length) prevNonEmpty = group;
+        // Exit leaves of a subtree are precisely those with no outgoing sequence edge inside it
+        if (group.length) prevExits = group.filter((i) => !seen.has(i));
       }
     } else if (combinator !== 'race') {
       // Pairwise relation across sibling subtrees: symmetric for simultaneous, priority-ordered for exclusive

@@ -189,11 +189,10 @@ export class GestureSession {
     const hasLive = () => states.some(isLive);
     const currentTime = () => (lastTime = Math.max(lastTime, clock.now() + clockOffset));
     const minContactsOf = (slot: number) => (leaves[slot] as Recognizer<unknown>).policy.minContacts ?? 1;
+    const hasSeqAnc = (node: number, target: number): boolean =>
+      [...(seqPreds[node] as ReadonlySet<number>)].some((p) => p === target || hasSeqAnc(p, target));
     const isCompeting = (a: number, b: number) =>
-      a !== b &&
-      !(simultaneousWith[a] as ReadonlySet<number>).has(b) &&
-      !(seqPreds[a] as ReadonlySet<number>).has(b) &&
-      !(seqPreds[b] as ReadonlySet<number>).has(a);
+      a !== b && !(simultaneousWith[a] as ReadonlySet<number>).has(b) && !hasSeqAnc(a, b) && !hasSeqAnc(b, a);
 
     const hasBlocker = (slot: number, predicate: (state: RecognizerState | undefined) => boolean) =>
       [...(blockedBy[slot] as ReadonlySet<number>)].some((blockerSlot) => predicate(states[blockerSlot]));
@@ -443,29 +442,23 @@ export class GestureSession {
           return;
         }
         const queued = deferredQueues[slot];
+        const ev: QueuedEvent = [nextState, payload, timeStamp, isTrusted];
+        if (queued) queued.push(ev);
         if (!isLive(prevState) && hasBlocker(slot, isPossible)) {
           states[slot] = 'possible';
-          if (nextState === 'changed') {
-            if (queued) queued[0] = ['began', payload ?? (queued[0] as QueuedEvent)[1], timeStamp, isTrusted];
-          } else {
-            const ev: QueuedEvent = [nextState, payload, timeStamp, isTrusted];
-            deferredQueues[slot] = nextState === 'ended' && queued ? [queued[0] as QueuedEvent, ev] : [ev];
+          if (!queued && nextState !== 'changed') {
+            deferredQueues[slot] = [ev];
             deferredEpoch[slot] = strokeEpoch;
           }
           return;
         }
 
         deferredQueues[slot] = undefined;
-        const effectiveState: GestureEmitState = nextState === 'changed' && queued ? 'began' : nextState;
-        if (effectiveState === 'began' || (effectiveState === 'ended' && !isLive(prevState))) {
-          claimWinner(slot);
+        if (!isLive(prevState) && (queued || nextState !== 'changed')) claimWinner(slot);
+        for (const item of queued ?? [ev]) {
           if (gen !== g) return;
+          commit(slot, ...item);
         }
-        if (nextState === 'ended' && queued?.[0]?.[0] === 'began') {
-          commit(slot, ...queued[0]);
-          if (gen !== g) return;
-        }
-        commit(slot, effectiveState, payload, timeStamp, isTrusted);
         return;
       }
 

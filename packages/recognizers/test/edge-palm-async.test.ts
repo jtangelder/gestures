@@ -5,6 +5,7 @@ import {
   type DirectContact,
   type DirectContactFrame,
 } from '@gestures/core';
+import { createManualClock } from '@gestures/core/testing';
 import {
   asyncRecognizer,
   edge,
@@ -179,5 +180,60 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(results).toEqual(['fresh-circle']);
+  });
+
+  it('withPalmGuard({ touchDeferralMs }) preserves full accumulated deltaX/deltaY on flush and forwards updated handlers', () => {
+    const clock = createManualClock(0);
+    let sumDx = 0;
+    let finalTotalX = 0;
+    const session = new GestureSession({
+      clock,
+      gestures: withPalmGuard(
+        pan({
+          id: 'pg-pan',
+          axis: 'x',
+          slopPx: 8,
+          onChange: (p) => {
+            sumDx += p.deltaX;
+          },
+          onEnd: (p) => {
+            sumDx += p.deltaX;
+            finalTotalX = p.totalX;
+          },
+        }),
+        { touchDeferralMs: 30 },
+      ),
+    });
+
+    // 3 rapid move frames inside the 30ms deferral buffer -> flush MUST preserve all deltas (INV-8)
+    session.dispatch(df('down', 0, [c(160, 160, 0, { deviceKind: 'touch' })]));
+    session.dispatch(df('move', 8, [c(128, 160, 8, { deviceKind: 'touch' })]));
+    session.dispatch(df('move', 16, [c(96, 160, 16, { deviceKind: 'touch' })]));
+    session.dispatch(df('move', 24, [c(64, 160, 24, { deviceKind: 'touch' })]));
+    clock.advance(40);
+    session.dispatch(df('up', 50, [c(64, 160, 50, { deviceKind: 'touch' })]));
+    expect(finalTotalX).toBeLessThan(-50);
+    expect(sumDx).toBeCloseTo(finalTotalX, 4);
+
+    // Live updateOptions() must forward the new onChange handler dynamically through withPalmGuard
+    let updatedCalls = 0;
+    session.updateOptions({
+      gestures: withPalmGuard(
+        pan({
+          id: 'pg-pan',
+          axis: 'x',
+          slopPx: 8,
+          onChange: () => {
+            updatedCalls++;
+          },
+        }),
+        { touchDeferralMs: 0 },
+      ),
+    });
+    session.dispatch(df('down', 100, [c(100, 100, 100, { deviceKind: 'touch' })]));
+    session.dispatch(df('move', 116, [c(140, 100, 116, { deviceKind: 'touch' })]));
+    session.dispatch(df('up', 132, [c(140, 100, 132, { deviceKind: 'touch' })]));
+    expect(updatedCalls).toBeGreaterThan(0);
+    session.dispose();
   });
 });

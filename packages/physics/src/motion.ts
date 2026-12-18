@@ -741,6 +741,12 @@ interface WrappedPhysicsConfig {
   readonly physicsOptions?: MotionOptions | undefined;
 }
 
+interface PhysicsHandlersLike {
+  readonly onSync?: (payload: unknown, state: string) => void;
+  readonly onCancel?: (payload: { readonly reason: string }) => void;
+  readonly [key: string]: unknown;
+}
+
 function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBinding, physicsOptions?: MotionOptions): PhysicsRecognizerLike {
   const leafToken = {};
   const isQuickScale = inner.kind.endsWith('quick-scale');
@@ -788,7 +794,7 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
     }
   };
 
-  const handleResult = (rawRes: unknown, ctx?: RecognizerContextLike): unknown => {
+  const trackLifecycle = (rawRes: unknown, ctx?: RecognizerContextLike): unknown => {
     const res = rawRes as RecognizerResultLike | null | undefined;
     if (!res || typeof res !== 'object') return rawRes;
 
@@ -797,42 +803,11 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
     }
 
     const st = res.state;
-    const wasLive = leafState === 'began' || leafState === 'changed';
     const wasPossible = leafState === 'possible';
     if (st !== 'unchanged') leafState = st;
-
-    if (st === 'began') {
-      const firstActive = shared.activeLeaves.size === 0;
-      shared.activeLeaves.add(leafToken);
-      if (firstActive) {
-        shared.lastVx = 0;
-        shared.lastVy = 0;
-        shared.motion.grab();
-      }
-      applyPayload(res.payload);
-    } else if (st === 'changed') {
-      applyPayload(res.payload);
-    } else if (st === 'ended') {
-      if (wasLive) {
-        applyPayload(res.payload);
-        shared.activeLeaves.delete(leafToken);
-        if (shared.activeLeaves.size === 0) {
-          shared.motion.release({ vx: shared.lastVx, vy: shared.lastVy });
-        }
-      }
-      markExpectIdleReset();
-    } else if (st === 'cancelled') {
-      shared.activeLeaves.delete(leafToken);
-      if (res.cancelReason === 'disposed') {
-        shared.motion.stop();
-      } else if (wasLive && shared.activeLeaves.size === 0) {
-        shared.motion.release({ vx: 0, vy: 0 });
-      }
-      markExpectIdleReset();
-    } else if ((st === 'failed' || st === 'idle') && wasPossible) {
+    if (st === 'ended' || st === 'cancelled' || ((st === 'failed' || st === 'idle') && wasPossible)) {
       markExpectIdleReset();
     }
-
     return rawRes;
   };
 
@@ -841,6 +816,42 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
     kind: `physics:${inner.kind}`,
     get policy() {
       return inner.policy;
+    },
+    get handlers() {
+      const innerH = inner.handlers as PhysicsHandlersLike | undefined;
+      return {
+        ...innerH,
+        onSync(rawPayload: unknown, state: string) {
+          const payload = rawPayload && typeof rawPayload === 'object' ? (rawPayload as Record<string, unknown>) : undefined;
+          if (state === 'began') {
+            const firstActive = shared.activeLeaves.size === 0;
+            shared.activeLeaves.add(leafToken);
+            if (firstActive) {
+              shared.lastVx = 0;
+              shared.lastVy = 0;
+              shared.motion.grab();
+            }
+            applyPayload(payload);
+          } else if (state === 'changed') {
+            applyPayload(payload);
+          } else if (state === 'ended' && shared.activeLeaves.delete(leafToken)) {
+            applyPayload(payload);
+            if (shared.activeLeaves.size === 0) {
+              shared.motion.release({ vx: shared.lastVx, vy: shared.lastVy });
+            }
+          }
+          innerH?.onSync?.(rawPayload, state);
+        },
+        onCancel(cancelPayload: { readonly reason: string }) {
+          const wasLive = shared.activeLeaves.delete(leafToken);
+          if (cancelPayload?.reason === 'disposed') {
+            shared.motion.stop();
+          } else if (wasLive && shared.activeLeaves.size === 0) {
+            shared.motion.release({ vx: 0, vy: 0 });
+          }
+          innerH?.onCancel?.(cancelPayload);
+        },
+      };
     },
     get config() {
       return {
@@ -867,24 +878,21 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
       }
     },
     onFrame(frame, ctx) {
-      return handleResult(inner.onFrame(frame, ctx), ctx as unknown as RecognizerContextLike);
+      return trackLifecycle(inner.onFrame(frame, ctx), ctx as unknown as RecognizerContextLike);
     },
     ...(inner.onTimer
       ? {
           onTimer(timerId, now, ctx) {
-            return handleResult(inner.onTimer?.(timerId, now, ctx), ctx as unknown as RecognizerContextLike);
+            return trackLifecycle(inner.onTimer?.(timerId, now, ctx), ctx as unknown as RecognizerContextLike);
           },
         }
       : {}),
     onCancel(reason, ctx) {
-      const wasLive = leafState === 'began' || leafState === 'changed';
       leafState = 'idle';
-      shared.activeLeaves.delete(leafToken);
       inner.onCancel(reason, ctx);
       if ((reason as unknown as string) === 'disposed') {
+        shared.activeLeaves.delete(leafToken);
         shared.motion.stop();
-      } else if (wasLive && shared.activeLeaves.size === 0) {
-        shared.motion.release({ vx: 0, vy: 0 });
       }
       markExpectIdleReset();
     },

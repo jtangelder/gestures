@@ -156,18 +156,47 @@ export function withPalmGuard<TPayload>(
     buffered = [];
   };
 
+  const mergeBufferedPayload = (prev: TPayload | undefined, next: TPayload): TPayload => {
+    if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return next;
+    const p = prev as Record<string, unknown>;
+    const n = next as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...n };
+    for (const k of ['deltaX', 'deltaY', 'deltaRotationRad']) {
+      if (typeof p[k] === 'number' && typeof n[k] === 'number') out[k] = p[k] + n[k];
+    }
+    if (typeof p['deltaScale'] === 'number' && typeof n['deltaScale'] === 'number') {
+      out['deltaScale'] = p['deltaScale'] * n['deltaScale'];
+    }
+    const pl = p['logical'] as Record<string, unknown> | undefined;
+    const nl = n['logical'] as Record<string, unknown> | undefined;
+    if (pl && nl) {
+      const l: Record<string, unknown> = { ...nl };
+      for (const k of ['inlineHandle', 'blockHandle', 'inlineAdvance', 'blockAdvance']) {
+        if (typeof pl[k] === 'number' && typeof nl[k] === 'number') l[k] = pl[k] + nl[k];
+      }
+      out['logical'] = l;
+    }
+    return out as TPayload;
+  };
+
   const flushBuffered = (ctx: RecognizerContext, extra?: DirectContactFrame): RecognizerResult<TPayload> => {
     const queue = extra ? [...buffered, extra] : buffered.slice();
     clearDefer(ctx);
     let sawBegan = false;
+    let mergedPayload: TPayload | undefined;
     let last: RecognizerResult<TPayload> = { state: 'idle' };
     for (const f of queue) {
       last = track(inner.onFrame(f, ctx));
-      if (last.state === 'began') sawBegan = true;
+      if (last.state === 'began') {
+        sawBegan = true;
+        mergedPayload = last.payload;
+      } else if (last.state === 'changed' && sawBegan) {
+        mergedPayload = mergeBufferedPayload(mergedPayload, last.payload);
+      }
       if (last.state === 'failed' || last.state === 'cancelled') return last;
     }
-    if (sawBegan && last.state === 'changed') {
-      return track({ state: 'began', payload: last.payload });
+    if (sawBegan && (last.state === 'changed' || last.state === 'unchanged') && mergedPayload !== undefined) {
+      return track({ state: 'began', payload: mergedPayload });
     }
     if (sawBegan && last.state === 'ended') {
       inner.reset();
@@ -186,6 +215,9 @@ export function withPalmGuard<TPayload>(
     kind: `palm-guard:${inner.kind}`,
     get policy() {
       return { ...inner.policy, requireHoverFrames: true };
+    },
+    get handlers() {
+      return inner.handlers ?? {};
     },
     get config() {
       return { innerConfig: inner.config, palmGuard: guardOpts } as unknown as Readonly<Record<string, unknown>>;

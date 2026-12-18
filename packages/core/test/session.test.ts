@@ -940,4 +940,79 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
 
     expect(events).toEqual(['double:ended', 'pan:began', 'pan:ended']);
   });
+
+  it('preserves sequence associativity, transitive 3-step sequence non-competition, and full ordered exclusive deferral replay', () => {
+    // 1. sequence(sequence(A, B), C) must NOT unlock C when A begins, and C beginning must NOT cancel live A or B!
+    const events: string[] = [];
+    const makeStep = (name: string) => {
+      let step = 0;
+      return makeStubRecognizer(name, {
+        onActivate() {
+          step = 0;
+        },
+        onFrame(f) {
+          if (f.kind !== 'direct') return { state: 'idle' };
+          if (f.phase === 'up') return step > 0 ? { state: 'ended', payload: name } : { state: 'failed' };
+          if (f.phase === 'move') {
+            step++;
+            if (step === 1) return { state: 'began', payload: name };
+            return { state: 'changed', payload: name };
+          }
+          return { state: 'possible' };
+        },
+      });
+    };
+    const sSeq = new GestureSession({
+      gestures: sequence(sequence(makeStep('s1'), makeStep('s2')), makeStep('s3')),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    const down = makeDownFrame(0, 50, 50, 1);
+    sSeq.dispatch(down);
+    sSeq.dispatch({ ...down, phase: 'move', timeStamp: 16 });
+    expect(events).toEqual(['s1:began']);
+    sSeq.dispatch({ ...down, phase: 'move', timeStamp: 32 });
+    expect(events).toEqual(['s1:began', 's1:changed', 's2:began']);
+    sSeq.dispatch({ ...down, phase: 'move', timeStamp: 48 });
+    expect(events).toEqual(['s1:began', 's1:changed', 's2:began', 's1:changed', 's2:changed', 's3:began']);
+    sSeq.dispatch({ ...down, phase: 'up', timeStamp: 64, active: [] });
+    expect(events.filter((e) => e.endsWith(':cancelled'))).toEqual([]);
+    expect(events.slice(-3)).toEqual(['s1:ended', 's2:ended', 's3:ended']);
+
+    // 2. exclusive(hi, lo): when lo emits began + multiple changed frames while hi is possible, then hi fails, ALL deferred frames replay in order!
+    const replayed: Array<{ state: string; dx: number }> = [];
+    let moveCount = 0;
+    const hi = makeStubRecognizer('hi', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move' && moveCount >= 3) return { state: 'failed' };
+        return { state: 'possible' };
+      },
+    });
+    const lo = makeStubRecognizer('lo', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move') {
+          moveCount++;
+          if (moveCount === 1) return { state: 'began', payload: { dx: 10 } };
+          return { state: 'changed', payload: { dx: 15 } };
+        }
+        if (f.phase === 'up') return { state: 'ended', payload: { dx: 0 } };
+        return { state: 'possible' };
+      },
+    });
+    const sExcl = new GestureSession({
+      gestures: exclusive(hi, lo),
+      onEmit: (ev) => replayed.push({ state: ev.state, dx: (ev.payload as { dx: number }).dx }),
+    });
+    sExcl.dispatch(down);
+    sExcl.dispatch({ ...down, phase: 'move', timeStamp: 16 }); // move 1: lo began(10) deferred
+    sExcl.dispatch({ ...down, phase: 'move', timeStamp: 32 }); // move 2: lo changed(15) queued
+    expect(replayed).toEqual([]);
+    sExcl.dispatch({ ...down, phase: 'move', timeStamp: 48 }); // move 3: lo changed(15) queued -> wait, hi runs FIRST at slot 0, fails on move 4!
+    sExcl.dispatch({ ...down, phase: 'move', timeStamp: 64 }); // move 4: hi fails -> flushes lo queue, then lo changed(15)
+    sExcl.dispatch({ ...down, phase: 'up', timeStamp: 80, active: [] });
+    const sumDx = replayed.reduce((acc, r) => acc + r.dx, 0);
+    expect(replayed[0]).toEqual({ state: 'began', dx: 10 });
+    expect(sumDx).toBe(55); // 10 + 15 + 15 + 15 = 55, zero lost deltas!
+  });
 });

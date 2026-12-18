@@ -245,6 +245,47 @@ const HARNESS_STAGE_SCRIPT = `
         return { touchAction: getComputedStyle(el).touchAction };
       }
 
+      if (cfg.preset === 'composition') {
+        xState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
+        xMotion = physicsMotion.createMotion({
+          decay: false,
+          onUpdate: (s) => {
+            xState = { x: s.x, y: s.y, scale: s.scale, rotationRad: s.rotationRad };
+          },
+        });
+        let compGestures;
+        if (cfg.kind === 'excl_edge_pan') {
+          compGestures = core.exclusive(
+            recognizers.edge({ id: 'e', edge: 'left', edgeWidthPx: 28, slopPx: 14 }),
+            physicsMotion.withPhysics(recognizers.pan({ id: 'p', axis: 'x', slopPx: 6 }), xMotion),
+          );
+        } else if (cfg.kind === 'excl_hold_pan') {
+          compGestures = physicsMotion.withPhysics(
+            core.exclusive(
+              recognizers.hold({ id: 'h', delayMs: 220, slopPx: 18 }),
+              recognizers.pan({ id: 'p', axis: 'x', slopPx: 6 }),
+            ),
+            xMotion,
+          );
+        } else if (cfg.kind === 'seq_hold_pan') {
+          compGestures = core.sequence(
+            recognizers.hold({ id: 'h', delayMs: 140, slopPx: 12 }),
+            physicsMotion.withPhysics(recognizers.pan({ id: 'p', axis: 'both', slopPx: 4 }), xMotion),
+          );
+        } else {
+          compGestures = core.exclusive(
+            recognizers.tap({ id: 'dbl', taps: 2, maxIntervalMs: 240, slopPx: 10 }),
+            recognizers.tap({ id: 'sgl', taps: 1, maxIntervalMs: 240, slopPx: 10 }),
+          );
+        }
+        handle = dom.attachSurface(el, {
+          projector: domProjectors.elementProjector(el),
+          gestures: compGestures,
+          onEmit: recordEmit,
+        });
+        return { touchAction: getComputedStyle(el).touchAction };
+      }
+
       let gestures;
       if (cfg.preset === 'full') {
         gestures = core.race(
@@ -283,6 +324,9 @@ const HARNESS_STAGE_SCRIPT = `
         onEmit: recordEmit,
       });
       return { touchAction: getComputedStyle(el).touchAction };
+    },
+    readMotion() {
+      return xMotion ? { ...xMotion.state } : { ...xState, phase: 'idle' };
     },
     resetTransform() {
       if (xMotion) {
@@ -861,6 +905,156 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         fuzzOptions(runs, { cdp: true, seedOffset: 105 }),
       );
       expect(pageErrors).toEqual([]);
+    } finally {
+      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
+      await cdp.detach();
+    }
+  });
+
+  test('fuzzes real-browser composition algebra (exclusive, sequence, withPhysics) verifying priority, causality, zero phantom motion, and INV-8 deferral replay', async ({
+    page,
+  }) => {
+    const runs = resolveFuzzRuns(12, true);
+    test.setTimeout(Math.max(60_000, runs * 3_000));
+
+    await page.setViewportSize({ width: 420, height: 520 });
+    await page.setContent(`<div id="box" style="width:320px;height:320px;margin:16px;background:#e2e8f0;"></div>`);
+    await page.addScriptTag({ content: bundleJs });
+    await page.addScriptTag({ content: HARNESS_STAGE_SCRIPT });
+
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      const arbCompScenario = fc.oneof(
+        fc.record({
+          kind: fc.constant('excl_edge_pan' as const),
+          startAtEdge: fc.boolean(),
+          dragPx: fc.integer({ min: 55, max: 110 }),
+        }),
+        fc.record({
+          kind: fc.constant('excl_hold_pan' as const),
+          holdOnly: fc.boolean(),
+          dragPx: fc.integer({ min: 55, max: 110 }),
+        }),
+        fc.record({
+          kind: fc.constant('seq_hold_pan' as const),
+          holdFirst: fc.boolean(),
+          dragPx: fc.integer({ min: 50, max: 100 }),
+        }),
+        fc.record({
+          kind: fc.constant('excl_taps' as const),
+          doubleTap: fc.boolean(),
+        }),
+      );
+
+      await fc.assert(
+        fc.asyncProperty(arbCompScenario, async (sc) => {
+          await page.evaluate(
+            (kind) => (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({ preset: 'composition', kind }),
+            sc.kind,
+          );
+
+          const actions: TraceAction[] = [];
+          if (sc.kind === 'excl_edge_pan') {
+            const x0 = sc.startAtEdge ? 8 : 110;
+            actions.push({ kind: 'down', id: 1, x: x0, y: 160, pointerType: 'touch' });
+            for (let i = 1; i <= 6; i++) {
+              actions.push({ kind: 'wait', ms: 16 });
+              actions.push({ kind: 'move', id: 1, x: Math.round(x0 + (sc.dragPx * i) / 6), y: 160, pointerType: 'touch' });
+            }
+            actions.push({ kind: 'wait', ms: 16 });
+            actions.push({ kind: 'up', id: 1, x: x0 + sc.dragPx, y: 160, pointerType: 'touch' });
+          } else if (sc.kind === 'excl_hold_pan') {
+            actions.push({ kind: 'down', id: 1, x: 70, y: 160, pointerType: 'touch' });
+            if (sc.holdOnly) {
+              actions.push({ kind: 'wait', ms: 260 });
+              actions.push({ kind: 'up', id: 1, x: 70, y: 160, pointerType: 'touch' });
+            } else {
+              const steps = 8;
+              for (let i = 1; i <= steps; i++) {
+                actions.push({ kind: 'wait', ms: 14 });
+                actions.push({ kind: 'move', id: 1, x: Math.round(70 + (sc.dragPx * i) / steps), y: 160, pointerType: 'touch' });
+              }
+              actions.push({ kind: 'wait', ms: 14 });
+              actions.push({ kind: 'up', id: 1, x: 70 + sc.dragPx, y: 160, pointerType: 'touch' });
+            }
+          } else if (sc.kind === 'seq_hold_pan') {
+            actions.push({ kind: 'down', id: 1, x: 70, y: 160, pointerType: 'touch' });
+            if (sc.holdFirst) actions.push({ kind: 'wait', ms: 180 });
+            for (let i = 1; i <= 5; i++) {
+              actions.push({ kind: 'wait', ms: 16 });
+              actions.push({ kind: 'move', id: 1, x: Math.round(70 + (sc.dragPx * i) / 5), y: 160, pointerType: 'touch' });
+            }
+            actions.push({ kind: 'wait', ms: 16 });
+            actions.push({ kind: 'up', id: 1, x: 70 + sc.dragPx, y: 160, pointerType: 'touch' });
+          } else {
+            actions.push({ kind: 'down', id: 1, x: 160, y: 160, pointerType: 'touch' });
+            actions.push({ kind: 'wait', ms: 25 });
+            actions.push({ kind: 'up', id: 1, x: 160, y: 160, pointerType: 'touch' });
+            if (sc.doubleTap) {
+              actions.push({ kind: 'wait', ms: 70 });
+              actions.push({ kind: 'down', id: 2, x: 160, y: 160, pointerType: 'touch' });
+              actions.push({ kind: 'wait', ms: 25 });
+              actions.push({ kind: 'up', id: 2, x: 160, y: 160, pointerType: 'touch' });
+            }
+          }
+
+          await runCdpTrace(cdp, page, '#box', actions, { settleMs: sc.kind === 'excl_taps' ? 300 : 40 });
+          const res = await page.evaluate(() =>
+            (window as unknown as { __STAGE: { collect(m: number): Promise<CollectStageResult> } }).__STAGE.collect(380),
+          );
+          const motion = await page.evaluate(() =>
+            (window as unknown as { __STAGE: { readMotion(): { x: number; y: number; phase: string } } }).__STAGE.readMotion(),
+          );
+
+          expect(res.violations).toEqual([]);
+          expect(res.isActive).toBe(false);
+
+          const base = (k: string) => (k.startsWith('physics:') ? k.slice(8) : k);
+          const ofBase = (k: string, s: string) => res.events.filter((e) => base(e.kind) === k && e.state === s);
+
+          if (sc.kind === 'excl_edge_pan') {
+            if (sc.startAtEdge) {
+              expect(ofBase('edge', 'ended')).toHaveLength(1);
+              expect(ofBase('pan', 'began')).toHaveLength(0);
+              // Lost deferred pan MUST produce ZERO phantom physics motion!
+              expect(motion.x).toBe(0);
+              expect(motion.phase).toBe('idle');
+            } else {
+              expect(ofBase('edge', 'began')).toHaveLength(0);
+              expect(ofBase('pan', 'ended')).toHaveLength(1);
+              const totalX = Number(ofBase('pan', 'ended')[0]?.payload['totalX'] ?? 0);
+              expect(Math.abs(motion.x - totalX)).toBeLessThan(1.5);
+            }
+          } else if (sc.kind === 'excl_hold_pan') {
+            if (sc.holdOnly) {
+              expect(ofBase('hold', 'ended')).toHaveLength(1);
+              expect(ofBase('pan', 'began')).toHaveLength(0);
+              expect(motion.x).toBe(0);
+            } else {
+              expect(ofBase('hold', 'began')).toHaveLength(0);
+              expect(ofBase('pan', 'ended')).toHaveLength(1);
+              const totalX = Number(ofBase('pan', 'ended')[0]?.payload['totalX'] ?? 0);
+              expect(Math.abs(motion.x - totalX)).toBeLessThan(1.5);
+            }
+          } else if (sc.kind === 'seq_hold_pan') {
+            if (sc.holdFirst) {
+              expect(ofBase('hold', 'began')).toHaveLength(1);
+              expect(ofBase('pan', 'ended')).toHaveLength(1);
+              const totalX = Number(ofBase('pan', 'ended')[0]?.payload['totalX'] ?? 0);
+              expect(Math.abs(motion.x - totalX)).toBeLessThan(1.5);
+            } else {
+              expect(ofBase('hold', 'began')).toHaveLength(0);
+              expect(ofBase('pan', 'began')).toHaveLength(0);
+              expect(motion.x).toBe(0);
+            }
+          } else {
+            const taps = ofBase('tap', 'ended');
+            expect(taps).toHaveLength(1);
+            expect(taps[0]?.payload['taps']).toBe(sc.doubleTap ? 2 : 1);
+          }
+        }),
+        fuzzOptions(runs, { cdp: true, seedOffset: 106 }),
+      );
     } finally {
       await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
       await cdp.detach();

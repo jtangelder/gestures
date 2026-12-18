@@ -839,4 +839,53 @@ describe('withPhysics() composition integration', () => {
     session.dispose();
     motion.dispose();
   });
+
+  it('produces zero phantom motion or double-counting when withPhysics() composes with exclusive() arbitration', () => {
+    const clock = createManualClock(0);
+    const ticker = createTestTicker(0);
+
+    // 1. exclusive(edge, withPhysics(pan, motion)): when edge wins from x=8, pan is deferred & cancelled -> motion MUST stay at x=0!
+    const loserMotion = createMotion({ decay: false, ticker });
+    const s1 = new GestureSession({
+      clock,
+      metrics: { width: 320, height: 320 },
+      gestures: exclusive(
+        edge({ id: 'e', edge: 'left', edgeWidthPx: 28, slopPx: 14 }),
+        withPhysics(pan({ id: 'p', axis: 'x', slopPx: 6 }), loserMotion),
+      ),
+    });
+    s1.dispatch(directFrame('down', 0, [makeContact(1, 8, 160, 0)]));
+    for (let i = 1; i <= 5; i++) {
+      s1.dispatch(directFrame('move', i * 16, [makeContact(1, 8 + i * 12, 160, i * 16)]));
+    }
+    s1.dispatch(directFrame('up', 96, [], [makeContact(1, 68, 160, 96)]));
+    expect(loserMotion.state.x).toBe(0);
+    expect(loserMotion.state.phase).toBe('idle');
+    s1.dispose();
+    loserMotion.dispose();
+
+    // 2. withPhysics(exclusive(edge, pan), sharedMotion): when edge wins, motion reflects edge ONLY (no double-move from deferred pan!)
+    const sharedMotion = createMotion({ decay: false, ticker });
+    let edgeTotalX = 0;
+    const s2 = new GestureSession({
+      clock: createManualClock(0),
+      metrics: { width: 320, height: 320 },
+      gestures: withPhysics(
+        exclusive(
+          edge({ id: 'e2', edge: 'left', edgeWidthPx: 28, slopPx: 14, onEnd: (p) => { edgeTotalX = p.totalX; } }),
+          pan({ id: 'p2', axis: 'x', slopPx: 6 }),
+        ),
+        sharedMotion,
+      ),
+    });
+    s2.dispatch(directFrame('down', 0, [makeContact(2, 8, 160, 0)]));
+    for (let i = 1; i <= 5; i++) {
+      s2.dispatch(directFrame('move', i * 16, [makeContact(2, 8 + i * 12, 160, i * 16)]));
+    }
+    s2.dispatch(directFrame('up', 96, [], [makeContact(2, 68, 160, 96)]));
+    expect(edgeTotalX).toBeGreaterThan(30);
+    expect(sharedMotion.state.x).toBeCloseTo(edgeTotalX, 3);
+    s2.dispose();
+    sharedMotion.dispose();
+  });
 });

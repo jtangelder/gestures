@@ -68,6 +68,14 @@ function checkFiniteNumbers(label: string, obj: unknown, violations: string[]): 
   }
 }
 
+function baseKindOf(kind: string): string {
+  let k = kind;
+  while (k.startsWith('physics:') || k.startsWith('palm-guard:')) {
+    k = k.startsWith('physics:') ? k.slice(8) : k.slice(11);
+  }
+  return k;
+}
+
 export interface OracleOptions {
   readonly allowMidEmitInterrupt?: boolean;
 }
@@ -77,7 +85,7 @@ export interface OracleOptions {
  * 1. Finite numeric bounds & velocity hypot consistency (`INV-6`)
  * 2. Scoped payload field isolation across all recognizer kinds (including `transform` and `edge`)
  * 3. Strict FSM lifecycle grammar (`began -> changed* -> ended|cancelled`, zero post-dispose emits — `INV-3`)
- * 4. Pairwise combinator exclusivity & sequence validation
+ * 4. Pairwise combinator exclusivity, exclusive priority, & sequence causal validation
  * 5. Zero `(0, 0)` teleportation on browser-zeroed `pointercancel` (`INV-4`)
  * 6. Post-emit payload immutability, active-contact quiescence (`INV-2`), rebase continuity (`INV-5`), and lifecycle teardown (`INV-7`)
  * 7. Incremental-to-cumulative continuity (`INV-8`: `sum(delta) === total`, `prod(deltaScale) === scale`, `rotationDeg === rad * 180/pi`)
@@ -114,8 +122,23 @@ export class GestureOracle {
     this.#deltaAccum.clear();
   }
 
+  /** Returns true iff `ancestor` is a direct or transitive sequence predecessor of `node`. */
+  #isSeqAncestor(node: number, ancestor: number): boolean {
+    const visited = new Set<number>();
+    const stack = [...(this.#plan.sequencePredecessors[node] ?? [])];
+    while (stack.length > 0) {
+      const cur = stack.pop() as number;
+      if (cur === ancestor) return true;
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      for (const p of this.#plan.sequencePredecessors[cur] ?? []) stack.push(p);
+    }
+    return false;
+  }
+
   /** Pass as `onEmit` (or invoke from `onEmit`) on `GestureSession`. */
   readonly onEmit = (ev: GestureSnapshot): void => {
+    const baseKind = baseKindOf(ev.kind);
     const label = `${ev.kind}[${ev.recognizerId}]:${ev.state}`;
     const snap = cloneFlatSnapshot(ev.payload);
     this.records.push({ event: ev, snapshot: snap });
@@ -156,19 +179,19 @@ export class GestureOracle {
       }
 
       // Layer 2: Scoped payload isolation across all recognizer kinds
-      if (ev.kind === 'tap') {
+      if (baseKind === 'tap') {
         if (typeof p['taps'] !== 'number' || p['taps'] < 1) this.violations.push(`${label}: invalid taps`);
         if ('scale' in p || 'rotationRad' in p || 'direction' in p) {
           this.violations.push(`${label}: leaked non-tap fields`);
         }
-      } else if (ev.kind === 'pan') {
+      } else if (baseKind === 'pan') {
         if (typeof p['deltaX'] !== 'number' || typeof p['deltaY'] !== 'number') {
           this.violations.push(`${label}: missing pan deltas`);
         }
         if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
           this.violations.push(`${label}: leaked non-pan fields`);
         }
-      } else if (ev.kind === 'edge') {
+      } else if (baseKind === 'edge') {
         if (
           typeof p['deltaX'] !== 'number' ||
           typeof p['deltaY'] !== 'number' ||
@@ -183,21 +206,21 @@ export class GestureOracle {
         if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
           this.violations.push(`${label}: leaked non-edge fields`);
         }
-      } else if (ev.kind === 'swipe') {
+      } else if (baseKind === 'swipe') {
         if (!['left', 'right', 'up', 'down'].includes(String(p['direction']))) {
           this.violations.push(`${label}: invalid swipe direction=${String(p['direction'])}`);
         }
         if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
           this.violations.push(`${label}: leaked non-swipe fields`);
         }
-      } else if (ev.kind === 'pinch') {
+      } else if (baseKind === 'pinch') {
         if (typeof p['scale'] !== 'number' || typeof p['deltaScale'] !== 'number') {
           this.violations.push(`${label}: missing pinch scale`);
         }
         if ('rotationRad' in p || 'taps' in p || 'direction' in p) {
           this.violations.push(`${label}: leaked non-pinch fields`);
         }
-      } else if (ev.kind === 'rotate') {
+      } else if (baseKind === 'rotate') {
         if (typeof p['rotationRad'] !== 'number' || typeof p['rotationDeg'] !== 'number') {
           this.violations.push(`${label}: missing rotate angles`);
         } else if (Math.abs(p['rotationDeg'] - p['rotationRad'] * RAD_TO_DEG) > 1e-4) {
@@ -206,7 +229,7 @@ export class GestureOracle {
         if ('scale' in p || 'taps' in p || 'direction' in p) {
           this.violations.push(`${label}: leaked non-rotate fields`);
         }
-      } else if (ev.kind === 'transform') {
+      } else if (baseKind === 'transform') {
         if (
           typeof p['x'] !== 'number' ||
           typeof p['y'] !== 'number' ||
@@ -227,14 +250,14 @@ export class GestureOracle {
         if ('taps' in p || 'direction' in p) {
           this.violations.push(`${label}: leaked non-transform fields`);
         }
-      } else if (ev.kind === 'quick-scale') {
+      } else if (baseKind === 'quick-scale') {
         if (typeof p['scale'] !== 'number' || typeof p['deltaY'] !== 'number') {
           this.violations.push(`${label}: missing quick-scale fields`);
         }
         if ('rotationRad' in p || 'taps' in p) {
           this.violations.push(`${label}: leaked non-quick-scale fields`);
         }
-      } else if (ev.kind === 'hold') {
+      } else if (baseKind === 'hold') {
         if (p['stage'] !== 'held' && p['stage'] !== 'highlight') {
           this.violations.push(`${label}: invalid hold stage=${String(p['stage'])}`);
         }
@@ -268,24 +291,25 @@ export class GestureOracle {
     // Layer 3 (INV-3): Strict FSM lifecycle grammar + Layer 7 (INV-8): Incremental <-> cumulative continuity
     const isSemanticOneShot = p?.['modality'] === 'semantic' || p?.['deviceKind'] === 'semantic';
     if (isSemanticOneShot && this.#activeContinuous.has(ev.recognizerId) && p && ev.state === 'changed') {
-      this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'changed', p);
+      this.#checkDeltaContinuity(baseKind, ev.recognizerId, label, 'changed', p);
     }
-    if (CONTINUOUS_KINDS.has(ev.kind) && !isSemanticOneShot) {
+    if (CONTINUOUS_KINDS.has(baseKind) && !isSemanticOneShot) {
       if (ev.state === 'began') {
         if (this.#activeContinuous.has(ev.recognizerId)) {
           this.violations.push(`${label}: duplicate began while already active`);
         }
-        // Layer 4: Pairwise combinator exclusivity check against currently active peers
+        // Layer 4: Pairwise combinator exclusivity & blocker priority check against currently active peers
         const myIdx = this.#indexById.get(ev.recognizerId);
         if (myIdx !== undefined && !this.#allowMidEmitInterrupt) {
           const simSet = this.#plan.simultaneousWith[myIdx];
-          const myPreds = this.#plan.sequencePredecessors[myIdx];
+          const myBlockers = this.#plan.blockedBy[myIdx];
           for (const [peerId, peerKind] of this.#activeContinuous) {
             if (peerId === ev.recognizerId) continue;
             const peerIdx = this.#indexById.get(peerId);
             if (peerIdx === undefined) continue;
-            const peerPreds = this.#plan.sequencePredecessors[peerIdx];
-            if (!simSet?.has(peerIdx) && !myPreds?.has(peerIdx) && !peerPreds?.has(myIdx)) {
+            if (myBlockers?.has(peerIdx)) {
+              this.violations.push(`${label}: began while higher-priority exclusive blocker ${peerKind}[${peerId}] is active`);
+            } else if (!simSet?.has(peerIdx) && !this.#isSeqAncestor(myIdx, peerIdx) && !this.#isSeqAncestor(peerIdx, myIdx)) {
               this.violations.push(
                 `${label}: active concurrently with non-simultaneous peer ${peerKind}[${peerId}]`,
               );
@@ -293,22 +317,22 @@ export class GestureOracle {
           }
         }
         this.#activeContinuous.set(ev.recognizerId, ev.kind);
-        if (p) this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'began', p);
+        if (p) this.#checkDeltaContinuity(baseKind, ev.recognizerId, label, 'began', p);
       } else if (ev.state === 'changed') {
         if (!this.#activeContinuous.has(ev.recognizerId)) {
           this.violations.push(`${label}: changed without prior began`);
         }
-        if (p) this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'changed', p);
+        if (p) this.#checkDeltaContinuity(baseKind, ev.recognizerId, label, 'changed', p);
       } else if (ev.state === 'ended' || ev.state === 'cancelled') {
         if (!this.#activeContinuous.has(ev.recognizerId)) {
           this.violations.push(`${label}: ${ev.state} without prior began`);
         }
-        if (ev.state === 'ended' && p) this.#checkDeltaContinuity(ev.kind, ev.recognizerId, label, 'ended', p);
+        if (ev.state === 'ended' && p) this.#checkDeltaContinuity(baseKind, ev.recognizerId, label, 'ended', p);
         this.#activeContinuous.delete(ev.recognizerId);
         this.#lastActiveCoords.delete(ev.recognizerId);
         this.#deltaAccum.delete(ev.recognizerId);
       }
-    } else if (DISCRETE_KINDS.has(ev.kind)) {
+    } else if (DISCRETE_KINDS.has(baseKind)) {
       if (ev.state !== 'ended') {
         this.violations.push(`${label}: discrete recognizer emitted unexpected state ${ev.state}`);
       }
