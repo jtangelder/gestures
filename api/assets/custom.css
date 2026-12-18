@@ -1,0 +1,83 @@
+/* Match @gestures landing site palette (Hammer.js signature red #e63b34 / #ff6b63) */
+:root {
+  --light-color-background: #ffffff;
+  --light-color-background-secondary: #f6f7f8;
+  --light-color-background-active: #eef0f2;
+  --light-color-text: #1a1b1e;
+  --light-color-text-aside: #5c6068;
+  --light-color-link: #c83224;
+  --light-color-focus-outline: #e63b34;
+  --light-color-accent: #e5e7eb;
+  --light-color-active-menu-item: #e63b34;
+
+  --dark-color-background: #131416;
+  --dark-color-background-secondary: #1b1d20;
+  --dark-color-background-active: #23262b;
+  --dark-color-text: #eceef2;
+  --dark-color-text-aside: #9ba1ab;
+  --dark-color-link: #ff6b63;
+  --dark-color-focus-outline: #ff6b63;
+  --dark-color-accent: #2a2d33;
+  --dark-color-active-menu-item: #c83224;
+}
+
+body {
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+}
+
+code,
+pre,
+.tsd-signature {
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+}
+
+.tsd-page-toolbar {
+  background: #e63b34;
+  border-bottom: 0;
+  color: #ffffff;
+}
+
+.tsd-page-toolbar a,
+.tsd-page-toolbar .title,
+.tsd-toolbar-contents a {
+  color: #ffffff;
+}
+
+.tsd-page-toolbar a:hover {
+  text-decoration: underline;
+}
+
+.tsd-page-toolbar .tsd-widget,
+.tsd-page-toolbar .tsd-widget svg {
+  color: #ffffff;
+  fill: #ffffff;
+  stroke: #ffffff;
+}
+
+.tsd-page-toolbar .tsd-widget svg path,
+.tsd-page-toolbar .tsd-widget svg circle {
+  stroke: #ffffff;
+}
+
+.tsd-toolbar-contents .title {
+  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-weight: 700;
+}
+
+.tsd-page-toolbar .tsd-toolbar-links a {
+  color: rgba(255, 255, 255, 0.94);
+  font-weight: 500;
+}
+
+.tsd-page-toolbar .tsd-toolbar-links a:hover {
+  color: #ffffff;
+}
+
+.tsd-navigation a.current {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.tsd-navigation a.current svg {
+  filter: brightness(0) invert(1);
+}
