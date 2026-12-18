@@ -22,12 +22,12 @@
   --ink-btn-bg-dark: #f2f1ec;
   --ink-btn-fg-light: #faf9f5;
   --ink-btn-fg-dark: #111110;
-  --accent-light: #c2410c;
-  --accent-dark: #f97316;
+  --accent-light: #e63b34;
+  --accent-dark: #ff6b63;
   --accent-ink-light: #ffffff;
   --accent-ink-dark: #111110;
-  --accent-soft-light: rgba(194, 65, 12, 0.085);
-  --accent-soft-dark: rgba(249, 115, 22, 0.14);
+  --accent-soft-light: rgba(230, 59, 52, 0.085);
+  --accent-soft-dark: rgba(255, 107, 99, 0.14);
   --ok-light: #15803d;
   --ok-dark: #4ade80;
   --warn-light: #a16207;
@@ -776,7 +776,7 @@ summary:focus-visible {
   background: #161614;
   color: #e6e4de;
   color-scheme: dark;
-  accent-color: #f97316;
+  accent-color: #ff6b63;
   font-variant-numeric: tabular-nums;
   font-size: 0.78rem;
   line-height: 1.56;

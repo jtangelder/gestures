@@ -1,11 +1,11 @@
 :root {
   color-scheme: light dark;
 
-  /* Light: bold Hammer-inspired vermilion splash + sky-mist stage + crisp white reading column */
-  --splash-light: #d43628;
-  --splash-dark: #9e261c;
+  /* Hammer.js signature red (#e63b34) splash + sky-mist stage + crisp reading column */
+  --splash-light: #e63b34;
+  --splash-dark: #e63b34;
   --splash-ink: #ffffff;
-  --splash-muted: rgba(255, 255, 255, 0.86);
+  --splash-muted: rgba(255, 255, 255, 0.9);
   --splash-hairline: rgba(255, 255, 255, 0.24);
 
   --bg-light: #ffffff;
@@ -28,8 +28,8 @@
   --border-strong-light: #cdd2da;
   --border-strong-dark: #3f444d;
 
-  --accent-light: #c83224;
-  --accent-dark: #ff6e5e;
+  --accent-light: #e63b34;
+  --accent-dark: #ff6b63;
   --ok-light: #15803d;
   --ok-dark: #4ade80;
   --warn-light: #b45309;
@@ -990,8 +990,8 @@ a {
 }
 
 .copy-btn:hover {
-  border-color: #ff6e5e;
-  color: #ff6e5e;
+  border-color: #ff6b63;
+  color: #ff6b63;
 }
 
 /* Fixed height prevents any vertical jump when switching or swiping between code tabs */
