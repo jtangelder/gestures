@@ -1,0 +1,39 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "name": "@gestures",
+  "tsconfig": "./tsconfig.typedoc.json",
+  "entryPointStrategy": "resolve",
+  "entryPoints": [
+    "packages/core/src/index.ts",
+    "packages/core/src/geometry.ts",
+    "packages/core/src/velocity.ts",
+    "packages/core/src/testing.ts",
+    "packages/recognizers/src/index.ts",
+    "packages/physics/src/index.ts",
+    "packages/physics/src/motion.ts",
+    "packages/dom/src/index.ts",
+    "packages/dom/src/projectors.ts",
+    "packages/dom/src/helpers.ts",
+    "packages/devtools/src/index.ts",
+    "packages/devtools/src/trace.ts"
+  ],
+  "plugin": ["./scripts/typedoc-plugin.mjs"],
+  "out": "site/dist/api",
+  "readme": "site/api-readme.md",
+  "customCss": "site/api.css",
+  "excludePrivate": true,
+  "excludeProtected": true,
+  "excludeInternal": true,
+  "hideGenerator": true,
+  "categorizeByGroup": true,
+  "navigationLinks": {
+    "Home": "../index.html",
+    "Playground": "../playground.html",
+    "GitHub": "https://github.com/jtangelder/gestures"
+  },
+  "validation": {
+    "notExported": false,
+    "invalidLink": true,
+    "notDocumented": false
+  }
+}

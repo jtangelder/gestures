@@ -48,6 +48,10 @@ const landingHtml = html
 writeFileSync(resolve(outDir, 'index.html'), landingHtml);
 writeFileSync(resolve(outDir, '.nojekyll'), '');
 
+// 3. Build searchable TypeScript API reference into site/dist/api
+const typedocBin = resolve(root, 'node_modules/typedoc/bin/typedoc');
+execFileSync(process.execPath, [typedocBin], { stdio: 'inherit' });
+
 console.log(
-  `Built gh-pages site: ${outDir} (index.html ${(Buffer.byteLength(landingHtml) / 1024).toFixed(1)} KB + playground.html)`,
+  `Built gh-pages site: ${outDir} (index.html ${(Buffer.byteLength(landingHtml) / 1024).toFixed(1)} KB + playground.html + api/)`,
 );

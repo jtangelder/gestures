@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 const siteDir = resolve(process.cwd(), 'site/dist');
 const siteIndex = resolve(siteDir, 'index.html');
 const sitePlayground = resolve(siteDir, 'playground.html');
+const siteApi = resolve(siteDir, 'api/index.html');
 
 test.beforeAll(() => {
   execFileSync(process.execPath, [resolve(process.cwd(), 'scripts/build-site.mjs')], { stdio: 'inherit' });
@@ -23,6 +24,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
 
   expect(existsSync(siteIndex)).toBe(true);
   expect(existsSync(sitePlayground)).toBe(true);
+  expect(existsSync(siteApi)).toBe(true);
   expect(existsSync(resolve(siteDir, '.nojekyll'))).toBe(true);
 
   await page.setViewportSize({ width: 1280, height: 840 });
@@ -253,6 +255,47 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await page.locator('a[href="./playground.html"]').first().click();
   await expect(page).toHaveTitle(/Playground/);
   await expect(page.locator('#stage')).toBeVisible();
+
+  // Verify generated TypeDoc reference loads over HTTP (matching GitHub Pages) with zero console errors
+  const { createServer } = await import('node:http');
+  const { readFile } = await import('node:fs/promises');
+  const { extname, join } = await import('node:path');
+  const mime: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.json': 'application/json',
+  };
+  const server = createServer(async (req, res) => {
+    const reqPath = (req.url ?? '/').split('?')[0] ?? '/';
+    if (reqPath === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const filePath = join(siteDir, reqPath === '/' ? 'index.html' : reqPath);
+    try {
+      const data = await readFile(filePath);
+      res.writeHead(200, { 'content-type': mime[extname(filePath)] ?? 'application/octet-stream' });
+      res.end(data);
+    } catch {
+      res.writeHead(404);
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    await page.goto(`http://127.0.0.1:${port}/index.html`);
+    await page.locator('a[href="./api/index.html"]').first().click();
+    await expect(page).toHaveTitle(/@gestures/);
+    await expect(page.locator('body')).toContainText('@gestures/core');
+    await expect(page.locator('body')).toContainText('@gestures/recognizers');
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
 
   expect(errors).toEqual([]);
 });
