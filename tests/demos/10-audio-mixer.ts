@@ -39,15 +39,18 @@ export function mount(root: HTMLElement): DemoCleanup {
   channels.forEach((name, idx) => {
     const thumb = el('div', { className: 'fader-thumb', id: `fader-thumb-${idx}` });
     const track = el('div', { className: 'fader-track', id: `fader-track-${idx}`, tabindex: 0, 'aria-label': `${name} fader` }, thumb);
-    const dial = el('div', { className: 'dial-knob', id: `dial-${idx}`, tabindex: 0, 'aria-label': `${name} pan` }, '0');
-    const col = el('div', { className: 'fader-col' }, el('strong', {}, name), dial, track);
+    const dial = el('div', { className: 'dial-knob', id: `dial-${idx}`, tabindex: 0, 'aria-label': `${name} pan` }, '50');
+    const panLabel = el('small', { className: 'dial-pan', id: `dial-pan-${idx}` }, 'pan 0');
+    const col = el('div', { className: 'fader-col' }, el('strong', {}, name), panLabel, dial, track);
     grid.append(col);
 
     const paintFader = () => {
       thumb.style.top = `${((1 - (faders[idx] ?? 0.5)) * 100).toFixed(1)}%`;
+      // The knob above the fader shows the fader level (%); the dial's pan value lives in the label.
+      dial.textContent = `${Math.round((faders[idx] ?? 0.5) * 100)}`;
     };
     const paintDial = () => {
-      dial.textContent = `${Math.round(pans[idx] ?? 0)}`;
+      panLabel.textContent = `pan ${Math.round(pans[idx] ?? 0)}`;
     };
     paintFader();
     paintDial();
