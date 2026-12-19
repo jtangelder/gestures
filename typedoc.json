@@ -5,6 +5,7 @@
   "entryPointStrategy": "resolve",
   "entryPoints": [
     "packages/core/src/index.ts",
+    "packages/core/src/algebra.ts",
     "packages/core/src/geometry.ts",
     "packages/core/src/velocity.ts",
     "packages/core/src/testing.ts",

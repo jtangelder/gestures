@@ -13,6 +13,7 @@ copyFileSync(resolve(root, 'playground/dist/index.html'), resolve(outDir, 'playg
 
 // 2. Build the landing page bundle with zero external dependencies
 const alias = {
+  '@gestures/core/algebra': resolve(root, 'packages/core/src/algebra.ts'),
   '@gestures/core/testing': resolve(root, 'packages/core/src/testing.ts'),
   '@gestures/core/geometry': resolve(root, 'packages/core/src/geometry.ts'),
   '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),

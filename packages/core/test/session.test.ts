@@ -4,18 +4,21 @@ import {
   asRecognizerId,
   DuplicateRecognizerError,
   exclusive,
+  GestureGraphCycleError,
   GestureSession,
   race,
   sequence,
   simultaneous,
   type CancelReason,
   type DirectContactFrame,
+  type GestureNode,
   type InputFrame,
   type Recognizer,
   type RecognizerContext,
   type RecognizerResult,
   type TimerId,
 } from '../src/index.js';
+import { isCombinatorNode, mapGestureTree } from '../src/algebra.js';
 import { createManualClock } from '../src/testing.js';
 
 function makeDownFrame(t: number, x = 10, y = 10, epoch = 1): DirectContactFrame {
@@ -1082,5 +1085,34 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     clock.advance(50);
     expect(deferred).toEqual(['from-timer']);
     s2.dispose();
+  });
+
+  it('exports isCombinatorNode and mapGestureTree to map leaves across nested combinators and reject cycles', () => {
+    const a = makeStubRecognizer('a');
+    const b = makeStubRecognizer('b');
+    const c = makeStubRecognizer('c');
+    const tree = simultaneous(a, sequence(b, exclusive(c)));
+
+    expect(isCombinatorNode(a)).toBe(false);
+    expect(isCombinatorNode(tree)).toBe(true);
+
+    // Maps single leaf preserving Recognizer<string>
+    const mappedLeaf = mapGestureTree(a, (r) => ({ ...r, kind: `wrapped:${r.kind}` }));
+    expect(mappedLeaf.kind).toBe('wrapped:stub');
+    expect(mappedLeaf.id).toBe(a.id);
+
+    // Maps nested combinator tree preserving topology without mutating the original
+    const mappedTree = mapGestureTree(tree, (r) => ({ ...r, kind: `wrapped:${r.kind}` }));
+    expect(mappedTree).not.toBe(tree);
+    expect(mappedTree.combinator).toBe('simultaneous');
+    expect((mappedTree.children[0] as Recognizer<unknown>).kind).toBe('wrapped:stub');
+    const seqNode = mappedTree.children[1];
+    expect(seqNode && isCombinatorNode(seqNode) && seqNode.combinator).toBe('sequence');
+    expect(a.kind).toBe('stub');
+
+    // Rejects cyclic combinator graphs with GestureGraphCycleError
+    const cyclic: { combinator: 'race'; children: GestureNode[] } = { combinator: 'race', children: [] };
+    cyclic.children.push(cyclic as unknown as GestureNode);
+    expect(() => mapGestureTree(cyclic as unknown as GestureNode, (r) => r)).toThrow(GestureGraphCycleError);
   });
 });

@@ -17,6 +17,43 @@ export const exclusive = makeCombinator('exclusive');
 export const sequence = makeCombinator('sequence');
 export const race = makeCombinator('race');
 
+/** Type guard distinguishing a combinator node (`simultaneous`, `exclusive`, `sequence`, `race`) from a leaf `Recognizer`. */
+export function isCombinatorNode(node: GestureNode): node is GestureCombinatorNode {
+  return 'combinator' in node && Array.isArray(node.children);
+}
+
+/**
+ * Recursively maps every leaf `Recognizer` in a gesture node or combinator tree while preserving
+ * combinator topology and throwing `GestureGraphCycleError` on combinator cycles.
+ */
+export function mapGestureTree<TPayload>(
+  node: Recognizer<TPayload>,
+  mapLeaf: (recognizer: Recognizer<TPayload>) => Recognizer<TPayload>,
+): Recognizer<TPayload>;
+export function mapGestureTree<TNode extends GestureCombinatorNode>(
+  node: TNode,
+  mapLeaf: (recognizer: Recognizer<unknown>) => Recognizer<unknown>,
+): TNode;
+export function mapGestureTree(
+  node: GestureNode,
+  mapLeaf: (recognizer: Recognizer<unknown>) => Recognizer<unknown>,
+): GestureNode;
+export function mapGestureTree(
+  node: GestureNode,
+  mapLeaf: (recognizer: Recognizer<unknown>) => Recognizer<unknown>,
+): GestureNode {
+  const seen = new Set<GestureCombinatorNode>();
+  const walk = (n: GestureNode): GestureNode => {
+    if (!isCombinatorNode(n)) return mapLeaf(n);
+    if (seen.has(n)) throw new GestureGraphCycleError('Cycle');
+    seen.add(n);
+    const children = n.children.map(walk);
+    seen.delete(n);
+    return { combinator: n.combinator, children };
+  };
+  return walk(node);
+}
+
 export interface CompiledGesturePlan {
   readonly leaves: readonly Recognizer<unknown>[];
   readonly simultaneousWith: readonly ReadonlySet<number>[];
@@ -59,7 +96,6 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
         if (prevExits) {
           for (const leafIndex of group) {
             const preds = sequencePredecessors[leafIndex] as Set<number>;
-            // Wire only terminal exits of the previous step into entry leaves (never overwriting inner sequences)
             if (!preds.size) {
               for (const p of prevExits) {
                 preds.add(p);
@@ -68,18 +104,17 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
             }
           }
         }
-        // Exit leaves of a subtree are precisely those with no outgoing sequence edge inside it
         if (group.length) prevExits = group.filter((i) => !seen.has(i));
       }
     } else if (combinator !== 'race') {
-      // Pairwise relation across sibling subtrees: symmetric for simultaneous, priority-ordered for exclusive
       const isSim = combinator === 'simultaneous';
+      const target = isSim ? simultaneousWith : blockedBy;
       childGroups.forEach((groupA, indexA) => {
         for (let indexB = indexA + 1; indexB < childGroups.length; indexB++) {
           for (const leftIdx of groupA) {
             for (const rightIdx of childGroups[indexB] as number[]) {
               if (isSim) (simultaneousWith[leftIdx] as Set<number>).add(rightIdx);
-              ((isSim ? simultaneousWith : blockedBy)[rightIdx] as Set<number>).add(leftIdx);
+              (target[rightIdx] as Set<number>).add(leftIdx);
             }
           }
         }

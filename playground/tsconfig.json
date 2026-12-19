@@ -4,6 +4,7 @@
     "composite": false,
     "noEmit": true,
     "paths": {
+      "@gestures/core/algebra": ["../packages/core/dist/algebra.d.ts"],
       "@gestures/core/testing": ["../packages/core/dist/testing.d.ts"],
       "@gestures/core/geometry": ["../packages/core/dist/geometry.d.ts"],
       "@gestures/core/velocity": ["../packages/core/dist/velocity.d.ts"],

@@ -160,6 +160,7 @@ if (typeof navigator !== 'object') {
 }
 
 const core = await import('@gestures/core');
+const coreAlgebra = await import('@gestures/core/algebra');
 const coreTesting = await import('@gestures/core/testing');
 const coreGeometry = await import('@gestures/core/geometry');
 const coreVelocity = await import('@gestures/core/velocity');
@@ -184,6 +185,8 @@ const checks = [
   ['core.exclusive', typeof core.exclusive === 'function'],
   ['core.sequence', typeof core.sequence === 'function'],
   ['core.race', typeof core.race === 'function'],
+  ['core/algebra.isCombinatorNode', typeof coreAlgebra.isCombinatorNode === 'function'],
+  ['core/algebra.mapGestureTree', typeof coreAlgebra.mapGestureTree === 'function'],
   ['core/testing.createManualClock', typeof coreTesting.createManualClock === 'function'],
   ['core/testing.createDirectContact', typeof coreTesting.createDirectContact === 'function'],
   ['core/geometry.MultiTouchGeometry', typeof coreGeometry.MultiTouchGeometry === 'function'],
@@ -578,6 +581,7 @@ export function wireConsumer(el: HTMLElement): () => void {
         path.join(consumerDir, 'valid-pure.ts'),
         `
 import { GestureSession, sequence } from '@gestures/core';
+import { isCombinatorNode, mapGestureTree } from '@gestures/core/algebra';
 import { MultiTouchGeometry, normalizeStylusContact, projectLogicalAxes } from '@gestures/core/geometry';
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
@@ -589,9 +593,11 @@ import { hold, pan, pinch, tap } from '@gestures/recognizers';
 export function runPure(): number {
   const clock = createManualClock(0);
   const motion = createMotion({ bounds: { x: [-120, 120] }, decay: 'ios' });
+  const seq = mapGestureTree(sequence(hold({ delayMs: 250 }), pan({ axis: 'both' })), (r) => r);
+  void isCombinatorNode(seq);
   const s = new GestureSession({
     clock,
-    gestures: [withPhysics(sequence(hold({ delayMs: 250 }), pan({ axis: 'both' })), motion), pinch(), tap()],
+    gestures: [withPhysics(seq, motion), pinch(), tap()],
   });
   const f = new OneEuroFilter2D();
   const pt = f.filter({ x: 10, y: 20, timeStamp: 16 });

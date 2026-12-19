@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 const root = process.cwd();
 // Measure built dist/ bundles (what npm consumers actually tree-shake), never unbundled src/
 const alias = {
+  '@gestures/core/algebra': resolve(root, 'packages/core/dist/algebra.mjs'),
   '@gestures/core/testing': resolve(root, 'packages/core/dist/testing.mjs'),
   '@gestures/core/geometry': resolve(root, 'packages/core/dist/geometry.mjs'),
   '@gestures/core/velocity': resolve(root, 'packages/core/dist/velocity.mjs'),

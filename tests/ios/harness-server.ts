@@ -74,6 +74,7 @@ export class HarnessServer {
       target: 'es2022',
       write: false,
       alias: {
+        '@gestures/core/algebra': path.resolve(repoRoot, 'packages/core/src/algebra.ts'),
         '@gestures/core/testing': path.resolve(repoRoot, 'packages/core/src/testing.ts'),
         '@gestures/core/geometry': path.resolve(repoRoot, 'packages/core/src/geometry.ts'),
         '@gestures/core/velocity': path.resolve(repoRoot, 'packages/core/src/velocity.ts'),

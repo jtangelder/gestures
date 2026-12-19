@@ -4,7 +4,7 @@ Auto-generated TypeScript API reference for all `@gestures/*` packages and tree-
 
 | Package | Subpaths | Runtime |
 | --- | --- | --- |
-| **`@gestures/core`** | `/geometry`, `/velocity`, `/testing` | Pure ES2022 (zero DOM) |
+| **`@gestures/core`** | `/algebra`, `/geometry`, `/velocity`, `/testing` | Pure ES2022 (zero DOM) |
 | **`@gestures/recognizers`** | — | Pure ES2022 (zero DOM) |
 | **`@gestures/physics`** | `/motion` | Pure ES2022 (zero DOM) |
 | **`@gestures/dom`** | `/projectors`, `/helpers` | Browser (Chrome/Edge ≥ 90, Firefox ≥ 90, Safari/iOS ≥ 15.0) |

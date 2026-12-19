@@ -6,6 +6,7 @@
     "composite": false,
     "paths": {
       "@gestures/core": ["./packages/core/src/index.ts"],
+      "@gestures/core/algebra": ["./packages/core/src/algebra.ts"],
       "@gestures/core/geometry": ["./packages/core/src/geometry.ts"],
       "@gestures/core/velocity": ["./packages/core/src/velocity.ts"],
       "@gestures/core/testing": ["./packages/core/src/testing.ts"],

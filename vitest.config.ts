@@ -6,6 +6,7 @@ const root = import.meta.dirname;
 export default defineConfig({
   resolve: {
     alias: {
+      '@gestures/core/algebra': resolve(root, 'packages/core/src/algebra.ts'),
       '@gestures/core/testing': resolve(root, 'packages/core/src/testing.ts'),
       '@gestures/core/geometry': resolve(root, 'packages/core/src/geometry.ts'),
       '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),

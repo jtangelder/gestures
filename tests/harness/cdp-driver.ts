@@ -36,6 +36,7 @@ export async function getGesturesBrowserBundle(): Promise<string> {
     target: 'es2022',
     write: false,
     alias: {
+      '@gestures/core/algebra': resolve(root, 'packages/core/src/algebra.ts'),
       '@gestures/core/testing': resolve(root, 'packages/core/src/testing.ts'),
       '@gestures/core/geometry': resolve(root, 'packages/core/src/geometry.ts'),
       '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),
