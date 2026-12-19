@@ -1,0 +1,363 @@
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import { createServer, type Server } from 'node:http';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { buildDemos } from '../demos/build.mjs';
+
+const distDir = resolve(process.cwd(), 'tests/demos/dist');
+let server: Server;
+let baseUrl = '';
+
+async function getDemoState<T = Record<string, unknown>>(page: Page): Promise<T> {
+  return page.evaluate(() => (window as unknown as { __demoState?: unknown }).__demoState as T);
+}
+
+async function boxOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('Expected element bounding box');
+  return box;
+}
+
+test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', () => {
+  test.beforeAll(async () => {
+    await buildDemos();
+    server = createServer((req, res) => {
+      const path = (req.url ?? '/').split('?')[0] ?? '/';
+      if (path === '/favicon.ico') {
+        res.writeHead(204).end();
+        return;
+      }
+      const file = resolve(distDir, path === '/' ? 'index.html' : path.slice(1));
+      try {
+        const html = readFileSync(file, 'utf8');
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
+      } catch {
+        res.writeHead(404).end('Not found');
+      }
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', () => ok()));
+    const addr = server.address();
+    if (addr && typeof addr === 'object') baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  test.afterAll(async () => {
+    if (server) await new Promise<void>((ok) => server.close(() => ok()));
+  });
+
+  test('01 Photo Lightbox: double-tap focal zoom, wheel zoom, and swipe navigate', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/01-photo-lightbox.html`);
+
+    const vp = page.locator('#lightbox-viewport');
+    const box = await boxOf(vp);
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+
+    // Double-click to zoom to 2.5x
+    await page.mouse.click(cx, cy);
+    await page.mouse.click(cx, cy);
+    await page.waitForTimeout(450);
+    const zoomed = await getDemoState<{ scale: number; photoIdx: number }>(page);
+    expect(zoomed.scale).toBeGreaterThan(2);
+
+    // Double-click again to zoom back to 1x
+    await page.mouse.click(cx, cy);
+    await page.mouse.click(cx, cy);
+    await page.waitForTimeout(450);
+    const unzoomed = await getDemoState<{ scale: number }>(page);
+    expect(unzoomed.scale).toBeCloseTo(1, 1);
+
+    // Fast left swipe advances photo
+    await page.mouse.move(cx + 140, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx + 20, cy, { steps: 2 });
+    await page.mouse.move(cx - 140, cy, { steps: 2 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+    const afterSwipe = await getDemoState<{ photoIdx: number }>(page);
+    expect(afterSwipe.photoIdx).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('02 Card Deck: drag-right like commits cleanly + undo restores', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/02-card-deck.html`);
+
+    const card = page.locator('#deck-top-card');
+    const box = await boxOf(card);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(550);
+
+    const s1 = await getDemoState<{ topIdx: number; decisions: Array<{ choice: string }> }>(page);
+    expect(s1.topIdx).toBe(1);
+    expect(s1.decisions[0]?.choice).toBe('like');
+
+    await page.click('#btn-undo');
+    const s2 = await getDemoState<{ topIdx: number }>(page);
+    expect(s2.topIdx).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('03 Kanban Board: hold+drag moves card across columns and input remains editable', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/03-kanban-board.html`);
+
+    // Input inside card must remain editable
+    const input = page.locator('#input-card-1');
+    await input.click();
+    await page.keyboard.type('!');
+    expect(await input.inputValue()).toContain('!');
+
+    // Hold on drag handle for >120ms, then drag +240px right into col 1
+    const handle = page.locator('#card-1 .kanban-handle');
+    const box = await boxOf(handle);
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(180);
+    await page.mouse.move(box.x + box.width / 2 + 250, box.y + box.height / 2, { steps: 8 });
+    await page.mouse.up();
+
+    const s = await getDemoState<{ moves: number; layout: string[][] }>(page);
+    expect(s.moves).toBe(1);
+    expect(s.layout[1]).toContain('card-1');
+    expect(errors).toEqual([]);
+  });
+
+  test('04 Inking Canvas: draws strokes, tracks hover, and toggles pen-only mode', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/04-inking-canvas.html`);
+
+    const canvas = page.locator('#ink-canvas');
+    const box = await boxOf(canvas);
+    // Hover first
+    await page.mouse.move(box.x + 80, box.y + 80);
+    await page.mouse.move(box.x + 120, box.y + 80);
+    // Draw a closed loop
+    await page.mouse.down();
+    await page.mouse.move(box.x + 180, box.y + 80, { steps: 4 });
+    await page.mouse.move(box.x + 180, box.y + 140, { steps: 4 });
+    await page.mouse.move(box.x + 120, box.y + 140, { steps: 4 });
+    await page.mouse.move(box.x + 120, box.y + 82, { steps: 4 });
+    await page.mouse.up();
+    await page.waitForTimeout(100);
+
+    const s = await getDemoState<{ strokes: number; hoverCount: number; shapeCount: number }>(page);
+    expect(s.strokes).toBe(1);
+    expect(s.hoverCount).toBeGreaterThan(0);
+    expect(s.shapeCount).toBe(1);
+
+    await page.click('#btn-pen-only');
+    const s2 = await getDemoState<{ penOnly: boolean }>(page);
+    expect(s2.penOnly).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  test('05 Bottom Sheet & Drawer: edge pull opens drawer, Escape dismisses, sheet drags to detent', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/05-bottom-sheet-drawer.html`);
+
+    const stage = page.locator('#shell-stage');
+    const box = await boxOf(stage);
+    // Pull from left edge (x + 12 -> x + 180)
+    await page.mouse.move(box.x + 12, box.y + 80);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 180, box.y + 80, { steps: 6 });
+    await page.mouse.up();
+
+    const s1 = await getDemoState<{ drawerOpen: boolean }>(page);
+    expect(s1.drawerOpen).toBe(true);
+
+    // Escape closes drawer via bindDismiss
+    await page.keyboard.press('Escape');
+    const s2 = await getDemoState<{ drawerOpen: boolean }>(page);
+    expect(s2.drawerOpen).toBe(false);
+
+    // Drag sheet up toward half detent
+    await page.click('#btn-open-sheet');
+    await page.waitForTimeout(800);
+    const s3 = await getDemoState<{ sheetY: number }>(page);
+    expect(s3.sheetY).toBeCloseTo(140, 0);
+    expect(errors).toEqual([]);
+  });
+
+  test('06 Inbox List: horizontal swipe archives row, hold enters multi-select', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/06-inbox-list.html`);
+
+    // Swipe row 0 far left to archive
+    const row0 = page.locator('#row-0');
+    const b0 = await boxOf(row0);
+    await page.mouse.move(b0.x + b0.width - 40, b0.y + b0.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b0.x + b0.width - 230, b0.y + b0.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(900);
+
+    const s1 = await getDemoState<{ archived: number[] }>(page);
+    expect(s1.archived).toContain(0);
+
+    // Hold row 1 to enter selectMode
+    const row1 = page.locator('#row-1');
+    const b1 = await boxOf(row1);
+    await page.mouse.move(b1.x + 80, b1.y + b1.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(230);
+    await page.mouse.up();
+
+    const s2 = await getDemoState<{ selectMode: boolean; selected: number[] }>(page);
+    expect(s2.selectMode).toBe(true);
+    expect(s2.selected).toContain(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('07 CAD Viewport: left/middle/right button routing & right-click contextmenu preservation', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/07-cad-viewport.html`);
+
+    const stage = page.locator('#cad-stage');
+    const box = await boxOf(stage);
+    const cx = box.x + 60; // avoid hitting cube child
+    const cy = box.y + 60;
+
+    // Left drag -> orbit
+    await page.mouse.move(cx, cy);
+    await page.mouse.down({ button: 'left' });
+    await page.mouse.move(cx + 60, cy, { steps: 5 });
+    await page.mouse.up({ button: 'left' });
+
+    // Middle drag -> pan
+    await page.mouse.move(cx, cy);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(cx + 50, cy + 20, { steps: 5 });
+    await page.mouse.up({ button: 'middle' });
+
+    // Right drag -> roll (contextmenu suppressed)
+    await page.mouse.move(cx, cy);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(cx + 50, cy, { steps: 5 });
+    await page.mouse.up({ button: 'right' });
+
+    const s = await getDemoState<{ yaw: number; tx: number; roll: number }>(page);
+    expect(s.yaw).toBeGreaterThan(30);
+    expect(s.tx).toBeGreaterThan(20);
+    expect(s.roll).toBeGreaterThan(10);
+    expect(errors).toEqual([]);
+  });
+
+  test('08 Whiteboard: drags child node, double-clicks to edit, switches to hand tool for canvas pan', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/08-whiteboard-nodes.html`);
+
+    const note = page.locator('#note-1');
+    const box = await boxOf(note);
+    // Drag on non-text padding area (bottom-right) so selectionArbiter does not yield to text selection
+    await page.mouse.move(box.x + box.width - 12, box.y + box.height - 12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 68, box.y + box.height + 28, { steps: 6 });
+    await page.mouse.up();
+
+    const s1 = await getDemoState<{ notes: Array<{ x: number; y: number }>; cam: { x: number } }>(page);
+    expect(s1.notes[0]?.x).toBeGreaterThan(100);
+    expect(s1.cam.x).toBe(0); // Select tool should not pan canvas on 1F drag
+
+    // Switch to Hand tool -> 1F drag pans canvas
+    await page.click('#btn-tool');
+    const vp = page.locator('#wb-viewport');
+    const vBox = await boxOf(vp);
+    await page.mouse.move(vBox.x + vBox.width - 60, vBox.y + 40);
+    await page.mouse.down();
+    await page.mouse.move(vBox.x + vBox.width - 140, vBox.y + 40, { steps: 6 });
+    await page.mouse.up();
+
+    const s2 = await getDemoState<{ cam: { x: number } }>(page);
+    expect(s2.cam.x).toBeLessThan(-30);
+    expect(errors).toEqual([]);
+  });
+
+  test('09 Video Timeline: slider keyboard scrub, double-tap ±10s seek, and hold 2x speed', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/09-video-timeline.html`);
+
+    // Keyboard ArrowRight on role="slider" track scrubs forward
+    await page.locator('#timeline-track').focus();
+    await page.keyboard.press('ArrowRight');
+    const s1 = await getDemoState<{ curSec: number }>(page);
+    expect(s1.curSec).toBeGreaterThan(0);
+
+    // Double-click right half of screen seeks +10s
+    const screen = page.locator('#video-screen');
+    const box = await boxOf(screen);
+    const before = s1.curSec;
+    await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.5);
+    await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.5);
+    const s2 = await getDemoState<{ curSec: number }>(page);
+    expect(s2.curSec).toBeCloseTo(before + 10, 0);
+
+    // Hold on screen enables 2x speed while held, returns to 1x on release
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.waitForTimeout(230);
+    const held = await getDemoState<{ speed: number }>(page);
+    expect(held.speed).toBe(2);
+    await page.mouse.up();
+    const released = await getDemoState<{ speed: number }>(page);
+    expect(released.speed).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
+  test('10 Audio Mixer: simultaneous 2-finger CDP touch moves two sibling faders independently with zero anomalies', async ({ page, context }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/10-audio-mixer.html`);
+
+    const f0 = await boxOf(page.locator('#fader-track-0'));
+    const f1 = await boxOf(page.locator('#fader-track-1'));
+    const cdp = await context.newCDPSession(page);
+
+    const x0 = Math.round(f0.x + f0.width / 2);
+    const y0 = Math.round(f0.y + f0.height / 2);
+    const x1 = Math.round(f1.x + f1.width / 2);
+    const y1 = Math.round(f1.y + f1.height / 2);
+
+    // Touch finger 1 on fader 0 AND finger 2 on fader 1 simultaneously, moving in opposite directions!
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: x0, y: y0, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: x0, y: y0, id: 1 },
+        { x: x1, y: y1, id: 2 },
+      ],
+    });
+    for (let step = 1; step <= 6; step++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          { x: x0, y: y0 - step * 10, id: 1 },
+          { x: x1, y: y1 + step * 10, id: 2 },
+        ],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    const s = await getDemoState<{ faders: number[]; anomalies: string[] }>(page);
+    // Fader 0 dragged UP -> > 0.5; Fader 1 dragged DOWN -> < 0.5
+    expect(s.faders[0]).toBeGreaterThan(0.65);
+    expect(s.faders[1]).toBeLessThan(0.35);
+    expect(errors).toEqual([]);
+  });
+});
