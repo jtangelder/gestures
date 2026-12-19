@@ -87,3 +87,16 @@ export function feedVelocity(
     vel.addSample(frame.timeStamp, x, y);
   }
 }
+
+/** Returns true if any contact moved farther than `limit` px from its recorded epoch origin. */
+export function exceedsOriginLimit(
+  origins: ReadonlyMap<number, readonly [number, number]>,
+  contacts: readonly { readonly epoch: number; readonly x: number; readonly y: number }[],
+  limit: number,
+): boolean {
+  for (const c of contacts) {
+    const origin = origins.get(c.epoch);
+    if (origin && Math.hypot(c.x - origin[0], c.y - origin[1]) > limit) return true;
+  }
+  return false;
+}

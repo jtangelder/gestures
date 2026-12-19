@@ -11,6 +11,7 @@ import type {
 import {
   centroidOf,
   defaultSlop,
+  exceedsOriginLimit,
   isDirectFrameTrusted,
   isMouseBlocked,
   makeRecognizerId,
@@ -97,13 +98,10 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     return { state: 'failed' };
   };
 
-  const exceedsSlop = (contacts: readonly DirectContact[], slop: number): boolean => {
-    for (const contact of contacts) {
-      const origin = downByEpoch.get(contact.epoch);
-      if (origin && Math.hypot(contact.x - origin[0], contact.y - origin[1]) > slop) return true;
-    }
-    return false;
-  };
+  const exceedsSlop = (contacts: readonly DirectContact[], slop: number): boolean =>
+    exceedsOriginLimit(downByEpoch, contacts, slop);
+
+  const idleOrPossible = (): RecognizerResult<TapPayload> => ({ state: tapCount > 0 || downActive ? 'possible' : 'idle' });
 
   return {
     id,
@@ -130,7 +128,6 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TapPayload> {
       const targetTaps = Math.max(1, cfg.taps ?? 1);
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
-      const idleOrPossible = (): RecognizerResult<TapPayload> => ({ state: tapCount > 0 || downActive ? 'possible' : 'idle' });
 
       if (frame.kind === 'semantic') {
         if (frame.action === 'tap' && cfg.acceptSemantic !== false) {

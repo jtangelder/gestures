@@ -31,6 +31,11 @@ const BUDGETS = [
     limitBytes: 1638, // 1.6 KB
   },
   {
+    name: '@gestures/physics/motion',
+    stdin: `export * from '@gestures/physics/motion';`,
+    limitBytes: 4403, // 4.3 KB
+  },
+  {
     name: '@gestures/dom (base + pointerSensor)',
     stdin: `export { attach, pointerSensor } from '@gestures/dom';`,
     limitBytes: 3994, // 3.9 KB (external core)

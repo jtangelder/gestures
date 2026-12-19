@@ -87,17 +87,26 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   let camRot = finiteOr(cfg.initial?.rotationRad, 0);
 
   let activeMode: 'none' | 'direct' | 'indirect' = 'none';
-  let hasPrevFocal = false;
-  let prevFX = 0;
-  let prevFY = 0;
+  let geomSeeded = false;
+  let lastFX = 0;
+  let lastFY = 0;
+  let originX = 0;
+  let originY = 0;
   let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
 
-  const resolveOrigin = (ctx: RecognizerContext): { readonly ox: number; readonly oy: number } => {
+  const resolveOrigin = (ctx: RecognizerContext): void => {
     const o = cfg.origin;
-    if (o === 'top-left') return { ox: 0, oy: 0 };
-    if (typeof o === 'object' && o !== null) return { ox: finiteOr(o.x, 0), oy: finiteOr(o.y, 0) };
-    return { ox: ctx.metrics.width * 0.5, oy: ctx.metrics.height * 0.5 };
+    if (o === 'top-left') {
+      originX = 0;
+      originY = 0;
+    } else if (typeof o === 'object' && o !== null) {
+      originX = finiteOr(o.x, 0);
+      originY = finiteOr(o.y, 0);
+    } else {
+      originX = ctx.metrics.width * 0.5;
+      originY = ctx.metrics.height * 0.5;
+    }
   };
 
   const syncExternalState = () => {
@@ -144,9 +153,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   const resetGesture = () => {
     geom.reset();
     activeMode = 'none';
-    hasPrevFocal = false;
+    geomSeeded = false;
     streamTrusted = true;
   };
+
+  const holdState = (): RecognizerResult<TransformPayload> => ({ state: activeMode !== 'none' ? 'unchanged' : 'idle' });
 
   const makePayload = (
     dx: number,
@@ -217,26 +228,22 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     },
     onActivate(seed: ActivationSeed) {
       resetGesture();
-      syncExternalState();
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
       if (seed.activeContacts.length >= minPtrs) {
-        const snap = geom.update(seed.activeContacts);
-        prevFX = snap.centroidX;
-        prevFY = snap.centroidY;
-        hasPrevFocal = true;
+        geom.update(seed.activeContacts);
+        geomSeeded = true;
         streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
-      const holdState = (): RecognizerResult<TransformPayload> => ({ state: activeMode !== 'none' ? 'unchanged' : 'idle' });
       if (frame.kind === 'semantic') {
         if (cfg.acceptSemantic === false) return holdState();
         if (activeMode === 'none') syncExternalState();
-        const { ox, oy } = resolveOrigin(ctx);
+        resolveOrigin(ctx);
         const cx = ctx.metrics.width * 0.5;
         const cy = ctx.metrics.height * 0.5;
-        const defaultFX = typeof cfg.origin === 'object' && cfg.origin !== null ? ox : cx;
-        const defaultFY = typeof cfg.origin === 'object' && cfg.origin !== null ? oy : cy;
+        const defaultFX = typeof cfg.origin === 'object' && cfg.origin !== null ? originX : cx;
+        const defaultFY = typeof cfg.origin === 'object' && cfg.origin !== null ? originY : cy;
         if (frame.action === 'nudge') {
           camX += frame.deltaX;
           camY += frame.deltaY;
@@ -248,13 +255,13 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (frame.action === 'zoom') {
           const fx = frame.x ?? defaultFX;
           const fy = frame.y ?? defaultFY;
-          const s = applyStep(fx, fy, fx, fy, frame.scaleFactor, 0, ox, oy);
+          const s = applyStep(fx, fy, fx, fy, frame.scaleFactor, 0, originX, originY);
           return { state: 'changed', payload: makePayload(s.dx, s.dy, s.effScale, 0, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
         }
         if (frame.action === 'rotate') {
           const fx = frame.x ?? defaultFX;
           const fy = frame.y ?? defaultFY;
-          const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, ox, oy);
+          const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, originX, originY);
           return { state: 'changed', payload: makePayload(s.dx, s.dy, 1, s.effRot, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
         }
         return holdState();
@@ -264,11 +271,15 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (activeMode === 'direct') return { state: 'unchanged' };
         if (frame.phase === 'cancel' || frame.phase === 'end') {
           if (activeMode !== 'indirect') return { state: 'idle' };
+          if (frame.phase === 'cancel') {
+            resetGesture();
+            return { state: 'cancelled' };
+          }
           const fx = 'x' in frame ? frame.x : 0;
           const fy = 'y' in frame ? frame.y : 0;
           const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted);
           resetGesture();
-          return frame.phase === 'cancel' ? { state: 'cancelled' } : { state: 'ended', payload };
+          return { state: 'ended', payload };
         }
         const first = activeMode === 'none';
         if ((frame.modality === 'pinch' || frame.modality === 'rotate') && cfg.acceptIndirect !== false) {
@@ -280,8 +291,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           }
           if (first) syncExternalState();
           activeMode = 'indirect';
-          const { ox, oy } = resolveOrigin(ctx);
-          const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, ox, oy);
+          resolveOrigin(ctx);
+          const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
           return {
             state: first ? 'began' : 'changed',
             payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
@@ -322,13 +333,10 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           return { state: activeMode === 'direct' ? 'unchanged' : 'failed' };
         }
         if (frame.active.length >= minPtrs) {
-          if (activeMode === 'none' && !hasPrevFocal) syncExternalState();
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           deviceKind = frame.active[0]?.deviceKind ?? 'touch';
-          const snap = geom.update(frame.active);
-          prevFX = snap.centroidX;
-          prevFY = snap.centroidY;
-          hasPrevFocal = true;
+          geom.update(frame.active);
+          geomSeeded = true;
         }
         return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
       }
@@ -337,11 +345,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (frame.active.length < minPtrs) return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
-        if (!hasPrevFocal) {
-          if (activeMode === 'none') syncExternalState();
-          prevFX = snap.centroidX;
-          prevFY = snap.centroidY;
-          hasPrevFocal = true;
+        if (!geomSeeded) {
+          geomSeeded = true;
           return { state: 'possible' };
         }
         const first = activeMode === 'none';
@@ -349,10 +354,10 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         // Derive previous focal from MultiTouchGeometry's rebase-safe delta so contact join/lift/chord never jumps centroid
         const pFX = snap.centroidX - snap.deltaX;
         const pFY = snap.centroidY - snap.deltaY;
-        const { ox, oy } = resolveOrigin(ctx);
-        const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, snap.deltaRmsScale, snap.deltaRotationRad, ox, oy);
-        prevFX = snap.centroidX;
-        prevFY = snap.centroidY;
+        resolveOrigin(ctx);
+        const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, snap.deltaRmsScale, snap.deltaRotationRad, originX, originY);
+        lastFX = snap.centroidX;
+        lastFY = snap.centroidY;
         activeMode = 'direct';
         if (first) {
           for (const c of frame.active) ctx.requestCapture(c.epoch);
@@ -366,8 +371,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       if (frame.phase === 'up' || frame.phase === 'cancel') {
         if (frame.active.length >= minPtrs) {
           const snap = geom.update(frame.active);
-          prevFX = snap.centroidX;
-          prevFY = snap.centroidY;
+          lastFX = snap.centroidX;
+          lastFY = snap.centroidY;
           return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         }
         const wasActive = activeMode === 'direct';
@@ -377,8 +382,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             0,
             1,
             0,
-            prevFX,
-            prevFY,
+            lastFX,
+            lastFY,
             frame.active.length,
             'direct',
             frame.timeStamp,

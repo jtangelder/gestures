@@ -156,6 +156,8 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     };
   };
 
+  const holdState = (): RecognizerResult<EdgePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
+
   return {
     id,
     explicitId,
@@ -185,7 +187,6 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<EdgePayload> {
       const phys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
-      const holdState = (): RecognizerResult<EdgePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
 
       if (frame.kind === 'semantic') {
         if (frame.action === 'nudge' && cfg.acceptSemantic !== false) {

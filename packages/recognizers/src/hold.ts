@@ -10,7 +10,7 @@ import type {
   RecognizerResult,
   TimerId,
 } from '@gestures/core';
-import { centroidOf, defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import { centroidOf, defaultSlop, exceedsOriginLimit, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
 
 export interface HoldPayload {
   readonly x: number;
@@ -110,16 +110,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     return 400;
   };
 
-  const exceedsOriginLimit = (
-    contacts: readonly { readonly epoch: number; readonly x: number; readonly y: number }[],
-    limit: number,
-  ): boolean => {
-    for (const c of contacts) {
-      const origin = origins.get(c.epoch);
-      if (origin && Math.hypot(c.x - origin[0], c.y - origin[1]) > limit) return true;
-    }
-    return false;
-  };
+  const holdState = (): RecognizerResult<HoldPayload> => ({ state: held ? 'unchanged' : active ? 'possible' : 'idle' });
 
   return {
     id,
@@ -143,7 +134,6 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       cfg = { ...(next as HoldOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
-      const holdState = (): RecognizerResult<HoldPayload> => ({ state: held ? 'unchanged' : active ? 'possible' : 'idle' });
       if (frame.kind !== 'direct') return holdState();
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const hlDelay = cfg.highlightDelayMs ?? 100;
@@ -193,7 +183,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         const visualScale = Math.max(1, ctx.metrics.visualScale);
         if (!held) {
           const slop = defaultSlop(deviceKind, visualScale, cfg.slopPx);
-          if (Math.hypot(curX - startX, curY - startY) > slop || exceedsOriginLimit(frame.active, slop)) {
+          if (Math.hypot(curX - startX, curY - startY) > slop || exceedsOriginLimit(origins, frame.active, slop)) {
             abort(ctx, 'platform-cancel', false);
             return { state: 'failed' };
           }
@@ -201,7 +191,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         }
         if (cfg.allowableMovementPx !== undefined) {
           const limit = cfg.allowableMovementPx / visualScale;
-          if (Math.hypot(curX - startX, curY - startY) > limit || exceedsOriginLimit(frame.active, limit)) {
+          if (Math.hypot(curX - startX, curY - startY) > limit || exceedsOriginLimit(origins, frame.active, limit)) {
             clearTimers(ctx);
             reset();
             return { state: 'cancelled' };
@@ -251,7 +241,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
         return { state: 'began', payload: makePayload('held', now) };
       }
-      return { state: held ? 'unchanged' : active ? 'possible' : 'idle' };
+      return holdState();
     },
     onCancel(reason, ctx) {
       abort(ctx, reason, held);

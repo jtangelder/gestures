@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GestureSession,
+  simultaneous,
   type DirectContact,
   type IndirectPinchFrame,
   type IndirectRotateFrame,
@@ -271,5 +272,39 @@ describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
     expect(out[0]?.scale).toBeGreaterThan(1);
     expect(out[0]?.focalX).toBe(100);
     expect(out[0]?.focalY).toBe(100);
+  });
+
+  it('pinch and rotate ignore stray indirect end frames while a direct 2-finger gesture is possible', () => {
+    let pinchBegan = 0;
+    let rotBegan = 0;
+    const session = new GestureSession({
+      gestures: simultaneous(
+        pinch({ slopPx: 8, onStart: () => { pinchBegan++; } }),
+        rotate({ minAngleDeg: 6, onStart: () => { rotBegan++; } }),
+      ),
+    });
+
+    // Direct 2-finger down puts both pinch and rotate into 'possible'
+    session.dispatch(df('down', 0, [c(100, 100, 0, 1), c(200, 100, 0, 2)]));
+    // Stray indirect pinch/rotate end must NOT reset direct 'possible' back to 'idle'
+    session.dispatch({
+      kind: 'indirect',
+      modality: 'pinch',
+      phase: 'end',
+      timeStamp: 8,
+      x: 150,
+      y: 100,
+      deltaScale: 1,
+      scale: 1,
+      deltaRotationRad: 0,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+    // Subsequent direct 2-finger spread + rotate must immediately cross slop and begin
+    session.dispatch(df('move', 16, [c(50, 70, 16, 1), c(250, 130, 16, 2)]));
+    expect(pinchBegan).toBe(1);
+    expect(rotBegan).toBe(1);
+    session.dispose();
   });
 });

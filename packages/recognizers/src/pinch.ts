@@ -48,13 +48,12 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
 
   let phase: 'idle' | 'possible' | 'active' = 'idle';
+  let source: null | 'direct' | 'indirect' = null;
   let startSpan = 0;
   let lastScale = 1;
   let emittedScale = 1;
   let lastFocalX = 0;
   let lastFocalY = 0;
-  let indirectActive = false;
-  let indirectPossible = false;
   let streamTrusted = true;
 
   const makePayload = (
@@ -84,14 +83,15 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   const reset = () => {
     geom.reset();
     phase = 'idle';
+    source = null;
     startSpan = 0;
     lastScale = 1;
     emittedScale = 1;
     lastFocalX = lastFocalY = 0;
-    indirectActive = false;
-    indirectPossible = false;
     streamTrusted = true;
   };
+
+  const holdState = (): RecognizerResult<PinchPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
 
   return {
     id,
@@ -125,6 +125,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       if (seed.activeContacts.length >= 2) {
         const snap = geom.update(seed.activeContacts);
         phase = 'possible';
+        source = 'direct';
         startSpan = snap.span;
         lastFocalX = snap.centroidX;
         lastFocalY = snap.centroidY;
@@ -132,11 +133,10 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PinchPayload> {
-      const holdState = (): RecognizerResult<PinchPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
-
       if (frame.kind === 'semantic') {
         if (frame.action === 'zoom' && cfg.acceptSemantic !== false) {
           const factor = frame.scaleFactor > 0 ? frame.scaleFactor : 1;
+          // Track cumulative scale across repeated semantic zoom actions (overwritten by geom on direct strokes)
           lastScale *= factor;
           if (phase === 'active') emittedScale *= factor;
           return {
@@ -159,18 +159,17 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       }
 
       if (frame.kind === 'indirect' && frame.modality === 'pinch' && cfg.acceptIndirect !== false) {
-        if (phase === 'active' && !indirectActive) return { state: 'unchanged' };
+        if (source === 'direct') return holdState();
+        const indirectActive = source === 'indirect' && phase === 'active';
         if (frame.phase === 'cancel') {
-          if (!indirectActive && !indirectPossible) return holdState();
-          const was = indirectActive;
+          if (source !== 'indirect') return holdState();
           reset();
-          return { state: was ? 'cancelled' : 'failed' };
+          return { state: indirectActive ? 'cancelled' : 'failed' };
         }
         if (frame.phase === 'end') {
           if (!indirectActive) {
-            const wasPossible = indirectPossible;
-            indirectPossible = false;
-            if (phase === 'possible') phase = 'idle';
+            const wasPossible = source === 'indirect';
+            if (wasPossible) reset();
             return { state: wasPossible ? 'failed' : 'idle' };
           }
           const endScale = frame.scale > 0 ? frame.scale : lastScale * (frame.deltaScale > 0 ? frame.deltaScale : 1);
@@ -194,15 +193,14 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         streamTrusted = streamTrusted && frame.isTrusted;
         const hasScaleChange = Math.abs(frame.deltaScale - 1) > 1e-6 || Math.abs(frame.scale - 1) > 1e-6;
         if (!indirectActive && !hasScaleChange) {
-          indirectPossible = true;
+          source = 'indirect';
           phase = 'possible';
           lastFocalX = frame.x;
           lastFocalY = frame.y;
           return { state: 'possible' };
         }
         const first = !indirectActive;
-        indirectActive = true;
-        indirectPossible = false;
+        source = 'indirect';
         phase = 'active';
         const dScale = emittedScale > 0 ? frame.scale / emittedScale : frame.deltaScale;
         emittedScale = lastScale = frame.scale;
@@ -226,7 +224,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       }
 
       if (frame.kind !== 'direct') return holdState();
-      if (indirectActive) return { state: 'unchanged' };
+      if (source === 'indirect') return holdState();
 
       if (frame.phase === 'down') {
         if (frame.active.length >= 2) {
@@ -234,6 +232,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           const snap = geom.update(frame.active);
           if (phase !== 'active') {
             phase = 'possible';
+            source = 'direct';
             startSpan = snap.span;
           }
           lastFocalX = snap.centroidX;
@@ -252,6 +251,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
 
         if (phase === 'idle') {
           phase = 'possible';
+          source = 'direct';
           startSpan = snap.span;
           return { state: 'possible' };
         }

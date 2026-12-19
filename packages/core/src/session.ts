@@ -155,6 +155,7 @@ export class GestureSession {
     let states!: RecognizerState[];
     let unlocked!: boolean[];
     let untrusted!: boolean[];
+    let leafMinContacts: number[] = [];
     let deferredQueues!: (QueuedEvent[] | undefined)[];
     const deferredEpoch: number[] = [];
     const activeTimers = new Map<TimerId, number>();
@@ -176,7 +177,7 @@ export class GestureSession {
     const isStopped = () => disposed || pendingDispose;
     const hasLive = () => states.some(isLive);
     const currentTime = () => (lastTime = Math.max(lastTime, clock.now() + clockOffset));
-    const minContactsOf = (slot: number) => (leaves[slot] as Recognizer<unknown>).policy.minContacts ?? 1;
+    const minContactsOf = (slot: number) => leafMinContacts[slot] ?? 1;
     const hasSeqAnc = (node: number, target: number): boolean => {
       for (const pred of seqPreds[node] as ReadonlySet<number>) {
         if (pred === target || hasSeqAnc(pred, target)) return true;
@@ -208,11 +209,15 @@ export class GestureSession {
     };
 
     const syncPolicy = (notify?: boolean) => {
+      const nextMin: number[] = [];
       mergedPolicy = mergePolicies(
-        leaves.map((leaf, i) =>
-          unlocked[i] ? leaf.policy : (seqPreds[i] as ReadonlySet<number>).size ? { deferTouch: true } : {},
-        ),
+        leaves.map((leaf, i) => {
+          const p = leaf.policy;
+          nextMin[i] = p.minContacts ?? 1;
+          return unlocked[i] ? p : (seqPreds[i] as ReadonlySet<number>).size ? { deferTouch: true } : {};
+        }),
       );
+      leafMinContacts = nextMin;
       if (notify && !isStopped()) callbacks.onPolicyChange?.(mergedPolicy);
     };
 

@@ -69,14 +69,18 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   };
 
   const reset = (ctx?: RecognizerContext) => {
+    clearTimer(ctx);
     const wasArmed = isArmed();
     stage = 'idle';
     downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastTotalY = 0;
     lastScale = 1;
     streamTrusted = true;
-    timer = undefined;
     if (wasArmed) ctx?.syncPolicy?.();
   };
+
+  const holdState = (): RecognizerResult<QuickScalePayload> => ({
+    state: stage === 'scaling' ? 'unchanged' : stage === 'idle' ? 'idle' : 'possible',
+  });
 
   return {
     id,
@@ -104,9 +108,6 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       cfg = { ...(next as QuickScaleOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
-      const holdState = (): RecognizerResult<QuickScalePayload> => ({
-        state: stage === 'scaling' ? 'unchanged' : stage === 'idle' ? 'idle' : 'possible',
-      });
       if (frame.kind !== 'direct') return holdState();
 
       const maxTapDur = cfg.maxTapDurationMs ?? 500;
@@ -119,13 +120,11 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
           if (stage === 'scaling') return { state: 'unchanged' };
-          clearTimer(ctx);
           reset(ctx);
           return { state: 'failed' };
         }
         if (frame.active.length > 1 || stage === 'scaling') {
           const was = stage === 'scaling';
-          clearTimer(ctx);
           reset(ctx);
           return { state: was ? 'cancelled' : 'failed' };
         }
@@ -173,7 +172,6 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         if (stage === 'tap1-down') {
           const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
           if (Math.hypot(pt.x - focalX, pt.y - focalY) > slop) {
-            clearTimer(ctx);
             reset(ctx);
             return { state: 'failed' };
           }
@@ -232,7 +230,6 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           return { state: 'possible' };
         }
         if (stage === 'tap2-down') {
-          clearTimer(ctx);
           reset(ctx);
           return { state: 'failed' };
         }
@@ -258,7 +255,6 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           return { state: stage === 'scaling' ? 'unchanged' : 'possible' };
         }
         const was = stage === 'scaling';
-        clearTimer(ctx);
         reset(ctx);
         return { state: was ? 'cancelled' : 'failed' };
       }
@@ -267,14 +263,12 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
       if (tid === timer) {
-        clearTimer(ctx);
         reset(ctx);
         return { state: 'failed' };
       }
       return { state: stage === 'scaling' ? 'unchanged' : 'possible' };
     },
     onCancel(_reason, ctx) {
-      clearTimer(ctx);
       reset(ctx);
     },
     reset: () => reset(),

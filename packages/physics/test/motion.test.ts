@@ -988,4 +988,42 @@ describe('withPhysics() composition integration', () => {
     expect(ticker2.pendingCount).toBe(0);
     motion2.dispose();
   });
+
+  it('rebounds idle out-of-bounds axes on updateOptions({ bounds }), cancels old ticker on swap, and caches withPhysics handlers', () => {
+    const ticker1 = createTestTicker(0);
+    const updates: MotionState[] = [];
+    const motion = createMotion({
+      initial: { x: 180 },
+      bounds: { x: [-200, 200] },
+      ticker: ticker1,
+      onUpdate: (s) => updates.push(s),
+    });
+
+    // Shrinking bounds while idle must sync overscroll and settle back inside the new bounds
+    motion.updateOptions({ bounds: { x: [-100, 100] } });
+    expect(motion.state.overscrollX).toBe(80);
+    expect(motion.state.phase).toBe('settling');
+    ticker1.drain(200, 16);
+    expect(motion.state.x).toBeCloseTo(100, 2);
+    expect(motion.state.overscrollX).toBe(0);
+    expect(motion.state.phase).toBe('idle');
+
+    // Swapping ticker while an animation is pending must cancel the pending frame on the old ticker
+    const ticker2 = createTestTicker(1000);
+    motion.animateTo({ x: 0 });
+    expect(ticker1.pendingCount).toBe(1);
+    motion.updateOptions({ ticker: ticker2 });
+    expect(ticker1.pendingCount).toBe(0);
+    expect(ticker2.pendingCount).toBe(1);
+    ticker2.drain(200, 16);
+    expect(motion.state.x).toBeCloseTo(0, 2);
+
+    // withPhysics().handlers returns a stable object when inner.handlers identity has not changed
+    const wrapped = withPhysics(pan({ axis: 'x' }), motion);
+    const h1 = wrapped.handlers;
+    const h2 = wrapped.handlers;
+    expect(h1).toBe(h2);
+
+    motion.dispose();
+  });
 });
