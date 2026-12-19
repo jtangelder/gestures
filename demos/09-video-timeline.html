@@ -138,8 +138,16 @@ html, body {
 .demo-index-link:hover { border-color: var(--accent); color: var(--accent); }
 .demo-index-item { display: flex; flex-direction: column; gap: 4px; }
 .demo-header-aside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.demo-source { font-size: 0.78rem; color: var(--muted); text-decoration: none; padding-left: 4px; }
-.demo-source:hover { color: var(--accent); text-decoration: underline; }
+.demo-source { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: #fff; background: var(--text); text-decoration: none; padding: 7px 14px; border-radius: 8px; white-space: nowrap; }
+.demo-source:hover, .demo-source:focus-visible { background: var(--accent); }
+.demo-intro { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; }
+.demo-about { margin: 0 0 10px; font-size: 0.95rem; line-height: 1.45; }
+.demo-intro h2 { margin: 0 0 6px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.demo-gestures { margin: 0; padding-left: 1.1rem; font-size: 0.88rem; line-height: 1.5; color: var(--muted); }
+.demo-gestures strong { color: var(--text); }
+.demo-index-link strong { display: block; }
+.demo-index-blurb { display: block; margin-top: 4px; font-size: 0.82rem; font-weight: 400; color: var(--muted); line-height: 1.4; }
+.demo-source-sm { align-self: flex-start; font-size: 0.78rem; padding: 5px 10px; }
 .video-wrap { display: flex; flex-direction: column; height: 380px; }
 .video-screen { flex: 1; background: #0f172a; color: #fff; display: grid; place-items: center; position: relative; }
 .timeline-bar { height: 86px; background: #1e293b; color: #e2e8f0; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 16px; }
@@ -6257,7 +6265,7 @@ html, body {
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle) {
+  function mountDemoShell(container, title, subtitle, intro) {
     container.replaceChildren();
     const state = {};
     window.__demoState = state;
@@ -6277,7 +6285,7 @@ html, body {
         target: "_blank",
         rel: "noopener noreferrer"
       },
-      "View source \u2197"
+      "</> View source on GitHub \u2197"
     ) : null;
     const header = el(
       "header",
@@ -6285,7 +6293,14 @@ html, body {
       el("div", {}, backLink, el("h1", {}, title), el("p", { className: "demo-sub" }, subtitle)),
       el("div", { className: "demo-header-aside" }, statusEl, ...sourceLink ? [sourceLink] : [])
     );
-    container.append(header, controls, stage, logEl);
+    const introEl = intro ? el(
+      "section",
+      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
+      el("p", { className: "demo-about" }, intro.about),
+      el("h2", {}, "Gestures to try"),
+      el("ul", { className: "demo-gestures" }, ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how)))
+    ) : null;
+    container.append(header, ...introEl ? [introEl] : [], controls, stage, logEl);
     return {
       root: container,
       stage,
@@ -6324,11 +6339,17 @@ html, body {
   // tests/demos/09-video-timeline.ts
   var VIDEO_W = 640;
   function mount(root) {
-    const shell = mountDemoShell(
-      root,
-      "09 \xB7 Video Timeline Scrubber & Media Player",
-      "inertial timeline pan + pinch time-scale + role=slider a11ySensor + viewport double-tap \xB110s seek + hold 2x speed"
-    );
+    const shell = mountDemoShell(root, "09 \xB7 Video Timeline Scrubber & Media Player", "Scrub a timeline, double-tap to seek, hold for 2\xD7 speed.", {
+      about: "A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube.",
+      gestures: [
+        { name: "Drag the timeline", how: "scrub through the video; flick it and it keeps gliding" },
+        { name: "Pinch the timeline", how: "zoom the time scale in and out" },
+        { name: "\u2190 / \u2192 on the focused timeline", how: "step back and forward with the keyboard" },
+        { name: "Double-tap the left or right half of the screen", how: "skip 10 seconds back or forward" },
+        { name: "Tap the screen", how: "play or pause" },
+        { name: "Press and hold the screen", how: "play at 2\xD7 speed while you hold" }
+      ]
+    });
     const wrap = el("div", { className: "video-wrap", id: "video-wrap" });
     const screen = el("div", { className: "video-screen", id: "video-screen", tabindex: 0, "aria-label": "Video player" }, "00:00 / 02:00");
     const bar = el("div", { className: "timeline-bar", id: "timeline-bar" });

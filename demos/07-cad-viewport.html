@@ -138,8 +138,16 @@ html, body {
 .demo-index-link:hover { border-color: var(--accent); color: var(--accent); }
 .demo-index-item { display: flex; flex-direction: column; gap: 4px; }
 .demo-header-aside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.demo-source { font-size: 0.78rem; color: var(--muted); text-decoration: none; padding-left: 4px; }
-.demo-source:hover { color: var(--accent); text-decoration: underline; }
+.demo-source { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: #fff; background: var(--text); text-decoration: none; padding: 7px 14px; border-radius: 8px; white-space: nowrap; }
+.demo-source:hover, .demo-source:focus-visible { background: var(--accent); }
+.demo-intro { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; }
+.demo-about { margin: 0 0 10px; font-size: 0.95rem; line-height: 1.45; }
+.demo-intro h2 { margin: 0 0 6px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.demo-gestures { margin: 0; padding-left: 1.1rem; font-size: 0.88rem; line-height: 1.5; color: var(--muted); }
+.demo-gestures strong { color: var(--text); }
+.demo-index-link strong { display: block; }
+.demo-index-blurb { display: block; margin-top: 4px; font-size: 0.82rem; font-weight: 400; color: var(--muted); line-height: 1.4; }
+.demo-source-sm { align-self: flex-start; font-size: 0.78rem; padding: 5px 10px; }
 .video-wrap { display: flex; flex-direction: column; height: 380px; }
 .video-screen { flex: 1; background: #0f172a; color: #fff; display: grid; place-items: center; position: relative; }
 .timeline-bar { height: 86px; background: #1e293b; color: #e2e8f0; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 16px; }
@@ -5177,7 +5185,7 @@ html, body {
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle) {
+  function mountDemoShell(container, title, subtitle, intro) {
     container.replaceChildren();
     const state = {};
     window.__demoState = state;
@@ -5197,7 +5205,7 @@ html, body {
         target: "_blank",
         rel: "noopener noreferrer"
       },
-      "View source \u2197"
+      "</> View source on GitHub \u2197"
     ) : null;
     const header = el(
       "header",
@@ -5205,7 +5213,14 @@ html, body {
       el("div", {}, backLink, el("h1", {}, title), el("p", { className: "demo-sub" }, subtitle)),
       el("div", { className: "demo-header-aside" }, statusEl, ...sourceLink ? [sourceLink] : [])
     );
-    container.append(header, controls, stage, logEl);
+    const introEl = intro ? el(
+      "section",
+      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
+      el("p", { className: "demo-about" }, intro.about),
+      el("h2", {}, "Gestures to try"),
+      el("ul", { className: "demo-gestures" }, ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how)))
+    ) : null;
+    container.append(header, ...introEl ? [introEl] : [], controls, stage, logEl);
     return {
       root: container,
       stage,
@@ -5243,11 +5258,17 @@ html, body {
 
   // tests/demos/07-cad-viewport.ts
   function mount(root) {
-    const shell = mountDemoShell(
-      root,
-      "07 \xB7 3D Turntable / CAD Viewport",
-      "multi-button pan (L=orbit, M=pan, R=roll) + right-drag contextmenu policy + pointerLockSensor + trackpad pinch + planarHomographyProjector"
-    );
+    const shell = mountDemoShell(root, "07 \xB7 3D Turntable / CAD Viewport", "Mouse-button camera controls for a 3D viewport.", {
+      about: "A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender.",
+      gestures: [
+        { name: "Left-drag", how: "orbit the model" },
+        { name: "Middle-drag", how: "pan the view" },
+        { name: "Right-drag", how: "roll the camera; a plain right-click still opens the context menu" },
+        { name: "Scroll or trackpad pinch", how: "zoom in and out" },
+        { name: "Pointer Lock Fly button", how: "capture the mouse for unlimited movement; press Esc to release" },
+        { name: "Reset View button", how: "return to the starting camera" }
+      ]
+    });
     const stage = el("div", { className: "cad-stage", id: "cad-stage", tabindex: 0, "aria-label": "3D viewport" });
     const cube = el("div", { className: "cad-cube", id: "cad-cube" }, "CAD Mesh");
     stage.append(cube);
@@ -5262,7 +5283,9 @@ html, body {
     let hoverMoves = 0;
     const render = () => {
       cube.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${zoom.toFixed(3)}) rotateX(${pitch.toFixed(1)}deg) rotateY(${yaw.toFixed(1)}deg) rotateZ(${roll.toFixed(1)}deg)`;
-      shell.setStatus(`yaw=${Math.round(yaw)}\xB0 pitch=${Math.round(pitch)}\xB0 roll=${Math.round(roll)}\xB0 pan=(${Math.round(tx)},${Math.round(ty)}) zoom=${zoom.toFixed(2)}\xD7`);
+      shell.setStatus(
+        `yaw=${Math.round(yaw)}\xB0 pitch=${Math.round(pitch)}\xB0 roll=${Math.round(roll)}\xB0 pan=(${Math.round(tx)},${Math.round(ty)}) zoom=${zoom.toFixed(2)}\xD7`
+      );
       shell.setState({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
     };
     stage.addEventListener("contextmenu", (ev) => {
@@ -5279,11 +5302,7 @@ html, body {
       sensors: [...standardSensors(), pointerLockSensor(), hoverSensor()],
       // Overrides the default surface-policy plugin so non-primary buttons don't trigger browser UI.
       plugins: standardPlugins({
-        surfacePolicy: {
-          suppressMiddleClickAutoscroll: true,
-          suppressRightDragContextMenu: true,
-          suppressSideButtonNavigation: true
-        }
+        surfacePolicy: { suppressMiddleClickAutoscroll: true, suppressRightDragContextMenu: true, suppressSideButtonNavigation: true }
       }),
       // `simultaneous`: the button filters already make these mutually exclusive in practice, and
       // pinch must coexist with any of them, so no priority ordering is needed.
@@ -5341,11 +5360,7 @@ html, body {
     const cubeProj = planarHomographyProjector(cube);
     const cubeHandle = attachSurface(cube, {
       projector: cubeProj,
-      gestures: pan({
-        id: "cube-face",
-        buttons: [0],
-        onStart: () => shell.log("cube face hit via homography")
-      })
+      gestures: pan({ id: "cube-face", buttons: [0], onStart: () => shell.log("cube face hit via homography") })
     });
     const lockBtn = el("button", { id: "btn-lock" }, "Pointer Lock Fly");
     const resetBtn = el("button", { id: "btn-reset" }, "Reset View");

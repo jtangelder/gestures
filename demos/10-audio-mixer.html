@@ -138,8 +138,16 @@ html, body {
 .demo-index-link:hover { border-color: var(--accent); color: var(--accent); }
 .demo-index-item { display: flex; flex-direction: column; gap: 4px; }
 .demo-header-aside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.demo-source { font-size: 0.78rem; color: var(--muted); text-decoration: none; padding-left: 4px; }
-.demo-source:hover { color: var(--accent); text-decoration: underline; }
+.demo-source { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: #fff; background: var(--text); text-decoration: none; padding: 7px 14px; border-radius: 8px; white-space: nowrap; }
+.demo-source:hover, .demo-source:focus-visible { background: var(--accent); }
+.demo-intro { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 10px; padding: 12px 16px; }
+.demo-about { margin: 0 0 10px; font-size: 0.95rem; line-height: 1.45; }
+.demo-intro h2 { margin: 0 0 6px; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.demo-gestures { margin: 0; padding-left: 1.1rem; font-size: 0.88rem; line-height: 1.5; color: var(--muted); }
+.demo-gestures strong { color: var(--text); }
+.demo-index-link strong { display: block; }
+.demo-index-blurb { display: block; margin-top: 4px; font-size: 0.82rem; font-weight: 400; color: var(--muted); line-height: 1.4; }
+.demo-source-sm { align-self: flex-start; font-size: 0.78rem; padding: 5px 10px; }
 .video-wrap { display: flex; flex-direction: column; height: 380px; }
 .video-screen { flex: 1; background: #0f172a; color: #fff; display: grid; place-items: center; position: relative; }
 .timeline-bar { height: 86px; background: #1e293b; color: #e2e8f0; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 16px; }
@@ -5322,7 +5330,7 @@ html, body {
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle) {
+  function mountDemoShell(container, title, subtitle, intro) {
     container.replaceChildren();
     const state = {};
     window.__demoState = state;
@@ -5342,7 +5350,7 @@ html, body {
         target: "_blank",
         rel: "noopener noreferrer"
       },
-      "View source \u2197"
+      "</> View source on GitHub \u2197"
     ) : null;
     const header = el(
       "header",
@@ -5350,7 +5358,14 @@ html, body {
       el("div", {}, backLink, el("h1", {}, title), el("p", { className: "demo-sub" }, subtitle)),
       el("div", { className: "demo-header-aside" }, statusEl, ...sourceLink ? [sourceLink] : [])
     );
-    container.append(header, controls, stage, logEl);
+    const introEl = intro ? el(
+      "section",
+      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
+      el("p", { className: "demo-about" }, intro.about),
+      el("h2", {}, "Gestures to try"),
+      el("ul", { className: "demo-gestures" }, ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how)))
+    ) : null;
+    container.append(header, ...introEl ? [introEl] : [], controls, stage, logEl);
     return {
       root: container,
       stage,
@@ -5388,11 +5403,17 @@ html, body {
 
   // tests/demos/10-audio-mixer.ts
   function mount(root) {
-    const shell = mountDemoShell(
-      root,
-      "10 \xB7 Multi-Touch Audio Mixer & Dial Console",
-      "6 independent concurrent sibling faders + fine-control Shift/ForceTouch dials + double-tap reset + live @gestures/devtools audit"
-    );
+    const shell = mountDemoShell(root, "10 \xB7 Multi-Touch Audio Mixer & Dial Console", "Many controls, many fingers, no cross-talk.", {
+      about: "A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout.",
+      gestures: [
+        { name: "Drag a fader up or down", how: "change that channel's level; the knob above it shows the percentage" },
+        { name: "Use several fingers", how: "move different faders at the same time without interfering" },
+        { name: "Hold Shift while dragging", how: "fine control for precise adjustments" },
+        { name: "Drag a dial up or down", how: "adjust the channel's pan (shown as \u201Cpan N\u201D)" },
+        { name: "Double-tap a fader or dial", how: "reset it to the default" },
+        { name: "Force-click a dial (Safari on Mac)", how: "recentre the pan" }
+      ]
+    });
     const grid = el("div", { className: "mixer-grid", id: "mixer-grid" });
     const diag = el("div", { className: "mixer-diag", id: "mixer-diag" }, "Devtools: ready");
     shell.stage.append(grid, diag);
@@ -5407,12 +5428,7 @@ html, body {
     const sync = () => {
       diag.textContent = `Devtools \xB7 anomalies=${anomalies.length} \xB7 auditWarnings=${warnings.length} \xB7 faders=[${faders.map((v) => Math.round(v * 100)).join(", ")}]`;
       shell.setStatus(`Active mixer \xB7 anomalies=${anomalies.length}`);
-      shell.setState({
-        faders: [...faders],
-        pans: [...pans],
-        anomalies: anomalies.map((a) => a.code),
-        warnings: warnings.map((w) => w.code)
-      });
+      shell.setState({ faders: [...faders], pans: [...pans], anomalies: anomalies.map((a) => a.code), warnings: warnings.map((w) => w.code) });
     };
     const runDiagnostics = () => {
       anomalies = recorder.analyze({ includeOpenContacts: false });
