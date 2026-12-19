@@ -1,3 +1,14 @@
+/**
+ * 09 · Video Timeline Scrubber & Media Player — two sibling Surfaces sharing one MotionController.
+ *
+ * Key API concepts:
+ * - `withPhysics(pan, timelineMotion)`: inertial scrubbing with `decay` and hard `bounds`.
+ * - `pinch` adjusting the motion's `bounds` live via `updateOptions()` (timeline zoom).
+ * - `role="slider"` + the a11y **Sensor** (in `standardSensors()`): arrow keys become
+ *   **Semantic Action** nudges that the same `pan` consumes.
+ * - **Algebra**: `simultaneous(exclusive(doubleTap, singleTap), hold)` on the video screen.
+ * - `contentRectProjector` for a letterboxed 16:9 video surface.
+ */
 import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
 import { contentRectProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics } from '@gestures/physics/motion';
@@ -5,6 +16,7 @@ import { hold, pan, pinch, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
 
 export function mount(root: HTMLElement): DemoCleanup {
+  // --- DOM setup & demo state ---
   const shell = mountDemoShell(
     root,
     '09 · Video Timeline Scrubber & Media Player',
@@ -40,11 +52,15 @@ export function mount(root: HTMLElement): DemoCleanup {
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   };
 
+  // --- Gestures: shared timeline motion ---
+  // Motion `x` is the playhead in timeline px (seconds × pxPerSec). `decay: 'fast'` gives a short
+  // fling glide; `rubberBand: false` hard-clamps at 0 and the end (no overscroll past the video).
   const timelineMotion = createMotion({
     initial: { x: 0 },
     bounds: { x: [0, DURATION_S * pxPerSec] },
     decay: 'fast',
     rubberBand: false,
+    // Single render path: every pan, fling, seek, and keyboard nudge ends up here.
     onUpdate: (s) => {
       const curSec = clamp(s.x / pxPerSec, 0, DURATION_S);
       const pct = (curSec / DURATION_S) * 100;
@@ -56,6 +72,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     },
   });
 
+  // Imperative seek: `jumpTo` sets the pose instantly (no spring) and fires `onUpdate`.
   const seekBy = (deltaSec: number) => {
     const curSec = timelineMotion.state.x / pxPerSec;
     const nextSec = clamp(curSec + deltaSec, 0, DURATION_S);
@@ -63,13 +80,20 @@ export function mount(root: HTMLElement): DemoCleanup {
     shell.log(`seek ${deltaSec > 0 ? '+' : ''}${deltaSec}s -> ${nextSec.toFixed(1)}s`);
   };
 
+  // --- Gestures: video screen ---
   // Video screen: double-tap left/right to seek ±10s, single-tap to play/pause, hold for 2x speed
+  // Below, `jumpTo({ x: state.x })` re-emits the unchanged pose to repaint after play/speed changes.
   const screenHandle = attachSurface(screen, {
+    // Maps pointer coordinates into the 640×360 content box, letterboxed with `fit: 'contain'`.
     projector: contentRectProjector(screen, { fit: 'contain', contentWidth: 640, contentHeight: 360 }),
+    // `simultaneous`: hold is independent of the tap group, so 2× speed kicks in after `delayMs`
+    // without waiting for the taps to resolve.
     gestures: simultaneous(
+      // Priority order: the single tap waits for the double-tap to fail, so seeking never toggles play.
       exclusive(
         tap({
           taps: 2,
+          // Seek direction from which half of the screen was double-tapped.
           onRecognize: (p) => {
             const half = (screen.clientWidth || 640) * 0.5;
             seekBy(p.x < half ? -10 : 10);
@@ -84,6 +108,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           },
         }),
       ),
+      // Press-and-hold = temporary 2× speed; restore on both release (`onEnd`) and `onCancel`.
       hold({
         delayMs: 180,
         onStart: () => {
@@ -104,16 +129,21 @@ export function mount(root: HTMLElement): DemoCleanup {
     ),
   });
 
+  // --- Gestures: timeline track ---
   // Timeline scrubber: inertial pan + pinch zoom + role="slider" keyboard scrubbing via a11ySensor
   const trackHandle = attachSurface(track, {
+    // `simultaneous` so a two-finger pinch can zoom while the scrub pan stays live.
     gestures: simultaneous(
       withPhysics(
         pan({
           axis: 'x',
+          // Small Slop so scrubbing responds almost immediately on a thin track.
           slopPx: 2,
         }),
         timelineMotion,
       ),
+      // Zoom the time scale around the current time: rescale bounds, then re-place the playhead
+      // so the same second stays under it.
       pinch({
         onChange: (p) => {
           const curSec = timelineMotion.state.x / pxPerSec;

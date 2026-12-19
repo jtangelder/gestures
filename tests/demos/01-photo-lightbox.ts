@@ -1,3 +1,15 @@
+/**
+ * 01 · Photo Lightbox & Cropper
+ *
+ * Demonstrates a full-screen photo viewer built from one gesture tree on one Surface:
+ * - `transform()` + `quickScale()` share a single `createMotion()` controller via `withPhysics()`,
+ *   so two-finger pinch, one-finger pan and one-handed tap-and-a-half zoom all drive the same pose.
+ * - Dynamic motion `bounds` (pan limits grow with zoom) + `rubberBand` + `'ios'` decay on release.
+ * - `exclusive(doubleTap, singleTap)` so a double-tap never also fires the single-tap action.
+ * - `motion.zoomTo()` for focal double-tap zoom that keeps the tapped point under the finger.
+ * - `swipe({ mode: 'fling' })` composed `simultaneous`ly with pan for navigate / dismiss.
+ * - A `contentRectProjector` so recognizers receive content-space coordinates.
+ */
 import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
 import { contentRectProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics, type MotionState } from '@gestures/physics/motion';
@@ -11,6 +23,7 @@ const PHOTOS = [
 ];
 
 export function mount(root: HTMLElement): DemoCleanup {
+  // --- DOM setup ---
   const shell = mountDemoShell(
     root,
     '01 · Photo Lightbox & Cropper',
@@ -26,23 +39,29 @@ export function mount(root: HTMLElement): DemoCleanup {
   viewport.append(photo);
   shell.stage.append(viewport);
 
-  const boundsForScale = (s: number) => {
-    const maxX = Math.max(0, (320 * s - 320) * 0.5);
-    const maxY = Math.max(0, (220 * s - 220) * 0.5);
-    return { x: [-maxX, maxX] as const, y: [-maxY, maxY] as const, scale: [1, 4] as const };
-  };
-
   const render = (s: MotionState) => {
     photo.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) scale(${s.scale.toFixed(3)}) rotate(${(s.rotationRad * 180 / Math.PI).toFixed(1)}deg)`;
     shell.setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} · ${s.scale.toFixed(2)}× · (${Math.round(s.x)}, ${Math.round(s.y)}) · ${s.phase}`);
     shell.setState({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
   };
 
+  // --- Motion (physics) ---
+
+  // Pan limits scale with zoom: at 1× the photo can't move; at s× it may travel half the overflow each way,
+  // so the photo edge never drags inside the viewport.
+  const boundsForScale = (s: number) => {
+    const maxX = Math.max(0, (320 * s - 320) * 0.5);
+    const maxY = Math.max(0, (220 * s - 220) * 0.5);
+    return { x: [-maxX, maxX] as const, y: [-maxY, maxY] as const, scale: [1, 4] as const };
+  };
+
+  // One shared controller: gestures feed it via withPhysics(), buttons/taps drive it imperatively (zoomTo/jumpTo).
   const motion = createMotion({
     initial: { x: 0, y: 0, scale: 1, rotationRad: 0 },
+    // Resolver form of `bounds` is re-evaluated against the current pose, enabling zoom-dependent limits.
     bounds: (s) => boundsForScale(clamp(s.scale, 1, 4)),
-    decay: 'ios',
-    rubberBand: 70,
+    decay: 'ios', // fling momentum after release
+    rubberBand: 70, // damped overscroll (px) past bounds instead of a hard clamp
     onUpdate: render,
     onSettle: render,
   });
@@ -58,23 +77,37 @@ export function mount(root: HTMLElement): DemoCleanup {
     shell.log(`photo -> ${item.title}`);
   };
 
+  // --- Gestures ---
+
+  // Projector: maps raw client coordinates into the letterboxed content box (geometry cached, no hot-path reflow),
+  // so tap `x`/`y` focal points are in the same space as the motion pose.
   const projector = contentRectProjector(viewport, { fit: 'contain', contentWidth: 640, contentHeight: 380 });
 
   const handle = attachSurface(viewport, {
     projector,
+    // Top level is `simultaneous`: zoom/pan, taps and swipe all observe the same contacts;
+    // each handler guards its own action (e.g. swipe ignores zoomed photos).
     gestures: simultaneous(
+      // withPhysics wraps the whole subtree with one controller, so transform and quickScale write to the same pose.
       withPhysics(
         simultaneous(
+          // Wider than the motion's [1, 4] scale bounds so pinches can overshoot and rubber-band back.
+          // allowRotate: false — a photo viewer should not tilt.
           transform({ minScale: 0.7, maxScale: 4.5, allowRotate: false }),
+          // One-handed zoom: tap, then drag vertically on the second touch.
           quickScale({ onStart: () => shell.log('quickScale:start') }),
         ),
         motion,
       ),
+      // `exclusive` gives earlier children priority: the single tap waits until the double tap fails,
+      // so a double-tap zooms without also toggling chrome.
       exclusive(
         tap({
           taps: 2,
           onRecognize: (p) => {
             const targetScale = motion.state.scale > 1.3 ? 1 : 2.5;
+            // zoomTo(scale, focal, origin): keeps the tapped point (p.x, p.y) stationary relative to the
+            // transform-origin pivot (content centre) while springing to the target scale.
             motion.zoomTo(targetScale, { x: p.x, y: p.y }, { x: 320, y: 190 });
             shell.log(`double-tap -> ${targetScale}x`);
           },
@@ -88,9 +121,11 @@ export function mount(root: HTMLElement): DemoCleanup {
           },
         }),
       ),
+      // 'fling' mode relaxes swipe's strict duration/cone gates so it can coexist with a concurrent pan.
       swipe({
         mode: 'fling',
         onRecognize: (p) => {
+          // When zoomed in, a fast drag means "pan the photo", not "next photo".
           if (motion.state.scale > 1.05) return;
           if (p.direction === 'left') setPhoto(photoIdx + 1);
           else if (p.direction === 'right') setPhoto(photoIdx - 1);
@@ -104,6 +139,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     ),
   });
 
+  // --- Controls ---
   const resetBtn = el('button', { id: 'btn-reset' }, 'Reset');
   const nextBtn = el('button', { id: 'btn-next' }, 'Next photo');
   resetBtn.addEventListener('click', () => setPhoto(0));

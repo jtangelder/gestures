@@ -1,3 +1,14 @@
+/**
+ * 07 · CAD Viewport — desktop-class mouse/trackpad camera controls on a single Surface.
+ *
+ * Key API concepts:
+ * - `buttons`: three `pan` recognizers split by mouse button (L = orbit, M = truck, R = roll).
+ * - `simultaneous(...)` so each button's pan (and trackpad `pinch`) runs independently.
+ * - Opt-in **Sensors**: `pointerLockSensor()` (relative deltas) and `hoverSensor()` (hover frames).
+ * - **Surface Policy** options via `standardPlugins({ surfacePolicy })` to tame middle/right/side buttons.
+ * - `acceptWheel` / `acceptDelta`: routing **Indirect Manipulation** frames to the orbit pan only.
+ * - `planarHomographyProjector` for hit-testing a 3D-transformed element.
+ */
 import {
   attachSurface,
   hoverSensor,
@@ -12,6 +23,7 @@ import { pan, pinch } from '@gestures/recognizers';
 import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
 
 export function mount(root: HTMLElement): DemoCleanup {
+  // --- DOM setup & demo state ---
   const shell = mountDemoShell(
     root,
     '07 · 3D Turntable / CAD Viewport',
@@ -38,6 +50,8 @@ export function mount(root: HTMLElement): DemoCleanup {
     shell.setState({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
   };
 
+  // `suppressRightDragContextMenu` (below) only cancels the menu that follows a right-button *drag*.
+  // A plain right-click still reaches this listener un-prevented, so app context menus keep working.
   stage.addEventListener('contextmenu', (ev) => {
     if (!ev.defaultPrevented) {
       ctxMenuCount++;
@@ -47,8 +61,12 @@ export function mount(root: HTMLElement): DemoCleanup {
     }
   });
 
+  // --- Gestures ---
   const handle = attachSurface(stage, {
+    // attachSurface already includes standardSensors(); same-ID entries merge, and the two opt-in
+    // sensors are added: relative mouse deltas while pointer-locked, and hover (no button) frames.
     sensors: [...standardSensors(), pointerLockSensor(), hoverSensor()],
+    // Overrides the default surface-policy plugin so non-primary buttons don't trigger browser UI.
     plugins: standardPlugins({
       surfacePolicy: {
         suppressMiddleClickAutoscroll: true,
@@ -56,12 +74,16 @@ export function mount(root: HTMLElement): DemoCleanup {
         suppressSideButtonNavigation: true,
       },
     }),
+    // `simultaneous`: the button filters already make these mutually exclusive in practice, and
+    // pinch must coexist with any of them, so no priority ordering is needed.
     gestures: simultaneous(
       pan({
         id: 'orbit',
         buttons: [0],
+        // Orbit is also the target for trackpad two-finger scroll (wheel) and pointer-lock deltas.
         acceptWheel: true,
         acceptDelta: true,
+        // `deltaX/deltaY` are per-frame increments, so they map directly onto angle accumulators.
         onChange: (p) => {
           yaw += p.deltaX * 0.6;
           pitch = clamp(pitch - p.deltaY * 0.6, -85, 85);
@@ -71,6 +93,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       pan({
         id: 'truck',
         buttons: [1],
+        // Opt out of indirect input so wheel/lock deltas aren't applied twice (orbit handles them).
         acceptWheel: false,
         acceptDelta: false,
         onChange: (p) => {
@@ -89,6 +112,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           render();
         },
       }),
+      // Trackpad pinch / Safari GestureEvent / two-finger touch; `deltaScale` is multiplicative per frame.
       pinch({
         onChange: (p) => {
           zoom = clamp(zoom * p.deltaScale, 0.3, 4);
@@ -96,6 +120,7 @@ export function mount(root: HTMLElement): DemoCleanup {
         },
       }),
     ),
+    // `onFrame` observes raw Input Frames: here, hover frames from `hoverSensor()`.
     onFrame: (f) => {
       if (f.kind === 'direct' && f.phase === 'hover') {
         hoverMoves++;
@@ -104,6 +129,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   });
 
   // Also test planarHomographyProjector on the 3D-tilted cube face
+  // The projector inverts the cube's 3D CSS transform so coordinates are in the face's own plane.
   const cubeProj = planarHomographyProjector(cube);
   const cubeHandle = attachSurface(cube, {
     projector: cubeProj,
@@ -114,8 +140,10 @@ export function mount(root: HTMLElement): DemoCleanup {
     }),
   });
 
+  // --- Controls ---
   const lockBtn = el('button', { id: 'btn-lock' }, 'Pointer Lock Fly');
   const resetBtn = el('button', { id: 'btn-reset' }, 'Reset View');
+  // Pointer Lock must be requested from a user gesture; the helper handles browser quirks/fallbacks.
   lockBtn.addEventListener('click', () => {
     void requestSmartPointerLock(stage).catch(() => shell.log('pointerLock rejected'));
   });

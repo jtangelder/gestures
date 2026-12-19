@@ -1,4 +1,16 @@
-import { attachSurface, rafSchedulePlugin, simultaneous, standardPlugins, type GestureHandle } from '@gestures/dom';
+/**
+ * 02 · Swipeable Card Deck
+ *
+ * Demonstrates a Tinder-style deck where only the top card owns a Surface:
+ * - `withPhysics(pan(), motion)` drives a spring-only controller (`decay: false`); `onEnd` retargets
+ *   the release with `animateTo()` based on a velocity-projected position.
+ * - `swipe({ mode: 'fling' })` runs `simultaneous`ly with pan as a fast-flick commit path.
+ * - `rafSchedulePlugin()` coalesces `onChange` into one requestAnimationFrame tick.
+ * - WAAPI helpers (`scrubAnimation` / `regrabAnimation` / `releaseAnimation`) tie the next card's
+ *   reveal animation to drag progress.
+ * - Buttons commit the same decisions, giving non-gesture (a11y) parity.
+ */
+import { attachSurface, rafSchedulePlugin, simultaneous, type GestureHandle } from '@gestures/dom';
 import { regrabAnimation, releaseAnimation, scrubAnimation } from '@gestures/dom/helpers';
 import { createMotion, withPhysics, type MotionController } from '@gestures/physics/motion';
 import { pan, swipe, tap } from '@gestures/recognizers';
@@ -6,7 +18,15 @@ import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared
 
 const ITEMS = ['Card A · Alpine', 'Card B · Canyon', 'Card C · Fjord', 'Card D · Glacier', 'Card E · Oasis'];
 
+/** Horizontal offset (px) past which a released card commits instead of springing back. */
+const COMMIT_DISTANCE_PX = 130;
+/** Off-screen x target a committed card flies to. */
+const FLY_OUT_X = 360;
+/** Seconds of release velocity added to the current position to project where a flick "would land". */
+const VELOCITY_PROJECTION_S = 0.12;
+
 export function mount(root: HTMLElement): DemoCleanup {
+  // --- DOM setup ---
   const shell = mountDemoShell(
     root,
     '02 · Swipeable Card Deck',
@@ -36,6 +56,8 @@ export function mount(root: HTMLElement): DemoCleanup {
     mountTopCard();
   };
 
+  // Each new top card gets a fresh Surface + motion; the previous ones are disposed so no stale
+  // recognizer or spring keeps running on a removed element.
   const mountTopCard = () => {
     activeHandle?.dispose();
     activeMotion?.dispose();
@@ -57,6 +79,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       const bgCard = el('div', { className: 'deck-card', id: 'deck-bg-card' }, el('strong', {}, nextLabel));
       stage.append(bgCard);
       if (typeof bgCard.animate === 'function') {
+        // Paused reveal animation that is scrubbed by drag progress instead of played on a timer.
         bgAnim = bgCard.animate(
           [
             { transform: 'scale(0.92) translateY(14px)', opacity: '0.75' },
@@ -77,8 +100,10 @@ export function mount(root: HTMLElement): DemoCleanup {
     );
     stage.append(card);
 
+    // --- Motion (physics) ---
     let committed = false;
     const motion = createMotion({
+      // No inertial glide and no bounds: the card either springs home or flies out via animateTo().
       decay: false,
       spring: 'snappy',
       onUpdate: (s) => {
@@ -90,9 +115,10 @@ export function mount(root: HTMLElement): DemoCleanup {
         stamp.style.color = s.x >= 0 ? '#16a34a' : '#dc2626';
         if (bgAnim) scrubAnimation(bgAnim, progress);
       },
+      // Commit only once the fly-out spring has settled off-screen, so the exit animation finishes first.
       onSettle: (s) => {
         if (committed) return;
-        if (Math.abs(s.x) >= 130) {
+        if (Math.abs(s.x) >= COMMIT_DISTANCE_PX) {
           committed = true;
           if (bgAnim) releaseAnimation(bgAnim, 1);
           commitDecision(s.x > 0 ? 'like' : 'nope');
@@ -101,20 +127,27 @@ export function mount(root: HTMLElement): DemoCleanup {
     });
     activeMotion = motion;
 
+    // --- Gestures ---
     activeHandle = attachSurface(card, {
-      plugins: [...standardPlugins(), rafSchedulePlugin()],
+      // attachSurface already installs standardPlugins(); rafSchedule is the opt-in extra that batches
+      // high-frequency onChange work into one rAF tick (began/ended stay synchronous).
+      plugins: [rafSchedulePlugin()],
       gestures: simultaneous(
+        // withPhysics feeds pan deltas into the motion (grab → move → release); pan itself needs no onChange.
         withPhysics(
           pan({
-            axis: 'both',
+            axis: 'both', // free 2D drag; the card tilts with x
             onStart: () => {
+              // Pause the reveal if it was mid-playback so the drag takes over from its current frame.
               if (bgAnim) regrabAnimation(bgAnim);
             },
+            // Runs after withPhysics has released the motion, so animateTo() here overrides the default settle.
             onEnd: (p) => {
               if (committed) return;
-              const projected = motion.state.x + p.vx * 0.12;
-              if (Math.abs(projected) >= 130) {
-                motion.animateTo({ x: projected > 0 ? 360 : -360, y: motion.state.y });
+              // Project the landing point from release velocity (p.vx, px/s) so a short fast throw still commits.
+              const projected = motion.state.x + p.vx * VELOCITY_PROJECTION_S;
+              if (Math.abs(projected) >= COMMIT_DISTANCE_PX) {
+                motion.animateTo({ x: projected > 0 ? FLY_OUT_X : -FLY_OUT_X, y: motion.state.y });
               } else {
                 motion.animateTo({ x: 0, y: 0 });
               }
@@ -122,15 +155,18 @@ export function mount(root: HTMLElement): DemoCleanup {
           }),
           motion,
         ),
+        // Second commit path for quick horizontal flicks; 'fling' mode uses pan-friendly gates so it
+        // recognizes alongside the concurrent pan instead of competing with it.
         swipe({
           mode: 'fling',
           onRecognize: (p) => {
             if (committed) return;
             if (p.direction === 'right' || p.direction === 'left') {
-              motion.animateTo({ x: p.direction === 'right' ? 360 : -360, y: 0 });
+              motion.animateTo({ x: p.direction === 'right' ? FLY_OUT_X : -FLY_OUT_X, y: 0 });
             }
           },
         }),
+        // A tap (no movement past slop) inspects the card without disturbing the drag recognizers.
         tap({ onRecognize: () => shell.log(`inspect ${currentLabel}`) }),
       ),
     });
@@ -138,6 +174,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     syncState();
   };
 
+  // --- Controls (non-gesture parity) ---
   const nopeBtn = el('button', { id: 'btn-nope' }, 'Nope');
   const likeBtn = el('button', { id: 'btn-like' }, 'Like');
   const undoBtn = el('button', { id: 'btn-undo' }, 'Undo');
