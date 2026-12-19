@@ -88,8 +88,13 @@ export class PalmGuard {
   #keepNonPalm(contacts: readonly DirectContact[], timeStamp: number, validTouchCount: number): DirectContact[] {
     const kept: DirectContact[] = [];
     for (const c of contacts) {
-      if (this.isPalm(c, timeStamp, validTouchCount)) this.#rejectedEpochs.add(c.epoch);
-      else kept.push(c);
+      if (this.isPalm(c, timeStamp, validTouchCount)) {
+        // Oversized contacts are palms for life. Pen-cooldown / pen-only rejections are only latched when multi-touch
+        // can't rescue them: fingers land one at a time, so the first must stay eligible for a 2nd finger to join it.
+        if (!this.#allowMultiTouch || this.#isOversized(c)) this.#rejectedEpochs.add(c.epoch);
+      } else {
+        kept.push(c);
+      }
     }
     return kept;
   }

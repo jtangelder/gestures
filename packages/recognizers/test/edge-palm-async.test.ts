@@ -270,6 +270,26 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     expect(filteredCancel?.coalesced.map((pt) => pt.epoch)).toEqual([asContactEpoch(11)]);
   });
 
+  it('recognizes a pinch when fingers land one after another under penOnly + allowMultiTouchDuringCooldown', () => {
+    const events: string[] = [];
+    const session = new GestureSession({
+      gestures: withPalmGuard(pinch({ slopPx: 4, onStart: () => events.push('pinch:start') }), {
+        penOnly: true,
+        allowMultiTouchDuringCooldown: true,
+      }),
+    });
+    const f1 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(1), pointerId: 1, deviceKind: 'touch', width: 12, height: 12 });
+    const f2 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(2), pointerId: 2, isPrimary: false, deviceKind: 'touch', width: 12, height: 12 });
+
+    // Real fingers never land in the same frame: the lone first finger is held back, not banned for good.
+    session.dispatch(makeDirectFrame('down', 0, [f1(100, 0)], [f1(100, 0)]));
+    session.dispatch(makeDirectFrame('down', 40, [f1(100, 40), f2(200, 40)], [f2(200, 40)]));
+    session.dispatch(makeDirectFrame('move', 56, [f1(80, 56), f2(220, 56)], [f1(80, 56), f2(220, 56)]));
+    session.dispatch(makeDirectFrame('move', 72, [f1(60, 72), f2(240, 72)], [f1(60, 72), f2(240, 72)]));
+    expect(events).toContain('pinch:start');
+    session.dispose();
+  });
+
   it('withPalmGuard recursively wraps combinator subtrees instead of silently bypassing palm filtering', () => {
     const events: string[] = [];
     const tree = withPalmGuard(

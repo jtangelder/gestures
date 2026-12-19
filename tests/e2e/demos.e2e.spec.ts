@@ -170,6 +170,48 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
+  test('04 Inking Canvas: two-finger pinch still transforms after drawing', async ({ page, context }) => {
+    await page.goto(`${baseUrl}/04-inking-canvas.html`);
+    const box = await boxOf(page.locator('#ink-canvas'));
+    const cdp = await context.newCDPSession(page);
+    // Ink with a stylus first (palm guard then enters its cooldown window).
+    const pen = (type: string, x: number, y: number) =>
+      cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, pointerType: 'pen', clickCount: 1 });
+    await pen('mousePressed', box.x + 150, box.y + 100);
+    for (let i = 1; i <= 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      await pen('mouseMoved', box.x + 150 + Math.sin(a) * 40, box.y + 140 - Math.cos(a) * 40);
+    }
+    await pen('mouseReleased', box.x + 150, box.y + 100);
+    const cx = Math.round(box.x + box.width / 2);
+    const cy = Math.round(box.y + box.height / 2);
+    for (let round = 0; round < 2; round++) {
+      // Fingers land a beat apart, like a real hand (the first contact briefly looks like ink).
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 40, y: cy, id: 1 }] });
+      await page.waitForTimeout(60);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [
+          { x: cx - 40, y: cy, id: 1 },
+          { x: cx + 40, y: cy, id: 2 },
+        ],
+      });
+      for (let i = 1; i <= 8; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [
+            { x: cx - 40 - i * 8, y: cy, id: 1 },
+            { x: cx + 40 + i * 8, y: cy, id: 2 },
+          ],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(100);
+      const s = await getDemoState<{ cam: { scale: number } }>(page);
+      expect(s.cam.scale, `round ${round}`).toBeGreaterThan(round === 0 ? 1.5 : 2.5);
+    }
+  });
+
   test('05 Bottom Sheet & Drawer: edge pull opens drawer, Escape dismisses, sheet drags to detent', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
