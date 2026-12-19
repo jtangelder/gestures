@@ -160,6 +160,7 @@ html, body {
 .dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid #38bdf8; display: grid; place-items: center; font-size: 0.72rem; }
 .mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #0f172a; color: #94a3b8; border-top: 1px solid #1f2937; }
 .dial-pan { color: #94a3b8; font-size: 0.68rem; }
+.inbox-wrap { overscroll-behavior-y: contain; }
 </style>
 </head>
 <body>
@@ -5860,29 +5861,79 @@ html, body {
         sync();
       }, REFRESH_MS);
     };
-    handles.push(
-      attachSurface(wrap, {
-        gestures: withPhysics(
-          pan({
-            axis: "y",
-            // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the list still.
-            // No new pull while a refresh is in flight.
-            canConsume: (_dx, dy) => {
-              if (!refreshing) {
-                if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
-                if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
-              }
-              wrap.scrollTop -= dy;
-              return { consumedX: 0, consumedY: 0 };
-            },
-            // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
-            onEnd: () => {
-              if (!refreshing && ptrMotion.state.y > PTR_THRESHOLD) startRefresh();
+    const scrollFling = createMotion({
+      bounds: { y: [0, 0] },
+      // widened at release time to [0, maxScroll]
+      decay: "ios",
+      rubberBand: false,
+      onUpdate: (st) => {
+        wrap.scrollTop = st.y;
+      }
+    });
+    let manualScroll = false;
+    let lastY = 0;
+    let lastT = 0;
+    let fingerVy = 0;
+    const wrapHandle = attachSurface(wrap, {
+      touchActionMode: "auto",
+      gestures: withPhysics(
+        pan({
+          axis: "y",
+          // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the list still.
+          // Pure decision (no side effects): wheel interception also calls this to decide on passthrough.
+          canConsume: (_dx, dy) => {
+            if (!refreshing) {
+              if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
+              if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
             }
-          }),
-          ptrMotion
-        )
-      })
+            return { consumedX: 0, consumedY: 0 };
+          },
+          // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
+          onEnd: () => {
+            if (!refreshing && ptrMotion.state.y > PTR_THRESHOLD) {
+              startRefresh();
+            } else if (manualScroll) {
+              scrollFling.updateOptions({ bounds: { y: [0, wrap.scrollHeight - wrap.clientHeight] } });
+              scrollFling.jumpTo({ y: wrap.scrollTop });
+              scrollFling.fling({ vy: performance.now() - lastT > 80 ? 0 : -fingerVy });
+            }
+            manualScroll = false;
+          }
+        }),
+        ptrMotion
+      ),
+      // Raw frames drive the hand-made scroll (touch only at the top; mouse drags always, as there is no native drag-scroll).
+      onFrame: (frame2) => {
+        if (frame2.kind !== "direct") return;
+        const c = frame2.active[0];
+        if (frame2.phase === "down" && frame2.active.length === 1 && c) {
+          scrollFling.stop();
+          lastY = c.y;
+          lastT = frame2.timeStamp;
+          fingerVy = 0;
+          manualScroll = c.deviceKind !== "touch" || wrap.scrollTop <= 0;
+        } else if (frame2.phase === "move" && frame2.active.length === 1 && c && manualScroll) {
+          const dy = c.y - lastY;
+          const dt = frame2.timeStamp - lastT;
+          if (dt > 0) fingerVy = 0.5 * fingerVy + 0.5 * (dy / dt * 1e3);
+          lastY = c.y;
+          lastT = frame2.timeStamp;
+          const pulling = !refreshing && (dy > 0 && wrap.scrollTop <= 0 || ptrMotion.state.y > 0);
+          if (!pulling) wrap.scrollTop -= dy;
+        }
+      }
+    });
+    handles.push(wrapHandle);
+    let nativeMode = false;
+    wrap.addEventListener(
+      "scroll",
+      () => {
+        const wantNative = wrap.scrollTop > 0;
+        if (wantNative === nativeMode) return;
+        nativeMode = wantNative;
+        wrapHandle.update({ touchActionMode: wantNative ? "pan-y" : "auto" });
+      },
+      { passive: true }
     );
     function addRow(i, title, time, prepend = false) {
       const rowWrap = el("div", { className: "inbox-row-wrap", id: `row-wrap-${i}` });
@@ -5978,6 +6029,7 @@ html, body {
     return () => {
       for (const h of handles) h.dispose();
       for (const m of motions) m.dispose();
+      scrollFling.dispose();
     };
   }
   autoMount(mount);

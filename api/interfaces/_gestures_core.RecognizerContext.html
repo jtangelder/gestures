@@ -13,7 +13,7 @@
 <h1>Interface RecognizerContext</h1></div>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">RecognizerContext</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#metrics">metrics</a><span class="tsd-signature-symbol">:</span> <a href="_gestures_core.SurfaceMetrics.html" class="tsd-signature-type tsd-kind-interface">SurfaceMetrics</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#surfaceid">surfaceId</a><span class="tsd-signature-symbol">:</span> <a href="../types/_gestures_core.SurfaceId.html" class="tsd-signature-type tsd-kind-type-alias">SurfaceId</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#canceltimer-1">cancelTimer</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">id</span><span class="tsd-signature-symbol">:</span> <a href="../types/_gestures_core.TimerId.html" class="tsd-signature-type tsd-kind-type-alias">TimerId</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#emit-1">emit</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">payload</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">isTrusted</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#projectlogical-1">projectLogical</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">dx</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">dy</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="_gestures_core.LogicalDeltas.html" class="tsd-signature-type tsd-kind-interface">LogicalDeltas</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#requestcapture-1">requestCapture</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">epoch</span><span class="tsd-signature-symbol">:</span> <a href="../types/_gestures_core.ContactEpoch.html" class="tsd-signature-type tsd-kind-type-alias">ContactEpoch</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#scheduletimer-1">scheduleTimer</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">delayMs</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="../types/_gestures_core.TimerId.html" class="tsd-signature-type tsd-kind-type-alias">TimerId</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#syncpolicy-1">syncPolicy</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#yieldboundary-1">yieldBoundary</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">unconsumedDx</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">unconsumedDy</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L308">packages/core/src/types.ts:308</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L308">packages/core/src/types.ts:308</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -41,12 +41,12 @@
 <h3 class="tsd-anchor-link" id="metrics"><code class="tsd-tag">Readonly</code><span>metrics</span><a href="#metrics" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">metrics</span><span class="tsd-signature-symbol">:</span> <a href="_gestures_core.SurfaceMetrics.html" class="tsd-signature-type tsd-kind-interface">SurfaceMetrics</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L310">packages/core/src/types.ts:310</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L310">packages/core/src/types.ts:310</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="surfaceid"><code class="tsd-tag">Readonly</code><span>surface<wbr/>Id</span><a href="#surfaceid" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">surfaceId</span><span class="tsd-signature-symbol">:</span> <a href="../types/_gestures_core.SurfaceId.html" class="tsd-signature-type tsd-kind-type-alias">SurfaceId</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L309">packages/core/src/types.ts:309</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L309">packages/core/src/types.ts:309</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -62,7 +62,7 @@
 <li><span><span class="tsd-kind-parameter">id</span>: <a href="../types/_gestures_core.TimerId.html" class="tsd-signature-type tsd-kind-type-alias">TimerId</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L312">packages/core/src/types.ts:312</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L312">packages/core/src/types.ts:312</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="emit"><span>emit</span><a href="#emit" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -76,7 +76,7 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">isTrusted</span>: <span class="tsd-signature-type">boolean</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L316">packages/core/src/types.ts:316</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L316">packages/core/src/types.ts:316</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="projectlogical"><span>project<wbr/>Logical</span><a href="#projectlogical" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -90,7 +90,7 @@
 <li><span><span class="tsd-kind-parameter">dy</span>: <span class="tsd-signature-type">number</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="_gestures_core.LogicalDeltas.html" class="tsd-signature-type tsd-kind-interface">LogicalDeltas</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L315">packages/core/src/types.ts:315</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L315">packages/core/src/types.ts:315</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="requestcapture"><span>request<wbr/>Capture</span><a href="#requestcapture" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -103,7 +103,7 @@
 <li><span><span class="tsd-kind-parameter">epoch</span>: <a href="../types/_gestures_core.ContactEpoch.html" class="tsd-signature-type tsd-kind-type-alias">ContactEpoch</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L314">packages/core/src/types.ts:314</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L314">packages/core/src/types.ts:314</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="scheduletimer"><span>schedule<wbr/>Timer</span><a href="#scheduletimer" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -116,7 +116,7 @@
 <li><span><span class="tsd-kind-parameter">delayMs</span>: <span class="tsd-signature-type">number</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="../types/_gestures_core.TimerId.html" class="tsd-signature-type tsd-kind-type-alias">TimerId</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L311">packages/core/src/types.ts:311</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L311">packages/core/src/types.ts:311</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="syncpolicy"><code class="tsd-tag">Optional</code><span>sync<wbr/>Policy</span><a href="#syncpolicy" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -127,7 +127,7 @@
 </div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L318">packages/core/src/types.ts:318</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L318">packages/core/src/types.ts:318</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="yieldboundary"><span>yield<wbr/>Boundary</span><a href="#yieldboundary" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -141,7 +141,7 @@
 <li><span><span class="tsd-kind-parameter">unconsumedDy</span>: <span class="tsd-signature-type">number</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/2fcba2898a7d00db9b376b51cbb8f5fffa83e895/packages/core/src/types.ts#L313">packages/core/src/types.ts:313</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/afc982dd861d320fef943637d0bdc97ebc65dc1b/packages/core/src/types.ts#L313">packages/core/src/types.ts:313</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
