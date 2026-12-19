@@ -131,11 +131,13 @@ export function mount(root: HTMLElement): DemoCleanup {
   let lastT = 0;
   let fingerVy = 0; // smoothed finger velocity, px/s
 
-  const wrapHandle = attachSurface(wrap, {
-    touchActionMode: 'auto',
-    gestures: withPhysics(
+  // The pull recognizer is only active at the top. When scrolled, it is switched off entirely so it can never
+  // claim (and `preventDefault`) a touch that the browser should be scrolling natively.
+  const pullGestures = (enabled: boolean) =>
+    withPhysics(
       pan({
         axis: 'y',
+        enabled,
         // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the list still.
         // Pure decision (no side effects): wheel interception also calls this to decide on passthrough.
         canConsume: (_dx, dy) => {
@@ -147,26 +149,31 @@ export function mount(root: HTMLElement): DemoCleanup {
         },
         // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
         onEnd: () => {
-          if (!refreshing && ptrMotion.state.y > PTR_THRESHOLD) {
-            startRefresh();
-          } else if (manualScroll) {
-            // Hand-driven scroll release: continue with momentum like a native scroller. The pan's own `vy` is
-            // 0 here (its `canConsume` consumes nothing), so use the finger velocity measured in `onFrame`.
-            scrollFling.updateOptions({ bounds: { y: [0, wrap.scrollHeight - wrap.clientHeight] } });
-            scrollFling.jumpTo({ y: wrap.scrollTop });
-            // Ignore a stale velocity if the finger rested before lifting.
-            scrollFling.fling({ vy: performance.now() - lastT > 80 ? 0 : -fingerVy });
-          }
-          manualScroll = false;
+          if (!refreshing && ptrMotion.state.y > PTR_THRESHOLD) startRefresh();
         },
       }),
       ptrMotion,
-    ),
+    );
+
+  let touching = false;
+  const releaseScroll = () => {
+    // Hand-driven scroll release: continue with momentum like a native scroller. The pan's own `vy` is
+    // 0 here (its `canConsume` consumes nothing), so use the finger velocity measured in `onFrame`.
+    scrollFling.updateOptions({ bounds: { y: [0, wrap.scrollHeight - wrap.clientHeight] } });
+    scrollFling.jumpTo({ y: wrap.scrollTop });
+    // Ignore a stale velocity if the finger rested before lifting.
+    scrollFling.fling({ vy: performance.now() - lastT > 80 ? 0 : -fingerVy });
+  };
+
+  const wrapHandle = attachSurface(wrap, {
+    touchActionMode: 'auto',
+    gestures: pullGestures(true),
     // Raw frames drive the hand-made scroll (touch only at the top; mouse drags always, as there is no native drag-scroll).
     onFrame: (frame) => {
       if (frame.kind !== 'direct') return;
       const c = frame.active[0];
       if (frame.phase === 'down' && frame.active.length === 1 && c) {
+        touching = true;
         scrollFling.stop(); // touching the list stops momentum, like native
         lastY = c.y;
         lastT = frame.timeStamp;
@@ -181,23 +188,27 @@ export function mount(root: HTMLElement): DemoCleanup {
         // Not pulling → this drag scrolls the list.
         const pulling = !refreshing && ((dy > 0 && wrap.scrollTop <= 0) || ptrMotion.state.y > 0);
         if (!pulling) wrap.scrollTop -= dy;
+      } else if (frame.active.length === 0 && touching) {
+        touching = false;
+        if (manualScroll && ptrMotion.state.y <= 0) releaseScroll();
+        manualScroll = false;
+        syncMode();
       }
     },
   });
   handles.push(wrapHandle);
 
-  // Keep touch-action in sync with the scroll position (only toggles on the 0 ↔ >0 transition).
-  let nativeMode = false;
-  wrap.addEventListener(
-    'scroll',
-    () => {
-      const wantNative = wrap.scrollTop > 0;
-      if (wantNative === nativeMode) return;
-      nativeMode = wantNative;
-      wrapHandle.update({ touchActionMode: wantNative ? 'pan-y' : 'auto' });
-    },
-    { passive: true },
-  );
+  // Mode follows the scroll position: at the top the surface owns vertical touch (pull + hand-made scroll);
+  // scrolled down, the browser does (native `pan-y`, pull recognizer off). Switching only happens between
+  // touches, never mid-gesture, and only on the 0 ↔ >0 transition.
+  let atTop = true;
+  function syncMode() {
+    const wantTop = wrap.scrollTop <= 0;
+    if (touching || wantTop === atTop) return;
+    atTop = wantTop;
+    wrapHandle.update({ touchActionMode: wantTop ? 'auto' : 'pan-y', gestures: pullGestures(wantTop) });
+  }
+  wrap.addEventListener('scroll', syncMode, { passive: true });
 
   function addRow(i: number, title: string, time: string, prepend = false) {
     // --- DOM setup: row ---
