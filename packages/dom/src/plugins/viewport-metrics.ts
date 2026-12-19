@@ -22,11 +22,29 @@ export function viewportMetricsPlugin(): AttachPlugin {
       writingMode = normalizeWritingMode(computed.writingMode);
       direction = computed.direction === 'rtl' ? 'rtl' : 'ltr';
     }
+    const usesViewportCoords = () => !elState.projector || elState.projector.id === 'viewport';
+    const syncBoundsOrigin = () => {
+      if (usesViewportCoords()) {
+        const r = typeof ctx.target.getBoundingClientRect === 'function' ? ctx.target.getBoundingClientRect() : null;
+        if (r) {
+          ctx.session.updateMetrics({
+            ...(r.width > 0 || r.height > 0 ? { width: r.width, height: r.height } : {}),
+            originX: r.left,
+            originY: r.top,
+          });
+        }
+      } else {
+        ctx.session.updateMetrics({ originX: 0, originY: 0 });
+      }
+    };
+
     const initRect = typeof ctx.target.getBoundingClientRect === 'function' ? ctx.target.getBoundingClientRect() : null;
     ctx.session.updateMetrics({
       ...(initRect && (initRect.width > 0 || initRect.height > 0)
         ? { width: initRect.width, height: initRect.height }
         : {}),
+      originX: usesViewportCoords() ? (initRect?.left ?? 0) : 0,
+      originY: usesViewportCoords() ? (initRect?.top ?? 0) : 0,
       visualScale: win?.visualViewport?.scale ?? 1,
       writingMode,
       direction,
@@ -46,6 +64,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
       pendingSync = false;
       elState.projector?.invalidate();
       elState.projector?.sync?.();
+      syncBoundsOrigin();
     };
     const syncWhenIdle = () => {
       if (isStrokeBusy()) pendingSync = true;
@@ -57,6 +76,11 @@ export function viewportMetricsPlugin(): AttachPlugin {
       const committed = nextDispatch(frame);
       if (pendingSync && !isStrokeBusy()) syncNow();
       return committed;
+    };
+    const nextUpdate = ctx.update;
+    ctx.update = (patch) => {
+      nextUpdate(patch);
+      if ('projector' in patch) syncBoundsOrigin();
     };
 
     let resizeObserver: ResizeObserver | null = null;

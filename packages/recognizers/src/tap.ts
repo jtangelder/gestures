@@ -3,6 +3,7 @@ import type {
   DirectContact,
   GestureEmitState,
   InputFrame,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -31,12 +32,14 @@ export interface TapPayload {
   readonly taps: number;
   readonly pointers: number;
   readonly deviceKind: DeviceKind | 'semantic';
+  readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
 
 export interface TapOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly taps?: number;
   readonly pointers?: number;
   readonly maxDurationMs?: number;
@@ -141,6 +144,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
               taps: 1,
               pointers: 1,
               deviceKind: 'semantic',
+              modifiers: 0,
               timeStamp: frame.timeStamp,
               isTrusted: frame.isTrusted,
             },
@@ -251,6 +255,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
             taps: tapCount,
             pointers: targetPtrs,
             deviceKind,
+            modifiers: frame.modifiers,
             timeStamp: frame.timeStamp,
             isTrusted: streamTrusted,
           };

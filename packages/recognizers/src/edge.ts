@@ -4,6 +4,7 @@ import type {
   GestureEmitState,
   InputFrame,
   LogicalDeltas,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -32,6 +33,7 @@ export interface EdgePayload {
   readonly speed: number;
   readonly logical: LogicalDeltas;
   readonly deviceKind: DeviceKind | 'semantic';
+  readonly modifiers: ModifierMask;
   readonly boundary?: 'min' | 'max';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
@@ -39,6 +41,7 @@ export interface EdgePayload {
 
 export interface EdgeOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly edge: EdgeSide;
   /** Width of the edge activation zone in CSS px (default: 24). */
   readonly edgeWidthPx?: number;
@@ -88,21 +91,22 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   let lastX = 0;
   let lastY = 0;
   let deviceKind: DeviceKind = 'touch';
+  let modifiers = 0;
   let streamTrusted = true;
 
   const reset = () => {
     phase = 'idle';
-    startX = startY = originX = originY = lastX = lastY = 0;
+    startX = startY = originX = originY = lastX = lastY = modifiers = 0;
     streamTrusted = true;
     vel.reset();
   };
 
   const inZone = (x: number, y: number, phys: PhysicalEdgeSide, ctx: RecognizerContext): boolean => {
-    const { width: w, height: h, safeInsets } = ctx.metrics;
+    const { width: w, height: h, safeInsets, originX: ox = 0, originY: oy = 0 } = ctx.metrics;
     if (w <= 0 || h <= 0) return false;
     const zone = Math.max(0, cfg.edgeWidthPx ?? 24);
     const inset = cfg.excludeSafeArea !== false ? safeInsets[phys] : 0;
-    const coord = phys === 'left' || phys === 'right' ? x : y;
+    const coord = phys === 'left' || phys === 'right' ? x - ox : y - oy;
     const distFromEdge = phys === 'left' || phys === 'top' ? coord : (phys === 'right' ? w : h) - coord;
     return distFromEdge >= inset && distFromEdge <= inset + zone;
   };
@@ -151,6 +155,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       speed: v.speed,
       logical: ctx.projectLogical(dx, dy),
       deviceKind,
+      modifiers,
       timeStamp: t,
       isTrusted: trusted,
     };
@@ -210,6 +215,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
                 speed: 0,
                 logical: ctx.projectLogical(frame.deltaX, frame.deltaY),
                 deviceKind: 'semantic',
+                modifiers: 0,
                 ...(frame.boundary !== undefined ? { boundary: frame.boundary } : {}),
                 timeStamp: frame.timeStamp,
                 isTrusted: frame.isTrusted,
@@ -221,6 +227,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       }
 
       if (frame.kind !== 'direct') return holdState();
+      modifiers = frame.modifiers;
 
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {

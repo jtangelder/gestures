@@ -3,6 +3,8 @@ import type {
   ContactEpoch,
   DirectContact,
   DirectContactFrame,
+  GestureCombinatorNode,
+  GestureNode,
   InputFrame,
   Recognizer,
   RecognizerContext,
@@ -10,6 +12,7 @@ import type {
   RecognizerState,
   TimerId,
 } from '@gestures/core';
+import { mapGestureTree } from '@gestures/core/algebra';
 
 export interface PalmGuardOptions {
   readonly penCooldownMs?: number;
@@ -146,8 +149,27 @@ interface WrappedPalmGuardConfig {
   readonly palmGuard: WithPalmGuardOptions;
 }
 
-/** Wraps any Recognizer with a PalmGuard filter (and optional temporal deferral) without modifying the recognizer. */
+/** Wraps any Recognizer or combinator subtree (`simultaneous`, `sequence`, `exclusive`, `race`) with a PalmGuard filter. */
 export function withPalmGuard<TPayload>(
+  inner: Recognizer<TPayload>,
+  options?: WithPalmGuardOptions,
+): Recognizer<TPayload>;
+export function withPalmGuard<TNode extends GestureCombinatorNode>(
+  inner: TNode,
+  options?: WithPalmGuardOptions,
+): TNode;
+export function withPalmGuard(
+  inner: GestureNode,
+  options?: WithPalmGuardOptions,
+): GestureNode;
+export function withPalmGuard(
+  inner: GestureNode,
+  options: WithPalmGuardOptions = {},
+): GestureNode {
+  return mapGestureTree(inner, (leaf) => wrapPalmGuardLeaf(leaf, options));
+}
+
+function wrapPalmGuardLeaf<TPayload>(
   inner: Recognizer<TPayload>,
   options: WithPalmGuardOptions = {},
 ): Recognizer<TPayload> {
@@ -235,7 +257,11 @@ export function withPalmGuard<TPayload>(
       return inner.handlers ?? {};
     },
     get config() {
-      return { innerConfig: inner.config, palmGuard: guardOpts } as unknown as Readonly<Record<string, unknown>>;
+      return {
+        ...(inner.config && 'enabled' in inner.config ? { enabled: inner.config['enabled'] } : {}),
+        innerConfig: inner.config,
+        palmGuard: guardOpts,
+      } as unknown as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
       const wrappedNext = next as unknown as WrappedPalmGuardConfig;

@@ -6,6 +6,7 @@ import type {
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -34,6 +35,7 @@ export interface TransformPayload extends TransformState {
   readonly pointers: number;
   readonly modality: 'direct' | 'indirect' | 'semantic';
   readonly deviceKind: DeviceKind | 'indirect' | 'semantic';
+  readonly modifiers: ModifierMask;
   readonly boundary?: 'min' | 'max';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
@@ -41,6 +43,7 @@ export interface TransformPayload extends TransformState {
 
 export interface TransformOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly initial?: Partial<TransformState>;
   /**
    * Resting CSS `transform-origin` in projected surface coordinates (default: `'center'`, matching CSS default `50% 50%`).
@@ -93,19 +96,22 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   let originX = 0;
   let originY = 0;
   let deviceKind: DeviceKind = 'touch';
+  let lastModifiers = 0;
   let streamTrusted = true;
 
   const resolveOrigin = (ctx: RecognizerContext): void => {
+    const ox = ctx.metrics.originX ?? 0;
+    const oy = ctx.metrics.originY ?? 0;
     const o = cfg.origin;
     if (o === 'top-left') {
-      originX = 0;
-      originY = 0;
+      originX = ox;
+      originY = oy;
     } else if (typeof o === 'object' && o !== null) {
-      originX = finiteOr(o.x, 0);
-      originY = finiteOr(o.y, 0);
+      originX = ox + finiteOr(o.x, 0);
+      originY = oy + finiteOr(o.y, 0);
     } else {
-      originX = ctx.metrics.width * 0.5;
-      originY = ctx.metrics.height * 0.5;
+      originX = ox + ctx.metrics.width * 0.5;
+      originY = oy + ctx.metrics.height * 0.5;
     }
   };
 
@@ -154,6 +160,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     geom.reset();
     activeMode = 'none';
     geomSeeded = false;
+    lastModifiers = 0;
     streamTrusted = true;
   };
 
@@ -186,6 +193,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     pointers,
     modality,
     deviceKind: modality === 'direct' ? deviceKind : modality,
+    modifiers: modality === 'semantic' ? 0 : lastModifiers,
     ...(boundary !== undefined ? { boundary } : {}),
     timeStamp,
     isTrusted,
@@ -236,6 +244,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
+      if ('modifiers' in frame) lastModifiers = frame.modifiers;
       if (frame.kind === 'semantic') {
         if (cfg.acceptSemantic === false) return holdState();
         if (activeMode === 'none') syncExternalState();

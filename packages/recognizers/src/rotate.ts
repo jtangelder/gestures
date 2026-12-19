@@ -3,6 +3,7 @@ import type {
   CancelReason,
   GestureEmitState,
   InputFrame,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -22,12 +23,14 @@ export interface RotatePayload {
   readonly focalY: number;
   readonly pointers: number;
   readonly modality: 'direct' | 'indirect' | 'semantic';
+  readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
 
 export interface RotateOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly minSpanPx?: number;
   readonly arcSlopPx?: number;
   readonly minAngleDeg?: number;
@@ -53,6 +56,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
   let emittedRot = 0;
   let lastFocalX = 0;
   let lastFocalY = 0;
+  let lastModifiers = 0;
   let streamTrusted = true;
 
   const makePayload = (
@@ -72,6 +76,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     focalY,
     pointers,
     modality,
+    modifiers: modality === 'semantic' ? 0 : lastModifiers,
     timeStamp,
     isTrusted,
   });
@@ -80,7 +85,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     geom.reset();
     phase = 'idle';
     source = null;
-    lastRot = emittedRot = lastFocalX = lastFocalY = 0;
+    lastRot = emittedRot = lastFocalX = lastFocalY = lastModifiers = 0;
     streamTrusted = true;
   };
 
@@ -121,6 +126,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> {
+      if ('modifiers' in frame) lastModifiers = frame.modifiers;
       if (frame.kind === 'semantic') {
         if (frame.action === 'rotate' && cfg.acceptSemantic !== false) {
           const dRot = frame.deltaRotationRad;

@@ -8,6 +8,7 @@ import type {
   IndirectScrollFrame,
   InputFrame,
   LogicalDeltas,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -44,6 +45,7 @@ export interface PanPayload {
   readonly pointers: number;
   readonly modality: 'direct' | 'wheel' | 'delta' | 'semantic';
   readonly deviceKind: DeviceKind | 'wheel' | 'delta' | 'semantic';
+  readonly modifiers: ModifierMask;
   readonly boundary?: 'min' | 'max';
   readonly timeStamp: number;
   readonly isTrusted: boolean;
@@ -51,6 +53,7 @@ export interface PanPayload {
 
 export interface PanOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly axis?: PanAxis;
   readonly slopPx?: number;
   readonly catchUpDistancePx?: number;
@@ -204,6 +207,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   ): RecognizerResult<PanPayload> => {
     const physical = Boolean(cfg.physical);
     const [vx, vy] = projectAxis(vel.vx, vel.vy);
+    const { writingMode, direction, reducedMotion } = ctx.metrics;
     const payload: PanPayload = {
       x,
       y,
@@ -216,20 +220,14 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       speed: Math.hypot(vx, vy),
       lockedAxis,
       logical: physical
-        ? {
-            inlineHandle: deltaX,
-            blockHandle: deltaY,
-            inlineAdvance: -deltaX,
-            blockAdvance: -deltaY,
-            writingMode: ctx.metrics.writingMode,
-            direction: ctx.metrics.direction,
-          }
+        ? { inlineHandle: deltaX, blockHandle: deltaY, inlineAdvance: -deltaX, blockAdvance: -deltaY, writingMode, direction }
         : ctx.projectLogical(deltaX, deltaY),
       physical,
-      reducedMotion: ctx.metrics.reducedMotion,
+      reducedMotion,
       pointers,
       modality,
       deviceKind: modality === 'direct' ? deviceKind : modality,
+      modifiers: frame.kind === 'semantic' || frame.kind === 'custom' ? 0 : frame.modifiers,
       timeStamp: frame.timeStamp,
       isTrusted,
     };
@@ -542,9 +540,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       if (frame.kind === 'direct') return onDirect(frame, ctx, axis);
       return holdState();
     },
-    onCancel() {
-      reset();
-    },
+    onCancel: reset,
     reset,
   };
 }

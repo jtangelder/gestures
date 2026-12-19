@@ -5,6 +5,7 @@ import type {
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -22,12 +23,14 @@ export interface PinchPayload {
   readonly pointers: number;
   readonly modality: 'direct' | 'indirect' | 'semantic';
   readonly isDiscrete: boolean;
+  readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
 
 export interface PinchOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly minSpanPx?: number;
   readonly slopPx?: number;
   /** Minimum relative scale change `|scale - 1|` required to begin (default: 0.05). */
@@ -54,6 +57,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   let emittedScale = 1;
   let lastFocalX = 0;
   let lastFocalY = 0;
+  let lastModifiers = 0;
   let streamTrusted = true;
 
   const makePayload = (
@@ -76,6 +80,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     pointers,
     modality,
     isDiscrete,
+    modifiers: modality === 'semantic' ? 0 : lastModifiers,
     timeStamp,
     isTrusted,
   });
@@ -87,7 +92,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     startSpan = 0;
     lastScale = 1;
     emittedScale = 1;
-    lastFocalX = lastFocalY = 0;
+    lastFocalX = lastFocalY = lastModifiers = 0;
     streamTrusted = true;
   };
 
@@ -133,6 +138,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PinchPayload> {
+      if ('modifiers' in frame) lastModifiers = frame.modifiers;
       if (frame.kind === 'semantic') {
         if (frame.action === 'zoom' && cfg.acceptSemantic !== false) {
           const factor = frame.scaleFactor > 0 ? frame.scaleFactor : 1;

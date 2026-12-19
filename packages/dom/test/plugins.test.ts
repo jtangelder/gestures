@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import type { CoordinateProjector, InputFrame } from '@gestures/core';
-import { pan, pinch, tap } from '@gestures/recognizers';
+import { edge, pan, pinch, tap } from '@gestures/recognizers';
 import {
   attach,
+  attachSurface,
   coordinatorPlugin,
   hoverSensor,
   inputGuardsPlugin,
@@ -14,6 +15,7 @@ import {
   surfacePolicyPlugin,
   viewportMetricsPlugin,
 } from '../src/index.js';
+import { elementProjector } from '../src/projectors.js';
 
 function pe(
   type: string,
@@ -510,6 +512,38 @@ describe('AttachPlugins and hoverSensor', () => {
       handle.dispose();
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
+      el.remove();
+    }
+  });
+
+  it('viewportMetricsPlugin aligns surface originX/originY so edge() works on offset elements with or without elementProjector', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    el.getBoundingClientRect = () =>
+      ({ left: 200, top: 100, right: 600, bottom: 500, width: 400, height: 400, x: 200, y: 100, toJSON: () => ({}) }) as DOMRect;
+
+    const deltas: number[] = [];
+    const handle = attachSurface(el, {
+      gestures: edge({ edge: 'left', edgeWidthPx: 30, slopPx: 8, onChange: (p) => deltas.push(p.totalX) }),
+    });
+
+    try {
+      // Without projector (viewport clientX): left edge of el is at x=200..230
+      el.dispatchEvent(pe('pointerdown', 210, 180, 0));
+      document.dispatchEvent(pe('pointermove', 260, 180, 16));
+      document.dispatchEvent(pe('pointerup', 260, 180, 32));
+      expect(deltas.length).toBe(1);
+      expect(deltas[0]).toBeCloseTo(42, 3);
+
+      // Switching to elementProjector(el) resets originX/originY to 0 so edge() still works identically
+      handle.update({ projector: elementProjector(el) });
+      el.dispatchEvent(pe('pointerdown', 210, 180, 100));
+      document.dispatchEvent(pe('pointermove', 260, 180, 116));
+      document.dispatchEvent(pe('pointerup', 260, 180, 132));
+      expect(deltas.length).toBe(2);
+      expect(deltas[1]).toBeCloseTo(42, 3);
+    } finally {
+      handle.dispose();
       el.remove();
     }
   });

@@ -2,6 +2,7 @@ import type {
   CancelReason,
   GestureEmitState,
   InputFrame,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -18,12 +19,14 @@ export interface QuickScalePayload {
   readonly deltaY: number;
   /** Cumulative vertical drag displacement since activation in CSS px. */
   readonly totalY: number;
+  readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
 
 export interface QuickScaleOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly maxTapDurationMs?: number;
   readonly minIntervalMs?: number;
   readonly maxIntervalMs?: number;
@@ -186,7 +189,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           lastScale = scale;
           return {
             state,
-            payload: { scale, deltaScale, focalX, focalY, deltaY, totalY, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
+            payload: { scale, deltaScale, focalX, focalY, deltaY, totalY, modifiers: frame.modifiers, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
           };
         };
 
@@ -241,6 +244,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             focalY,
             deltaY: 0,
             totalY: lastTotalY,
+            modifiers: frame.modifiers,
             timeStamp: frame.timeStamp,
             isTrusted: streamTrusted,
           };

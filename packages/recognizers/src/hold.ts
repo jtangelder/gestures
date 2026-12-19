@@ -5,6 +5,7 @@ import type {
   GestureEmitState,
   InputFrame,
   KnownDeviceKind,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -19,12 +20,14 @@ export interface HoldPayload {
   readonly stage: 'highlight' | 'held';
   readonly pointers: number;
   readonly deviceKind: DeviceKind;
+  readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
 
 export interface HoldOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   /** Hold delay in ms, or per-device overrides (e.g. `{ mouse: 0, touch: 400 }`; 0 activates synchronously on down). */
   readonly delayMs?: number | Partial<Record<KnownDeviceKind, number>>;
   readonly highlightDelayMs?: number;
@@ -58,6 +61,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   let activePtrs = 0;
   let primaryEpoch: ContactEpoch | undefined;
   let deviceKind: DeviceKind = 'touch';
+  let modifiers = 0;
   let trusted = true;
   let hlTimer: TimerId | undefined;
   let holdTimer: TimerId | undefined;
@@ -76,7 +80,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     active = false;
     highlighted = false;
     held = false;
-    startTime = startX = startY = curX = curY = activePtrs = 0;
+    startTime = startX = startY = curX = curY = activePtrs = modifiers = 0;
     primaryEpoch = undefined;
     trusted = true;
     hlTimer = undefined;
@@ -99,6 +103,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     stage,
     pointers: activePtrs,
     deviceKind,
+    modifiers,
     timeStamp: now,
     isTrusted: trusted,
   });
@@ -135,6 +140,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
       if (frame.kind !== 'direct') return holdState();
+      modifiers = frame.modifiers;
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const hlDelay = cfg.highlightDelayMs ?? 100;
 

@@ -52,6 +52,10 @@ export interface SafeInsets {
 export interface SurfaceMetrics {
   readonly width: number;
   readonly height: number;
+  /** Surface top-left X in active frame coordinates (rect.left for viewport coords, 0 for element-local projectors). */
+  readonly originX?: number;
+  /** Surface top-left Y in active frame coordinates (rect.top for viewport coords, 0 for element-local projectors). */
+  readonly originY?: number;
   readonly visualScale: number;
   readonly safeInsets: SafeInsets;
   readonly reducedMotion: boolean;

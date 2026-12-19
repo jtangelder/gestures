@@ -5,6 +5,7 @@ import type {
   GestureEmitState,
   InputFrame,
   LogicalDeltas,
+  ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
@@ -27,12 +28,14 @@ export interface SwipePayload {
   readonly pointers: number;
   readonly logical: LogicalDeltas;
   readonly deviceKind: DeviceKind;
+  readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
 }
 
 export interface SwipeOptions {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly directions?: readonly SwipeDirection[];
   readonly pointers?: number;
   /**
@@ -239,6 +242,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
             pointers: targetPtrs,
             logical: ctx.projectLogical(dx, dy),
             deviceKind: kind,
+            modifiers: frame.modifiers,
             timeStamp: frame.timeStamp,
             isTrusted: trusted,
           },

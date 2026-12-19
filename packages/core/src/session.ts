@@ -85,9 +85,11 @@ type QueuedEvent = [state: GestureEmitState, payload: unknown, timeStamp: number
 const isLive = (state: RecognizerState | undefined): boolean => state === 'began' || state === 'changed';
 const isWinning = (state: RecognizerState | undefined): state is GestureEmitState => isLive(state) || state === 'ended';
 const isPossible = (state: RecognizerState | undefined): boolean => state === 'possible';
+const isPendingOrLive = (state: RecognizerState | undefined): boolean => isPossible(state) || isLive(state);
 const isTerminal = (state: RecognizerState | undefined): state is 'failed' | 'cancelled' =>
   state === 'failed' || state === 'cancelled';
 const isDone = (state: RecognizerState | undefined): boolean => state === 'ended' || isTerminal(state);
+const hasEnded = (queue: readonly QueuedEvent[] | undefined): boolean => Boolean(queue?.some((ev) => ev[0] === 'ended'));
 
 const allTrusted = (list: readonly DirectContact[]): boolean => list.every((c) => c.isTrusted);
 
@@ -194,8 +196,9 @@ export class GestureSession {
       return false;
     };
 
+    const isSlotEnabled = (slot: number) => leaves[slot]?.config?.['enabled'] !== false;
     const canRunSlot = (slot: number, allowDone?: boolean) =>
-      unlocked[slot] && (allowDone || !isDone(states[slot])) && !hasBlocker(slot, isWinning);
+      isSlotEnabled(slot) && unlocked[slot] && (allowDone || !isDone(states[slot])) && !hasBlocker(slot, isWinning);
 
     const cancelTimer = (timerId: TimerId) => {
       activeTimers.delete(timerId);
@@ -212,6 +215,7 @@ export class GestureSession {
       const nextMin: number[] = [];
       mergedPolicy = mergePolicies(
         leaves.map((leaf, i) => {
+          if (!isSlotEnabled(i)) return {};
           const p = leaf.policy;
           nextMin[i] = p.minContacts ?? 1;
           return unlocked[i] ? p : (seqPreds[i] as ReadonlySet<number>).size ? { deferTouch: true } : {};
@@ -286,7 +290,7 @@ export class GestureSession {
       gen++;
       if (finalizeDispose) disposed = true;
       leaves.forEach((recognizer, slot) => {
-        if (isPossible(states[slot]) || isLive(states[slot])) cancelSlot(slot, reason);
+        if (isPendingOrLive(states[slot])) cancelSlot(slot, reason);
         if (finalizeDispose) recognizer.reset();
       });
       clearTimers();
@@ -395,7 +399,7 @@ export class GestureSession {
         if (
           historical
             ? deferredQueues[peerSlot] && (deferredEpoch[peerSlot] as number) < strokeEpoch
-            : isPossible(peerState) || isLive(peerState) || deferredQueues[peerSlot]
+            : isPendingOrLive(peerState) || deferredQueues[peerSlot]
         ) {
           cancelSlot(peerSlot, winnerMin >= 2 && minContactsOf(peerSlot) === 1 ? 'escalated' : 'arbitration-denied');
         }
@@ -410,7 +414,7 @@ export class GestureSession {
         if (hasBlocker(slot, isWinning)) {
           cancelSlot(slot, 'arbitration-denied');
         } else {
-          const historicalEnd = (deferredEpoch[slot] as number) < strokeEpoch && queue.some((ev) => ev[0] === 'ended');
+          const historicalEnd = (deferredEpoch[slot] as number) < strokeEpoch && hasEnded(queue);
           claimWinner(slot, historicalEnd);
           for (const ev of queue) {
             if (gen !== g) return;
@@ -480,23 +484,18 @@ export class GestureSession {
       }
     };
 
-    const isSameTopology = (nextPlan: CompiledGesturePlan): boolean => {
-      const nextLeaves = nextPlan.leaves;
-      if (
-        nextLeaves.length !== leaves.length ||
-        !sameAdj(simultaneousWith, nextPlan.simultaneousWith) ||
-        !sameAdj(blockedBy, nextPlan.blockedBy) ||
-        !sameAdj(seqPreds, nextPlan.sequencePredecessors)
-      ) {
-        return false;
-      }
-      return leaves.every((existing, i) => {
-        const incoming = nextLeaves[i] as Recognizer<unknown>;
-        const matchesIdentity =
-          existing.id === incoming.id || (!existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind);
-        return matchesIdentity && (existing === incoming || Boolean(existing.updateOptions && incoming.config));
+    const isSameTopology = (nextPlan: CompiledGesturePlan): boolean =>
+      nextPlan.leaves.length === leaves.length &&
+      sameAdj(simultaneousWith, nextPlan.simultaneousWith) &&
+      sameAdj(blockedBy, nextPlan.blockedBy) &&
+      sameAdj(seqPreds, nextPlan.sequencePredecessors) &&
+      leaves.every((existing, i) => {
+        const incoming = nextPlan.leaves[i] as Recognizer<unknown>;
+        return (
+          (existing.id === incoming.id || (!existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind)) &&
+          (existing === incoming || Boolean(existing.updateOptions && incoming.config))
+        );
       });
-    };
 
     bindPlan(compileGestureTree(options.gestures));
 
@@ -526,6 +525,11 @@ export class GestureSession {
             leaves.forEach((existing, i) => {
               const incoming = nextPlan.leaves[i] as Recognizer<unknown>;
               if (existing !== incoming) existing.updateOptions?.(incoming.config as Readonly<Record<string, unknown>>);
+              if (!isSlotEnabled(i) && isPendingOrLive(states[i])) {
+                cancelSlot(i, 'reconfigured');
+                states[i] = 'idle';
+                flushDeferred();
+              }
             });
           } else {
             stopAll('reconfigured');
@@ -602,7 +606,6 @@ export class GestureSession {
           const prevCommitted = frameCommitted;
           semanticDispatch = isSemantic;
           frameCommitted = false;
-          let committed = false;
 
           try {
             runReentrantSafe(() => {
@@ -610,9 +613,10 @@ export class GestureSession {
                 const currentState = states[slot];
                 if (
                   gen !== g ||
+                  !isSlotEnabled(slot) ||
                   (!isSemantic && !unlockedBefore[slot]) ||
                   isDone(currentState) ||
-                  deferredQueues[slot]?.some((ev) => ev[0] === 'ended') ||
+                  hasEnded(deferredQueues[slot]) ||
                   (!isLive(currentState) && isPeerBlocked(slot, isWinning))
                 ) {
                   return;
@@ -633,12 +637,11 @@ export class GestureSession {
               });
               if ((isSemantic || isEndPhase) && !activeContacts.length) maybeResetIdle();
             });
-            committed = frameCommitted;
+            return frameCommitted;
           } finally {
             semanticDispatch = prevSemantic;
             frameCommitted = prevCommitted;
           }
-          return committed;
         },
         cancelAll: (reason: CancelReason) => stopAll(reason),
         dispose() {

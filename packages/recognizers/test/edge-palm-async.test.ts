@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asContactEpoch, GestureSession, sequence, type DirectContact, type DirectContactFrame } from '@gestures/core';
+import { asContactEpoch, GestureSession, sequence, simultaneous, type DirectContact, type DirectContactFrame } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
   asyncRecognizer,
@@ -40,6 +40,17 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     expect(out[0]?.resolvedEdge).toBe('left');
     expect(out[0]?.totalX).toBeCloseTo(30, 4);
     expect(out[0]?.progress).toBeCloseTo(30 / 400, 4);
+
+    // Offset surface in viewport coordinates (originX=200, originY=100): left edge band is [220, 244]
+    const offsetOut: EdgePayload[] = [];
+    const offsetSession = new GestureSession({
+      metrics: { width: 400, height: 800, originX: 200, originY: 100, safeInsets: { top: 0, right: 0, bottom: 0, left: 20 } },
+      gestures: edge({ edge: 'left', edgeWidthPx: 24, slopPx: 10, onChange: (p) => offsetOut.push(p) }),
+    });
+    offsetSession.dispatch(df('down', 0, [c(230, 200, 0)]));
+    offsetSession.dispatch(df('move', 16, [c(270, 200, 16)]));
+    expect(offsetOut).toHaveLength(1);
+    expect(offsetOut[0]?.totalX).toBeCloseTo(30, 4);
   });
 
   it('PalmGuard blocks palm >45px and touches during pen+300ms cooldown, but never rejects W3C default 1x1 touch', () => {
@@ -257,5 +268,39 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
       makeDirectFrame('cancel', 20, [], [latchedPalm, validTouch], [latchedPalm, validTouch]),
     );
     expect(filteredCancel?.coalesced.map((pt) => pt.epoch)).toEqual([asContactEpoch(11)]);
+  });
+
+  it('withPalmGuard recursively wraps combinator subtrees instead of silently bypassing palm filtering', () => {
+    const events: string[] = [];
+    const tree = withPalmGuard(
+      simultaneous(
+        pan({ axis: 'x', slopPx: 4, onStart: () => events.push('pan') }),
+        pinch({ slopPx: 4, onStart: () => events.push('pinch') }),
+      ),
+      { penOnly: true, allowMultiTouchDuringCooldown: true },
+    );
+    const session = new GestureSession({ gestures: tree });
+
+    // 1-finger touch must be rejected by penOnly across the wrapped combinator tree
+    session.dispatch(df('down', 0, [c(10, 10, 0, { deviceKind: 'touch' })]));
+    session.dispatch(df('move', 16, [c(60, 10, 16, { deviceKind: 'touch' })]));
+    session.dispatch(df('up', 32, [c(60, 10, 32, { deviceKind: 'touch' })]));
+    expect(events).toEqual([]);
+
+    // 1-finger pen passes through
+    session.dispatch(df('down', 100, [c(10, 10, 100, { deviceKind: 'pen', epoch: asContactEpoch(2) })]));
+    session.dispatch(df('move', 116, [c(60, 10, 116, { deviceKind: 'pen', epoch: asContactEpoch(2) })]));
+    session.dispatch(df('up', 132, [c(60, 10, 132, { deviceKind: 'pen', epoch: asContactEpoch(2) })]));
+    expect(events).toEqual(['pan']);
+
+    // 2-finger touch pinch passes through via allowMultiTouchDuringCooldown
+    const f1 = c(100, 100, 200, { epoch: asContactEpoch(3), pointerId: 3, deviceKind: 'touch' });
+    const f2 = c(200, 100, 200, { epoch: asContactEpoch(4), pointerId: 4, deviceKind: 'touch', isPrimary: false });
+    session.dispatch(makeDirectFrame('down', 200, [f1, f2], [f1, f2]));
+    const f1m = c(80, 100, 216, { epoch: asContactEpoch(3), pointerId: 3, deviceKind: 'touch' });
+    const f2m = c(220, 100, 216, { epoch: asContactEpoch(4), pointerId: 4, deviceKind: 'touch', isPrimary: false });
+    session.dispatch(makeDirectFrame('move', 216, [f1m, f2m], [f1m, f2m]));
+    expect(events).toContain('pinch');
+    session.dispose();
   });
 });

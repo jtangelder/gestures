@@ -25,6 +25,7 @@ export interface StrokePoint {
 
 export interface AsyncRecognizerOptions<TResult> {
   readonly id?: string;
+  readonly enabled?: boolean;
   readonly minPoints?: number;
   readonly buttons?: readonly number[];
   readonly allowCtrlPrimary?: boolean;
