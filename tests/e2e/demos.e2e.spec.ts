@@ -47,7 +47,9 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
   test('01 Photo Lightbox: double-tap focal zoom, wheel zoom, and swipe navigate', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${baseUrl}/01-photo-lightbox.html`);
+    await page.goto(`${baseUrl}/`);
+    await page.click('a[data-demo="01-photo-lightbox.html"]');
+    await expect(page).toHaveURL(/01-photo-lightbox\.html$/);
 
     const vp = page.locator('#lightbox-viewport');
     const box = await boxOf(vp);
@@ -148,10 +150,19 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.up();
     await page.waitForTimeout(100);
 
-    const s = await getDemoState<{ strokes: number; hoverCount: number; shapeCount: number }>(page);
+    const s = await getDemoState<{
+      strokes: number;
+      hoverCount: number;
+      shapeCount: number;
+      canvasSize: { cssWidth: number; cssHeight: number; width: number; height: number };
+    }>(page);
     expect(s.strokes).toBe(1);
     expect(s.hoverCount).toBeGreaterThan(0);
     expect(s.shapeCount).toBe(1);
+    expect(Math.abs(s.canvasSize.cssWidth - Math.round(box.width))).toBeLessThanOrEqual(2);
+    expect(Math.abs(s.canvasSize.cssHeight - Math.round(box.height))).toBeLessThanOrEqual(2);
+    expect(s.canvasSize.width).toBeGreaterThanOrEqual(s.canvasSize.cssWidth);
+    expect(s.canvasSize.height).toBeGreaterThanOrEqual(s.canvasSize.cssHeight);
 
     await page.click('#btn-pen-only');
     const s2 = await getDemoState<{ penOnly: boolean }>(page);
@@ -254,27 +265,46 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('08 Whiteboard: drags child node, double-clicks to edit, switches to hand tool for canvas pan', async ({ page }) => {
+  test('08 Whiteboard: drags child node, double-clicks to edit, exits edit cleanly, and switches to hand tool', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/08-whiteboard-nodes.html`);
 
     const note = page.locator('#note-1');
     const box = await boxOf(note);
-    // Drag on non-text padding area (bottom-right) so selectionArbiter does not yield to text selection
-    await page.mouse.move(box.x + box.width - 12, box.y + box.height - 12);
+    // Drag directly from note center (non-editing note should drag from anywhere)
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
-    await page.mouse.move(box.x + box.width + 68, box.y + box.height + 28, { steps: 6 });
+    await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 40, { steps: 6 });
     await page.mouse.up();
 
-    const s1 = await getDemoState<{ notes: Array<{ x: number; y: number }>; cam: { x: number } }>(page);
+    const s1 = await getDemoState<{ notes: Array<{ x: number; y: number; editing: boolean }>; cam: { x: number } }>(page);
     expect(s1.notes[0]?.x).toBeGreaterThan(100);
     expect(s1.cam.x).toBe(0); // Select tool should not pan canvas on 1F drag
 
-    // Switch to Hand tool -> 1F drag pans canvas
-    await page.click('#btn-tool');
+    // Double-click note to enter edit mode, then click outside on canvas to exit cleanly
+    const box2 = await boxOf(note);
+    await page.mouse.dblclick(box2.x + box2.width / 2, box2.y + box2.height / 2);
+    const sEdit = await getDemoState<{ notes: Array<{ editing: boolean }> }>(page);
+    expect(sEdit.notes[0]?.editing).toBe(true);
+
     const vp = page.locator('#wb-viewport');
     const vBox = await boxOf(vp);
+    await page.mouse.click(vBox.x + vBox.width - 20, vBox.y + vBox.height - 20);
+    const sAfterExit = await getDemoState<{ notes: Array<{ x: number; editing: boolean }> }>(page);
+    expect(sAfterExit.notes[0]?.editing).toBe(false);
+
+    // Confirm note is immediately draggable again after exiting edit mode
+    const prevX = sAfterExit.notes[0]?.x ?? 0;
+    await page.mouse.move(box2.x + box2.width / 2, box2.y + box2.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box2.x + box2.width / 2 + 50, box2.y + box2.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const sDraggedAgain = await getDemoState<{ notes: Array<{ x: number }> }>(page);
+    expect(sDraggedAgain.notes[0]?.x).toBeGreaterThan(prevX + 30);
+
+    // Switch to Hand tool -> 1F drag pans canvas
+    await page.click('#btn-tool');
     await page.mouse.move(vBox.x + vBox.width - 60, vBox.y + 40);
     await page.mouse.down();
     await page.mouse.move(vBox.x + vBox.width - 140, vBox.y + 40, { steps: 6 });
