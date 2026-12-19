@@ -1,5 +1,5 @@
 import type { CancelReason } from '@gestures/core';
-import { bindPageVisibilityCancel } from './sensor-state.js';
+import { bindPageVisibilityCancel, flatParent } from './sensor-state.js';
 
 /**
  * Unified callback registered on DocumentDispatcher while a sensor has active contacts:
@@ -29,27 +29,30 @@ export interface DocumentDispatcher {
 
 const DISPATCHERS = /* @__PURE__ */ new WeakMap<Document, DocumentDispatcher>();
 const DOC_POINTER_EVENTS = ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const;
-const POS_CONTAINS = 8; // Node.DOCUMENT_POSITION_CONTAINS
-const POS_CONTAINED_BY = 16; // Node.DOCUMENT_POSITION_CONTAINED_BY
+const flatDepth = (el: Element | null | undefined): number => {
+  let d = 0;
+  for (; el; el = flatParent(el)) d++;
+  return d;
+};
 
+/** Orders descendants before ancestors across light & shadow DOM via transitive flat-tree depth. */
 function sortListeners(entries: Map<DispatcherListener, Element | undefined>): DispatcherListener[] {
-  if (entries.size <= 1) return [...entries.keys()];
-  return [...entries]
-    .sort(([, a], [, b]) => {
-      const pos = a && b && a !== b ? (a.compareDocumentPosition?.(b) ?? 0) : 0;
-      // Dispatch descendants before ancestors so inner surfaces arbitrate first
-      return pos & POS_CONTAINED_BY ? 1 : pos & POS_CONTAINS ? -1 : 0;
-    })
-    .map(([fn]) => fn);
+  return entries.size <= 1
+    ? [...entries.keys()]
+    : [...entries]
+        .map(([fn, el]) => [fn, flatDepth(el)] as const)
+        .sort((a, b) => b[1] - a[1])
+        .map(([fn]) => fn);
 }
 
 function createDocumentDispatcher(doc: Document): DocumentDispatcher {
   const activeListeners = new Map<DispatcherListener, Element | undefined>();
   const guards = new Set<PointerDownGuard>();
+  let ordered: DispatcherListener[] = [];
   let armedController: AbortController | null = null;
 
   const broadcastCancel = (reason: CancelReason, timeStamp: number) => {
-    [...activeListeners.keys()].forEach((listener) => listener(null, reason, timeStamp));
+    ordered.forEach((listener) => listener(null, reason, timeStamp));
   };
 
   return {
@@ -67,6 +70,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
     setActive(listener, active, target) {
       if (active) activeListeners.set(listener, target);
       else activeListeners.delete(listener);
+      ordered = sortListeners(activeListeners);
 
       if (activeListeners.size > 0 && !armedController) {
         const signal = (armedController = new AbortController()).signal;
@@ -75,7 +79,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         };
 
         const onDocumentPointer = (event: Event) => {
-          sortListeners(activeListeners).forEach((sub) => sub(event as PointerEvent));
+          ordered.forEach((sub) => sub(event as PointerEvent));
         };
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
         DOC_POINTER_EVENTS.forEach((eventType) => listen(eventType, onDocumentPointer, true));

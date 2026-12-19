@@ -460,4 +460,42 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
       vi.useRealTimers();
     }
   });
+
+  it('isolates manual-mode sibling attach() handles from auto touch-action computation', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    // Handle A is manual with horizontal pan (claimPanX); Handle B is auto with vertical pan (claimPanY -> pan-x)
+    // Handle A's manual claims must NOT leak into Handle B's auto touch-action (which would narrow to 'none')
+    const hManual = attach(el, {
+      touchActionMode: 'manual',
+      gestures: pan({ axis: 'x' }),
+    });
+    const hAuto = attach(el, {
+      touchActionMode: 'auto',
+      gestures: pan({ axis: 'y' }),
+    });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-x');
+
+    // Switching Handle C from pan-y -> manual must not overwrite sibling Handle B's pan-y mode with 'auto'
+    hAuto.dispose();
+    const hPanY = attach(el, {
+      touchActionMode: 'pan-y',
+      gestures: pan({ axis: 'y' }),
+    });
+    const hSwitch = attach(el, {
+      touchActionMode: 'pan-y',
+      gestures: pan({ axis: 'x' }),
+    });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+    hSwitch.update({ touchActionMode: 'manual' });
+    // Only hPanY remains managed (mode 'pan-y'), so touch-action must stay 'pan-y', not reset to 'pan-x' via 'auto'!
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    hSwitch.dispose();
+    hPanY.dispose();
+    hManual.dispose();
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+    el.remove();
+  });
 });

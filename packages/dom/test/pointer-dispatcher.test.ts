@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DirectContactFrame, InputFrame } from '@gestures/core';
 import { getDocumentDispatcher } from '../src/dispatcher.js';
 import { bindInputGuards } from '../src/plugins.js';
@@ -209,5 +209,39 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     el.dispatchEvent(new Event('compositionend', { bubbles: true }));
     ac.abort();
     el.remove();
+  });
+
+  it('dispatches descendants before ancestors reliably with 3+ active surfaces and caches order across pointermoves', () => {
+    const outer = document.createElement('div');
+    const sibling = document.createElement('div');
+    const inner = document.createElement('div');
+    outer.appendChild(inner);
+    document.body.append(outer, sibling);
+
+    const dispatcher = getDocumentDispatcher(document);
+    const order: string[] = [];
+    const fnOuter = () => order.push('outer');
+    const fnSibling = () => order.push('sibling');
+    const fnInner = () => order.push('inner');
+
+    // Insertion order [outer, sibling, inner]: non-transitive comparator left outer before inner in V8
+    dispatcher.setActive(fnOuter, true, outer);
+    dispatcher.setActive(fnSibling, true, sibling);
+    dispatcher.setActive(fnInner, true, inner);
+
+    const cmpSpy = vi.spyOn(outer, 'compareDocumentPosition');
+    document.dispatchEvent(makePointerEvent('pointermove', { pointerId: 1, clientX: 10, clientY: 10 }));
+    document.dispatchEvent(makePointerEvent('pointermove', { pointerId: 1, clientX: 20, clientY: 20 }));
+
+    expect(order.indexOf('inner')).toBeLessThan(order.indexOf('outer'));
+    // Order should be cached in setActive rather than re-sorting on every pointermove
+    expect(cmpSpy).not.toHaveBeenCalled();
+
+    dispatcher.setActive(fnOuter, false);
+    dispatcher.setActive(fnSibling, false);
+    dispatcher.setActive(fnInner, false);
+    cmpSpy.mockRestore();
+    outer.remove();
+    sibling.remove();
   });
 });

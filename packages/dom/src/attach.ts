@@ -110,7 +110,6 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   let bindingController!: AbortController;
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as HTMLElement).style : null;
-  let holdsAutoTouchAction = false;
   let holdsTouchGuard = false;
   const onTouchMove = (ev: Event) => {
     if (session.isActive && ev.cancelable && !isEditableElement(eventOrigin(ev))) ev.preventDefault();
@@ -125,29 +124,32 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
       if (wantGuard) target.addEventListener('touchmove', onTouchMove, { passive: false });
       else target.removeEventListener('touchmove', onTouchMove);
     }
-    if (!style || (!enabled && !holdsAutoTouchAction)) return;
+    const holders = elState.autoTouchHolders;
+    if (!style || (!enabled && !holders?.has(session))) return;
     const prop = 'touch-action';
-    let count = elState.autoTouchActionCount ?? 0;
-    if (enabled !== holdsAutoTouchAction) {
-      holdsAutoTouchAction = enabled;
-      if (enabled && !count) elState.savedTouchAction = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
-      elState.autoTouchActionCount = count += enabled ? 1 : -1;
+    const map = (elState.autoTouchHolders ??= new Map());
+    if (enabled && userTouchActionMode !== 'manual') {
+      if (!map.size) elState.savedTouchAction = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+      map.set(session, userTouchActionMode);
+    } else {
+      map.delete(session);
     }
     const saved = elState.savedTouchAction;
     if (!saved) return;
+    let cssMode: Exclude<TouchActionMode, 'manual'> | '' = '';
+    map.forEach((m) => {
+      cssMode = !cssMode || cssMode === m ? m : 'auto';
+    });
     const computed =
-      count && !editable
-        ? computeTouchAction(
-            mergePolicies([...sessions].map((s) => s.policy)),
-            userTouchActionMode === 'manual' ? 'auto' : userTouchActionMode,
-          )
+      map.size && !editable
+        ? computeTouchAction(mergePolicies([...map.keys()].map((s) => s.policy)), cssMode || 'auto')
         : '';
     const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
     if (style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio) {
       if (nextValue) style.setProperty(prop, nextValue, nextPrio);
       else style.removeProperty(prop);
     }
-    if (!count) elState.savedTouchAction = null;
+    if (!map.size) elState.savedTouchAction = null;
   };
 
   const syncTouch = () => syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');

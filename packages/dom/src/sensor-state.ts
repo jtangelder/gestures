@@ -44,7 +44,7 @@ export interface ElementSensorState {
   captureCallbacks?: Set<(epoch: ContactEpoch) => void>;
   sessions?: Set<GestureSession>;
   shouldInterceptWheel?: ((frame: IndirectScrollFrame | IndirectPinchFrame) => 'intercept' | 'passthrough') | null;
-  autoTouchActionCount?: number;
+  autoTouchHolders?: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>;
   savedTouchAction?: readonly [value: string, priority: string] | null;
 }
 
