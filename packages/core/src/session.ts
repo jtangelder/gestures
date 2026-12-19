@@ -594,39 +594,46 @@ export class GestureSession {
           const prevStates = isSemantic ? states.slice() : null;
           const frameCancelReason = isDirect ? frame.cancelReason : undefined;
           const prevSemantic = semanticDispatch;
+          const prevCommitted = frameCommitted;
           semanticDispatch = isSemantic;
           frameCommitted = false;
+          let committed = false;
 
-          runReentrantSafe(() => {
-            leaves.forEach((recognizer, slot) => {
-              const currentState = states[slot];
-              if (
-                gen !== g ||
-                (!isSemantic && !unlockedBefore[slot]) ||
-                isDone(currentState) ||
-                deferredQueues[slot]?.some((ev) => ev[0] === 'ended') ||
-                (!isLive(currentState) && isPeerBlocked(slot, isWinning))
-              ) {
-                return;
-              }
-              if (!frameTrusted) untrusted[slot] = true;
-              applyResult(
-                slot,
-                recognizer.onFrame(frame, contexts[slot] as RecognizerContext),
-                frame.timeStamp,
-                !untrusted[slot],
-                frameCancelReason,
-              );
-            });
+          try {
+            runReentrantSafe(() => {
+              leaves.forEach((recognizer, slot) => {
+                const currentState = states[slot];
+                if (
+                  gen !== g ||
+                  (!isSemantic && !unlockedBefore[slot]) ||
+                  isDone(currentState) ||
+                  deferredQueues[slot]?.some((ev) => ev[0] === 'ended') ||
+                  (!isLive(currentState) && isPeerBlocked(slot, isWinning))
+                ) {
+                  return;
+                }
+                if (!frameTrusted) untrusted[slot] = true;
+                applyResult(
+                  slot,
+                  recognizer.onFrame(frame, contexts[slot] as RecognizerContext),
+                  frame.timeStamp,
+                  !untrusted[slot],
+                  frameCancelReason,
+                );
+              });
 
-            if (gen !== g) return;
-            prevStates?.forEach((prev, slot) => {
-              if (!isLive(prev) && isLive(states[slot])) states[slot] = prev;
+              if (gen !== g) return;
+              prevStates?.forEach((prev, slot) => {
+                if (!isLive(prev) && isLive(states[slot])) states[slot] = prev;
+              });
+              if ((isSemantic || isEndPhase) && !activeContacts.length) maybeResetIdle();
             });
-            if ((isSemantic || isEndPhase) && !activeContacts.length) maybeResetIdle();
-          });
-          semanticDispatch = prevSemantic;
-          return frameCommitted;
+            committed = frameCommitted;
+          } finally {
+            semanticDispatch = prevSemantic;
+            frameCommitted = prevCommitted;
+          }
+          return committed;
         },
         cancelAll: (reason: CancelReason) => stopAll(reason),
         dispose() {

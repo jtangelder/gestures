@@ -1015,4 +1015,72 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     expect(replayed[0]).toEqual({ state: 'began', dx: 10 });
     expect(sumDx).toBe(55); // 10 + 15 + 15 + 15 = 55, zero lost deltas!
   });
+
+  it('preserves outer dispatch() commit result across re-entrant dispatch and restores semanticDispatch on throw', () => {
+    let innerCommitted: boolean | null = null;
+    const outer = makeStubRecognizer('outer', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'go' } : { state: 'unchanged' }),
+    });
+    const session = new GestureSession({
+      gestures: [outer],
+      onEmit: (ev) => {
+        if (ev.state === 'began') {
+          // Nested dispatch that commits nothing must not clobber outer's true return value
+          innerCommitted = session.dispatch({
+            kind: 'semantic',
+            action: 'zoom',
+            scaleFactor: 1.2,
+            timeStamp: 12,
+            isTrusted: true,
+          });
+        }
+      },
+    });
+    const outerCommitted = session.dispatch(makeDownFrame(10));
+    expect(innerCommitted).toBe(false);
+    expect(outerCommitted).toBe(true);
+    session.dispose();
+
+    // Throwing handler inside a semantic dispatch must restore semanticDispatch so subsequent timer 'changed' commits still defer
+    const clock = createManualClock(0);
+    const deferred: unknown[] = [];
+    const timerRec: Recognizer<string> = {
+      id: asRecognizerId('timer-rec'),
+      kind: 'timer-rec',
+      policy: {},
+      handlers: {
+        onChange: (p) => {
+          if (p === 'boom') throw new Error('handler boom');
+        },
+      },
+      onFrame(f, ctx) {
+        if (f.kind === 'semantic' && f.action === 'nudge') return { state: 'changed', payload: 'boom' };
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(50);
+          return { state: 'began', payload: 'start' };
+        }
+        return { state: 'unchanged' };
+      },
+      onTimer() {
+        return { state: 'changed', payload: 'from-timer' };
+      },
+      onCancel() {},
+      reset() {},
+    };
+    const s2 = new GestureSession({
+      clock,
+      gestures: [timerRec],
+      deferChange: (_id, payload) => {
+        deferred.push(payload);
+        return true;
+      },
+    });
+    s2.dispatch(makeDownFrame(0));
+    expect(() =>
+      s2.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 5, deltaY: 0, timeStamp: 10, isTrusted: true }),
+    ).toThrow('handler boom');
+    clock.advance(50);
+    expect(deferred).toEqual(['from-timer']);
+    s2.dispose();
+  });
 });

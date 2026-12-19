@@ -180,8 +180,11 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     streamTrusted = true;
   };
 
-  const projectAxis = (dx: number, dy: number): [number, number] => {
-    const mode = lockedAxis ?? (cfg.axis === 'x' || cfg.axis === 'y' ? cfg.axis : 'both');
+  const resolveWheelAxis = (axis: PanAxis, dx: number, dy: number): 'x' | 'y' | 'both' =>
+    axis === 'lock' ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : axis;
+
+  const projectAxis = (dx: number, dy: number, override?: 'x' | 'y' | 'both' | null): [number, number] => {
+    const mode = override ?? lockedAxis ?? (cfg.axis === 'x' || cfg.axis === 'y' ? cfg.axis : 'both');
     return mode === 'x' ? [dx, 0] : mode === 'y' ? [0, dy] : [dx, dy];
   };
 
@@ -314,7 +317,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       totalX = 0;
       totalY = 0;
       velocity.reset();
-      lockedAxis = axis === 'lock' ? (Math.abs(inDx) >= Math.abs(inDy) ? 'x' : 'y') : axis;
+      lockedAxis = resolveWheelAxis(axis, inDx, inDy);
     }
 
     streamTrusted = streamTrusted && frame.isTrusted;
@@ -514,7 +517,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         return 'passthrough';
       }
       if (cfg.canConsume) {
-        const [dx, dy] = projectAxis(-frame.deltaX, -frame.deltaY);
+        const inDx = -frame.deltaX;
+        const inDy = -frame.deltaY;
+        const [dx, dy] = projectAxis(inDx, inDy, resolveWheelAxis(axis, inDx, inDy));
         const { consumedX, consumedY } = cfg.canConsume(dx, dy);
         if (Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) return 'passthrough';
       }

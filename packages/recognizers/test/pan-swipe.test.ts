@@ -386,4 +386,49 @@ describe('swipe recognizer (Task 6: T26, T31, T32)', () => {
     expect(oldCb).toEqual([]);
     expect(newCb).toHaveLength(1);
   });
+
+  it('shouldInterceptWheel matches onIndirect dominant-axis lock for axis: "lock" with canConsume', () => {
+    const p = pan({
+      axis: 'lock',
+      // Only Y is consumable; X is at boundary (0 consumed)
+      canConsume: (_dx, dy) => ({ consumedX: 0, consumedY: dy }),
+    });
+    const session = new GestureSession({ gestures: [p] });
+
+    // Diagonal wheel whose dominant axis is X (|deltaX|=20 > |deltaY|=8):
+    // onIndirect locks to X and gets 0 consumed, so Tick-#1 should passthrough rather than preventDefault+yield
+    const res = session.shouldInterceptWheel({
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'start',
+      timeStamp: 10,
+      x: 100,
+      y: 100,
+      deltaX: 20,
+      deltaY: 8,
+      isMomentum: false,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+    expect(res).toBe('passthrough');
+
+    // Diagonal wheel whose dominant axis is Y (|deltaY|=20 > |deltaX|=8): Y IS consumable -> intercept
+    const resY = session.shouldInterceptWheel({
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'start',
+      timeStamp: 20,
+      x: 100,
+      y: 100,
+      deltaX: 8,
+      deltaY: 20,
+      isMomentum: false,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+    expect(resY).toBe('intercept');
+    session.dispose();
+  });
 });

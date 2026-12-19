@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { asContactEpoch, GestureSession, type DirectContact, type DirectContactFrame } from '@gestures/core';
+import { asContactEpoch, GestureSession, sequence, type DirectContact, type DirectContactFrame } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
   asyncRecognizer,
   edge,
   PalmGuard,
   pan,
+  pinch,
   withPalmGuard,
   type EdgePayload,
 } from '../src/index.js';
@@ -196,5 +197,65 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     session.dispatch(df('up', 132, [c(140, 100, 132, { deviceKind: 'touch' })]));
     expect(updatedCalls).toBeGreaterThan(0);
     session.dispose();
+  });
+
+  it('preserves live 2-finger pinch under allowMultiTouchDuringCooldown when a 3rd palm lands, and preserves 2F sequence onActivate seeds', () => {
+    const events: string[] = [];
+    const session = new GestureSession({
+      gestures: withPalmGuard(
+        pinch({
+          slopPx: 4,
+          onStart: () => events.push('pinch:start'),
+          onChange: () => events.push('pinch:change'),
+          onEnd: () => events.push('pinch:end'),
+          onCancel: ({ reason }) => events.push(`pinch:cancel:${reason}`),
+        }),
+        { penOnly: true, allowMultiTouchDuringCooldown: true },
+      ),
+    });
+
+    const f1 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(1), pointerId: 1, deviceKind: 'touch', width: 12, height: 12 });
+    const f2 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(2), pointerId: 2, isPrimary: false, deviceKind: 'touch', width: 12, height: 12 });
+    const palm = (t: number) => c(300, 300, t, { epoch: asContactEpoch(3), pointerId: 3, isPrimary: false, deviceKind: 'touch', width: 64, height: 64 });
+
+    session.dispatch(makeDirectFrame('down', 0, [f1(100, 0), f2(200, 0)], [f1(100, 0), f2(200, 0)]));
+    session.dispatch(makeDirectFrame('move', 16, [f1(80, 16), f2(220, 16)], [f1(80, 16), f2(220, 16)]));
+    expect(events).toContain('pinch:start');
+
+    // A 3rd oversized palm lands while the 2-finger pinch is live: filterFrame returns null,
+    // hasSurvivor MUST still recognize the 2 valid fingers via allowMultiTouchDuringCooldown instead of cancelling!
+    session.dispatch(makeDirectFrame('down', 32, [f1(80, 32), f2(220, 32), palm(32)], [palm(32)]));
+    expect(events.filter((e) => e.startsWith('pinch:cancel'))).toEqual([]);
+
+    // Pinch continues and ends cleanly
+    session.dispatch(makeDirectFrame('move', 48, [f1(60, 48), f2(240, 48), palm(48)], [f1(60, 48), f2(240, 48)]));
+    session.dispatch(makeDirectFrame('up', 64, [palm(64)], [f1(60, 64), f2(240, 64)]));
+    expect(events).toContain('pinch:end');
+    session.dispose();
+
+    // Sequence onActivate seed in penOnly + allowMultiTouchDuringCooldown must retain both valid fingers
+    const seqEvents: string[] = [];
+    const step1 = pinch({ slopPx: 4, onStart: () => seqEvents.push('s1:start') });
+    const step2 = withPalmGuard(
+      pinch({ slopPx: 4, onStart: () => seqEvents.push('s2:start') }),
+      { penOnly: true, allowMultiTouchDuringCooldown: true },
+    );
+    const seqSession = new GestureSession({ gestures: sequence(step1, step2) });
+    seqSession.dispatch(makeDirectFrame('down', 0, [f1(100, 0), f2(200, 0)], [f1(100, 0), f2(200, 0)]));
+    seqSession.dispatch(makeDirectFrame('move', 16, [f1(80, 16), f2(220, 16)], [f1(80, 16), f2(220, 16)]));
+    // Next move should immediately recognize step2 (was seeded with 2 valid fingers onActivate)
+    seqSession.dispatch(makeDirectFrame('move', 32, [f1(60, 32), f2(240, 32)], [f1(60, 32), f2(240, 32)]));
+    expect(seqEvents).toEqual(['s1:start', 's2:start']);
+    seqSession.dispose();
+
+    // Rejected latched palm epoch must not leak into coalesced on a multi-contact cancel frame
+    const guard = new PalmGuard({ maxTouchDiameterPx: 45 });
+    const latchedPalm = c(300, 300, 10, { epoch: asContactEpoch(10), pointerId: 10, deviceKind: 'touch', width: 10, height: 10 });
+    const validTouch = c(100, 100, 10, { epoch: asContactEpoch(11), pointerId: 11, deviceKind: 'touch', width: 10, height: 10 });
+    guard.rejectEpoch(asContactEpoch(10));
+    const filteredCancel = guard.filterFrame(
+      makeDirectFrame('cancel', 20, [], [latchedPalm, validTouch], [latchedPalm, validTouch]),
+    );
+    expect(filteredCancel?.coalesced.map((pt) => pt.epoch)).toEqual([asContactEpoch(11)]);
   });
 });

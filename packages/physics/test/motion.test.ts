@@ -888,4 +888,104 @@ describe('withPhysics() composition integration', () => {
     s2.dispose();
     sharedMotion.dispose();
   });
+
+  it('preserves explicit reducedMotion on external MotionController and skips per-frame updateOptions churn', () => {
+    const ticker = createTestTicker(0);
+    const motion = createMotion({
+      reducedMotion: true,
+      decay: 'ios',
+      bounds: { x: [-200, 200] },
+      ticker,
+    });
+    const updateSpy = vi.spyOn(motion, 'updateOptions');
+
+    // Bare GestureSession defaults metrics.reducedMotion to false
+    const session = new GestureSession({
+      gestures: withPhysics(pan({ axis: 'x', slopPx: 4 }), motion),
+    });
+
+    session.dispatch(directFrame('down', 0, [makeContact(1, 100, 100, 0)]));
+    session.dispatch(directFrame('move', 16, [makeContact(1, 140, 100, 16)]));
+    session.dispatch(directFrame('move', 32, [makeContact(1, 190, 100, 32)]));
+    session.dispatch(directFrame('up', 48, [], [makeContact(1, 210, 100, 48)]));
+
+    // Explicit reducedMotion: true must jump immediately on release (zero pending decay frames) and never be overwritten
+    expect(ticker.pendingCount).toBe(0);
+    expect(motion.state.phase).toBe('idle');
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    // Non-explicit external controller should edge-sync metrics.reducedMotion only when it changes
+    const autoMotion = createMotion({ decay: 'ios', ticker });
+    const autoSpy = vi.spyOn(autoMotion, 'updateOptions');
+    const s2 = new GestureSession({
+      metrics: { reducedMotion: false },
+      gestures: withPhysics(pan({ axis: 'x', slopPx: 4 }), autoMotion),
+    });
+    s2.dispatch(directFrame('down', 0, [makeContact(2, 100, 100, 0)]));
+    s2.dispatch(directFrame('move', 16, [makeContact(2, 120, 100, 16)]));
+    s2.dispatch(directFrame('move', 32, [makeContact(2, 150, 100, 32)]));
+    expect(autoSpy.mock.calls.length).toBeLessThanOrEqual(1);
+    s2.updateMetrics({ reducedMotion: true });
+    s2.dispatch(directFrame('move', 48, [makeContact(2, 180, 100, 48)]));
+    s2.dispatch(directFrame('up', 64, [], [makeContact(2, 200, 100, 64)]));
+    expect(ticker.pendingCount).toBe(0);
+    expect(autoMotion.state.phase).toBe('idle');
+
+    session.dispose();
+    s2.dispose();
+    motion.dispose();
+    autoMotion.dispose();
+  });
+
+  it('keeps fling running when a sibling recognizer timer defers idle reset past microtask boundary', async () => {
+    const clock2 = createManualClock(0);
+    const ticker2 = createTestTicker(0);
+    const motion2 = createMotion({ decay: 'ios', ticker: ticker2 });
+    const delayedIdleSibling = {
+      id: 'sibling-timer' as unknown as ReturnType<typeof pan>['id'],
+      kind: 'sibling-timer',
+      policy: {},
+      onFrame(frame: DirectContactFrame | { kind: string }, ctx: { scheduleTimer: (ms: number) => unknown }) {
+        if (frame.kind === 'direct' && (frame as DirectContactFrame).phase === 'down') {
+          ctx.scheduleTimer(200);
+          return { state: 'possible' as const };
+        }
+        return { state: 'unchanged' as const };
+      },
+      onTimer() {
+        return { state: 'failed' as const };
+      },
+      onCancel() {},
+      reset() {},
+    };
+
+    const s2 = new GestureSession({
+      clock: clock2,
+      gestures: simultaneous(
+        withPhysics(pan({ axis: 'x', slopPx: 4 }), motion2),
+        delayedIdleSibling as unknown as ReturnType<typeof pan>,
+      ),
+    });
+
+    s2.dispatch(directFrame('down', 0, [makeContact(1, 0, 100, 0)]));
+    s2.dispatch(directFrame('move', 16, [makeContact(1, 40, 100, 16)]));
+    s2.dispatch(directFrame('move', 32, [makeContact(1, 90, 100, 32)]));
+    s2.dispatch(directFrame('up', 48, [], [makeContact(1, 120, 100, 48)]));
+    expect(motion2.state.phase).toBe('decaying');
+    expect(ticker2.pendingCount).toBe(1);
+
+    // Flush microtasks before the sibling timer fires and triggers maybeResetIdle() -> reset()
+    await Promise.resolve();
+    clock2.advance(200);
+
+    // Live fling must NOT be stopped by the deferred idle reset
+    expect(motion2.state.phase).toBe('decaying');
+    expect(ticker2.pendingCount).toBe(1);
+
+    s2.dispose();
+    // Explicit dispose reset MUST still stop the fling
+    expect(motion2.state.phase).toBe('idle');
+    expect(ticker2.pendingCount).toBe(0);
+    motion2.dispose();
+  });
 });

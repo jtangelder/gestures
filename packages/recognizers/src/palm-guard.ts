@@ -51,12 +51,33 @@ export class PalmGuard {
     this.#rejectedEpochs.add(epoch);
   }
 
+  #isOversized(contact: DirectContact): boolean {
+    const diam = Math.max(contact.width, contact.height);
+    // W3C default unknown contact geometry reports 1x1 — never treat 1x1 as palm
+    return diam > 1 && diam > this.#maxDiam;
+  }
+
+  /** Counts non-oversized, non-rejected touch contacts eligible for allowMultiTouchDuringCooldown. */
+  countValidTouches(contacts: readonly DirectContact[], extra?: readonly DirectContact[]): number {
+    if (!this.#allowMultiTouch) return 0;
+    const isValidTouch = (c: DirectContact) =>
+      c.deviceKind === 'touch' && !this.#rejectedEpochs.has(c.epoch) && !this.#isOversized(c);
+    let count = 0;
+    for (const c of contacts) {
+      if (isValidTouch(c)) count++;
+    }
+    if (extra) {
+      for (const c of extra) {
+        if (isValidTouch(c) && !contacts.some((a) => a.epoch === c.epoch)) count++;
+      }
+    }
+    return count;
+  }
+
   isPalm(contact: DirectContact, now: number, validTouchCount = 0): boolean {
     if (contact.deviceKind !== 'touch') return false;
     if (this.#rejectedEpochs.has(contact.epoch)) return true;
-    const diam = Math.max(contact.width, contact.height);
-    // W3C default unknown contact geometry reports 1x1 — never treat 1x1 as palm
-    if (diam > 1 && diam > this.#maxDiam) return true;
+    if (this.#isOversized(contact)) return true;
     if (this.#allowMultiTouch && validTouchCount >= 2 && !this.#penActive) return false;
     return this.#penOnly || this.#penActive || now - this.#lastPenTime <= this.#cooldown;
   }
@@ -76,33 +97,35 @@ export class PalmGuard {
     if (hasPenActive || hasPenChanged) this.#lastPenTime = frame.timeStamp;
     if (frame.phase !== 'hover') this.#penActive = hasPenActive;
 
-    let validTouchCount = 0;
-    if (this.#allowMultiTouch) {
-      for (const c of frame.active) {
-        if (c.deviceKind === 'touch' && !this.#rejectedEpochs.has(c.epoch)) {
-          const diam = Math.max(c.width, c.height);
-          if (!(diam > 1 && diam > this.#maxDiam)) validTouchCount++;
-        }
-      }
-    }
-
+    const isEnd = frame.phase === 'up' || frame.phase === 'cancel';
+    const validTouchCount = this.countValidTouches(frame.active, isEnd ? frame.changed : undefined);
     const active = this.#keepNonPalm(frame.active, frame.timeStamp, validTouchCount);
     const changed = this.#keepNonPalm(frame.changed, frame.timeStamp, validTouchCount);
 
-    if (frame.phase === 'up' || frame.phase === 'cancel') {
-      for (const c of frame.changed) this.#rejectedEpochs.delete(c.epoch);
+    const dropEndedEpochs = () => {
+      if (isEnd) {
+        for (const c of frame.changed) this.#rejectedEpochs.delete(c.epoch);
+      }
+    };
+
+    if (frame.changed.length > 0 && changed.length === 0) {
+      dropEndedEpochs();
+      return null;
+    }
+    if (active.length === frame.active.length && changed.length === frame.changed.length) {
+      dropEndedEpochs();
+      return frame;
     }
 
-    if (frame.changed.length > 0 && changed.length === 0) return null;
-    if (active.length === frame.active.length && changed.length === frame.changed.length) return frame;
-
-    return {
+    const result: DirectContactFrame = {
       ...frame,
       active,
       changed,
       coalesced: frame.coalesced.filter((c) => !this.isPalm(c, frame.timeStamp, validTouchCount)),
       predicted: frame.predicted.filter((c) => !this.isPalm(c, frame.timeStamp, validTouchCount)),
     };
+    dropEndedEpochs();
+    return result;
   }
 
   /** Clears active-pen state while preserving #lastPenTime so post-lift cooldown survives session idle resets. */
@@ -228,7 +251,8 @@ export function withPalmGuard<TPayload>(
     ...(inner.onActivate
       ? {
           onActivate(seed: ActivationSeed, ctx) {
-            const activeContacts = seed.activeContacts.filter((c) => !guard.isPalm(c, seed.timeStamp));
+            const validCount = guard.countValidTouches(seed.activeContacts);
+            const activeContacts = seed.activeContacts.filter((c) => !guard.isPalm(c, seed.timeStamp, validCount));
             inner.onActivate?.({ ...seed, activeContacts }, ctx);
           },
         }
@@ -253,7 +277,8 @@ export function withPalmGuard<TPayload>(
             clearDefer(ctx);
             return { state: 'idle' };
           }
-          const hasSurvivor = frame.active.some((c) => !guard.isPalm(c, frame.timeStamp));
+          const validCount = guard.countValidTouches(frame.active);
+          const hasSurvivor = frame.active.some((c) => !guard.isPalm(c, frame.timeStamp, validCount));
           if (hasSurvivor) return holdCurrentState();
           if (isLive(innerState)) {
             innerState = 'idle';

@@ -100,11 +100,13 @@ export interface MotionOptions {
 export type WithPhysicsOptions = MotionOptions;
 
 const MOTION_CONTROLLER_TAG: unique symbol = Symbol('gestures.motionController');
+const EXPLICIT_REDUCED_MOTION_TAG: unique symbol = Symbol('gestures.explicitReducedMotion');
 const PHYSICS_CONFIG_TAG: unique symbol = Symbol('gestures.physicsConfig');
 const AUTO_GET_STATE_TAG: unique symbol = Symbol('gestures.autoMotionGetState');
 
 export interface MotionController {
   readonly [MOTION_CONTROLLER_TAG]: true;
+  readonly [EXPLICIT_REDUCED_MOTION_TAG]?: boolean;
   readonly state: MotionState;
   grab(): void;
   move(delta: MotionDelta): void;
@@ -553,6 +555,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
   const controller: MotionController = {
     [MOTION_CONTROLLER_TAG]: true,
+    get [EXPLICIT_REDUCED_MOTION_TAG]() {
+      return opts.reducedMotion !== undefined;
+    },
     get state() {
       return snapshot();
     },
@@ -649,6 +654,7 @@ interface SharedPhysicsBinding {
   readonly motion: MotionController;
   readonly activeLeaves: Set<object>;
   hasExplicitReducedMotion: boolean;
+  lastSyncedReducedMotion: boolean;
   lastVx: number;
   lastVy: number;
 }
@@ -693,13 +699,6 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
   let expectIdleReset = false;
   let optsSnapshot = physicsOptions;
 
-  const markExpectIdleReset = () => {
-    expectIdleReset = true;
-    void Promise.resolve().then(() => {
-      expectIdleReset = false;
-    });
-  };
-
   const applyPayload = (payload: Record<string, unknown> | undefined) => {
     if (!payload) return;
     const hasSpatial =
@@ -726,15 +725,19 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
     const res = rawRes as RecognizerResultLike | null | undefined;
     if (!res || typeof res !== 'object') return rawRes;
 
-    if (!shared.hasExplicitReducedMotion && ctx?.metrics?.reducedMotion !== undefined) {
-      shared.motion.updateOptions({ reducedMotion: ctx.metrics.reducedMotion });
+    const metricRm = ctx?.metrics?.reducedMotion;
+    if (!shared.hasExplicitReducedMotion && metricRm !== undefined && metricRm !== shared.lastSyncedReducedMotion) {
+      shared.lastSyncedReducedMotion = metricRm;
+      shared.motion.updateOptions({ reducedMotion: metricRm });
     }
 
     const st = res.state;
     const wasPossible = leafState === 'possible';
     if (st !== 'unchanged') leafState = st;
-    if (st === 'ended' || st === 'cancelled' || ((st === 'failed' || st === 'idle') && wasPossible)) {
-      markExpectIdleReset();
+    if (st === 'possible' || st === 'began' || st === 'changed') {
+      expectIdleReset = false;
+    } else if (st === 'ended' || st === 'cancelled' || ((st === 'failed' || st === 'idle') && wasPossible)) {
+      expectIdleReset = true;
     }
     return rawRes;
   };
@@ -819,10 +822,12 @@ function wrapPhysicsLeaf(inner: PhysicsRecognizerLike, shared: SharedPhysicsBind
       leafState = 'idle';
       inner.onCancel(reason, ctx);
       if ((reason as unknown as string) === 'disposed') {
+        expectIdleReset = false;
         shared.activeLeaves.delete(leafToken);
         shared.motion.stop();
+      } else {
+        expectIdleReset = true;
       }
-      markExpectIdleReset();
     },
     reset() {
       leafState = 'idle';
@@ -873,7 +878,10 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   const shared: SharedPhysicsBinding = {
     motion,
     activeLeaves: new Set(),
-    hasExplicitReducedMotion: !external && optionsOrMotion.reducedMotion !== undefined,
+    hasExplicitReducedMotion: external
+      ? Boolean(motion[EXPLICIT_REDUCED_MOTION_TAG])
+      : optionsOrMotion.reducedMotion !== undefined,
+    lastSyncedReducedMotion: false,
     lastVx: 0,
     lastVy: 0,
   };
