@@ -113,8 +113,11 @@ function setRootSelectionLock(doc: Document | null | undefined, holder: PolicySt
       const style = root.style;
       const ac = new AbortController();
       const saved = new Map<string, SavedProp>();
+      // Read ALL aliased properties before writing any (in Chromium, -webkit-user-select reflects user-select)
       for (const prop of ROOT_SELECT_PROPS) {
         saved.set(prop, [style.getPropertyValue(prop), style.getPropertyPriority(prop)]);
+      }
+      for (const prop of ROOT_SELECT_PROPS) {
         style.setProperty(prop, 'none');
       }
       state = { holders: new Set(), saved, ac };
