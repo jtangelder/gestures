@@ -258,10 +258,23 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await expect(page.locator('#inbox-ptr[data-loading="true"]')).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('#inbox-list')?.style.transform ?? '')).toBe('translate3d(0px, 0px, 0px)');
 
-    // Drag up: list scrolls
-    await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 100));
-    const top = await page.evaluate(() => document.querySelector('#inbox-wrap')?.scrollTop ?? 0);
-    expect(top).toBeGreaterThan(50);
+    // Drag up from the top (hand-driven scroll): the list scrolls and keeps gliding after release (momentum)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: Math.round(wb.y + 300), id: 1 }] });
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: Math.round(wb.y + 300 - i * 20), id: 1 }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const scrollTop = () => page.evaluate(() => document.querySelector('#inbox-wrap')?.scrollTop ?? 0);
+    const atRelease = await scrollTop();
+    expect(atRelease).toBeGreaterThan(50);
+    await page.waitForTimeout(500);
+    expect(await scrollTop()).toBeGreaterThan(atRelease + 30);
+
+    // Scrolled away from the top: the browser scrolls natively (touch-action: pan-y)
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('#inbox-wrap') as HTMLElement).touchAction)).toBe('pan-y');
+    await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 200));
+    expect(await scrollTop()).toBeGreaterThan(atRelease);
 
     // Drag down while scrolled: scrolls back, no extra refresh
     await touchDrag(Math.round(wb.y + 100), Math.round(wb.y + 200));

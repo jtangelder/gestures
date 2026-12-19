@@ -154,3 +154,4 @@ html, body {
 .dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid #38bdf8; display: grid; place-items: center; font-size: 0.72rem; }
 .mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #0f172a; color: #94a3b8; border-top: 1px solid #1f2937; }
 .dial-pan { color: #94a3b8; font-size: 0.68rem; }
+.inbox-wrap { overscroll-behavior-y: contain; }
