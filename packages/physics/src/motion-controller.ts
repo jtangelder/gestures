@@ -48,6 +48,8 @@ export interface MotionBounds {
   readonly rotationRad?: AxisBounds;
 }
 
+export type MotionBoundsOption = MotionBounds | ((state: MotionPose) => MotionBounds);
+
 export type SnapAxis =
   | readonly number[]
   | ((projected: number, current: number, velocity: number) => number);
@@ -66,7 +68,12 @@ export type MotionDecayOption =
   | 'android'
   | { readonly rate: number };
 
-export type MotionSpringOption = 'snappy' | 'smooth' | 'bouncy' | SpringPreset;
+export interface MotionSpringConfig extends SpringPreset {
+  readonly precision?: number;
+  readonly velocityPrecision?: number;
+}
+
+export type MotionSpringOption = 'snappy' | 'smooth' | 'bouncy' | MotionSpringConfig;
 
 export interface MotionTicker {
   now(): number;
@@ -76,12 +83,13 @@ export interface MotionTicker {
 
 export interface MotionOptions {
   readonly initial?: Partial<MotionPose>;
-  readonly bounds?: MotionBounds;
+  /** Static bounds or a dynamic resolver evaluated against the current/target pose (e.g. zoom-dependent pan limits). */
+  readonly bounds?: MotionBoundsOption;
   /** Overscroll damping past bounds: `true` (80 px), custom positive dimension, or `false` (hard clamp). Default: `true`. */
   readonly rubberBand?: boolean | number;
   /** Release momentum: `true` / `'ios'` (0.998), `'fast'` (0.99), `'android'` (OverScroller spline), `{ rate }`, or `false`. Default: `'ios'`. */
   readonly decay?: MotionDecayOption;
-  /** Spring curve for rebounds, snaps, and `animateTo()`: `'snappy'` | `'smooth'` | `'bouncy'` | `{ durationMs, bounce }`. Default: `'snappy'`. */
+  /** Spring curve for rebounds, snaps, and `animateTo()`: `'snappy'` | `'smooth'` | `'bouncy'` | `{ durationMs, bounce, precision?, velocityPrecision? }`. Default: `'snappy'`. */
   readonly spring?: MotionSpringOption;
   /** When decaying into a bound, hand off exact impact velocity into the spring via `decayHitBoundary()`. Default: `true`. */
   readonly bounceOnBoundary?: boolean;
@@ -109,6 +117,12 @@ export interface MotionController {
   release(velocity?: MotionVelocity): void;
   fling(velocity: MotionVelocity): void;
   animateTo(target: Partial<MotionPose>, velocity?: MotionVelocity): void;
+  /** Animates to `scale` while keeping `focal` stationary relative to `origin` (default `{ x: 0, y: 0 }`). */
+  zoomTo(
+    scale: number,
+    focal?: { readonly x: number; readonly y: number },
+    origin?: { readonly x: number; readonly y: number },
+  ): void;
   jumpTo(target: Partial<MotionPose>): void;
   updateOptions(options: MotionOptions): void;
   stop(): void;
@@ -149,7 +163,7 @@ const MAX_FLING_VEL = 3600;
 const MIN_DECAY_LAUNCH_VEL = 60;
 const DECAY_STOP_VEL = 12;
 const MIN_SCALE_FLOOR = 0.05;
-const AXES: readonly AxisKey[] = ['x', 'y', 'scale', 'rotationRad'];
+const AXES: readonly AxisKey[] = ['scale', 'rotationRad', 'x', 'y'];
 
 function createDefaultTicker(): MotionTicker {
   const host = globalThis as unknown as GlobalTickerHost;
@@ -186,7 +200,7 @@ function createDefaultTicker(): MotionTicker {
   };
 }
 
-function resolveSpring(opt?: MotionSpringOption): SpringPreset {
+function resolveSpring(opt?: MotionSpringOption): MotionSpringConfig {
   if (!opt || opt === 'snappy') return SPRING_SNAPPY;
   if (opt === 'smooth') return SPRING_SMOOTH;
   if (opt === 'bouncy') return SPRING_BOUNCY;
@@ -323,17 +337,22 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     anims[axis] = null;
   };
 
+  const resolveBounds = (pose: MotionPose = pos): MotionBounds | undefined =>
+    typeof opts.bounds === 'function' ? opts.bounds(pose) : opts.bounds;
+
   const startSpring = (axis: AxisKey, from: number, to: number, velocity: number, now: number) => {
+    const sp = resolveSpring(opts.spring);
+    const fine = axis === 'scale' || axis === 'rotationRad';
     anims[axis] = {
       kind: 'spring',
       spring: new Spring({
-        ...resolveSpring(opts.spring),
+        ...sp,
         from,
         to,
         velocity,
         reducedMotion: Boolean(opts.reducedMotion),
-        precision: axis === 'scale' || axis === 'rotationRad' ? 1e-3 : 0.1,
-        velocityPrecision: axis === 'scale' || axis === 'rotationRad' ? 1e-2 : 0.5,
+        precision: sp.precision ?? (fine ? 1e-3 : 0.1),
+        velocityPrecision: sp.velocityPrecision ?? (fine ? 1e-2 : 0.5),
       }),
       startMs: now,
     };
@@ -353,9 +372,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     !bounds ? 0 : value > bounds[1] ? value - bounds[1] : value < bounds[0] ? value - bounds[0] : 0;
 
   const syncOverscroll = () => {
-    over.x = axisOverscroll(pos.x, opts.bounds?.x);
-    over.y = axisOverscroll(pos.y, opts.bounds?.y);
-    over.scale = axisOverscroll(pos.scale, opts.bounds?.scale);
+    const b = resolveBounds();
+    over.x = axisOverscroll(pos.x, b?.x);
+    over.y = axisOverscroll(pos.y, b?.y);
+    over.scale = axisOverscroll(pos.scale, b?.scale);
   };
 
   const clearAnims = () => {
@@ -447,8 +467,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     if (frameId === null) frameId = ticker.requestFrame(tick);
   };
 
-  const planAxisRelease = (axis: AxisKey, rawVelocity: number, now: number) => {
-    const bounds = opts.bounds?.[axis];
+  const planAxisRelease = (axis: AxisKey, rawVelocity: number, now: number, resolvedBounds?: MotionBounds) => {
+    const bounds = resolvedBounds?.[axis];
     const snap = opts.snap?.[axis];
     const current = pos[axis];
     const v = Math.max(-MAX_FLING_VEL, Math.min(MAX_FLING_VEL, rawVelocity));
@@ -519,14 +539,27 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   };
 
   const syncRawFromPos = () => {
+    const b = resolveBounds();
     for (const axis of AXES) {
-      const bounds = opts.bounds?.[axis];
+      const bounds = b?.[axis];
       raw[axis] = invertBound(pos[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
     }
   };
 
-  const clampTarget = (axis: AxisKey, value: number) =>
-    clampToBounds(axis === 'scale' ? Math.max(MIN_SCALE_FLOOR, value) : value, opts.bounds?.[axis]);
+  const clampTarget = (axis: AxisKey, value: number, resolvedBounds?: MotionBounds) =>
+    clampToBounds(axis === 'scale' ? Math.max(MIN_SCALE_FLOOR, value) : value, resolvedBounds?.[axis]);
+
+  const targetBoundsFor = (target: Partial<MotionPose>): MotionBounds | undefined => {
+    const base = resolveBounds();
+    if (typeof opts.bounds !== 'function') return base;
+    const nextScale = target.scale !== undefined ? clampTarget('scale', target.scale, base) : pos.scale;
+    return opts.bounds({
+      x: target.x ?? pos.x,
+      y: target.y ?? pos.y,
+      scale: nextScale,
+      rotationRad: target.rotationRad ?? pos.rotationRad,
+    });
+  };
 
   const controller: MotionController = {
     [MOTION_CONTROLLER_TAG]: true,
@@ -559,7 +592,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       if (delta.deltaRotationRad) raw.rotationRad += delta.deltaRotationRad;
 
       for (const axis of AXES) {
-        const bounds = opts.bounds?.[axis];
+        const bounds = resolveBounds()?.[axis];
         const res = applyBound(raw[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
         pos[axis] = res.value;
         if (axis !== 'rotationRad') over[axis] = res.overscroll;
@@ -570,10 +603,12 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       if (disposed) return;
       clearAnims();
       const now = ticker.now();
-      planAxisRelease('x', velocity.vx ?? 0, now);
-      planAxisRelease('y', velocity.vy ?? 0, now);
-      planAxisRelease('scale', 0, now);
-      planAxisRelease('rotationRad', 0, now);
+      const curBounds = resolveBounds();
+      const spatialBounds = targetBoundsFor({ scale: pos.scale });
+      planAxisRelease('scale', 0, now, curBounds);
+      planAxisRelease('rotationRad', 0, now, curBounds);
+      planAxisRelease('x', velocity.vx ?? 0, now, spatialBounds);
+      planAxisRelease('y', velocity.vy ?? 0, now, spatialBounds);
       ensureRunning();
     },
     fling(velocity) {
@@ -584,22 +619,33 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       if (disposed) return;
       clearAnims();
       const now = ticker.now();
+      const b = targetBoundsFor(target);
 
       for (const axis of AXES) {
         const rawTarget = target[axis];
         if (rawTarget === undefined) continue;
-        const clamped = clampTarget(axis, rawTarget);
+        const clamped = clampTarget(axis, rawTarget, b);
         const initialV = axis === 'x' ? (velocity.vx ?? vel.x) : axis === 'y' ? (velocity.vy ?? vel.y) : vel[axis];
         settleAxisTo(axis, clamped, initialV, now);
       }
       ensureRunning();
     },
+    zoomTo(scale, focal, origin) {
+      if (disposed) return;
+      const s = clampTarget('scale', scale, resolveBounds());
+      if (!focal) return controller.animateTo({ scale: s });
+      const ratio = s / Math.max(MIN_SCALE_FLOOR, pos.scale);
+      const fx = focal.x - (origin?.x ?? 0);
+      const fy = focal.y - (origin?.y ?? 0);
+      controller.animateTo({ x: (pos.x - fx) * ratio + fx, y: (pos.y - fy) * ratio + fy, scale: s });
+    },
     jumpTo(target) {
       if (disposed) return;
       clearAnims();
+      const b = targetBoundsFor(target);
       for (const axis of AXES) {
         const next = target[axis];
-        if (next !== undefined) setAxisRest(axis, clampTarget(axis, next));
+        if (next !== undefined) setAxisRest(axis, clampTarget(axis, next, b));
       }
       syncOverscroll();
       phase = 'idle';
@@ -620,10 +666,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         syncOverscroll();
         let needsSettle = false;
         const now = ticker.now();
+        const b = resolveBounds();
         for (const axis of AXES) {
-          const bounds = opts.bounds?.[axis];
+          const bounds = b?.[axis];
           if (bounds && (pos[axis] < bounds[0] || pos[axis] > bounds[1])) {
-            settleAxisTo(axis, clampTarget(axis, pos[axis]), 0, now);
+            settleAxisTo(axis, clampTarget(axis, pos[axis], b), 0, now);
             needsSettle = true;
           }
         }

@@ -17,6 +17,26 @@ export interface FilteredPoint {
   readonly y: number;
 }
 
+export type OneEuroFilterOptions = OneEuroFilter2DOptions;
+
+/** Scalar 1D 1-Euro low-pass filter with dt <= 0 guard and division-free high-rate stability. */
+export class OneEuroFilter {
+  #inner: OneEuroFilter2D;
+
+  constructor(options: OneEuroFilterOptions = {}) {
+    this.#inner = new OneEuroFilter2D(options);
+  }
+
+  /** Filters a scalar `value` at timestamp `timeStamp` (ms). */
+  filter(value: number, timeStamp: number): number {
+    return this.#inner.filter({ x: value, y: 0, timeStamp }).x;
+  }
+
+  reset(): void {
+    this.#inner.reset();
+  }
+}
+
 /** Vector-coupled isotropic 2D 1-Euro low-pass filter with dt <= 0 and division-free high-rate stability. */
 export class OneEuroFilter2D {
   #minC: number;

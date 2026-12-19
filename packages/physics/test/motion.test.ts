@@ -1026,4 +1026,38 @@ describe('withPhysics() composition integration', () => {
 
     motion.dispose();
   });
+
+  it('supports dynamic bounds callbacks, focal-pinned zoomTo(), and configurable spring precision', () => {
+    const ticker = createTestTicker(0);
+    let settles = 0;
+    const motion = createMotion({
+      bounds: (s) => ({
+        x: [-320 * Math.max(0, s.scale - 1), 320 * Math.max(0, s.scale - 1)],
+        y: [-190 * Math.max(0, s.scale - 1), 190 * Math.max(0, s.scale - 1)],
+        scale: [1, 4],
+      }),
+      spring: { durationMs: 280, bounce: 0, precision: 1, velocityPrecision: 5 },
+      ticker,
+      onSettle: () => {
+        settles++;
+      },
+    });
+
+    // Zoom to 2.5x pinned at focal (420, 240) relative to origin (320, 190) -> dx=-150, dy=-75
+    motion.zoomTo(2.5, { x: 420, y: 240 }, { x: 320, y: 190 });
+    ticker.drain(200, 16);
+    expect(motion.state.scale).toBeCloseTo(2.5, 2);
+    expect(motion.state.x).toBeCloseTo(-150, 1);
+    expect(motion.state.y).toBeCloseTo(-75, 1);
+    expect(settles).toBe(1);
+
+    // Zoom back to 1x -> dynamic bounds at scale=1 clamp back to (0, 0)
+    motion.zoomTo(1, { x: 420, y: 240 }, { x: 320, y: 190 });
+    ticker.drain(200, 16);
+    expect(motion.state.scale).toBeCloseTo(1, 2);
+    expect(motion.state.x).toBeCloseTo(0, 1);
+    expect(motion.state.y).toBeCloseTo(0, 1);
+
+    motion.dispose();
+  });
 });

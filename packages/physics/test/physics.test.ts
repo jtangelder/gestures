@@ -4,6 +4,7 @@ import {
   decayHitBoundary,
   IOS_DECEL_FAST,
   IOS_DECEL_NORMAL,
+  OneEuroFilter,
   OneEuroFilter2D,
   projectAndroidSpline,
   projectDecay,
@@ -208,5 +209,15 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter (Task 10)', () => 
       { minScale: -5 },
     );
     expect(camNegScale.scale).toBe(1);
+
+    // 1D OneEuroFilter smooths noisy scalar streams, handles dt <= 0, and resets cleanly
+    const f1d = new OneEuroFilter({ minCutoff: 1.0, beta: 0.01 });
+    expect(f1d.filter(10, 0)).toBe(10);
+    expect(f1d.filter(99, 0)).toBe(10); // dt <= 0 ignored
+    const smooth = f1d.filter(20, 16);
+    expect(smooth).toBeGreaterThan(10);
+    expect(smooth).toBeLessThan(20);
+    f1d.reset();
+    expect(f1d.filter(42, 100)).toBe(42);
   });
 });

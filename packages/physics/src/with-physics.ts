@@ -185,6 +185,7 @@ function wrapPhysicsLeaf(
     },
     get config() {
       return {
+        ...(inner.config && 'enabled' in inner.config ? { enabled: inner.config['enabled'] } : {}),
         [PHYSICS_CONFIG_TAG]: true,
         innerConfig: inner.config,
         physicsOptions: optsSnapshot,

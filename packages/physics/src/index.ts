@@ -26,8 +26,10 @@ export {
   type SpringSample,
 } from './spring.js';
 export {
+  OneEuroFilter,
   OneEuroFilter2D,
   type FilteredPoint,
   type FilterSample,
   type OneEuroFilter2DOptions,
+  type OneEuroFilterOptions,
 } from './one-euro.js';
