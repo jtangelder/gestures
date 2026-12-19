@@ -150,7 +150,8 @@ html, body {
 </head>
 <body>
 <div id="demo-root"></div>
-<script>(() => {
+<script>"use strict";
+(() => {
   // packages/core/src/types.ts
   var identity = (v) => v;
   var asContactEpoch = identity;
@@ -5436,7 +5437,7 @@ html, body {
             strokes++;
             sync();
           } else if (drawing && frame.phase === "move" && ctx2d) {
-            if (frame.nativeEvent && "pointerId" in frame.nativeEvent) {
+            if (frame.nativeEvent instanceof PointerEvent) {
               inkBridge.update(frame.nativeEvent, "#14181f", Math.max(2, (c.pressure || 0.5) * 6));
             }
             for (const sample of frame.coalesced) {

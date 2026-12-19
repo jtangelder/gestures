@@ -150,7 +150,8 @@ html, body {
 </head>
 <body>
 <div id="demo-root"></div>
-<script>(() => {
+<script>"use strict";
+(() => {
   // packages/core/src/types.ts
   var identity = (v) => v;
   var asContactEpoch = identity;
@@ -6315,6 +6316,7 @@ html, body {
   }
 
   // tests/demos/09-video-timeline.ts
+  var VIDEO_W = 640;
   function mount(root) {
     const shell = mountDemoShell(
       root,
@@ -6370,8 +6372,10 @@ html, body {
       shell.log(`seek ${deltaSec > 0 ? "+" : ""}${deltaSec}s -> ${nextSec.toFixed(1)}s`);
     };
     const screenHandle = attachSurface(screen, {
-      // Maps pointer coordinates into the 640×360 content box, letterboxed with `fit: 'contain'`.
-      projector: contentRectProjector(screen, { fit: "contain", contentWidth: 640, contentHeight: 360 }),
+      // Maps pointer coordinates into 640×360 video space. `fill` because this mock screen stretches the "video"
+      // over the whole element; with a real letterboxed <video>, `contain` would map the visible frame and
+      // reject taps in the black gutters (projectPoint returns null there).
+      projector: contentRectProjector(screen, { fit: "fill", intrinsicWidth: VIDEO_W, intrinsicHeight: 360 }),
       // `simultaneous`: hold is independent of the tap group, so 2× speed kicks in after `delayMs`
       // without waiting for the taps to resolve.
       gestures: simultaneous(
@@ -6381,7 +6385,7 @@ html, body {
             taps: 2,
             // Seek direction from which half of the screen was double-tapped.
             onRecognize: (p) => {
-              const half = (screen.clientWidth || 640) * 0.5;
+              const half = VIDEO_W / 2;
               seekBy(p.x < half ? -10 : 10);
             }
           }),

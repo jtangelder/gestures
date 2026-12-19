@@ -150,7 +150,8 @@ html, body {
 </head>
 <body>
 <div id="demo-root"></div>
-<script>(() => {
+<script>"use strict";
+(() => {
   // packages/core/src/types.ts
   var identity = (v) => v;
   var asContactEpoch = identity;
@@ -5395,9 +5396,9 @@ html, body {
     const faders = channels.map(() => 0.5);
     const pans = channels.map(() => 0);
     const handles = [];
+    let anomalies = [];
+    let warnings = [];
     const sync = () => {
-      const anomalies = recorder.analyze({ includeOpenContacts: false });
-      const warnings = auditSurface(grid);
       diag.textContent = `Devtools \xB7 anomalies=${anomalies.length} \xB7 auditWarnings=${warnings.length} \xB7 faders=[${faders.map((v) => Math.round(v * 100)).join(", ")}]`;
       shell.setStatus(`Active mixer \xB7 anomalies=${anomalies.length}`);
       shell.setState({
@@ -5406,6 +5407,11 @@ html, body {
         anomalies: anomalies.map((a) => a.code),
         warnings: warnings.map((w) => w.code)
       });
+    };
+    const runDiagnostics = () => {
+      anomalies = recorder.analyze({ includeOpenContacts: false });
+      warnings = auditSurface(grid);
+      sync();
     };
     channels.forEach((name, idx) => {
       const thumb = el("div", { className: "fader-thumb", id: `fader-thumb-${idx}` });
@@ -5439,7 +5445,9 @@ html, body {
                 faders[idx] = clamp((faders[idx] ?? 0.5) - p.deltaY * scale, 0, 1);
                 paintFader();
                 sync();
-              }
+              },
+              onEnd: runDiagnostics,
+              onCancel: runDiagnostics
             }),
             tap({
               taps: 2,
@@ -5447,7 +5455,7 @@ html, body {
                 faders[idx] = 0.5;
                 paintFader();
                 shell.log(`reset ${name} fader -> 50%`);
-                sync();
+                runDiagnostics();
               }
             })
           )
@@ -5467,14 +5475,16 @@ html, body {
                 pans[idx] = clamp((pans[idx] ?? 0) - p.deltaY * gain, -50, 50);
                 paintDial();
                 sync();
-              }
+              },
+              onEnd: runDiagnostics,
+              onCancel: runDiagnostics
             }),
             tap({
               taps: 2,
               onRecognize: () => {
                 pans[idx] = 0;
                 paintDial();
-                sync();
+                runDiagnostics();
               }
             })
           ),
@@ -5484,13 +5494,13 @@ html, body {
               pans[idx] = 0;
               paintDial();
               shell.log(`force-click reset ${name} dial`);
-              sync();
+              runDiagnostics();
             }
           }
         })
       );
     });
-    sync();
+    runDiagnostics();
     return () => {
       recorder.stop();
       for (const h of handles) h.dispose();

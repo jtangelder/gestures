@@ -150,7 +150,8 @@ html, body {
 </head>
 <body>
 <div id="demo-root"></div>
-<script>(() => {
+<script>"use strict";
+(() => {
   // packages/core/src/types.ts
   var identity = (v) => v;
   var asContactEpoch = identity;
@@ -4067,96 +4068,32 @@ html, body {
     });
   }
 
-  // packages/dom/src/projectors/content-rect.ts
-  function computeContentRect(boxWidth, boxHeight, intrinsicWidth, intrinsicHeight, fit = "contain") {
-    if (boxWidth <= 0 || boxHeight <= 0 || intrinsicWidth <= 0 || intrinsicHeight <= 0) {
-      return { x: 0, y: 0, width: Math.max(0, boxWidth), height: Math.max(0, boxHeight), scaleX: 1, scaleY: 1 };
-    }
-    if (fit === "fill") {
-      return {
-        x: 0,
-        y: 0,
-        width: boxWidth,
-        height: boxHeight,
-        scaleX: boxWidth / intrinsicWidth,
-        scaleY: boxHeight / intrinsicHeight
-      };
-    }
-    const scale = fit === "cover" ? Math.max(boxWidth / intrinsicWidth, boxHeight / intrinsicHeight) : Math.min(boxWidth / intrinsicWidth, boxHeight / intrinsicHeight);
-    const width = intrinsicWidth * scale;
-    const height = intrinsicHeight * scale;
-    return {
-      x: (boxWidth - width) * 0.5,
-      y: (boxHeight - height) * 0.5,
-      width,
-      height,
-      scaleX: scale,
-      scaleY: scale
-    };
-  }
-  function readIntrinsicSize(el2, options) {
-    if (options.intrinsicWidth && options.intrinsicHeight) {
-      return [options.intrinsicWidth, options.intrinsicHeight];
-    }
-    const media = el2;
-    if (media.videoWidth && media.videoHeight) return [media.videoWidth, media.videoHeight];
-    if (media.naturalWidth && media.naturalHeight) return [media.naturalWidth, media.naturalHeight];
-    if (typeof media.width === "number" && media.width > 0 && typeof media.height === "number" && media.height > 0) {
-      return [media.width, media.height];
-    }
-    return [0, 0];
-  }
-  function contentRectProjector(target, options = {}) {
-    const fit = options.fit ?? "contain";
+  // packages/dom/src/projectors/element.ts
+  function elementProjector(target) {
     let dirty = true;
-    let boxLeft = 0;
-    let boxTop = 0;
-    let intrinsicW = 0;
-    let intrinsicH = 0;
-    let geom = { x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
+    let rectLeft = 0;
+    let rectTop = 0;
     const sync = () => {
       if (!dirty) return;
       dirty = false;
       const rect = typeof target.getBoundingClientRect === "function" ? target.getBoundingClientRect() : null;
-      if (!rect || rect.width <= 0 || rect.height <= 0) {
-        geom = { x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
-        intrinsicW = 0;
-        intrinsicH = 0;
-        return;
+      if (rect) {
+        rectLeft = rect.left;
+        rectTop = rect.top;
       }
-      boxLeft = rect.left;
-      boxTop = rect.top;
-      const [iw, ih] = readIntrinsicSize(target, options);
-      intrinsicW = iw > 0 ? iw : rect.width;
-      intrinsicH = ih > 0 ? ih : rect.height;
-      geom = computeContentRect(rect.width, rect.height, intrinsicW, intrinsicH, fit);
     };
     sync();
     return {
-      id: "content-rect",
+      id: "element",
       invalidate() {
         dirty = true;
       },
       sync,
-      projectPoint(clientX, clientY, clamp2 = false) {
-        if (geom.width <= 0 || geom.height <= 0 || geom.scaleX <= 0 || geom.scaleY <= 0) return null;
-        const localX = clientX - (boxLeft + geom.x);
-        const localY = clientY - (boxTop + geom.y);
-        const ix = localX / geom.scaleX;
-        const iy = localY / geom.scaleY;
-        const eps = 1e-9;
-        const inside = ix >= -eps && ix <= intrinsicW + eps && iy >= -eps && iy <= intrinsicH + eps;
-        if (!inside && !clamp2) return null;
-        return {
-          x: Math.min(intrinsicW, Math.max(0, ix)),
-          y: Math.min(intrinsicH, Math.max(0, iy))
-        };
+      projectPoint(clientX, clientY) {
+        return { x: clientX - rectLeft, y: clientY - rectTop };
       },
       projectDelta(prevClientX, prevClientY, currClientX, currClientY) {
-        return {
-          dx: geom.scaleX > 0 ? (currClientX - prevClientX) / geom.scaleX : 0,
-          dy: geom.scaleY > 0 ? (currClientY - prevClientY) / geom.scaleY : 0
-        };
+        return { dx: currClientX - prevClientX, dy: currClientY - prevClientY };
       }
     };
   }
@@ -6245,7 +6182,7 @@ html, body {
       motion.jumpTo({ x: 0, y: 0, scale: 1, rotationRad: 0 });
       shell.log(`photo -> ${item.title}`);
     };
-    const projector = contentRectProjector(viewport, { fit: "contain", contentWidth: 640, contentHeight: 380 });
+    const projector = elementProjector(viewport);
     const handle = attachSurface(viewport, {
       projector,
       // Top level is `simultaneous`: zoom/pan, taps and swipe all observe the same contacts;
@@ -6269,7 +6206,8 @@ html, body {
             taps: 2,
             onRecognize: (p) => {
               const targetScale = motion.state.scale > 1.3 ? 1 : 2.5;
-              motion.zoomTo(targetScale, { x: p.x, y: p.y }, { x: 320, y: 190 });
+              const pivot = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+              motion.zoomTo(targetScale, { x: p.x, y: p.y }, pivot);
               shell.log(`double-tap -> ${targetScale}x`);
             }
           }),
