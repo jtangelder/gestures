@@ -53,6 +53,10 @@ writeFileSync(resolve(outDir, '.nojekyll'), '');
 const typedocBin = resolve(root, 'node_modules/typedoc/bin/typedoc');
 execFileSync(process.execPath, [typedocBin], { stdio: 'inherit' });
 
+// 4. Publish the standalone real-life demos (each linking to its source on GitHub) into site/dist/demos
+const { buildDemos } = await import('../tests/demos/build.mjs');
+await buildDemos({ outDir: resolve(outDir, 'demos'), siteHome: '../index.html' });
+
 console.log(
-  `Built gh-pages site: ${outDir} (index.html ${(Buffer.byteLength(landingHtml) / 1024).toFixed(1)} KB + playground.html + api/)`,
+  `Built gh-pages site: ${outDir} (index.html ${(Buffer.byteLength(landingHtml) / 1024).toFixed(1)} KB + playground.html + api/ + demos/)`,
 );

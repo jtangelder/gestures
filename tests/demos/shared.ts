@@ -49,11 +49,26 @@ export function mountDemoShell(container: HTMLElement, title: string, subtitle: 
   const logEl = el('pre', { className: 'demo-log', id: 'demo-log' }, '');
   const logLines: string[] = [];
 
+  const backLink = el('a', { className: 'demo-back', href: 'index.html' }, '← All Demos');
+  const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
+  const sourceLink = demoId
+    ? el(
+        'a',
+        {
+          className: 'demo-source',
+          id: 'demo-source',
+          href: `https://github.com/jtangelder/gestures/blob/main/tests/demos/${demoId}.ts`,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+        },
+        'View source ↗',
+      )
+    : null;
   const header = el(
     'header',
     { className: 'demo-header' },
-    el('div', {}, el('h1', {}, title), el('p', { className: 'demo-sub' }, subtitle)),
-    statusEl,
+    el('div', {}, backLink, el('h1', {}, title), el('p', { className: 'demo-sub' }, subtitle)),
+    el('div', { className: 'demo-header-aside' }, statusEl, ...(sourceLink ? [sourceLink] : [])),
   );
   container.append(header, controls, stage, logEl);
 
