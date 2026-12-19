@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gestures Demos</title>
+<style>:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --border: #d8dee6;
+  --text: #14181f;
+  --muted: #5a6577;
+  --accent: #e63b34;
+  --accent-soft: #fdecea;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+#demo-root {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.demo-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.demo-header h1 { margin: 0; font-size: 1.15rem; }
+.demo-sub { margin: 2px 0 0; font-size: 0.85rem; color: var(--muted); }
+.demo-status {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+.demo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.demo-controls button, .demo-controls label {
+  font: inherit;
+  font-size: 0.82rem;
+}
+.demo-controls button {
+  padding: 6px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.demo-controls button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.demo-stage {
+  position: relative;
+  min-height: 360px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  outline: none;
+}
+.demo-stage:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.demo-log {
+  margin: 0;
+  padding: 10px 12px;
+  min-height: 72px;
+  max-height: 140px;
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+/* Demo-specific layout primitives */
+.lightbox-viewport { position: relative; width: 100%; height: 380px; background: #111827; overflow: hidden; display: grid; place-items: center; }
+.lightbox-photo { width: 320px; height: 220px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #ec4899); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; will-change: transform; }
+.deck-stage { display: grid; place-items: center; height: 380px; background: #f1f5f9; }
+.deck-card { position: absolute; width: 240px; height: 300px; border-radius: 16px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12); display: flex; flex-direction: column; justify-content: space-between; padding: 18px; will-change: transform; }
+.deck-stamp { font-weight: 800; font-size: 1.1rem; letter-spacing: 0.08em; padding: 4px 10px; border: 2px solid currentColor; border-radius: 6px; width: fit-content; opacity: 0; }
+.kanban-board { display: flex; gap: 12px; padding: 12px; height: 380px; overflow: hidden; }
+.kanban-col { flex: 0 0 240px; background: #f1f5f9; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; }
+.kanban-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; will-change: transform; }
+.kanban-handle { font-size: 0.72rem; color: var(--muted); cursor: grab; display: inline-block; padding: 2px 6px; background: #eef2f7; border-radius: 4px; width: fit-content; }
+.kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(15, 23, 42, 0.2); z-index: 5; position: relative; }
+.ink-wrap { position: relative; width: 100%; height: 380px; background: #fffdf8; overflow: hidden; }
+.ink-canvas { width: 100%; height: 100%; display: block; transform-origin: 0 0; }
+.ink-cursor { position: absolute; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
+.shell-stage { position: relative; height: 380px; background: #eef2f7; overflow: hidden; }
+.shell-drawer { position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 220px; background: #1e293b; color: #fff; padding: 16px; transform: translateX(-220px); will-change: transform; z-index: 4; }
+.shell-sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 320px; background: var(--surface); border-top: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.12); display: flex; flex-direction: column; will-change: transform; z-index: 3; }
+.shell-sheet-grip { height: 28px; display: grid; place-items: center; cursor: grab; }
+.shell-sheet-grip::after { content: ''; width: 42px; height: 4px; border-radius: 999px; background: #cbd5e1; }
+.shell-sheet-list { flex: 1; overflow-y: auto; padding: 0 14px 14px; }
+.inbox-wrap { height: 380px; overflow-y: auto; position: relative; }
+.inbox-ptr { text-align: center; font-size: 0.8rem; color: var(--muted); padding: 8px; }
+.inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: #fee2e2; }
+.inbox-row { position: relative; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
+.inbox-row[data-selected="true"] { background: var(--accent-soft); }
+.cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #0f172a; color: #e2e8f0; }
+.cad-cube { width: 160px; height: 160px; border: 2px solid #38bdf8; border-radius: 14px; background: rgba(56, 189, 248, 0.16); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
+.wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(#cbd5e1 1px, transparent 1px) 0 0 / 20px 20px #f8fafc; overflow: hidden; }
+.wb-world { position: absolute; inset: 0; transform-origin: 0 0; }
+.wb-node { position: absolute; width: 150px; min-height: 92px; padding: 10px; border-radius: 10px; background: #fef3c7; border: 1px solid #f59e0b; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); user-select: none; cursor: grab; }
+.wb-node[data-editing="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 16px rgba(0, 0, 0, 0.12); cursor: text; user-select: text; }
+.wb-node-text { margin-top: 4px; padding: 2px 4px; border-radius: 4px; outline: none; }
+.wb-node[data-editing="true"] .wb-node-text { background: rgba(255, 255, 255, 0.85); }
+.demo-back { display: inline-block; margin-bottom: 4px; font-size: 0.78rem; color: var(--muted); text-decoration: none; }
+.demo-back:hover { color: var(--accent); text-decoration: underline; }
+.demo-index-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.demo-index-link { display: block; padding: 14px 16px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); color: var(--text); text-decoration: none; font-weight: 500; font-size: 0.9rem; }
+.demo-index-link:hover { border-color: var(--accent); color: var(--accent); }
+.demo-index-item { display: flex; flex-direction: column; gap: 4px; }
+.demo-header-aside { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.demo-source { font-size: 0.78rem; color: var(--muted); text-decoration: none; padding-left: 4px; }
+.demo-source:hover { color: var(--accent); text-decoration: underline; }
+.video-wrap { display: flex; flex-direction: column; height: 380px; }
+.video-screen { flex: 1; background: #0f172a; color: #fff; display: grid; place-items: center; position: relative; }
+.timeline-bar { height: 86px; background: #1e293b; color: #e2e8f0; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 16px; }
+.timeline-track { position: relative; height: 36px; width: 100%; background: #334155; border-radius: 6px; overflow: hidden; }
+.timeline-playhead { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--accent); left: 50%; }
+.mixer-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 14px; height: 320px; background: #111827; color: #f8fafc; }
+.fader-col { display: flex; flex-direction: column; align-items: center; gap: 8px; background: #1f2937; border-radius: 8px; padding: 10px 6px; }
+.fader-track { position: relative; width: 32px; flex: 1; background: #0f172a; border-radius: 999px; }
+.fader-thumb { position: absolute; left: 2px; right: 2px; height: 24px; border-radius: 6px; background: var(--accent); top: 50%; transform: translateY(-50%); }
+.dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid #38bdf8; display: grid; place-items: center; font-size: 0.72rem; }
+.mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #0f172a; color: #94a3b8; border-top: 1px solid #1f2937; }
+</style>
+</head>
+<body>
+<main id="demo-root">
+  <header class="demo-header">
+    <div>
+      <a class="demo-back" href="../index.html">← @gestures</a>
+      <h1>Real-Life Demos</h1>
+      <p class="demo-sub">10 standalone apps built with @gestures/*. Each demo links to its source — a good way to learn the API.</p>
+    </div>
+    <a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos" target="_blank" rel="noopener noreferrer">All source ↗</a>
+  </header>
+  <ul class="demo-index-list"><li class="demo-index-item"><a class="demo-index-link" data-demo="01-photo-lightbox.html" href="01-photo-lightbox.html">01 · Photo Lightbox & Cropper</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/01-photo-lightbox.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="02-card-deck.html" href="02-card-deck.html">02 · Swipeable Card Deck</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/02-card-deck.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="03-kanban-board.html" href="03-kanban-board.html">03 · Kanban Board</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/03-kanban-board.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="04-inking-canvas.html" href="04-inking-canvas.html">04 · Stylus Inking Canvas</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/04-inking-canvas.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="05-bottom-sheet-drawer.html" href="05-bottom-sheet-drawer.html">05 · Bottom Sheet & Edge Drawer</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/05-bottom-sheet-drawer.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="06-inbox-list.html" href="06-inbox-list.html">06 · Inbox Swipe-to-Action & PTR</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/06-inbox-list.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="07-cad-viewport.html" href="07-cad-viewport.html">07 · 3D Turntable / CAD Viewport</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/07-cad-viewport.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="08-whiteboard-nodes.html" href="08-whiteboard-nodes.html">08 · Infinite Whiteboard & Nodes</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/08-whiteboard-nodes.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="09-video-timeline.html" href="09-video-timeline.html">09 · Video Timeline Scrubber</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/09-video-timeline.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="10-audio-mixer.html" href="10-audio-mixer.html">10 · Multi-Touch Audio Mixer</a><a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/10-audio-mixer.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li></ul>
+</main>
+<script>
+(() => {
+  const path = location.pathname;
+  const base = path.endsWith('/')
+    ? path
+    : path.endsWith('.html')
+      ? path.slice(0, path.lastIndexOf('/') + 1)
+      : path + '/';
+  for (const a of document.querySelectorAll('a[data-demo]')) {
+    const file = a.getAttribute('data-demo');
+    if (file) a.setAttribute('href', base + file);
+  }
+})();
+</script>
+</body>
+</html>
