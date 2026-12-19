@@ -5797,12 +5797,14 @@ html, body {
         gestures: withPhysics(
           pan({
             axis: "y",
+            // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the banner still.
             canConsume: (_dx, dy) => {
               if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
               if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
               wrap.scrollTop -= dy;
               return { consumedX: 0, consumedY: 0 };
             },
+            // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
             onEnd: () => {
               if (ptrMotion.state.y > PTR_THRESHOLD) {
                 refreshes++;
@@ -5833,6 +5835,7 @@ html, body {
         onUpdate: (s) => {
           row.style.transform = `translate3d(${s.x.toFixed(1)}px, 0, 0)`;
         },
+        // Commit side effects only once the spring has settled on a detent.
         onSettle: (s) => {
           if (s.x <= -150) {
             archived.add(i);
@@ -5851,12 +5854,18 @@ html, body {
       });
       motions.push(rowMotion);
       const rowHandle = attachSurface(row, {
+        // Rows only claim horizontal touch; `pan-y` keeps native vertical scrolling of the list
+        // (handled by the outer surface's `canConsume`) working when a drag starts on a row.
         touchActionMode: "pan-y",
+        // `simultaneous`: swiping and hold/tap evaluate in parallel on the same Contact.
         gestures: simultaneous(
           withPhysics(
             pan({
               axis: "x",
+              // Only lock onto the row when the drag is within 25° of horizontal, so slightly
+              // diagonal vertical drags remain list scrolls.
               lockAngleDeg: 25,
+              // Imperative sibling close: only one row may be open at a time.
               onStart: () => {
                 if (openRowIdx !== null && openRowIdx !== i) {
                   motions[openRowIdx + 1]?.animateTo({ x: 0 });
@@ -5866,6 +5875,8 @@ html, body {
             }),
             rowMotion
           ),
+          // `exclusive` is priority-ordered: `tap` is blocked until `hold` fails (released before
+          // `delayMs`), so a long press never also counts as a tap.
           exclusive(
             hold({
               delayMs: 180,
@@ -5878,6 +5889,7 @@ html, body {
               }
             }),
             tap({
+              // Same tap gesture, two meanings: toggle selection in selectMode, otherwise open.
               onRecognize: () => {
                 if (selectMode) {
                   if (selected.has(i)) {

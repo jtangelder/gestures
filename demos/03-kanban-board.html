@@ -4764,6 +4764,8 @@ html, body {
   }
 
   // tests/demos/03-kanban-board.ts
+  var BOARD_MIN_X = -200;
+  var COLUMN_WIDTH_PX = 220;
   function mount(root) {
     const shell = mountDemoShell(
       root,
@@ -4787,15 +4789,20 @@ html, body {
     };
     handles.push(
       attachSurface(board, {
+        // Vertical touch scrolling stays with the browser compositor; only horizontal drags reach JS.
         touchActionMode: "pan-y",
         gestures: pan({
           axis: "x",
+          // Report how much of each delta the board can actually use. At a limit nothing is consumed, so
+          // pan yields the remainder to an ancestor Surface via the Coordinator (and wheel input passes
+          // through to native scroll) rather than swallowing it.
           canConsume: (dx) => {
-            const next = clamp(boardScrollX + dx, -200, 0);
+            const next = clamp(boardScrollX + dx, BOARD_MIN_X, 0);
             return { consumedX: next - boardScrollX, consumedY: 0 };
           },
+          // p.deltaX is the per-frame (already consumed) delta; accumulate it into our own scroll offset.
           onChange: (p) => {
-            boardScrollX = clamp(boardScrollX + p.deltaX, -200, 0);
+            boardScrollX = clamp(boardScrollX + p.deltaX, BOARD_MIN_X, 0);
             board.style.transform = `translate3d(${boardScrollX}px, 0, 0)`;
             updateState();
           }
@@ -4810,15 +4817,22 @@ html, body {
       let dx = 0;
       let dy = 0;
       const h = attachSurface(card, {
+        // While idle, sequence() keeps native scrolling unlocked; once the drag is live an element-scoped
+        // touchmove guard stops the page from scrolling under the card.
         touchActionMode: "pan-y",
+        // attachSurface already installs standardPlugins() (incl. the Coordinator); these are opt-in extras.
         plugins: [
-          ...standardPlugins(),
+          // Yield to native text selection/caret inside the <input>, but always allow drags from the handle.
           selectionArbiterPlugin({ handleSelector: ".kanban-handle" }),
+          // Compensates visualViewport shifts (e.g. on-screen keyboard) mid-drag without velocity spikes.
           viewportStabilizerPlugin()
         ],
+        // sequence: pan stays locked until hold begins, so a plain swipe over a card is not a card drag
+        // and the board pan can win arbitration instead.
         gestures: sequence(
           hold({
             delayMs: 120,
+            // shorter than the 400 ms default: a quick "press to pick up" for a drag handle
             onStart: () => {
               card.dataset["dragging"] = "true";
               shell.log(`hold -> grabbed ${id}`);
@@ -4829,6 +4843,7 @@ html, body {
           }),
           pan({
             axis: "both",
+            // cards move freely in 2D while lifted
             onChange: (p) => {
               dx += p.deltaX;
               dy += p.deltaY;
@@ -4837,7 +4852,7 @@ html, body {
             onEnd: () => {
               delete card.dataset["dragging"];
               const currentCol = Number(card.parentElement?.getAttribute("data-col") ?? "0");
-              const colDelta = Math.round(dx / 220);
+              const colDelta = Math.round(dx / COLUMN_WIDTH_PX);
               const targetCol = clamp(currentCol + colDelta, 0, cols.length - 1);
               dx = 0;
               dy = 0;
@@ -4850,6 +4865,7 @@ html, body {
               }
               updateState();
             },
+            // e.g. preempted by the Coordinator or pointercancel: snap back without moving the card.
             onCancel: () => {
               delete card.dataset["dragging"];
               dx = 0;

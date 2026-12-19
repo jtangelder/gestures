@@ -5563,14 +5563,18 @@ html, body {
       allowRotate: false,
       minScale: 0.35,
       maxScale: 3,
+      // Matches `.wb-world`'s `transform-origin: 0 0` so pinch zoom stays pinned under the fingers.
       origin: "top-left",
+      // Seeds the recognizer from our camera at gesture start, keeping app state the source of truth.
       getState: () => ({ x: cam.x, y: cam.y, scale: cam.scale, rotationRad: 0 }),
+      // `p` is the absolute next pose (not a delta), so it replaces the camera directly.
       onChange: (p) => {
         cam = { x: p.x, y: p.y, scale: p.scale };
         sync();
       }
     });
     const canvasHandle = attachSurface(viewport, {
+      // Element-local coordinates (rect cached off the hot path) for focal-point math.
       projector: elementProjector(viewport),
       gestures: buildCanvasGestures()
     });
@@ -5611,6 +5615,7 @@ html, body {
             id: `${note.id}-pan`,
             axis: "both",
             enabled: movable,
+            // Deltas arrive in screen px; divide by camera scale to move in world units.
             onChange: (p) => {
               note.x += p.deltaX / cam.scale;
               note.y += p.deltaY / cam.scale;
@@ -5627,6 +5632,8 @@ html, body {
               sync();
             }
           }),
+          // Priority order: the single tap waits until the double-tap fails, so a double-tap
+          // toggles edit mode without also logging a selection.
           exclusive(
             tap({
               id: `${note.id}-dtap`,
@@ -5646,6 +5653,8 @@ html, body {
         );
       };
       const nodeHandle = attachSurface(nodeEl, {
+        // Already the attachSurface default; listed to make explicit that the coordinator plugin
+        // registers this child with the per-document Coordinator, enabling 1F -> 2F escalation to the canvas.
         plugins: standardPlugins(),
         gestures: buildNodeGestures()
       });

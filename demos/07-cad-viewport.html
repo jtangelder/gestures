@@ -5267,7 +5267,10 @@ html, body {
       }
     });
     const handle = attachSurface(stage, {
+      // attachSurface already includes standardSensors(); same-ID entries merge, and the two opt-in
+      // sensors are added: relative mouse deltas while pointer-locked, and hover (no button) frames.
       sensors: [...standardSensors(), pointerLockSensor(), hoverSensor()],
+      // Overrides the default surface-policy plugin so non-primary buttons don't trigger browser UI.
       plugins: standardPlugins({
         surfacePolicy: {
           suppressMiddleClickAutoscroll: true,
@@ -5275,12 +5278,16 @@ html, body {
           suppressSideButtonNavigation: true
         }
       }),
+      // `simultaneous`: the button filters already make these mutually exclusive in practice, and
+      // pinch must coexist with any of them, so no priority ordering is needed.
       gestures: simultaneous(
         pan({
           id: "orbit",
           buttons: [0],
+          // Orbit is also the target for trackpad two-finger scroll (wheel) and pointer-lock deltas.
           acceptWheel: true,
           acceptDelta: true,
+          // `deltaX/deltaY` are per-frame increments, so they map directly onto angle accumulators.
           onChange: (p) => {
             yaw += p.deltaX * 0.6;
             pitch = clamp(pitch - p.deltaY * 0.6, -85, 85);
@@ -5290,6 +5297,7 @@ html, body {
         pan({
           id: "truck",
           buttons: [1],
+          // Opt out of indirect input so wheel/lock deltas aren't applied twice (orbit handles them).
           acceptWheel: false,
           acceptDelta: false,
           onChange: (p) => {
@@ -5308,6 +5316,7 @@ html, body {
             render();
           }
         }),
+        // Trackpad pinch / Safari GestureEvent / two-finger touch; `deltaScale` is multiplicative per frame.
         pinch({
           onChange: (p) => {
             zoom = clamp(zoom * p.deltaScale, 0.3, 4);
@@ -5315,6 +5324,7 @@ html, body {
           }
         })
       ),
+      // `onFrame` observes raw Input Frames: here, hover frames from `hoverSensor()`.
       onFrame: (f) => {
         if (f.kind === "direct" && f.phase === "hover") {
           hoverMoves++;

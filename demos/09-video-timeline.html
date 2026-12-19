@@ -6352,6 +6352,7 @@ html, body {
       bounds: { x: [0, DURATION_S * pxPerSec] },
       decay: "fast",
       rubberBand: false,
+      // Single render path: every pan, fling, seek, and keyboard nudge ends up here.
       onUpdate: (s) => {
         const curSec = clamp(s.x / pxPerSec, 0, DURATION_S);
         const pct = curSec / DURATION_S * 100;
@@ -6369,11 +6370,16 @@ html, body {
       shell.log(`seek ${deltaSec > 0 ? "+" : ""}${deltaSec}s -> ${nextSec.toFixed(1)}s`);
     };
     const screenHandle = attachSurface(screen, {
+      // Maps pointer coordinates into the 640×360 content box, letterboxed with `fit: 'contain'`.
       projector: contentRectProjector(screen, { fit: "contain", contentWidth: 640, contentHeight: 360 }),
+      // `simultaneous`: hold is independent of the tap group, so 2× speed kicks in after `delayMs`
+      // without waiting for the taps to resolve.
       gestures: simultaneous(
+        // Priority order: the single tap waits for the double-tap to fail, so seeking never toggles play.
         exclusive(
           tap({
             taps: 2,
+            // Seek direction from which half of the screen was double-tapped.
             onRecognize: (p) => {
               const half = (screen.clientWidth || 640) * 0.5;
               seekBy(p.x < half ? -10 : 10);
@@ -6388,6 +6394,7 @@ html, body {
             }
           })
         ),
+        // Press-and-hold = temporary 2× speed; restore on both release (`onEnd`) and `onCancel`.
         hold({
           delayMs: 180,
           onStart: () => {
@@ -6408,14 +6415,18 @@ html, body {
       )
     });
     const trackHandle = attachSurface(track, {
+      // `simultaneous` so a two-finger pinch can zoom while the scrub pan stays live.
       gestures: simultaneous(
         withPhysics(
           pan({
             axis: "x",
+            // Small Slop so scrubbing responds almost immediately on a thin track.
             slopPx: 2
           }),
           timelineMotion
         ),
+        // Zoom the time scale around the current time: rescale bounds, then re-place the playhead
+        // so the same second stays under it.
         pinch({
           onChange: (p) => {
             const curSec = timelineMotion.state.x / pxPerSec;

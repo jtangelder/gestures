@@ -5327,6 +5327,15 @@ html, body {
         canvasSize: { cssWidth, cssHeight, width: canvas.width, height: canvas.height }
       });
     };
+    const finishStroke = () => {
+      if (activeStroke.length > 0) {
+        history.push(activeStroke);
+        undone.length = 0;
+        activeStroke = [];
+      }
+      drawing = false;
+      lastPt = null;
+    };
     const shapeMatcher = asyncRecognizer({
       id: "shape-loop",
       classify: async (pts) => {
@@ -5343,17 +5352,23 @@ html, body {
       }
     });
     const buildGestures = () => withPalmGuard(
+      // All multi-finger gestures observe the same contacts; distinct `pointers` counts keep them apart.
       simultaneous(
         transform({
           allowSinglePointerPan: false,
+          // one contact = ink, so only 2+ fingers move the camera
           origin: "top-left",
+          // matches the canvas's `transform-origin: 0 0`
+          // Re-sync from our camera on gesture start so focal-point math never drifts from what's rendered.
           getState: () => ({ x: cam.x, y: cam.y, scale: cam.scale, rotationRad: cam.rot * Math.PI / 180 }),
+          // Payload carries the absolute pose (x, y, scale, rotationDeg), not deltas.
           onChange: (p) => {
             cam = { x: p.x, y: p.y, scale: p.scale, rot: p.rotationDeg };
             canvas.style.transform = `translate3d(${cam.x.toFixed(1)}px, ${cam.y.toFixed(1)}px, 0) scale(${cam.scale.toFixed(3)}) rotate(${cam.rot.toFixed(1)}deg)`;
             sync();
           }
         }),
+        // Procreate-style shortcuts: two-finger double-tap = undo, three-finger double-tap = redo.
         tap({
           taps: 2,
           pointers: 2,
@@ -5384,21 +5399,19 @@ html, body {
         }),
         shapeMatcher
       ),
+      // penOnly rejects single-touch strokes; allowMultiTouchDuringCooldown still lets 2+ finger
+      // (non-palm-sized) contacts pinch/tap; touchDeferralMs buffers single touches so a resting palm's
+      // pointercancel can be absorbed before anything is recognized.
       { penOnly, allowMultiTouchDuringCooldown: true, touchDeferralMs: 35 }
     );
-    const finishStroke = () => {
-      if (activeStroke.length > 0) {
-        history.push(activeStroke);
-        undone.length = 0;
-        activeStroke = [];
-      }
-      drawing = false;
-      lastPt = null;
-    };
     const handle = attachSurface(wrap, {
+      // Element-local CSS px (rect cached, no hot-path reflow), i.e. the space toCanvasPt() expects.
       projector: elementProjector(wrap),
+      // Added on top of the standard sensors: emits hover frames for non-pressed pen/mouse pointers.
       sensors: [hoverSensor()],
       gestures: buildGestures(),
+      // Raw Input Frame tap: drawing uses frames directly rather than a recognizer, for lowest latency and
+      // access to every coalesced sample. This path bypasses the palm guard, so penOnly is re-checked here.
       onFrame: (frame) => {
         if (frame.kind !== "direct") return;
         if (frame.phase === "hover") {
@@ -5436,7 +5449,9 @@ html, body {
                   x1: pt.x,
                   y1: pt.y,
                   width: Math.max(1.5, (sample.pressure || 0.5) * 6),
+                  // pressure-sensitive width
                   eraser: sample.isEraser
+                  // stylus eraser end
                 };
                 activeStroke.push(seg);
                 paintSegment(seg);

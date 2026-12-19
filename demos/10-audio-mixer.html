@@ -5425,10 +5425,15 @@ html, body {
       paintDial();
       handles.push(
         attachSurface(track, {
+          // `simultaneous`: a double-tap reset never has to wait on (or cancel) the drag recognizer.
           gestures: simultaneous(
             pan({
+              // `axis: 'y'` claims only vertical touch (auto touch-action: pan-x), leaving horizontal page scroll.
               axis: "y",
+              // Tiny Slop: faders should respond to the first couple of pixels of travel.
               slopPx: 2,
+              // Relative control: per-frame `deltaY` nudges the level (drag up = louder), so grabbing
+              // anywhere on the track never jumps the value. Shift = 4× finer resolution.
               onChange: (p) => {
                 const scale = (p.modifiers & MOD_SHIFT) !== 0 ? 15e-4 : 6e-3;
                 faders[idx] = clamp((faders[idx] ?? 0.5) - p.deltaY * scale, 0, 1);
@@ -5450,11 +5455,13 @@ html, body {
       );
       handles.push(
         attachSurface(dial, {
+          // attachSurface already includes standardSensors(); this adds the opt-in Safari Force Touch sensor.
           sensors: [...standardSensors(), forceTouchSensor()],
           gestures: simultaneous(
             pan({
               axis: "y",
               slopPx: 2,
+              // Knob convention: drag up turns right. Shift = 5× finer.
               onChange: (p) => {
                 const gain = (p.modifiers & MOD_SHIFT) !== 0 ? 0.2 : 1;
                 pans[idx] = clamp((pans[idx] ?? 0) - p.deltaY * gain, -50, 50);
@@ -5471,6 +5478,7 @@ html, body {
               }
             })
           ),
+          // No recognizer for force, so observe raw frames: stage 2 is a deep "force click" → recenter.
           onFrame: (f) => {
             if (f.kind === "indirect" && f.modality === "force" && f.stage === 2) {
               pans[idx] = 0;

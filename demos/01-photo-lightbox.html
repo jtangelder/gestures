@@ -6214,21 +6214,24 @@ html, body {
     const photo = el("div", { className: "lightbox-photo", id: "lightbox-photo" }, PHOTOS[0]?.title ?? "");
     viewport.append(photo);
     shell.stage.append(viewport);
-    const boundsForScale = (s) => {
-      const maxX = Math.max(0, (320 * s - 320) * 0.5);
-      const maxY = Math.max(0, (220 * s - 220) * 0.5);
-      return { x: [-maxX, maxX], y: [-maxY, maxY], scale: [1, 4] };
-    };
     const render = (s) => {
       photo.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) scale(${s.scale.toFixed(3)}) rotate(${(s.rotationRad * 180 / Math.PI).toFixed(1)}deg)`;
       shell.setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} \xB7 ${s.scale.toFixed(2)}\xD7 \xB7 (${Math.round(s.x)}, ${Math.round(s.y)}) \xB7 ${s.phase}`);
       shell.setState({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
     };
+    const boundsForScale = (s) => {
+      const maxX = Math.max(0, (320 * s - 320) * 0.5);
+      const maxY = Math.max(0, (220 * s - 220) * 0.5);
+      return { x: [-maxX, maxX], y: [-maxY, maxY], scale: [1, 4] };
+    };
     const motion = createMotion({
       initial: { x: 0, y: 0, scale: 1, rotationRad: 0 },
+      // Resolver form of `bounds` is re-evaluated against the current pose, enabling zoom-dependent limits.
       bounds: (s) => boundsForScale(clamp(s.scale, 1, 4)),
       decay: "ios",
+      // fling momentum after release
       rubberBand: 70,
+      // damped overscroll (px) past bounds instead of a hard clamp
       onUpdate: render,
       onSettle: render
     });
@@ -6245,14 +6248,22 @@ html, body {
     const projector = contentRectProjector(viewport, { fit: "contain", contentWidth: 640, contentHeight: 380 });
     const handle = attachSurface(viewport, {
       projector,
+      // Top level is `simultaneous`: zoom/pan, taps and swipe all observe the same contacts;
+      // each handler guards its own action (e.g. swipe ignores zoomed photos).
       gestures: simultaneous(
+        // withPhysics wraps the whole subtree with one controller, so transform and quickScale write to the same pose.
         withPhysics(
           simultaneous(
+            // Wider than the motion's [1, 4] scale bounds so pinches can overshoot and rubber-band back.
+            // allowRotate: false — a photo viewer should not tilt.
             transform({ minScale: 0.7, maxScale: 4.5, allowRotate: false }),
+            // One-handed zoom: tap, then drag vertically on the second touch.
             quickScale({ onStart: () => shell.log("quickScale:start") })
           ),
           motion
         ),
+        // `exclusive` gives earlier children priority: the single tap waits until the double tap fails,
+        // so a double-tap zooms without also toggling chrome.
         exclusive(
           tap({
             taps: 2,
@@ -6271,6 +6282,7 @@ html, body {
             }
           })
         ),
+        // 'fling' mode relaxes swipe's strict duration/cone gates so it can coexist with a concurrent pan.
         swipe({
           mode: "fling",
           onRecognize: (p) => {

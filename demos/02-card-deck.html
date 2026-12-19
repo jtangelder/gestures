@@ -5799,6 +5799,9 @@ html, body {
 
   // tests/demos/02-card-deck.ts
   var ITEMS = ["Card A \xB7 Alpine", "Card B \xB7 Canyon", "Card C \xB7 Fjord", "Card D \xB7 Glacier", "Card E \xB7 Oasis"];
+  var COMMIT_DISTANCE_PX = 130;
+  var FLY_OUT_X = 360;
+  var VELOCITY_PROJECTION_S = 0.12;
   function mount(root) {
     const shell = mountDemoShell(
       root,
@@ -5863,6 +5866,7 @@ html, body {
       stage.append(card);
       let committed = false;
       const motion = createMotion({
+        // No inertial glide and no bounds: the card either springs home or flies out via animateTo().
         decay: false,
         spring: "snappy",
         onUpdate: (s) => {
@@ -5874,9 +5878,10 @@ html, body {
           stamp.style.color = s.x >= 0 ? "#16a34a" : "#dc2626";
           if (bgAnim) scrubAnimation(bgAnim, progress);
         },
+        // Commit only once the fly-out spring has settled off-screen, so the exit animation finishes first.
         onSettle: (s) => {
           if (committed) return;
-          if (Math.abs(s.x) >= 130) {
+          if (Math.abs(s.x) >= COMMIT_DISTANCE_PX) {
             committed = true;
             if (bgAnim) releaseAnimation(bgAnim, 1);
             commitDecision(s.x > 0 ? "like" : "nope");
@@ -5885,19 +5890,24 @@ html, body {
       });
       activeMotion = motion;
       activeHandle = attachSurface(card, {
-        plugins: [...standardPlugins(), rafSchedulePlugin()],
+        // attachSurface already installs standardPlugins(); rafSchedule is the opt-in extra that batches
+        // high-frequency onChange work into one rAF tick (began/ended stay synchronous).
+        plugins: [rafSchedulePlugin()],
         gestures: simultaneous(
+          // withPhysics feeds pan deltas into the motion (grab → move → release); pan itself needs no onChange.
           withPhysics(
             pan({
               axis: "both",
+              // free 2D drag; the card tilts with x
               onStart: () => {
                 if (bgAnim) regrabAnimation(bgAnim);
               },
+              // Runs after withPhysics has released the motion, so animateTo() here overrides the default settle.
               onEnd: (p) => {
                 if (committed) return;
-                const projected = motion.state.x + p.vx * 0.12;
-                if (Math.abs(projected) >= 130) {
-                  motion.animateTo({ x: projected > 0 ? 360 : -360, y: motion.state.y });
+                const projected = motion.state.x + p.vx * VELOCITY_PROJECTION_S;
+                if (Math.abs(projected) >= COMMIT_DISTANCE_PX) {
+                  motion.animateTo({ x: projected > 0 ? FLY_OUT_X : -FLY_OUT_X, y: motion.state.y });
                 } else {
                   motion.animateTo({ x: 0, y: 0 });
                 }
@@ -5905,15 +5915,18 @@ html, body {
             }),
             motion
           ),
+          // Second commit path for quick horizontal flicks; 'fling' mode uses pan-friendly gates so it
+          // recognizes alongside the concurrent pan instead of competing with it.
           swipe({
             mode: "fling",
             onRecognize: (p) => {
               if (committed) return;
               if (p.direction === "right" || p.direction === "left") {
-                motion.animateTo({ x: p.direction === "right" ? 360 : -360, y: 0 });
+                motion.animateTo({ x: p.direction === "right" ? FLY_OUT_X : -FLY_OUT_X, y: 0 });
               }
             }
           }),
+          // A tap (no movement past slop) inspects the card without disturbing the drag recognizers.
           tap({ onRecognize: () => shell.log(`inspect ${currentLabel}`) })
         )
       });

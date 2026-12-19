@@ -5617,6 +5617,7 @@ html, body {
 
   // tests/demos/05-bottom-sheet-drawer.ts
   var DETENTS = [0, 140, 260];
+  var DRAWER_CLOSED_X = -220;
   function mount(root) {
     const shell = mountDemoShell(
       root,
@@ -5633,7 +5634,7 @@ html, body {
     stage.append(drawer, sheet);
     shell.stage.append(stage);
     let drawerOpen = false;
-    let drawerX = -220;
+    let drawerX = DRAWER_CLOSED_X;
     let rtl = false;
     const updateDrawer = () => {
       const sign = rtl ? -1 : 1;
@@ -5653,27 +5654,36 @@ html, body {
     });
     const stageHandle = attachSurface(stage, {
       gestures: edge({
+        // Logical edge: left in LTR, right in RTL — resolved from the Surface's direction metrics.
         edge: "inline-start",
         edgeWidthPx: 40,
+        // activation zone: contacts must start within 40 px of the edge
         slopPx: 8,
+        // small slop so the drawer responds almost immediately
+        // p.totalX is cumulative physical travel since activation; flip it in RTL so "inward" is positive.
         onChange: (p) => {
           const inward = rtl ? -p.totalX : p.totalX;
-          drawerX = clamp(-220 + inward, -220, 0);
+          drawerX = clamp(DRAWER_CLOSED_X + inward, DRAWER_CLOSED_X, 0);
           updateDrawer();
         },
+        // Open if released past halfway.
         onEnd: () => {
-          drawerOpen = drawerX > -110;
-          drawerX = drawerOpen ? 0 : -220;
+          drawerOpen = drawerX > DRAWER_CLOSED_X / 2;
+          drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
           shell.log(`drawer -> ${drawerOpen ? "open" : "closed"}`);
           updateDrawer();
         }
       })
     });
     const sheetHandle = attachSurface(sheet, {
+      // Vertical touch panning stays native-capable so the inner list can scroll on the compositor.
       touchActionMode: "pan-y",
+      // withPhysics turns pan deltas + release velocity into sheet motion (drag, fling, detent snap).
       gestures: withPhysics(
         pan({
           axis: "y",
+          // canConsume decides, per delta, whether the sheet or the list owns the drag. Consuming 0 leaves
+          // the movement to native list scrolling instead of moving the sheet.
           canConsume: (_dx, dy) => {
             if (sheetMotion.state.y <= 1 && (dy < 0 || list.scrollTop > 0)) {
               return { consumedX: 0, consumedY: 0 };
@@ -5687,7 +5697,7 @@ html, body {
     const unbindDismiss = bindDismiss(window, () => {
       if (drawerOpen) {
         drawerOpen = false;
-        drawerX = -220;
+        drawerX = DRAWER_CLOSED_X;
         shell.log("dismiss -> closed drawer");
         updateDrawer();
       } else if (sheetMotion.state.y < 250) {
