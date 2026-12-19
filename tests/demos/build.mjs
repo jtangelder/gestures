@@ -78,20 +78,28 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
 <style>${css}</style>
 </head>
 <body>
-<main id="demo-root">
-  <header class="demo-header">
-    <div>
-      ${siteHome ? `<a class="demo-back" href="${siteHome}">← @gestures</a>` : ''}
-      <h1>Real-Life Demos</h1>
-      <p class="demo-sub">10 standalone apps built with @gestures/*. Each demo links to its source — a good way to learn the API.</p>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="${siteHome || 'index.html'}">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        ${siteHome ? `<a href="${siteHome}">Home</a>` : ''}
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
     </div>
-    <a class="demo-source" href="${SOURCE_BASE}" target="_blank" rel="noopener noreferrer">&lt;/&gt; All source on GitHub ↗</a>
+    <div class="demo-wide demo-hero">
+      <h1>Real-life demos</h1>
+      <p class="demo-sub">Ten standalone apps built with @gestures. Each one lists the gestures to try and links to its source, a good way to learn the API.</p>
+      <a class="demo-source" href="${SOURCE_BASE}" target="_blank" rel="noopener noreferrer">All source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
   </header>
-  <ul class="demo-index-list">${DEMOS.map(
-    (d) =>
-      `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html"><strong>${d.title}</strong><span class="demo-index-blurb">${d.blurb}</span></a><a class="demo-source demo-source-sm" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">&lt;/&gt; View source ↗</a></li>`,
-  ).join('')}</ul>
-</main>
+  <main class="demo-wide demo-main">
+    <ul class="demo-index-list">${DEMOS.map(
+      (d) =>
+        `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html"><strong>${d.title}</strong><span class="demo-index-blurb">${d.blurb}</span></a><a class="demo-index-source" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li>`,
+    ).join('')}</ul>
+  </main>
+</div>
 <script>
 (() => {
   const path = location.pathname;

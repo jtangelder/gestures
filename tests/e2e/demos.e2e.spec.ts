@@ -19,6 +19,8 @@ async function boxOf(locator: Locator) {
 }
 
 test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', () => {
+  // Tall viewport: the page chrome (splash + intro) pushes every stage down, and raw mouse/CDP input does not auto-scroll.
+  test.use({ viewport: { width: 1280, height: 1600 } });
   test.beforeAll(async () => {
     await buildDemos();
     server = createServer((req, res) => {
@@ -271,10 +273,20 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.waitForTimeout(500);
     expect(await scrollTop()).toBeGreaterThan(atRelease + 30);
 
-    // Scrolled away from the top: the browser scrolls natively (touch-action: pan-y)
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector('#inbox-wrap') as HTMLElement).touchAction)).toBe('pan-y');
+    // Scrolled away from the top: the pull recognizer is off and the browser scrolls natively (touch-action allows vertical pan)
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('#inbox-wrap') as HTMLElement).touchAction)).toMatch(/^(auto|pan-y)$/);
     await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 200));
     expect(await scrollTop()).toBeGreaterThan(atRelease);
+
+    // Repeated native drags in both directions must each keep scrolling (regression: list stopped responding)
+    for (let n = 0; n < 4; n++) {
+      const before = await scrollTop();
+      await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 160));
+      const down = await scrollTop();
+      expect(down).toBeGreaterThan(before + 30);
+      await touchDrag(Math.round(wb.y + 160), Math.round(wb.y + 260));
+      expect(await scrollTop()).toBeLessThan(down - 30);
+    }
 
     // Drag down while scrolled: scrolls back, no extra refresh
     await touchDrag(Math.round(wb.y + 100), Math.round(wb.y + 200));

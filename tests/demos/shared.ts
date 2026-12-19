@@ -55,37 +55,65 @@ export function mountDemoShell(container: HTMLElement, title: string, subtitle: 
   const logEl = el('pre', { className: 'demo-log', id: 'demo-log' }, '');
   const logLines: string[] = [];
 
-  const backLink = el('a', { className: 'demo-back', href: 'index.html' }, '← All Demos');
   const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
+  const REPO = 'https://github.com/jtangelder/gestures';
   const sourceLink = demoId
     ? el(
         'a',
         {
           className: 'demo-source',
           id: 'demo-source',
-          href: `https://github.com/jtangelder/gestures/blob/main/tests/demos/${demoId}.ts`,
+          href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
           target: '_blank',
           rel: 'noopener noreferrer',
         },
-        '</> View source on GitHub ↗',
+        'View source on GitHub ',
+        el('span', { 'aria-hidden': 'true' }, '↗'),
       )
     : null;
-  const header = el(
+
+  // Page chrome mirrors the homepage: red splash with brand + nav, then a white reading column.
+  const splash = el(
     'header',
-    { className: 'demo-header' },
-    el('div', {}, backLink, el('h1', {}, title), el('p', { className: 'demo-sub' }, subtitle)),
-    el('div', { className: 'demo-header-aside' }, statusEl, ...(sourceLink ? [sourceLink] : [])),
+    { className: 'demo-splash' },
+    el(
+      'div',
+      { className: 'demo-wide demo-topbar' },
+      el('a', { className: 'demo-brand', href: 'index.html' }, '@gestures'),
+      el(
+        'nav',
+        { className: 'demo-nav', 'aria-label': 'Primary' },
+        el('a', { className: 'demo-back', href: 'index.html' }, 'All demos'),
+        el('a', { href: REPO, target: '_blank', rel: 'noopener noreferrer' }, 'GitHub ↗'),
+      ),
+    ),
+    el(
+      'div',
+      { className: 'demo-wide demo-hero' },
+      el('h1', {}, title),
+      el('p', { className: 'demo-sub' }, subtitle),
+      ...(sourceLink ? [sourceLink] : []),
+    ),
   );
+
   const introEl = intro
     ? el(
         'section',
         { className: 'demo-intro', id: 'demo-intro', 'aria-label': 'About this demo' },
         el('p', { className: 'demo-about' }, intro.about),
         el('h2', {}, 'Gestures to try'),
-        el('ul', { className: 'demo-gestures' }, ...intro.gestures.map((g) => el('li', {}, el('strong', {}, g.name), ' — ', g.how))),
+        el(
+          'ul',
+          { className: 'demo-gestures' },
+          ...intro.gestures.map((g) => el('li', {}, el('strong', {}, g.name), ' — ', g.how)),
+        ),
       )
     : null;
-  container.append(header, ...(introEl ? [introEl] : []), controls, stage, logEl);
+
+  const statusRow = el('div', { className: 'demo-statusbar' }, el('span', { className: 'demo-dot', 'aria-hidden': 'true' }), statusEl);
+  const showcase = el('section', { className: 'demo-showcase' }, controls, statusRow, stage);
+  const logBox = el('details', { className: 'demo-logbox' }, el('summary', {}, 'Event log'), logEl);
+  container.append(splash, el('main', { className: 'demo-wide demo-main' }, ...(introEl ? [introEl] : []), showcase, logBox));
 
   return {
     root: container,
