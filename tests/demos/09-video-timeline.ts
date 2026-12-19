@@ -15,6 +15,9 @@ import { createMotion, withPhysics } from '@gestures/physics/motion';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
 
+/** Intrinsic video width (content px) the screen projector maps pointer coordinates into. */
+const VIDEO_W = 640;
+
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
   const shell = mountDemoShell(
@@ -84,8 +87,10 @@ export function mount(root: HTMLElement): DemoCleanup {
   // Video screen: double-tap left/right to seek ±10s, single-tap to play/pause, hold for 2x speed
   // Below, `jumpTo({ x: state.x })` re-emits the unchanged pose to repaint after play/speed changes.
   const screenHandle = attachSurface(screen, {
-    // Maps pointer coordinates into the 640×360 content box, letterboxed with `fit: 'contain'`.
-    projector: contentRectProjector(screen, { fit: 'contain', contentWidth: 640, contentHeight: 360 }),
+    // Maps pointer coordinates into 640×360 video space. `fill` because this mock screen stretches the "video"
+    // over the whole element; with a real letterboxed <video>, `contain` would map the visible frame and
+    // reject taps in the black gutters (projectPoint returns null there).
+    projector: contentRectProjector(screen, { fit: 'fill', intrinsicWidth: VIDEO_W, intrinsicHeight: 360 }),
     // `simultaneous`: hold is independent of the tap group, so 2× speed kicks in after `delayMs`
     // without waiting for the taps to resolve.
     gestures: simultaneous(
@@ -95,7 +100,8 @@ export function mount(root: HTMLElement): DemoCleanup {
           taps: 2,
           // Seek direction from which half of the screen was double-tapped.
           onRecognize: (p) => {
-            const half = (screen.clientWidth || 640) * 0.5;
+            // `p.x` is in projected 640-wide content space, so split at the content centre (not the element's width).
+            const half = VIDEO_W / 2;
             seekBy(p.x < half ? -10 : 10);
           },
         }),

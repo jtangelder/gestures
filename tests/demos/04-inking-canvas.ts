@@ -253,8 +253,8 @@ export function mount(root: HTMLElement): DemoCleanup {
           strokes++;
           sync();
         } else if (drawing && frame.phase === 'move' && ctx2d) {
-          if (frame.nativeEvent && 'pointerId' in frame.nativeEvent) {
-            inkBridge.update(frame.nativeEvent as PointerEvent, '#14181f', Math.max(2, (c.pressure || 0.5) * 6));
+          if (frame.nativeEvent instanceof PointerEvent) {
+            inkBridge.update(frame.nativeEvent, '#14181f', Math.max(2, (c.pressure || 0.5) * 6));
           }
           // `coalesced` holds every hardware sample since the last frame (high-rate pens report >60 Hz).
           for (const sample of frame.coalesced) {

@@ -11,7 +11,7 @@
  * - A `contentRectProjector` so recognizers receive content-space coordinates.
  */
 import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
-import { contentRectProjector } from '@gestures/dom/projectors';
+import { elementProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics, type MotionState } from '@gestures/physics/motion';
 import { quickScale, swipe, tap, transform } from '@gestures/recognizers';
 import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
@@ -79,9 +79,9 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   // --- Gestures ---
 
-  // Projector: maps raw client coordinates into the letterboxed content box (geometry cached, no hot-path reflow),
-  // so tap `x`/`y` focal points are in the same space as the motion pose.
-  const projector = contentRectProjector(viewport, { fit: 'contain', contentWidth: 640, contentHeight: 380 });
+  // Projector: maps client coordinates to viewport-local CSS px (rect cached, no hot-path reflow),
+  // the same px space the motion pose translates the photo in, so tap `x`/`y` work as zoom focal points.
+  const projector = elementProjector(viewport);
 
   const handle = attachSurface(viewport, {
     projector,
@@ -106,9 +106,11 @@ export function mount(root: HTMLElement): DemoCleanup {
           taps: 2,
           onRecognize: (p) => {
             const targetScale = motion.state.scale > 1.3 ? 1 : 2.5;
-            // zoomTo(scale, focal, origin): keeps the tapped point (p.x, p.y) stationary relative to the
-            // transform-origin pivot (content centre) while springing to the target scale.
-            motion.zoomTo(targetScale, { x: p.x, y: p.y }, { x: 320, y: 190 });
+            // zoomTo(scale, focal, origin): keeps the tapped point (p.x, p.y) stationary while springing to the
+            // target scale. `origin` is the photo's transform-origin pivot at rest: the viewport centre, since the
+            // photo is centred by grid layout. Reading clientWidth here is fine: a tap is not a hot path.
+            const pivot = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
+            motion.zoomTo(targetScale, { x: p.x, y: p.y }, pivot);
             shell.log(`double-tap -> ${targetScale}x`);
           },
         }),

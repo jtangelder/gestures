@@ -63,12 +63,10 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const zoomed = await getDemoState<{ scale: number; photoIdx: number }>(page);
     expect(zoomed.scale).toBeGreaterThan(2);
 
-    // Double-click again to zoom back to 1x
+    // Double-click again to zoom back to 1x (poll: swipe is ignored until the unzoom spring settles)
     await page.mouse.click(cx, cy);
     await page.mouse.click(cx, cy);
-    await page.waitForTimeout(450);
-    const unzoomed = await getDemoState<{ scale: number }>(page);
-    expect(unzoomed.scale).toBeCloseTo(1, 1);
+    await expect.poll(async () => (await getDemoState<{ scale: number }>(page)).scale).toBeLessThan(1.02);
 
     // Fast left swipe advances photo
     await page.mouse.move(cx + 140, cy);
@@ -371,6 +369,13 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.5);
     const s2 = await getDemoState<{ curSec: number }>(page);
     expect(s2.curSec).toBeCloseTo(before + 10, 0);
+
+    // Double-click left half seeks -10s (split is in projected 640px content space, screen is wider)
+    await page.waitForTimeout(400);
+    await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    const s3 = await getDemoState<{ curSec: number }>(page);
+    expect(s3.curSec).toBeCloseTo(s2.curSec - 10, 0);
 
     // Hold on screen enables 2x speed while held, returns to 1x on release
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
