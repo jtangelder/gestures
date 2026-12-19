@@ -1,5 +1,11 @@
 import { mergePolicies, type SurfacePolicyRequirements } from '@gestures/core';
-import { getElementState, isEditableElement } from './sensor-state.js';
+import {
+  bindPageVisibilityCancel,
+  eventOrigin,
+  getElementState,
+  isEditableElement,
+  type ElementSensorState,
+} from './sensor-state.js';
 import { computeTouchAction, type TouchActionMode } from './touch-action.js';
 
 export { computeTouchAction, type TouchActionMode };
@@ -31,8 +37,7 @@ interface LeaseEntry {
 
 interface RootLockState {
   readonly holders: Set<PolicyStack>;
-  savedUserSelect: SavedProp;
-  savedWebkitSelect: SavedProp;
+  readonly saved: Map<string, SavedProp>;
   ac: AbortController;
 }
 
@@ -45,17 +50,12 @@ interface TouchPointSnap {
 interface PolicyStack {
   readonly saved: Map<string, SavedProp>;
   readonly leases: Set<LeaseEntry>;
+  readonly listenersAc: AbortController;
   managedTouchAction: boolean;
   rootLockDoc: Document | null;
   suppressRightDragCtx: boolean;
   rightDragged: boolean;
   rightDragTimer: ReturnType<typeof setTimeout> | null;
-  ctxListener: ((ev: Event) => void) | null;
-  dragListener: ((ev: Event) => void) | null;
-  mousedownListener: ((ev: Event) => void) | null;
-  auxclickListener: ((ev: Event) => void) | null;
-  sideUpListener: ((ev: Event) => void) | null;
-  sidePointerUpListener: ((ev: Event) => void) | null;
   touchGuardAc: AbortController | null;
   anyActive: boolean;
   touchLock: boolean;
@@ -66,6 +66,7 @@ interface PolicyStack {
   dragMode: 'none' | 'surface' | 'all';
   suppressDblClick: boolean;
   suppressMiddleClick: boolean;
+  suppressSideButtons: boolean;
   suppressTouchCtx: boolean;
 }
 
@@ -78,6 +79,7 @@ const MANAGED_PROPS = [
   '-webkit-touch-callout',
   '-webkit-user-drag',
 ] as const;
+const ROOT_SELECT_PROPS = ['user-select', '-webkit-user-select'] as const;
 const POLICY_STACKS = /* @__PURE__ */ new WeakMap<StyleableElement, PolicyStack>();
 const ROOT_SELECTION_LOCKS = /* @__PURE__ */ new WeakMap<Document, RootLockState>();
 
@@ -110,21 +112,18 @@ function setRootSelectionLock(doc: Document | null | undefined, holder: PolicySt
     if (!state) {
       const style = root.style;
       const ac = new AbortController();
-      state = {
-        holders: new Set(),
-        savedUserSelect: [style.getPropertyValue('user-select'), style.getPropertyPriority('user-select')],
-        savedWebkitSelect: [style.getPropertyValue('-webkit-user-select'), style.getPropertyPriority('-webkit-user-select')],
-        ac,
-      };
+      const saved = new Map<string, SavedProp>();
+      for (const prop of ROOT_SELECT_PROPS) {
+        saved.set(prop, [style.getPropertyValue(prop), style.getPropertyPriority(prop)]);
+        style.setProperty(prop, 'none');
+      }
+      state = { holders: new Set(), saved, ac };
       ROOT_SELECTION_LOCKS.set(doc, state);
-      style.setProperty('user-select', 'none');
-      style.setProperty('-webkit-user-select', 'none');
 
       doc.addEventListener(
         'selectstart',
         (ev) => {
-          const origin = ev.composedPath?.()[0] ?? ev.target;
-          if (!isEditableElement(origin) && ev.cancelable) ev.preventDefault();
+          if (!isEditableElement(eventOrigin(ev)) && ev.cancelable) ev.preventDefault();
         },
         { signal: ac.signal },
       );
@@ -137,18 +136,7 @@ function setRootSelectionLock(doc: Document | null | undefined, holder: PolicySt
         cur.holders.clear();
         releaseRootLock(doc, cur);
       };
-      const win = doc.defaultView;
-      if (win && typeof win.addEventListener === 'function') {
-        win.addEventListener('blur', forceRelease, { passive: true, signal: ac.signal });
-        win.addEventListener('pagehide', forceRelease, { passive: true, signal: ac.signal });
-      }
-      doc.addEventListener(
-        'visibilitychange',
-        () => {
-          if (doc.visibilityState === 'hidden') forceRelease();
-        },
-        { passive: true, signal: ac.signal },
-      );
+      bindPageVisibilityCancel(doc, forceRelease, ac.signal);
     }
     state.holders.add(holder);
   } else if (state) {
@@ -162,38 +150,87 @@ function releaseRootLock(doc: Document, state: RootLockState): void {
   ROOT_SELECTION_LOCKS.delete(doc);
   const style = doc.documentElement?.style;
   if (!style) return;
-  const [uVal, uPrio] = state.savedUserSelect;
-  if (uVal) style.setProperty('user-select', uVal, uPrio);
-  else style.removeProperty('user-select');
-  const [wVal, wPrio] = state.savedWebkitSelect;
-  if (wVal) style.setProperty('-webkit-user-select', wVal, wPrio);
-  else style.removeProperty('-webkit-user-select');
+  for (const prop of ROOT_SELECT_PROPS) applyOrRestoreProp(style, state.saved, prop, '');
 }
 
-/** Lazily binds or detaches an element listener based on whether the policy feature is currently required. */
-function syncElementListener(
-  el: StyleableElement,
-  eventName: string,
-  enabled: boolean,
-  current: ((ev: Event) => void) | null,
-  factory?: () => (ev: Event) => void,
-): ((ev: Event) => void) | null {
-  if (enabled && !current && factory) {
-    const listener = factory();
-    el.addEventListener(eventName, listener);
-    return listener;
-  }
-  if (!enabled && current) {
-    el.removeEventListener(eventName, current);
-    return null;
-  }
-  return current;
-}
+/** Binds non-scroll policy listeners once per PolicyStack under a single AbortSignal, gated by live stack flags. */
+function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
+  const opts: AddEventListenerOptions = { signal: stack.listenersAc.signal };
+  const elState = getElementState(el);
 
-/** Opt-in side-button (back/forward buttons 3 & 4) navigation suppression. */
-function suppressSideButton(raw: Event): void {
-  const ev = raw as MouseEvent;
-  if ((ev.button === 3 || ev.button === 4) && ev.cancelable) ev.preventDefault();
+  el.addEventListener(
+    'contextmenu',
+    (ev) => {
+      if (!ev.cancelable) return;
+      const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
+      if (stack.suppressTouchCtx) {
+        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType
+        const lastPtr = elState.lastPointerType;
+        const isTouchOrPen =
+          rawPtr !== undefined
+            ? rawPtr === 'touch' || rawPtr === 'pen'
+            : lastPtr === 'touch' || lastPtr === 'pen';
+        if (isTouchOrPen) {
+          ev.preventDefault();
+          return;
+        }
+      }
+      if (stack.suppressRightDragCtx && stack.rightDragged) {
+        stack.rightDragged = false;
+        if (stack.rightDragTimer !== null) {
+          clearTimeout(stack.rightDragTimer);
+          stack.rightDragTimer = null;
+        }
+        if (rawPtr === undefined || rawPtr === 'mouse') ev.preventDefault();
+      }
+    },
+    opts,
+  );
+
+  el.addEventListener(
+    'dragstart',
+    (ev) => {
+      if (stack.dragMode === 'none' || !ev.cancelable || elState.selectionYielded) return;
+      if (stack.dragMode === 'surface' && isEditableElement(eventOrigin(ev))) return;
+      ev.preventDefault();
+    },
+    opts,
+  );
+
+  el.addEventListener(
+    'mousedown',
+    (raw) => {
+      if (!stack.suppressDblClick && !stack.suppressMiddleClick) return;
+      const ev = raw as MouseEvent;
+      if (!ev.cancelable || isEditableElement(eventOrigin(ev))) return;
+      if (stack.suppressMiddleClick && ev.button === 1) {
+        ev.preventDefault();
+        return;
+      }
+      if (stack.suppressDblClick && ev.button === 0 && ev.detail > 1 && !elState.selectionYielded) {
+        ev.preventDefault();
+      }
+    },
+    opts,
+  );
+
+  el.addEventListener(
+    'auxclick',
+    (raw) => {
+      if (!stack.suppressMiddleClick) return;
+      const ev = raw as MouseEvent;
+      if (ev.button === 1 && ev.cancelable && !isEditableElement(eventOrigin(ev))) ev.preventDefault();
+    },
+    opts,
+  );
+
+  const onSideUp = (raw: Event) => {
+    if (!stack.suppressSideButtons) return;
+    const ev = raw as MouseEvent;
+    if ((ev.button === 3 || ev.button === 4) && ev.cancelable) ev.preventDefault();
+  };
+  el.addEventListener('mouseup', onSideUp, opts);
+  el.addEventListener('pointerup', onSideUp, opts);
 }
 
 /**
@@ -223,8 +260,7 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
     'touchstart',
     (raw) => {
       const ev = raw as TouchEvent;
-      const origin = ev.composedPath?.()[0] ?? ev.target;
-      if (isEditableElement(origin)) return;
+      if (isEditableElement(eventOrigin(ev))) return;
       const touches = ev.touches;
       if (touches.length >= 2 && stack.touchNeedMultiLock) {
         stack.touchLock = true;
@@ -260,8 +296,7 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
     'touchmove',
     (raw) => {
       const ev = raw as TouchEvent;
-      const origin = ev.composedPath?.()[0] ?? ev.target;
-      if (isEditableElement(origin)) return;
+      if (isEditableElement(eventOrigin(ev))) return;
       const touches = ev.touches;
       if (stack.tap1Down && touches.length === 1) {
         const pt = touches[0];
@@ -320,29 +355,27 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   }
   syncTouchScrollGuard(el, stack, false);
   for (const prop of stack.saved.keys()) applyOrRestoreProp(el.style, stack.saved, prop, '');
-  stack.ctxListener = syncElementListener(el, 'contextmenu', false, stack.ctxListener);
-  stack.dragListener = syncElementListener(el, 'dragstart', false, stack.dragListener);
-  stack.mousedownListener = syncElementListener(el, 'mousedown', false, stack.mousedownListener);
-  stack.auxclickListener = syncElementListener(el, 'auxclick', false, stack.auxclickListener);
-  stack.sideUpListener = syncElementListener(el, 'mouseup', false, stack.sideUpListener);
-  stack.sidePointerUpListener = syncElementListener(el, 'pointerup', false, stack.sidePointerUpListener);
+  stack.listenersAc.abort();
   POLICY_STACKS.delete(el);
 }
 
-function syncPolicyListeners(
-  el: StyleableElement,
+function syncPolicyFlags(
   stack: PolicyStack,
+  elState: ElementSensorState,
   merged: SurfacePolicyRequirements,
+  selMode: NonNullable<SurfacePolicyRequirements['suppressSelection']>,
+  dragMode: NonNullable<SurfacePolicyRequirements['suppressNativeDrag']>,
   editable: boolean,
   anyActive: boolean,
   optMiddle: boolean,
   optSide: boolean,
   optRightDrag: boolean,
 ): void {
-  const elState = getElementState(el);
-  const selMode = merged.suppressSelection ?? 'none';
-  const dragMode = merged.suppressNativeDrag ?? 'none';
   stack.dragMode = dragMode;
+  stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
+  stack.suppressDblClick = !editable && selMode !== 'none';
+  stack.suppressMiddleClick = !editable && (Boolean(merged.suppressMiddleClickAutoscroll) || optMiddle);
+  stack.suppressSideButtons = optSide;
 
   // Track right-button drag suppression state specifically (button 2) and auto-disarm after release
   stack.suppressRightDragCtx = optRightDrag;
@@ -359,91 +392,6 @@ function syncPolicyListeners(
       stack.rightDragged = false;
     }, 50);
   }
-
-  // Suppress touch & pen contextmenu (NEVER keyboard/AT pointerType === '') and optional post-right-drag contextmenu
-  stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
-  stack.ctxListener = syncElementListener(
-    el,
-    'contextmenu',
-    stack.suppressTouchCtx || optRightDrag,
-    stack.ctxListener,
-    () => (ev) => {
-      if (!ev.cancelable) return;
-      const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
-      if (stack.suppressTouchCtx) {
-        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType
-        const isTouchOrPen =
-          rawPtr !== undefined
-            ? rawPtr === 'touch' || rawPtr === 'pen'
-            : getElementState(el).lastPointerType === 'touch' || getElementState(el).lastPointerType === 'pen';
-        if (isTouchOrPen) {
-          ev.preventDefault();
-          return;
-        }
-      }
-      if (stack.suppressRightDragCtx && stack.rightDragged) {
-        stack.rightDragged = false;
-        if (stack.rightDragTimer !== null) {
-          clearTimeout(stack.rightDragTimer);
-          stack.rightDragTimer = null;
-        }
-        if (rawPtr === undefined || rawPtr === 'mouse') ev.preventDefault();
-      }
-    },
-  );
-
-  // Suppress native HTML5 dragstart unless selectionArbiterPlugin yielded to native text drag
-  stack.dragListener = syncElementListener(el, 'dragstart', dragMode !== 'none', stack.dragListener, () => (ev) => {
-    if (!ev.cancelable || getElementState(el).selectionYielded) return;
-    const origin = ev.composedPath?.()[0] ?? ev.target;
-    if (stack.dragMode === 'surface' && isEditableElement(origin)) return;
-    ev.preventDefault();
-  });
-
-  // Double-click selection + middle-click autoscroll share one mousedown listener
-  stack.suppressDblClick = !editable && selMode !== 'none';
-  stack.suppressMiddleClick = !editable && (Boolean(merged.suppressMiddleClickAutoscroll) || optMiddle);
-  stack.mousedownListener = syncElementListener(
-    el,
-    'mousedown',
-    stack.suppressDblClick || stack.suppressMiddleClick,
-    stack.mousedownListener,
-    () => (raw) => {
-      const ev = raw as MouseEvent;
-      if (!ev.cancelable) return;
-      const origin = ev.composedPath?.()[0] ?? ev.target;
-      if (isEditableElement(origin)) return;
-      if (stack.suppressMiddleClick && ev.button === 1) {
-        ev.preventDefault();
-        return;
-      }
-      if (stack.suppressDblClick && ev.button === 0 && ev.detail > 1 && !getElementState(el).selectionYielded) {
-        ev.preventDefault();
-      }
-    },
-  );
-
-  // Prevent Linux/browser middle-click auxclick paste/navigation on middle-drag pan surfaces
-  stack.auxclickListener = syncElementListener(
-    el,
-    'auxclick',
-    stack.suppressMiddleClick,
-    stack.auxclickListener,
-    () => (raw) => {
-      const ev = raw as MouseEvent;
-      const origin = ev.composedPath?.()[0] ?? ev.target;
-      if (ev.button === 1 && ev.cancelable && !isEditableElement(origin)) ev.preventDefault();
-    },
-  );
-
-  stack.sideUpListener = syncElementListener(el, 'mouseup', optSide, stack.sideUpListener, () => suppressSideButton);
-  stack.sidePointerUpListener = syncElementListener(
-    el,
-    'pointerup',
-    optSide,
-    stack.sidePointerUpListener,
-    () => suppressSideButton,
-  );
 }
 
 function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: boolean): void {
@@ -541,7 +489,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   const dragMode = merged.suppressNativeDrag ?? 'none';
   applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
 
-  syncPolicyListeners(el, stack, merged, editable, anyActive, optMiddle, optSide, optRightDrag);
+  syncPolicyFlags(stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag);
 }
 
 /** Applies ref-counted SurfacePolicy on HTMLElement, SVGElement, or MathMLElement, restoring exact inline styles & !important on final release. */
@@ -559,17 +507,12 @@ export function applySurfacePolicy(
     stack = {
       saved,
       leases: new Set(),
+      listenersAc: new AbortController(),
       managedTouchAction: false,
       rootLockDoc: null,
       suppressRightDragCtx: false,
       rightDragged: false,
       rightDragTimer: null,
-      ctxListener: null,
-      dragListener: null,
-      mousedownListener: null,
-      auxclickListener: null,
-      sideUpListener: null,
-      sidePointerUpListener: null,
       touchGuardAc: null,
       anyActive: false,
       touchLock: false,
@@ -580,8 +523,10 @@ export function applySurfacePolicy(
       dragMode: 'none',
       suppressDblClick: false,
       suppressMiddleClick: false,
+      suppressSideButtons: false,
       suppressTouchCtx: false,
     };
+    bindPolicyListeners(el, stack);
     POLICY_STACKS.set(el, stack);
   }
 

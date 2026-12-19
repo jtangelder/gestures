@@ -186,15 +186,7 @@ export class DocumentCoordinator {
 
   #purgeSurfaceFromEpochs(id: SurfaceId): void {
     // Auto-release all pending barriers & claims held by a disposing/GC'd surface
-    for (const [epoch, rec] of this.#epochs) {
-      rec.barriers.delete(id);
-      rec.states.delete(id);
-      if (rec.owner === id) {
-        rec.owner = null;
-        rec.ownerMinContacts = 0;
-      }
-      if (rec.states.size === 0 && rec.barriers.size === 0) this.#epochs.delete(epoch);
-    }
+    for (const epoch of this.#epochs.keys()) this.leaveEpoch(epoch, id);
   }
 
   #ensureEpoch(epoch: ContactEpoch): EpochRecord {

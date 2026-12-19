@@ -1,4 +1,4 @@
-import { asContactEpoch, type AbortSignalLike, type DeviceKind, type InputFrame, type Sensor } from '@gestures/core';
+import { asContactEpoch, type AbortSignalLike, type DeviceKind, type DirectContact, type InputFrame, type Sensor } from '@gestures/core';
 import { getElementState, getLastDocumentTouchTime, readModifiers } from '../sensor-state.js';
 import { normalizeAltitudeAngle } from './pointer.js';
 
@@ -8,8 +8,7 @@ export interface HoverSensorOptions {
 
 const DEFAULT_HOVER_KINDS: readonly DeviceKind[] = ['mouse', 'pen'];
 const W16_POST_TOUCH_MS = 500;
-const BUTTONS_ERASER_MASK = 32;
-const BUTTON_ERASER = 5;
+const EMPTY_CONTACTS: readonly DirectContact[] = [];
 
 /** Opt-in hover pointer sensor emitting `phase: 'hover'` frames for non-pressed mouse/pen pointers. */
 export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
@@ -51,7 +50,7 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
           if (projected === null) return;
           const rawDevId = event.persistentDeviceId;
           const persistentDeviceId = typeof rawDevId === 'number' && rawDevId > 0 ? rawDevId : undefined;
-          const contact = {
+          const contact: DirectContact = {
             epoch: asContactEpoch(0),
             pointerId: event.pointerId,
             deviceKind,
@@ -70,19 +69,20 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
             tangentialPressure: event.tangentialPressure || 0,
             button: event.button,
             buttons: 0,
-            isEraser: (event.buttons & BUTTONS_ERASER_MASK) !== 0 || event.button === BUTTON_ERASER,
+            isEraser: false,
             ...(persistentDeviceId ? { persistentDeviceId } : {}),
             timeStamp: event.timeStamp,
             isTrusted: event.isTrusted,
           };
+          const changed = [contact];
           sink({
             kind: 'direct',
             phase: 'hover',
             timeStamp: event.timeStamp,
-            changed: [contact],
-            active: [],
-            coalesced: [contact],
-            predicted: [],
+            changed,
+            active: EMPTY_CONTACTS,
+            coalesced: changed,
+            predicted: EMPTY_CONTACTS,
             isTrusted: event.isTrusted,
             modifiers: readModifiers(event),
             nativeEvent: event,

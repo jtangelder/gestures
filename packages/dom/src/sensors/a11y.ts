@@ -1,5 +1,12 @@
 import type { AbortSignalLike, InputFrame, SemanticActionFrame, Sensor } from '@gestures/core';
-import { flatParent, getElementState, isEditableElement } from '../sensor-state.js';
+import {
+  eventOrigin,
+  flatParent,
+  getElementState,
+  isAssistiveClick,
+  isEditableElement,
+  resolveElement,
+} from '../sensor-state.js';
 
 export interface A11ySensorOptions {
   readonly enableKeyboard?: boolean;
@@ -38,13 +45,7 @@ function isActivatableElement(el: Element): boolean {
 
 /** Walks the flat tree from `origin` up to (excluding) `stopAt` so clicks on icons inside nested buttons are not hijacked. */
 function hasNativeActivatableAncestor(origin: EventTarget | null, stopAt: Element): boolean {
-  if (!origin || typeof origin !== 'object') return false;
-  let cur: Element | null =
-    'nodeType' in origin && (origin as Node).nodeType === 3
-      ? (origin as Node).parentElement
-      : 'tagName' in origin
-        ? (origin as Element)
-        : null;
+  let cur = resolveElement(origin);
   while (cur && cur !== stopAt) {
     if (isActivatableElement(cur)) return true;
     cur = flatParent(cur);
@@ -167,14 +168,11 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         'click',
         (raw) => {
           const ev = raw as ClickEventLike;
-          const origin = (ev.composedPath?.()[0] ?? ev.target) as EventTarget | null;
+          const origin = eventOrigin(ev);
           // Do not hijack clicks on nested native links/buttons (or icons inside them) inside a gesture container
           if (hasNativeActivatableAncestor(origin, target)) return;
 
-          const isATClick =
-            ev.detail === 0 ||
-            ev.pointerId === -1 ||
-            (ev.isTrusted && (ev.pointerType === '' || ev.buttons === 1 || ev.mozInputSource === 0));
+          const isATClick = isAssistiveClick(ev);
           const sharedUp = elState.lastPointerUpTime;
           const upTime =
             pendingClickTime ?? (sharedUp !== undefined && sharedUp !== lastConsumedUpTime ? sharedUp : undefined);
@@ -232,20 +230,21 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           'keydown',
           (raw) => {
             const ev = raw as KeyboardEvent;
+            const postImeDt = ev.timeStamp - lastCompEnd;
             // Respect prior handlers, IME composition, and browser/OS modifier shortcuts
             if (
               ev.defaultPrevented ||
               ev.isComposing ||
               ev.keyCode === 229 ||
               composing ||
-              ev.timeStamp - lastCompEnd < IME_POST_MS ||
+              (postImeDt >= 0 && postImeDt < IME_POST_MS) ||
               ev.ctrlKey ||
               ev.metaKey ||
               ev.altKey
             ) {
               return;
             }
-            const origin = ev.composedPath?.()[0] ?? ev.target;
+            const origin = eventOrigin(ev);
             if (isEditableElement(origin)) return;
 
             const isSlider = target.getAttribute('role') === 'slider';

@@ -1,5 +1,5 @@
 import type { AbortSignalLike, IndirectDeltaFrame, InputFrame, Sensor } from '@gestures/core';
-import { bindPageVisibilityCancel, readModifiers } from '../sensor-state.js';
+import { bindPageVisibilityCancel, docNow, readModifiers } from '../sensor-state.js';
 
 const WARP_WINDOW_MS = 50;
 const WARP_SPIKE_PX = 300;
@@ -35,7 +35,6 @@ export function pointerLockSensor(): Sensor<Element> {
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
-      const win = doc.defaultView;
       const ac = new AbortController();
       let lockAc: AbortController | null = null;
 
@@ -44,7 +43,7 @@ export function pointerLockSensor(): Sensor<Element> {
         return root?.pointerLockElement === target || doc.pointerLockElement === target;
       };
 
-      const now = (): number => (win?.performance ?? globalThis.performance)?.now() ?? 0;
+      const now = (): number => docNow(doc);
 
       let locked = false;
       let lockedAt = -Infinity;

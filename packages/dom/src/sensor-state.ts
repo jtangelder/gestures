@@ -131,9 +131,25 @@ export function flatParent(el: Element): Element | null {
   return root?.nodeType === 11 ? (root.host ?? null) : null;
 }
 
-function resolveElement(target: EventTarget | null | undefined): Element | null {
+export function resolveElement(target: EventTarget | null | undefined): Element | null {
   if (!target || typeof target !== 'object') return null;
   return (target as Node).nodeType === 3 ? (target as Node).parentElement : (target as Element).tagName ? (target as Element) : null;
+}
+
+/** Cross-realm Selection lookup safe across iframes and detached documents. */
+export function getDocSelection(doc: Document | null | undefined): Selection | null {
+  return (doc?.defaultView?.getSelection?.() ?? doc?.getSelection?.() ?? null) as Selection | null;
+}
+
+/** Detects keyboard Enter/Space and screen-reader/assistive-technology synthetic click events. */
+export function isAssistiveClick(
+  ev: MouseEvent & { readonly pointerId?: number; readonly pointerType?: string; readonly mozInputSource?: number },
+): boolean {
+  return (
+    ev.detail === 0 ||
+    ev.pointerId === -1 ||
+    (ev.isTrusted && (ev.pointerType === '' || ev.buttons === 1 || ev.mozInputSource === 0))
+  );
 }
 
 /**
