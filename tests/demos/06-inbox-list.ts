@@ -22,10 +22,14 @@ export function mount(root: HTMLElement): DemoCleanup {
     '30 sibling swipeable rows + imperative sibling close + pull-to-refresh pan + hold-to-multiselect mode switch',
   );
 
+  // frame (clips) > spinner (revealed behind the list) + wrap (the scroller) > list (translated while pulling)
+  const frame = el('div', { className: 'inbox-frame', id: 'inbox-frame' });
+  const spinner = el('div', { className: 'ptr-spinner', id: 'inbox-ptr', 'aria-hidden': 'true' });
   const wrap = el('div', { className: 'inbox-wrap', id: 'inbox-wrap' });
-  const ptrBanner = el('div', { className: 'inbox-ptr', id: 'inbox-ptr' }, 'Pull down to refresh');
-  wrap.append(ptrBanner);
-  shell.stage.append(wrap);
+  const list = el('div', { className: 'inbox-list', id: 'inbox-list' });
+  wrap.append(list);
+  frame.append(spinner, wrap);
+  shell.stage.append(frame);
 
   const handles: GestureHandle[] = [];
   // motions[0] is the pull-to-refresh motion; row i's motion lives at motions[i + 1].
@@ -35,7 +39,11 @@ export function mount(root: HTMLElement): DemoCleanup {
   const selected = new Set<number>();
   const archived = new Set<number>();
   let refreshes = 0;
-  const PTR_THRESHOLD = 40; // rubber-banded pull distance (px) needed to trigger a refresh
+  let nextId = 0;
+  let refreshing = false;
+  const PTR_THRESHOLD = 44; // rubber-banded pull distance (px) needed to trigger a refresh
+  const PTR_HOLD = 56; // where the list rests while the refresh "request" is in flight
+  const REFRESH_MS = 1200; // simulated network latency
 
   const sync = () => {
     shell.setStatus(`selected=${selected.size} · archived=${archived.size} · refreshes=${refreshes} · selectMode=${selectMode}`);
@@ -43,18 +51,56 @@ export function mount(root: HTMLElement): DemoCleanup {
   };
 
   // --- Gestures: outer pull-to-refresh ---
-  // `bounds: { y: [0, 0] }` means any pull is overscroll: `rubberBand` damps it (90 px max stretch)
-  // and the spring returns it to 0 on release. `decay: false` because a fling shouldn't keep pulling.
+  // Visual language (as in Twitter/iOS): the list follows the finger with rubber-band resistance, a ring
+  // fills as you approach the threshold, then snaps to a spinner and holds while "loading".
+  const setPull = (y: number) => {
+    list.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`;
+    const progress = Math.min(1, y / PTR_THRESHOLD);
+    // Indicator sits centred in the revealed gap; grows and fades in with progress.
+    spinner.style.opacity = progress.toFixed(2);
+    spinner.style.transform = `translate3d(0, ${(y / 2 - 18).toFixed(1)}px, 0) scale(${(0.6 + 0.4 * progress).toFixed(2)})`;
+    spinner.style.setProperty('--ptr-progress', `${(progress * 270).toFixed(0)}deg`);
+    spinner.dataset['armed'] = String(y > PTR_THRESHOLD);
+  };
+
+  // `bounds: { y: [0, 0] }` means any pull is overscroll: `rubberBand` damps it and the spring returns it
+  // to 0 on release. `decay: false` because a fling shouldn't keep pulling.
   const ptrMotion = createMotion({
     bounds: { y: [0, 0] },
     rubberBand: 90,
     decay: false,
+    // While refreshing, the list is held open by CSS (see finishRefresh), so ignore the spring settling to 0.
     onUpdate: (s) => {
-      ptrBanner.style.transform = `translate3d(0, ${Math.max(0, s.y).toFixed(1)}px, 0)`;
-      ptrBanner.textContent = s.y > PTR_THRESHOLD ? 'Release to refresh' : 'Pull down to refresh';
+      if (!refreshing) setPull(Math.max(0, s.y));
     },
   });
   motions.push(ptrMotion);
+
+  // Hold the list open at PTR_HOLD with a spinner, then "load" a new message and retract.
+  // The hold is a plain CSS transition rather than a physics bound: it is app state, not gesture state.
+  const startRefresh = () => {
+    refreshing = true;
+    refreshes++;
+    shell.log(`pull-to-refresh #${refreshes}`);
+    list.style.transition = 'transform 0.25s ease-out';
+    spinner.style.transition = 'transform 0.25s ease-out, opacity 0.25s';
+    setPull(PTR_HOLD);
+    spinner.dataset['loading'] = 'true';
+    sync();
+    setTimeout(() => {
+      addRow(nextId++, `New message — pulled in by refresh #${refreshes}`, 'now', true);
+      refreshing = false;
+      delete spinner.dataset['loading'];
+      setPull(0);
+      // Drop the transitions once retracted so the next pull tracks the finger 1:1 again.
+      setTimeout(() => {
+        list.style.transition = '';
+        spinner.style.transition = '';
+      }, 300);
+      sync();
+    }, REFRESH_MS);
+  };
+
   // The surface owns vertical touch (auto → `touch-action: pan-x`): with `pan-y` the browser would
   // natively scroll and fire pointercancel, so the pull would never be seen. Native scrolling is
   // therefore replicated in `canConsume`: pull while at the top (or while already pulled), otherwise
@@ -64,20 +110,19 @@ export function mount(root: HTMLElement): DemoCleanup {
       gestures: withPhysics(
         pan({
           axis: 'y',
-          // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the banner still.
+          // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the list still.
+          // No new pull while a refresh is in flight.
           canConsume: (_dx, dy) => {
-            if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
-            if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
+            if (!refreshing) {
+              if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
+              if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
+            }
             wrap.scrollTop -= dy;
             return { consumedX: 0, consumedY: 0 };
           },
           // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
           onEnd: () => {
-            if (ptrMotion.state.y > PTR_THRESHOLD) {
-              refreshes++;
-              shell.log(`pull-to-refresh #${refreshes}`);
-              sync();
-            }
+            if (!refreshing && ptrMotion.state.y > PTR_THRESHOLD) startRefresh();
           },
         }),
         ptrMotion,
@@ -85,17 +130,18 @@ export function mount(root: HTMLElement): DemoCleanup {
     }),
   );
 
-  for (let i = 0; i < 30; i++) {
+  function addRow(i: number, title: string, time: string, prepend = false) {
     // --- DOM setup: row ---
     const rowWrap = el('div', { className: 'inbox-row-wrap', id: `row-wrap-${i}` });
     const row = el(
       'div',
       { className: 'inbox-row', id: `row-${i}`, tabindex: 0 },
-      el('span', {}, `Message #${i + 1} — Quarterly gesture review`),
-      el('small', {}, '10:42'),
+      el('span', {}, title),
+      el('small', {}, time),
     );
     rowWrap.append(row);
-    wrap.append(rowWrap);
+    if (prepend) list.prepend(rowWrap);
+    else list.append(rowWrap);
 
     // --- Gestures: row swipe ---
     // Snap detents: -160 archive, -80 reveal left actions, 0 closed, 80 reveal right action.
@@ -184,6 +230,9 @@ export function mount(root: HTMLElement): DemoCleanup {
     });
     handles.push(rowHandle);
   }
+
+  // Row ids double as indexes into `motions` (offset by 1), so they must be created in id order.
+  for (let n = 0; n < 30; n++) addRow(nextId++, `Message #${n + 1} — Quarterly gesture review`, '10:42');
 
   sync();
 

@@ -252,6 +252,11 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await touchDrag(Math.round(wb.y + 60), Math.round(wb.y + 260));
     const s1 = await getDemoState<{ refreshes: number }>(page);
     expect(s1.refreshes).toBe(1);
+    // While loading the spinner is shown; afterwards a new message is prepended and the list retracts.
+    await expect(page.locator('#inbox-ptr[data-loading="true"]')).toHaveCount(1);
+    await expect(page.locator('#row-30')).toBeVisible({ timeout: 3000 });
+    await expect(page.locator('#inbox-ptr[data-loading="true"]')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('#inbox-list')?.style.transform ?? '')).toBe('translate3d(0px, 0px, 0px)');
 
     // Drag up: list scrolls
     await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 100));
