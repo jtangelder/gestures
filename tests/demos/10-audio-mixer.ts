@@ -38,11 +38,11 @@ export function mount(root: HTMLElement): DemoCleanup {
   const pans = channels.map(() => 0);
   const handles: GestureHandle[] = [];
 
+  let anomalies: ReturnType<DomTraceRecorder['analyze']> = [];
+  let warnings: ReturnType<typeof auditSurface> = [];
+
+  // Cheap render: safe to call from pan onChange (i.e. every pointermove).
   const sync = () => {
-    // `includeOpenContacts: false` ignores Contacts still down mid-drag, so they aren't reported as leaks.
-    const anomalies = recorder.analyze({ includeOpenContacts: false });
-    // Static Surface audit: target size, keyboard/ARIA, touch-action and selection pitfalls.
-    const warnings = auditSurface(grid);
     diag.textContent = `Devtools · anomalies=${anomalies.length} · auditWarnings=${warnings.length} · faders=[${faders.map((v) => Math.round(v * 100)).join(', ')}]`;
     shell.setStatus(`Active mixer · anomalies=${anomalies.length}`);
     shell.setState({
@@ -51,6 +51,16 @@ export function mount(root: HTMLElement): DemoCleanup {
       anomalies: anomalies.map((a) => a.code),
       warnings: warnings.map((w) => w.code),
     });
+  };
+
+  // Expensive diagnostics: auditSurface() reads computed styles and analyze() walks the whole trace, so
+  // they run only on discrete events (gesture end, taps, mount) - never inside the pointermove hot path.
+  const runDiagnostics = () => {
+    // `includeOpenContacts: false` ignores Contacts still down mid-drag, so they aren't reported as leaks.
+    anomalies = recorder.analyze({ includeOpenContacts: false });
+    // Static Surface audit: target size, keyboard/ARIA, touch-action and selection pitfalls.
+    warnings = auditSurface(grid);
+    sync();
   };
 
   channels.forEach((name, idx) => {
@@ -91,6 +101,8 @@ export function mount(root: HTMLElement): DemoCleanup {
               paintFader();
               sync();
             },
+            onEnd: runDiagnostics,
+            onCancel: runDiagnostics,
           }),
           tap({
             taps: 2,
@@ -98,7 +110,7 @@ export function mount(root: HTMLElement): DemoCleanup {
               faders[idx] = 0.5;
               paintFader();
               shell.log(`reset ${name} fader -> 50%`);
-              sync();
+              runDiagnostics();
             },
           }),
         ),
@@ -121,13 +133,15 @@ export function mount(root: HTMLElement): DemoCleanup {
               paintDial();
               sync();
             },
+            onEnd: runDiagnostics,
+            onCancel: runDiagnostics,
           }),
           tap({
             taps: 2,
             onRecognize: () => {
               pans[idx] = 0;
               paintDial();
-              sync();
+              runDiagnostics();
             },
           }),
         ),
@@ -137,14 +151,14 @@ export function mount(root: HTMLElement): DemoCleanup {
             pans[idx] = 0;
             paintDial();
             shell.log(`force-click reset ${name} dial`);
-            sync();
+            runDiagnostics();
           }
         },
       }),
     );
   });
 
-  sync();
+  runDiagnostics();
 
   return () => {
     recorder.stop();
