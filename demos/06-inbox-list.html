@@ -112,8 +112,14 @@ html, body {
 .shell-sheet-grip { height: 28px; display: grid; place-items: center; cursor: grab; }
 .shell-sheet-grip::after { content: ''; width: 42px; height: 4px; border-radius: 999px; background: #cbd5e1; }
 .shell-sheet-list { flex: 1; overflow-y: auto; padding: 0 14px 14px; }
-.inbox-wrap { height: 380px; overflow-y: auto; position: relative; }
-.inbox-ptr { text-align: center; font-size: 0.8rem; color: var(--muted); padding: 8px; }
+.inbox-frame { position: relative; height: 380px; overflow: hidden; background: var(--bg, #f1f5f9); }
+.inbox-wrap { height: 100%; overflow-y: auto; position: relative; }
+.inbox-list { will-change: transform; background: var(--surface); }
+.ptr-spinner { position: absolute; top: 0; left: 50%; margin-left: -18px; width: 36px; height: 36px; border-radius: 50%; opacity: 0; pointer-events: none; z-index: 0; background: conic-gradient(var(--accent) var(--ptr-progress, 0deg), var(--border) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
+.ptr-spinner[data-armed="true"] { background: var(--accent); }
+.ptr-spinner[data-loading="true"] { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
+@keyframes ptr-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"] { animation-duration: 2.4s; } }
 .inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: #fee2e2; }
 .inbox-row { position: relative; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); }
@@ -5767,10 +5773,13 @@ html, body {
       "06 \xB7 Inbox List (Swipe-to-Action, Pull-to-Refresh & Multi-Select)",
       "30 sibling swipeable rows + imperative sibling close + pull-to-refresh pan + hold-to-multiselect mode switch"
     );
+    const frame = el("div", { className: "inbox-frame", id: "inbox-frame" });
+    const spinner = el("div", { className: "ptr-spinner", id: "inbox-ptr", "aria-hidden": "true" });
     const wrap = el("div", { className: "inbox-wrap", id: "inbox-wrap" });
-    const ptrBanner = el("div", { className: "inbox-ptr", id: "inbox-ptr" }, "Pull down to refresh");
-    wrap.append(ptrBanner);
-    shell.stage.append(wrap);
+    const list = el("div", { className: "inbox-list", id: "inbox-list" });
+    wrap.append(list);
+    frame.append(spinner, wrap);
+    shell.stage.append(frame);
     const handles = [];
     const motions = [];
     let openRowIdx = null;
@@ -5778,56 +5787,89 @@ html, body {
     const selected = /* @__PURE__ */ new Set();
     const archived = /* @__PURE__ */ new Set();
     let refreshes = 0;
-    const PTR_THRESHOLD = 40;
+    let nextId = 0;
+    let refreshing = false;
+    const PTR_THRESHOLD = 44;
+    const PTR_HOLD = 56;
+    const REFRESH_MS = 1200;
     const sync = () => {
       shell.setStatus(`selected=${selected.size} \xB7 archived=${archived.size} \xB7 refreshes=${refreshes} \xB7 selectMode=${selectMode}`);
       shell.setState({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
+    };
+    const setPull = (y) => {
+      list.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`;
+      const progress = Math.min(1, y / PTR_THRESHOLD);
+      spinner.style.opacity = progress.toFixed(2);
+      spinner.style.transform = `translate3d(0, ${(y / 2 - 18).toFixed(1)}px, 0) scale(${(0.6 + 0.4 * progress).toFixed(2)})`;
+      spinner.style.setProperty("--ptr-progress", `${(progress * 270).toFixed(0)}deg`);
+      spinner.dataset["armed"] = String(y > PTR_THRESHOLD);
     };
     const ptrMotion = createMotion({
       bounds: { y: [0, 0] },
       rubberBand: 90,
       decay: false,
+      // While refreshing, the list is held open by CSS (see finishRefresh), so ignore the spring settling to 0.
       onUpdate: (s) => {
-        ptrBanner.style.transform = `translate3d(0, ${Math.max(0, s.y).toFixed(1)}px, 0)`;
-        ptrBanner.textContent = s.y > PTR_THRESHOLD ? "Release to refresh" : "Pull down to refresh";
+        if (!refreshing) setPull(Math.max(0, s.y));
       }
     });
     motions.push(ptrMotion);
+    const startRefresh = () => {
+      refreshing = true;
+      refreshes++;
+      shell.log(`pull-to-refresh #${refreshes}`);
+      list.style.transition = "transform 0.25s ease-out";
+      spinner.style.transition = "transform 0.25s ease-out, opacity 0.25s";
+      setPull(PTR_HOLD);
+      spinner.dataset["loading"] = "true";
+      sync();
+      setTimeout(() => {
+        addRow(nextId++, `New message \u2014 pulled in by refresh #${refreshes}`, "now", true);
+        refreshing = false;
+        delete spinner.dataset["loading"];
+        setPull(0);
+        setTimeout(() => {
+          list.style.transition = "";
+          spinner.style.transition = "";
+        }, 300);
+        sync();
+      }, REFRESH_MS);
+    };
     handles.push(
       attachSurface(wrap, {
         gestures: withPhysics(
           pan({
             axis: "y",
-            // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the banner still.
+            // Return value = the share of (dx, dy) fed to `ptrMotion`; consuming 0 leaves the list still.
+            // No new pull while a refresh is in flight.
             canConsume: (_dx, dy) => {
-              if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
-              if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
+              if (!refreshing) {
+                if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
+                if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
+              }
               wrap.scrollTop -= dy;
               return { consumedX: 0, consumedY: 0 };
             },
             // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
             onEnd: () => {
-              if (ptrMotion.state.y > PTR_THRESHOLD) {
-                refreshes++;
-                shell.log(`pull-to-refresh #${refreshes}`);
-                sync();
-              }
+              if (!refreshing && ptrMotion.state.y > PTR_THRESHOLD) startRefresh();
             }
           }),
           ptrMotion
         )
       })
     );
-    for (let i = 0; i < 30; i++) {
+    function addRow(i, title, time, prepend = false) {
       const rowWrap = el("div", { className: "inbox-row-wrap", id: `row-wrap-${i}` });
       const row = el(
         "div",
         { className: "inbox-row", id: `row-${i}`, tabindex: 0 },
-        el("span", {}, `Message #${i + 1} \u2014 Quarterly gesture review`),
-        el("small", {}, "10:42")
+        el("span", {}, title),
+        el("small", {}, time)
       );
       rowWrap.append(row);
-      wrap.append(rowWrap);
+      if (prepend) list.prepend(rowWrap);
+      else list.append(rowWrap);
       const rowMotion = createMotion({
         bounds: { x: [-160, 80] },
         snap: { x: [-160, -80, 0, 80] },
@@ -5911,6 +5953,7 @@ html, body {
       });
       handles.push(rowHandle);
     }
+    for (let n = 0; n < 30; n++) addRow(nextId++, `Message #${n + 1} \u2014 Quarterly gesture review`, "10:42");
     sync();
     return () => {
       for (const h of handles) h.dispose();
