@@ -4811,8 +4811,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #keepNonPalm(contacts, timeStamp, validTouchCount) {
       const kept = [];
       for (const c of contacts) {
-        if (this.isPalm(c, timeStamp, validTouchCount)) this.#rejectedEpochs.add(c.epoch);
-        else kept.push(c);
+        if (this.isPalm(c, timeStamp, validTouchCount)) {
+          if (!this.#allowMultiTouch || this.#isOversized(c)) this.#rejectedEpochs.add(c.epoch);
+        } else {
+          kept.push(c);
+        }
       }
       return kept;
     }
