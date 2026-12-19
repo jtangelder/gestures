@@ -22,6 +22,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const selected = new Set<number>();
   const archived = new Set<number>();
   let refreshes = 0;
+  const PTR_THRESHOLD = 40; // rubber-banded pull distance (px) needed to trigger a refresh
 
   const sync = () => {
     shell.setStatus(`selected=${selected.size} · archived=${archived.size} · refreshes=${refreshes} · selectMode=${selectMode}`);
@@ -35,19 +36,27 @@ export function mount(root: HTMLElement): DemoCleanup {
     decay: false,
     onUpdate: (s) => {
       ptrBanner.style.transform = `translate3d(0, ${Math.max(0, s.y).toFixed(1)}px, 0)`;
-      ptrBanner.textContent = s.y > 55 ? 'Release to refresh' : 'Pull down to refresh';
+      ptrBanner.textContent = s.y > PTR_THRESHOLD ? 'Release to refresh' : 'Pull down to refresh';
     },
   });
   motions.push(ptrMotion);
+  // The surface owns vertical touch (auto → `touch-action: pan-x`): with `pan-y` the browser would
+  // natively scroll and fire pointercancel, so the pull would never be seen. Native scrolling is
+  // therefore replicated in `canConsume`: pull while at the top (or while already pulled), otherwise
+  // scroll the list by the finger delta. Wheel/trackpad scrolling still passes through natively.
   handles.push(
     attachSurface(wrap, {
-      touchActionMode: 'pan-y',
       gestures: withPhysics(
         pan({
           axis: 'y',
-          canConsume: (_dx, dy) => (wrap.scrollTop <= 0 && dy > 0 ? { consumedX: 0, consumedY: dy } : { consumedX: 0, consumedY: 0 }),
+          canConsume: (_dx, dy) => {
+            if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
+            if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
+            wrap.scrollTop -= dy;
+            return { consumedX: 0, consumedY: 0 };
+          },
           onEnd: () => {
-            if (ptrMotion.state.y > 55) {
+            if (ptrMotion.state.y > PTR_THRESHOLD) {
               refreshes++;
               shell.log(`pull-to-refresh #${refreshes}`);
               sync();

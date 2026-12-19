@@ -230,6 +230,43 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
+  test('06 Inbox List: touch pull-to-refresh works and vertical touch drag still scrolls', async ({ page, context }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${baseUrl}/06-inbox-list.html`);
+    const wb = await boxOf(page.locator('#inbox-wrap'));
+    const cdp = await context.newCDPSession(page);
+    const x = Math.round(wb.x + 30);
+    const touchDrag = async (fromY: number, toY: number) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: fromY, id: 1 }] });
+      const steps = 12;
+      for (let i = 1; i <= steps; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x, y: Math.round(fromY + ((toY - fromY) * i) / steps), id: 1 }],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(500);
+    };
+
+    // Pull down from the top: refresh fires
+    await touchDrag(Math.round(wb.y + 60), Math.round(wb.y + 260));
+    const s1 = await getDemoState<{ refreshes: number }>(page);
+    expect(s1.refreshes).toBe(1);
+
+    // Drag up: list scrolls
+    await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 100));
+    const top = await page.evaluate(() => document.querySelector('#inbox-wrap')?.scrollTop ?? 0);
+    expect(top).toBeGreaterThan(50);
+
+    // Drag down while scrolled: scrolls back, no extra refresh
+    await touchDrag(Math.round(wb.y + 100), Math.round(wb.y + 200));
+    const s2 = await getDemoState<{ refreshes: number }>(page);
+    expect(s2.refreshes).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
   test('07 CAD Viewport: left/middle/right button routing & right-click contextmenu preservation', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
