@@ -10,13 +10,7 @@
  * - `exclusive(doubleTap, singleTap)` priority so a double-tap doesn't also fire a single tap.
  * - `elementProjector` + `transform({ origin, getState })` for a `transform-origin: 0 0` camera.
  */
-import {
-  attachSurface,
-  exclusive,
-  simultaneous,
-  standardPlugins,
-  type GestureHandle,
-} from '@gestures/dom';
+import { attachSurface, exclusive, simultaneous, standardPlugins, type GestureHandle } from '@gestures/dom';
 import { elementProjector } from '@gestures/dom/projectors';
 import { pan, rotate, tap, transform } from '@gestures/recognizers';
 import { autoMount, el, mountDemoShell, type DemoCleanup } from './shared.js';
@@ -32,11 +26,17 @@ interface StickyNote {
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(
-    root,
-    '08 · Infinite Whiteboard & Node Graph',
-    'nested attachSurface (canvas transform + child node pan/rotate/double-tap edit) + 1F->2F escalation + tool-mode update()',
-  );
+  const shell = mountDemoShell(root, '08 · Infinite Whiteboard & Node Graph', 'An infinite canvas with movable, editable notes.', {
+    about: 'An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once.',
+    gestures: [
+      { name: 'Drag the background', how: 'pan the whiteboard (Hand tool, or Select tool with two fingers)' },
+      { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom the whole board' },
+      { name: 'Twist with two fingers', how: 'rotate a note, or the board when you start on the background' },
+      { name: 'Drag a note', how: 'move it; adding a second finger takes over and moves the whole board instead' },
+      { name: 'Double-tap a note', how: 'edit its text; tap outside or press Esc to finish' },
+      { name: 'Tool button', how: 'switch between Select and Hand' },
+    ],
+  });
 
   const viewport = el('div', { className: 'wb-viewport', id: 'wb-viewport', tabindex: 0 });
   const world = el('div', { className: 'wb-world', id: 'wb-world' });

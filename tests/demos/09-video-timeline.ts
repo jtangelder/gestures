@@ -20,11 +20,17 @@ const VIDEO_W = 640;
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(
-    root,
-    '09 · Video Timeline Scrubber & Media Player',
-    'inertial timeline pan + pinch time-scale + role=slider a11ySensor + viewport double-tap ±10s seek + hold 2x speed',
-  );
+  const shell = mountDemoShell(root, '09 · Video Timeline Scrubber & Media Player', 'Scrub a timeline, double-tap to seek, hold for 2× speed.', {
+    about: 'A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube.',
+    gestures: [
+      { name: 'Drag the timeline', how: 'scrub through the video; flick it and it keeps gliding' },
+      { name: 'Pinch the timeline', how: 'zoom the time scale in and out' },
+      { name: '← / → on the focused timeline', how: 'step back and forward with the keyboard' },
+      { name: 'Double-tap the left or right half of the screen', how: 'skip 10 seconds back or forward' },
+      { name: 'Tap the screen', how: 'play or pause' },
+      { name: 'Press and hold the screen', how: 'play at 2× speed while you hold' },
+    ],
+  });
 
   const wrap = el('div', { className: 'video-wrap', id: 'video-wrap' });
   const screen = el('div', { className: 'video-screen', id: 'video-screen', tabindex: 0, 'aria-label': 'Video player' }, '00:00 / 02:00');

@@ -27,11 +27,14 @@ const VELOCITY_PROJECTION_S = 0.12;
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(
-    root,
-    '02 · Swipeable Card Deck',
-    'pan + swipe(fling) + withPhysics + WAAPI scrubAnimation + undo + a11y trigger',
-  );
+  const shell = mountDemoShell(root, '02 · Swipeable Card Deck', 'Swipe cards away like Tinder, with undo.', {
+    about: 'A Tinder-style card deck: swipe the top card away to like or pass, with the next card revealing as you drag.',
+    gestures: [
+      { name: 'Drag the card left or right', how: 'it follows your finger and tilts; release past the middle to commit, or let go earlier to snap back' },
+      { name: 'Quick flick', how: 'a fast swipe commits even over a short distance' },
+      { name: 'Like / Nope / Undo buttons', how: 'the same actions without gestures, so the deck stays keyboard and screen-reader friendly' },
+    ],
+  });
 
   const stage = el('div', { className: 'deck-stage', id: 'deck-stage' });
   shell.stage.append(stage);
@@ -92,12 +95,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     }
 
     const stamp = el('div', { className: 'deck-stamp' }, 'LIKE');
-    const card = el(
-      'div',
-      { className: 'deck-card', id: 'deck-top-card', tabindex: 0, 'aria-label': currentLabel },
-      stamp,
-      el('strong', {}, currentLabel),
-    );
+    const card = el('div', { className: 'deck-card', id: 'deck-top-card', tabindex: 0, 'aria-label': currentLabel }, stamp, el('strong', {}, currentLabel));
     stage.append(card);
 
     // --- Motion (physics) ---

@@ -10,16 +10,16 @@ const defaultOutDir = resolve(demosDir, 'dist');
 export const SOURCE_BASE = 'https://github.com/jtangelder/gestures/blob/main/tests/demos';
 
 export const DEMOS = [
-  { id: '01-photo-lightbox', title: '01 · Photo Lightbox & Cropper' },
-  { id: '02-card-deck', title: '02 · Swipeable Card Deck' },
-  { id: '03-kanban-board', title: '03 · Kanban Board' },
-  { id: '04-inking-canvas', title: '04 · Stylus Inking Canvas' },
-  { id: '05-bottom-sheet-drawer', title: '05 · Bottom Sheet & Edge Drawer' },
-  { id: '06-inbox-list', title: '06 · Inbox Swipe-to-Action & PTR' },
-  { id: '07-cad-viewport', title: '07 · 3D Turntable / CAD Viewport' },
-  { id: '08-whiteboard-nodes', title: '08 · Infinite Whiteboard & Nodes' },
-  { id: '09-video-timeline', title: '09 · Video Timeline Scrubber' },
-  { id: '10-audio-mixer', title: '10 · Multi-Touch Audio Mixer' },
+  { id: '01-photo-lightbox', title: '01 · Photo Lightbox & Cropper', blurb: "Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos." },
+  { id: '02-card-deck', title: '02 · Swipeable Card Deck', blurb: "A Tinder-style card deck: swipe the top card away to like or pass, with the next card revealing as you drag." },
+  { id: '03-kanban-board', title: '03 · Kanban Board', blurb: "A kanban board where cards can be dragged between columns without breaking scrolling." },
+  { id: '04-inking-canvas', title: '04 · Stylus Inking Canvas', blurb: "A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers." },
+  { id: '05-bottom-sheet-drawer', title: '05 · Bottom Sheet & Edge Drawer', blurb: "An app shell with a navigation drawer you pull out from the screen edge and a bottom sheet with three resting heights." },
+  { id: '06-inbox-list', title: '06 · Inbox Swipe-to-Action & PTR', blurb: "An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several." },
+  { id: '07-cad-viewport', title: '07 · 3D Turntable / CAD Viewport', blurb: "A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender." },
+  { id: '08-whiteboard-nodes', title: '08 · Infinite Whiteboard & Nodes', blurb: "An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once." },
+  { id: '09-video-timeline', title: '09 · Video Timeline Scrubber', blurb: "A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube." },
+  { id: '10-audio-mixer', title: '10 · Multi-Touch Audio Mixer', blurb: "A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout." },
 ];
 
 const alias = {
@@ -85,11 +85,11 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
       <h1>Real-Life Demos</h1>
       <p class="demo-sub">10 standalone apps built with @gestures/*. Each demo links to its source — a good way to learn the API.</p>
     </div>
-    <a class="demo-source" href="${SOURCE_BASE}" target="_blank" rel="noopener noreferrer">All source ↗</a>
+    <a class="demo-source" href="${SOURCE_BASE}" target="_blank" rel="noopener noreferrer">&lt;/&gt; All source on GitHub ↗</a>
   </header>
   <ul class="demo-index-list">${DEMOS.map(
     (d) =>
-      `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html">${d.title}</a><a class="demo-source" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li>`,
+      `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html"><strong>${d.title}</strong><span class="demo-index-blurb">${d.blurb}</span></a><a class="demo-source demo-source-sm" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">&lt;/&gt; View source ↗</a></li>`,
   ).join('')}</ul>
 </main>
 <script>

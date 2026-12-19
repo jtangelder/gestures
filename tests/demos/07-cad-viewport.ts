@@ -9,14 +9,7 @@
  * - `acceptWheel` / `acceptDelta`: routing **Indirect Manipulation** frames to the orbit pan only.
  * - `planarHomographyProjector` for hit-testing a 3D-transformed element.
  */
-import {
-  attachSurface,
-  hoverSensor,
-  pointerLockSensor,
-  simultaneous,
-  standardPlugins,
-  standardSensors,
-} from '@gestures/dom';
+import { attachSurface, hoverSensor, pointerLockSensor, simultaneous, standardPlugins, standardSensors } from '@gestures/dom';
 import { requestSmartPointerLock } from '@gestures/dom/helpers';
 import { planarHomographyProjector } from '@gestures/dom/projectors';
 import { pan, pinch } from '@gestures/recognizers';
@@ -24,11 +17,17 @@ import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(
-    root,
-    '07 · 3D Turntable / CAD Viewport',
-    'multi-button pan (L=orbit, M=pan, R=roll) + right-drag contextmenu policy + pointerLockSensor + trackpad pinch + planarHomographyProjector',
-  );
+  const shell = mountDemoShell(root, '07 · 3D Turntable / CAD Viewport', 'Mouse-button camera controls for a 3D viewport.', {
+    about: 'A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender.',
+    gestures: [
+      { name: 'Left-drag', how: 'orbit the model' },
+      { name: 'Middle-drag', how: 'pan the view' },
+      { name: 'Right-drag', how: 'roll the camera; a plain right-click still opens the context menu' },
+      { name: 'Scroll or trackpad pinch', how: 'zoom in and out' },
+      { name: 'Pointer Lock Fly button', how: 'capture the mouse for unlimited movement; press Esc to release' },
+      { name: 'Reset View button', how: 'return to the starting camera' },
+    ],
+  });
 
   const stage = el('div', { className: 'cad-stage', id: 'cad-stage', tabindex: 0, 'aria-label': '3D viewport' });
   const cube = el('div', { className: 'cad-cube', id: 'cad-cube' }, 'CAD Mesh');
@@ -46,7 +45,9 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   const render = () => {
     cube.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${zoom.toFixed(3)}) rotateX(${pitch.toFixed(1)}deg) rotateY(${yaw.toFixed(1)}deg) rotateZ(${roll.toFixed(1)}deg)`;
-    shell.setStatus(`yaw=${Math.round(yaw)}° pitch=${Math.round(pitch)}° roll=${Math.round(roll)}° pan=(${Math.round(tx)},${Math.round(ty)}) zoom=${zoom.toFixed(2)}×`);
+    shell.setStatus(
+      `yaw=${Math.round(yaw)}° pitch=${Math.round(pitch)}° roll=${Math.round(roll)}° pan=(${Math.round(tx)},${Math.round(ty)}) zoom=${zoom.toFixed(2)}×`,
+    );
     shell.setState({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
   };
 
@@ -68,11 +69,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     sensors: [...standardSensors(), pointerLockSensor(), hoverSensor()],
     // Overrides the default surface-policy plugin so non-primary buttons don't trigger browser UI.
     plugins: standardPlugins({
-      surfacePolicy: {
-        suppressMiddleClickAutoscroll: true,
-        suppressRightDragContextMenu: true,
-        suppressSideButtonNavigation: true,
-      },
+      surfacePolicy: { suppressMiddleClickAutoscroll: true, suppressRightDragContextMenu: true, suppressSideButtonNavigation: true },
     }),
     // `simultaneous`: the button filters already make these mutually exclusive in practice, and
     // pinch must coexist with any of them, so no priority ordering is needed.
@@ -133,11 +130,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const cubeProj = planarHomographyProjector(cube);
   const cubeHandle = attachSurface(cube, {
     projector: cubeProj,
-    gestures: pan({
-      id: 'cube-face',
-      buttons: [0],
-      onStart: () => shell.log('cube face hit via homography'),
-    }),
+    gestures: pan({ id: 'cube-face', buttons: [0], onStart: () => shell.log('cube face hit via homography') }),
   });
 
   // --- Controls ---

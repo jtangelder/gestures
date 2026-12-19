@@ -24,11 +24,17 @@ const PHOTOS = [
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(
-    root,
-    '01 · Photo Lightbox & Cropper',
-    'transform + withPhysics (dynamic scale bounds) + quickScale + double-tap focal zoom + swipe navigate',
-  );
+  const shell = mountDemoShell(root, '01 · Photo Lightbox & Cropper', 'Zoom, pan and swipe through photos with natural momentum.', {
+    about: 'Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos.',
+    gestures: [
+      { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom in and out (two fingers on touch, the wheel or a trackpad pinch on desktop)' },
+      { name: 'Drag', how: 'pan around a zoomed-in photo; it glides to a stop and bounces softly at the edges' },
+      { name: 'Double-tap', how: 'zoom into the spot you tapped; double-tap again to zoom back out' },
+      { name: 'Tap, then drag up or down', how: 'one-finger zoom, like in Maps' },
+      { name: 'Single tap', how: 'show or hide the photo caption and controls' },
+      { name: 'Quick horizontal swipe', how: 'jump to the next photo (when not zoomed in)' },
+    ],
+  });
 
   let photoIdx = 0;
   let chromeVisible = true;
@@ -40,7 +46,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   shell.stage.append(viewport);
 
   const render = (s: MotionState) => {
-    photo.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) scale(${s.scale.toFixed(3)}) rotate(${(s.rotationRad * 180 / Math.PI).toFixed(1)}deg)`;
+    photo.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) scale(${s.scale.toFixed(3)}) rotate(${((s.rotationRad * 180) / Math.PI).toFixed(1)}deg)`;
     shell.setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} · ${s.scale.toFixed(2)}× · (${Math.round(s.x)}, ${Math.round(s.y)}) · ${s.phase}`);
     shell.setState({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
   };

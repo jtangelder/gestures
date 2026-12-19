@@ -17,11 +17,17 @@ import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(
-    root,
-    '10 · Multi-Touch Audio Mixer & Dial Console',
-    '6 independent concurrent sibling faders + fine-control Shift/ForceTouch dials + double-tap reset + live @gestures/devtools audit',
-  );
+  const shell = mountDemoShell(root, '10 · Multi-Touch Audio Mixer & Dial Console', 'Many controls, many fingers, no cross-talk.', {
+    about: 'A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout.',
+    gestures: [
+      { name: 'Drag a fader up or down', how: "change that channel's level; the knob above it shows the percentage" },
+      { name: 'Use several fingers', how: 'move different faders at the same time without interfering' },
+      { name: 'Hold Shift while dragging', how: 'fine control for precise adjustments' },
+      { name: 'Drag a dial up or down', how: "adjust the channel's pan (shown as “pan N”)" },
+      { name: 'Double-tap a fader or dial', how: 'reset it to the default' },
+      { name: 'Force-click a dial (Safari on Mac)', how: 'recentre the pan' },
+    ],
+  });
 
   const grid = el('div', { className: 'mixer-grid', id: 'mixer-grid' });
   const diag = el('div', { className: 'mixer-diag', id: 'mixer-diag' }, 'Devtools: ready');
@@ -45,12 +51,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const sync = () => {
     diag.textContent = `Devtools · anomalies=${anomalies.length} · auditWarnings=${warnings.length} · faders=[${faders.map((v) => Math.round(v * 100)).join(', ')}]`;
     shell.setStatus(`Active mixer · anomalies=${anomalies.length}`);
-    shell.setState({
-      faders: [...faders],
-      pans: [...pans],
-      anomalies: anomalies.map((a) => a.code),
-      warnings: warnings.map((w) => w.code),
-    });
+    shell.setState({ faders: [...faders], pans: [...pans], anomalies: anomalies.map((a) => a.code), warnings: warnings.map((w) => w.code) });
   };
 
   // Expensive diagnostics: auditSurface() reads computed styles and analyze() walks the whole trace, so

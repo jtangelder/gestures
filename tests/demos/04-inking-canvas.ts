@@ -29,11 +29,17 @@ interface InkSegment {
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(
-    root,
-    '04 · Stylus Drawing & Inking Canvas',
-    'raw coalesced samples + OneEuroFilter2D + withPalmGuard(penOnly + allowMultiTouch) + 2F transform + 2F/3F tap undo/redo + hoverSensor + asyncRecognizer',
-  );
+  const shell = mountDemoShell(root, '04 · Stylus Drawing & Inking Canvas', 'Draw with a pen while two fingers move the canvas.', {
+    about: 'A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers.',
+    gestures: [
+      { name: 'Draw with a pen, mouse or finger', how: 'one contact draws a smooth, pressure-sensitive stroke' },
+      { name: 'Two fingers: pinch, twist and move', how: 'zoom, rotate and pan the canvas instead of drawing' },
+      { name: 'Double-tap with two fingers', how: 'undo the last stroke' },
+      { name: 'Double-tap with three fingers', how: 'redo it' },
+      { name: 'Hover a pen or mouse', how: 'shows a cursor preview before you touch down' },
+      { name: 'Pen-Only Mode button', how: 'ignore finger and palm touches so you can rest your hand on the screen' },
+    ],
+  });
 
   const wrap = el('div', { className: 'ink-wrap', id: 'ink-wrap' });
   const canvas = el('canvas', { className: 'ink-canvas', id: 'ink-canvas' });
@@ -113,10 +119,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     const rad = (-cam.rot * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    return {
-      x: (dx * cos - dy * sin) / cam.scale,
-      y: (dx * sin + dy * cos) / cam.scale,
-    };
+    return { x: (dx * cos - dy * sin) / cam.scale, y: (dx * sin + dy * cos) / cam.scale };
   };
 
   const sync = () => {

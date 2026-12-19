@@ -22,11 +22,16 @@ const DRAWER_CLOSED_X = -220;
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(
-    root,
-    '05 · Bottom Sheet & Edge Navigation Drawer',
-    'edge(inline-start) RTL-aware drawer + 3-detent snapped bottom sheet over scrollable list + bindDismiss(CloseWatcher/Escape)',
-  );
+  const shell = mountDemoShell(root, '05 · Bottom Sheet & Edge Navigation Drawer', 'Edge-swipe drawer and a three-height bottom sheet.', {
+    about: 'An app shell with a navigation drawer you pull out from the screen edge and a bottom sheet with three resting heights.',
+    gestures: [
+      { name: 'Swipe in from the left edge', how: 'pull out the navigation drawer; it follows the reading direction' },
+      { name: 'Drag the sheet up or down', how: 'it settles at the nearest of three heights, and a flick carries it further' },
+      { name: 'Scroll the list inside the sheet', how: 'scrolls the list first; the sheet only moves once the list reaches its top' },
+      { name: 'Esc or the system Back gesture', how: 'closes the drawer or sheet' },
+      { name: 'Toggle RTL button', how: 'flips the layout to right-to-left; the drawer then comes from the right' },
+    ],
+  });
 
   const stage = el('div', { className: 'shell-stage', id: 'shell-stage' });
   const drawer = el('aside', { className: 'shell-drawer', id: 'shell-drawer' }, el('strong', {}, 'Navigation'), el('p', {}, 'Press Escape to dismiss'));

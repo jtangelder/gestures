@@ -19,7 +19,17 @@ export function mount(root: HTMLElement): DemoCleanup {
   const shell = mountDemoShell(
     root,
     '06 · Inbox List (Swipe-to-Action, Pull-to-Refresh & Multi-Select)',
-    '30 sibling swipeable rows + imperative sibling close + pull-to-refresh pan + hold-to-multiselect mode switch',
+    'Swipe actions, pull-to-refresh and multi-select in one list.',
+    {
+      about: 'An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.',
+      gestures: [
+        { name: 'Swipe a row left', how: 'reveal its actions; swipe all the way to archive it' },
+        { name: 'Swipe a row right', how: 'reveal a quick action; opening another row closes the first' },
+        { name: 'Pull down at the top of the list', how: 'refresh, like in Twitter or Instagram: release past the ring to load new messages' },
+        { name: 'Press and hold a row', how: 'start multi-select; then tap rows to add or remove them' },
+        { name: 'Scroll', how: 'drag up or down to move through the list' },
+      ],
+    },
   );
 
   // frame (clips) > spinner (revealed behind the list) + wrap (the scroller) > list (translated while pulling)
@@ -133,12 +143,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   function addRow(i: number, title: string, time: string, prepend = false) {
     // --- DOM setup: row ---
     const rowWrap = el('div', { className: 'inbox-row-wrap', id: `row-wrap-${i}` });
-    const row = el(
-      'div',
-      { className: 'inbox-row', id: `row-${i}`, tabindex: 0 },
-      el('span', {}, title),
-      el('small', {}, time),
-    );
+    const row = el('div', { className: 'inbox-row', id: `row-${i}`, tabindex: 0 }, el('span', {}, title), el('small', {}, time));
     rowWrap.append(row);
     if (prepend) list.prepend(rowWrap);
     else list.append(rowWrap);

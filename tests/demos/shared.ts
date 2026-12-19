@@ -1,5 +1,11 @@
 export type DemoCleanup = () => void;
 
+/** Plain-language description shown above every demo: what it is, and which gestures to try. */
+export interface DemoIntro {
+  readonly about: string;
+  readonly gestures: ReadonlyArray<{ readonly name: string; readonly how: string }>;
+}
+
 export interface DemoShell {
   readonly root: HTMLElement;
   readonly stage: HTMLElement;
@@ -38,7 +44,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function mountDemoShell(container: HTMLElement, title: string, subtitle: string): DemoShell {
+export function mountDemoShell(container: HTMLElement, title: string, subtitle: string, intro?: DemoIntro): DemoShell {
   container.replaceChildren();
   const state: Record<string, unknown> = {};
   (window as unknown as { __demoState?: Record<string, unknown> }).__demoState = state;
@@ -61,7 +67,7 @@ export function mountDemoShell(container: HTMLElement, title: string, subtitle: 
           target: '_blank',
           rel: 'noopener noreferrer',
         },
-        'View source ↗',
+        '</> View source on GitHub ↗',
       )
     : null;
   const header = el(
@@ -70,7 +76,16 @@ export function mountDemoShell(container: HTMLElement, title: string, subtitle: 
     el('div', {}, backLink, el('h1', {}, title), el('p', { className: 'demo-sub' }, subtitle)),
     el('div', { className: 'demo-header-aside' }, statusEl, ...(sourceLink ? [sourceLink] : [])),
   );
-  container.append(header, controls, stage, logEl);
+  const introEl = intro
+    ? el(
+        'section',
+        { className: 'demo-intro', id: 'demo-intro', 'aria-label': 'About this demo' },
+        el('p', { className: 'demo-about' }, intro.about),
+        el('h2', {}, 'Gestures to try'),
+        el('ul', { className: 'demo-gestures' }, ...intro.gestures.map((g) => el('li', {}, el('strong', {}, g.name), ' — ', g.how))),
+      )
+    : null;
+  container.append(header, ...(introEl ? [introEl] : []), controls, stage, logEl);
 
   return {
     root: container,

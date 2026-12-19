@@ -11,13 +11,7 @@
  *   while the drag handle always starts gestures; `viewportStabilizerPlugin()` absorbs keyboard shifts.
  * - `handle.adopt()` after reparenting a card into a new column.
  */
-import {
-  attachSurface,
-  selectionArbiterPlugin,
-  sequence,
-  viewportStabilizerPlugin,
-  type GestureHandle,
-} from '@gestures/dom';
+import { attachSurface, selectionArbiterPlugin, sequence, viewportStabilizerPlugin, type GestureHandle } from '@gestures/dom';
 import { hold, pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
 
@@ -31,7 +25,16 @@ export function mount(root: HTMLElement): DemoCleanup {
   const shell = mountDemoShell(
     root,
     '03 · Kanban Board (Scrollable Columns + Nested Reorder)',
-    'sequence(hold, pan) on touchActionMode: pan-y + selectionArbiter(handleSelector) + coordinator boundary yield + inline input',
+    'Drag cards between scrolling columns without fighting the scroll.',
+    {
+      about: 'A kanban board where cards can be dragged between columns without breaking scrolling.',
+      gestures: [
+        { name: 'Swipe sideways', how: 'scroll the board horizontally' },
+        { name: 'Scroll up or down', how: 'scroll a column normally' },
+        { name: 'Press and hold a card, then drag', how: 'pick it up and move it to another column; the short hold is what separates dragging from scrolling' },
+        { name: 'Edit a card title', how: "type in a card's text field; text selection and the caret still work" },
+      ],
+    },
   );
 
   const board = el('div', { className: 'kanban-board', id: 'kanban-board' });
