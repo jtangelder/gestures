@@ -186,3 +186,26 @@ export class TransformStageController {
     this.#metaEl.textContent = `(${Math.round(tx)}, ${Math.round(ty)}) px · ${scale.toFixed(2)}× · ${rotDeg.toFixed(1)}°`;
   }
 }
+
+/** Progressive `document.ariaNotify` announcer with dual-slot polite live-region fallback. */
+export function createPoliteAnnouncer(rawSlots: readonly (HTMLElement | null)[]): (message: string) => void {
+  const slots = rawSlots.filter((el): el is HTMLElement => el !== null);
+  let idx = 0;
+  return (message: string) => {
+    const docNotify = document as Document & { ariaNotify?: (msg: string, opts?: { priority?: string }) => void };
+    if (typeof docNotify.ariaNotify === 'function') {
+      try {
+        docNotify.ariaNotify(message, { priority: 'normal' });
+        return;
+      } catch {
+        // Fall through to dual-slot live region
+      }
+    }
+    if (slots.length === 0) return;
+    const slot = slots[idx % slots.length] as HTMLElement;
+    const other = slots[(idx + 1) % slots.length];
+    idx++;
+    if (other && other !== slot) other.textContent = '';
+    slot.textContent = message;
+  };
+}

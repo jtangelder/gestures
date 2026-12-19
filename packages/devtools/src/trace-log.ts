@@ -102,14 +102,13 @@ export function serializeTrace(frames: readonly InputFrame[]): string {
   return lines.join('\n');
 }
 
-/**
- * Parses JSONL trace text back into canonical InputFrames for deterministic replay.
- * Validates schema version, frame kind (`direct`, `indirect`, `semantic`, `custom`),
- * finite timestamps, and per-kind required fields.
- */
-export function parseTrace(jsonl: string, options: ParseTraceOptions = {}): InputFrame[] {
-  const strict = options.mode === 'strict';
-  const out: InputFrame[] = [];
+/** Internal JSONL line parser shared by `parseTrace` and `parseDomTrace`; returning `false` from `visit` stops early. */
+export function forEachJsonlObject(
+  jsonl: string,
+  strict: boolean,
+  nonObjectMessage: string,
+  visit: (obj: Record<string, unknown>, lineNum: number) => boolean,
+): void {
   const lines = jsonl.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? '').trim();
@@ -123,21 +122,35 @@ export function parseTrace(jsonl: string, options: ParseTraceOptions = {}): Inpu
       continue;
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      if (strict) throw new TraceParseError(lineNum, 'record must be a JSON object');
+      if (strict) throw new TraceParseError(lineNum, nonObjectMessage);
       continue;
     }
-    const rec = parsed as Partial<TraceRecord>;
+    if (!visit(parsed as Record<string, unknown>, lineNum)) return;
+  }
+}
+
+/**
+ * Parses JSONL trace text back into canonical InputFrames for deterministic replay.
+ * Validates schema version, frame kind (`direct`, `indirect`, `semantic`, `custom`),
+ * finite timestamps, and per-kind required fields.
+ */
+export function parseTrace(jsonl: string, options: ParseTraceOptions = {}): InputFrame[] {
+  const strict = options.mode === 'strict';
+  const out: InputFrame[] = [];
+  forEachJsonlObject(jsonl, strict, 'record must be a JSON object', (obj, lineNum) => {
+    const rec = obj as Partial<TraceRecord>;
     if (rec.v !== TRACE_SCHEMA_VERSION) {
       if (strict) throw new TraceParseError(lineNum, `unsupported schema version ${String(rec.v)}`);
-      continue;
+      return true;
     }
     const frameError = validateInputFrame(rec.frame);
     if (frameError !== null) {
       if (strict) throw new TraceParseError(lineNum, frameError);
-      continue;
+      return true;
     }
     out.push(rec.frame as InputFrame);
-  }
+    return true;
+  });
   return out;
 }
 

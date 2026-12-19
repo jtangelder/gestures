@@ -1,4 +1,9 @@
-import { TRACE_SCHEMA_VERSION, TraceParseError, type ParseTraceOptions } from './trace-log.js';
+import {
+  forEachJsonlObject,
+  TRACE_SCHEMA_VERSION,
+  TraceParseError,
+  type ParseTraceOptions,
+} from './trace-log.js';
 
 export type AnomalyCode =
   | 'UNMATCHED_POINTER_DOWN'
@@ -80,45 +85,33 @@ export function parseDomTrace(jsonl: string, options: ParseTraceOptions = {}): P
   let version = TRACE_SCHEMA_VERSION;
   let meta: Readonly<Record<string, unknown>> | undefined;
   let headerSeen = false;
+  let versionMismatch: ParsedDomTrace | null = null;
   const entries: DomTraceEntry[] = [];
-  const lines = jsonl.split(/\r?\n/);
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = (lines[i] ?? '').trim();
-    if (!line) continue;
-    const lineNum = i + 1;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch (err) {
-      if (strict) throw new TraceParseError(lineNum, err instanceof Error ? err.message : 'invalid JSON');
-      continue;
-    }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      if (strict) throw new TraceParseError(lineNum, 'DOM trace line must be a JSON object');
-      continue;
-    }
-    const obj = parsed as Record<string, unknown>;
+  forEachJsonlObject(jsonl, strict, 'DOM trace line must be a JSON object', (obj, lineNum) => {
     if (!headerSeen && 'v' in obj && !('type' in obj)) {
       headerSeen = true;
       if (obj['v'] !== TRACE_SCHEMA_VERSION) {
         if (strict) throw new TraceParseError(lineNum, `unsupported DOM trace schema version ${String(obj['v'])}`);
-        return { version: typeof obj['v'] === 'number' ? obj['v'] : -1, entries: [] };
+        versionMismatch = { version: typeof obj['v'] === 'number' ? obj['v'] : -1, entries: [] };
+        return false;
       }
       version = obj['v'];
       const rawMeta = obj['meta'];
       if (rawMeta !== undefined && rawMeta !== null && typeof rawMeta === 'object' && !Array.isArray(rawMeta)) {
         meta = rawMeta as Readonly<Record<string, unknown>>;
       }
-      continue;
+      return true;
     }
     if (isValidDomTraceEntry(obj)) {
       entries.push(obj);
     } else if (strict) {
       throw new TraceParseError(lineNum, 'invalid DOM trace entry shape');
     }
-  }
+    return true;
+  });
 
+  if (versionMismatch) return versionMismatch;
   return meta !== undefined ? { version, meta, entries } : { version, entries };
 }
 
@@ -227,13 +220,16 @@ export function analyzeAnomalies(
         });
       }
       const bounceDt = e.timeStamp - lastTouchUp;
-      const nearPrevTouch =
-        typeof e.clientX !== 'number' ||
-        typeof e.clientY !== 'number' ||
-        lastTouchUpX === undefined ||
-        lastTouchUpY === undefined ||
-        Math.hypot(e.clientX - lastTouchUpX, e.clientY - lastTouchUpY) <= TOUCH_BOUNCE_RADIUS_PX;
-      if (pointerType === 'touch' && bounceDt >= 0 && bounceDt < TOUCH_BOUNCE_WINDOW_MS && nearPrevTouch) {
+      if (
+        pointerType === 'touch' &&
+        bounceDt >= 0 &&
+        bounceDt < TOUCH_BOUNCE_WINDOW_MS &&
+        (typeof e.clientX !== 'number' ||
+          typeof e.clientY !== 'number' ||
+          lastTouchUpX === undefined ||
+          lastTouchUpY === undefined ||
+          Math.hypot(e.clientX - lastTouchUpX, e.clientY - lastTouchUpY) <= TOUCH_BOUNCE_RADIUS_PX)
+      ) {
         anomalies.push({
           code: 'TOUCH_BOUNCE_RAPID_TAP',
           severity: 'warn',

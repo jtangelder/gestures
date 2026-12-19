@@ -286,7 +286,7 @@ export function auditSurface(el: Element): SurfaceWarning[] {
   }
 
   // aria-actions is disabled on Chrome for Android -> requires focusable action buttons
-  if (el.hasAttribute('aria-actions') && !el.querySelector('button, a[href], [tabindex="0"]')) {
+  if (el.hasAttribute('aria-actions') && !el.querySelector('button, a[href], [tabindex]:not([tabindex="-1"])')) {
     warnings.push({
       code: 'ARIA_ACTIONS_NO_ANDROID_FALLBACK',
       severity: 'warn',

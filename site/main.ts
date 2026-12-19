@@ -14,7 +14,7 @@ import { elementProjector } from '@gestures/dom/projectors';
 import { IOS_DECEL_NORMAL, projectDecay, Spring } from '@gestures/physics';
 import { createMotion, withPhysics, type MotionController, type MotionState } from '@gestures/physics/motion';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
-import { renderPointerOverlay } from '../playground/overlay.js';
+import { createPoliteAnnouncer, renderPointerOverlay } from '../playground/overlay.js';
 import { mountCodeTabs } from './examples.js';
 
 type DemoMode = 'canvas' | 'sequence' | 'fling';
@@ -138,7 +138,8 @@ function mountShowcase(): () => void {
 
   const overlaySvg = els.overlay as unknown as SVGSVGElement;
   const controlsDisclosure = byId<HTMLDetailsElement>('stageControlsDisclosure');
-  const announcers = [byId('heroAnnouncer'), byId('heroAnnouncerB')].filter((el): el is HTMLElement => el !== null);
+  const announcePolite = createPoliteAnnouncer([byId('heroAnnouncer'), byId('heroAnnouncerB')]);
+  const showcaseAc = new AbortController();
   const modeButtons: Record<DemoMode, HTMLElement> = {
     canvas: els.modeCanvasBtn,
     sequence: els.modeSequenceBtn,
@@ -153,7 +154,6 @@ function mountShowcase(): () => void {
   let idleResetTimer: ReturnType<typeof setTimeout> | null = null;
   let stageHandle: GestureHandle | null = null;
   let flingHandle: GestureHandle | null = null;
-  let announcerSlot = 0;
 
   // Cached stage & track dimensions refreshed only on cold mount/resize (zero hot-path layout reads)
   let stageWidth = els.stage.clientWidth;
@@ -180,30 +180,12 @@ function mountShowcase(): () => void {
     }
     if (flingMotion?.state.phase !== 'dragging') measureTrack();
   };
-  window.addEventListener('resize', onResize, { passive: true });
+  window.addEventListener('resize', onResize, { passive: true, signal: showcaseAc.signal });
 
   const unsubMotion = observeReducedMotion(window, (rm) => {
     reducedMotion = rm;
     flingMotion?.updateOptions({ reducedMotion: rm });
   });
-
-  const announcePolite = (message: string) => {
-    const docNotify = document as Document & { ariaNotify?: (msg: string, opts?: { priority?: string }) => void };
-    if (typeof docNotify.ariaNotify === 'function') {
-      try {
-        docNotify.ariaNotify(message, { priority: 'normal' });
-        return;
-      } catch {
-        // Fall through to dual-slot live region
-      }
-    }
-    if (announcers.length === 0) return;
-    const slot = announcers[announcerSlot % announcers.length] as HTMLElement;
-    const other = announcers[(announcerSlot + 1) % announcers.length];
-    announcerSlot++;
-    if (other && other !== slot) other.textContent = '';
-    slot.textContent = message;
-  };
 
   const setHud = (label: string, badge: string, state: HudState) => {
     els.hud.dataset['state'] = state;
@@ -320,7 +302,8 @@ function mountShowcase(): () => void {
       flingSpringLabel = 'Rubber rebound';
       return;
     }
-    const projected = projectDecay(x, vx, IOS_DECEL_NORMAL);
+    const clampedVx = clamp(vx, -3600, 3600);
+    const projected = projectDecay(x, clampedVx, IOS_DECEL_NORMAL);
     flingMarkerTarget = clamp(projected, -trackLimit, trackLimit);
     flingSpringLabel = Math.abs(projected) >= trackLimit ? 'Wall bounce' : 'Spring rebound';
   };
@@ -606,63 +589,76 @@ function mountShowcase(): () => void {
     });
   };
 
+  const btnOpts = { signal: showcaseAc.signal };
   for (const [m, btn] of Object.entries(modeButtons) as [DemoMode, HTMLElement][]) {
-    btn.addEventListener('click', () => mountMode(m));
+    btn.addEventListener('click', () => mountMode(m), btnOpts);
   }
 
-  els.resetBtn.addEventListener('click', () => {
-    if (mode === 'fling') {
-      flingMarkerTarget = 0;
-      flingSpringLabel = 'Reset to center';
-      flingMotion?.animateTo({ x: 0 });
-      return;
-    }
-    clearHoldStyles();
-    resetCardTitle();
-    setHud('Reset to origin', 'idle', 'idle');
-    announcePolite('Reset to origin');
-    springToRest();
-  });
+  els.resetBtn.addEventListener(
+    'click',
+    () => {
+      if (mode === 'fling') {
+        flingMarkerTarget = 0;
+        flingSpringLabel = 'Reset to center';
+        flingMotion?.animateTo({ x: 0 });
+        return;
+      }
+      clearHoldStyles();
+      resetCardTitle();
+      setHud('Reset to origin', 'idle', 'idle');
+      announcePolite('Reset to origin');
+      springToRest();
+    },
+    btnOpts,
+  );
 
   // Fling impulse buttons
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-fling-action]')) {
-    btn.addEventListener('click', () => {
-      if (mode !== 'fling' || !flingMotion) return;
-      const vx = (btn.dataset['flingAction'] === 'left' ? -1 : 1) * 2200;
-      prepareFlingMarker(flingMotion.state.x, vx);
-      flingMotion.fling({ vx });
-    });
+    btn.addEventListener(
+      'click',
+      () => {
+        if (mode !== 'fling' || !flingMotion) return;
+        const vx = (btn.dataset['flingAction'] === 'left' ? -1 : 1) * 2200;
+        prepareFlingMarker(flingMotion.state.x, vx);
+        flingMotion.fling({ vx });
+      },
+      btnOpts,
+    );
   }
 
   // Single-pointer transform buttons inside the Controls disclosure (WCAG 2.2 SC 2.5.1 & 2.5.7)
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-hero-action]')) {
-    btn.addEventListener('click', (ev) => {
-      if (!stageHandle) return;
-      const key = btn.dataset['heroAction'] ?? '';
-      const semantic = HERO_ACTIONS[key];
-      const handled = semantic ? stageHandle.trigger(semantic, ev) : false;
+    btn.addEventListener(
+      'click',
+      (ev) => {
+        if (!stageHandle) return;
+        const key = btn.dataset['heroAction'] ?? '';
+        const semantic = HERO_ACTIONS[key];
+        const handled = semantic ? stageHandle.trigger(semantic, ev) : false;
 
-      if (!handled && semantic) {
-        cancelSpring();
-        if (semantic.action === 'zoom') applyPoseDelta({ scale: pose.scale * semantic.scaleFactor });
-        else if (semantic.action === 'rotate') applyPoseDelta({ rotDeg: semantic.deltaRotationRad * RAD_TO_DEG });
-      }
-      const label = btn.getAttribute('aria-label') ?? (key || 'Transform');
-      if (!handled) {
-        els.cardTitle.textContent = label;
-        setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)})`, 'changed', 'recognized');
-      } else {
-        announcePolite(
-          `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
-        );
-      }
-    });
+        if (!handled && semantic) {
+          cancelSpring();
+          if (semantic.action === 'zoom') applyPoseDelta({ scale: pose.scale * semantic.scaleFactor });
+          else if (semantic.action === 'rotate') applyPoseDelta({ rotDeg: semantic.deltaRotationRad * RAD_TO_DEG });
+        }
+        const label = btn.getAttribute('aria-label') ?? (key || 'Transform');
+        if (!handled) {
+          els.cardTitle.textContent = label;
+          setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)})`, 'changed', 'recognized');
+        } else {
+          announcePolite(
+            `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
+          );
+        }
+      },
+      btnOpts,
+    );
   }
 
   mountMode('canvas');
 
   return () => {
-    window.removeEventListener('resize', onResize);
+    showcaseAc.abort();
     disposeActive();
     unsubMotion();
   };

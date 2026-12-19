@@ -20,27 +20,7 @@ export interface DomTraceRecordOptions {
   readonly recordCoalesced?: boolean;
 }
 
-interface MutableDomTraceEntry {
-  type: string;
-  timeStamp: number;
-  pointerId?: number;
-  pointerType?: string;
-  isPrimary?: boolean;
-  clientX?: number;
-  clientY?: number;
-  width?: number;
-  height?: number;
-  pressure?: number;
-  button?: number;
-  buttons?: number;
-  tiltX?: number;
-  tiltY?: number;
-  persistentDeviceId?: number;
-  coalescedCount?: number;
-  ctrlKey?: boolean;
-  isTrusted: boolean;
-  defaultPrevented: boolean;
-}
+type MutableDomTraceEntry = { -readonly [K in keyof DomTraceEntry]: DomTraceEntry[K] };
 
 // Strictly zero touchstart/touchmove/touchend listeners so recording never triggers WebKit VoiceOver click suppression
 const CAPTURE_EVENTS = [
