@@ -145,6 +145,7 @@ html, body {
 .fader-thumb { position: absolute; left: 2px; right: 2px; height: 24px; border-radius: 6px; background: var(--accent); top: 50%; transform: translateY(-50%); }
 .dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid #38bdf8; display: grid; place-items: center; font-size: 0.72rem; }
 .mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #0f172a; color: #94a3b8; border-top: 1px solid #1f2937; }
+.dial-pan { color: #94a3b8; font-size: 0.68rem; }
 </style>
 </head>
 <body>
@@ -5776,6 +5777,7 @@ html, body {
     const selected = /* @__PURE__ */ new Set();
     const archived = /* @__PURE__ */ new Set();
     let refreshes = 0;
+    const PTR_THRESHOLD = 40;
     const sync = () => {
       shell.setStatus(`selected=${selected.size} \xB7 archived=${archived.size} \xB7 refreshes=${refreshes} \xB7 selectMode=${selectMode}`);
       shell.setState({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
@@ -5786,19 +5788,23 @@ html, body {
       decay: false,
       onUpdate: (s) => {
         ptrBanner.style.transform = `translate3d(0, ${Math.max(0, s.y).toFixed(1)}px, 0)`;
-        ptrBanner.textContent = s.y > 55 ? "Release to refresh" : "Pull down to refresh";
+        ptrBanner.textContent = s.y > PTR_THRESHOLD ? "Release to refresh" : "Pull down to refresh";
       }
     });
     motions.push(ptrMotion);
     handles.push(
       attachSurface(wrap, {
-        touchActionMode: "pan-y",
         gestures: withPhysics(
           pan({
             axis: "y",
-            canConsume: (_dx, dy) => wrap.scrollTop <= 0 && dy > 0 ? { consumedX: 0, consumedY: dy } : { consumedX: 0, consumedY: 0 },
+            canConsume: (_dx, dy) => {
+              if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
+              if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
+              wrap.scrollTop -= dy;
+              return { consumedX: 0, consumedY: 0 };
+            },
             onEnd: () => {
-              if (ptrMotion.state.y > 55) {
+              if (ptrMotion.state.y > PTR_THRESHOLD) {
                 refreshes++;
                 shell.log(`pull-to-refresh #${refreshes}`);
                 sync();
