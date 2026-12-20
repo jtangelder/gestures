@@ -12,25 +12,10 @@
 import { attachSurface, exclusive, simultaneous, type GestureHandle } from '@gestures/dom';
 import { createMotion, withPhysics, type MotionController } from '@gestures/physics/motion';
 import { hold, pan, tap } from '@gestures/recognizers';
-import { autoMount, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(
-    root,
-    '06 · Inbox List (Swipe-to-Action, Pull-to-Refresh & Multi-Select)',
-    'Swipe actions, pull-to-refresh and multi-select in one list.',
-    {
-      about: 'An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.',
-      gestures: [
-        { name: 'Swipe a row left', how: 'reveal its actions; swipe all the way to archive it' },
-        { name: 'Swipe a row right', how: 'reveal a quick action; opening another row closes the first' },
-        { name: 'Pull down at the top of the list', how: 'refresh, like in Twitter or Instagram: release past the ring to load new messages' },
-        { name: 'Press and hold a row', how: 'start multi-select; then tap rows to add or remove them' },
-        { name: 'Scroll', how: 'drag up or down to move through the list' },
-      ],
-    },
-  );
 
   // frame (clips) > spinner (revealed behind the list) + wrap (the scroller) > list (translated while pulling)
   const frame = el('div', { className: 'inbox-frame', id: 'inbox-frame' });
@@ -39,7 +24,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const list = el('div', { className: 'inbox-list', id: 'inbox-list' });
   wrap.append(list);
   frame.append(spinner, wrap);
-  shell.stage.append(frame);
+  root.append(frame);
 
   const handles: GestureHandle[] = [];
   // motions[0] is the pull-to-refresh motion; row i's motion lives at motions[i + 1].
@@ -56,8 +41,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   const REFRESH_MS = 1200; // simulated network latency
 
   const sync = () => {
-    shell.setStatus(`selected=${selected.size} · archived=${archived.size} · refreshes=${refreshes} · selectMode=${selectMode}`);
-    shell.setState({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
+    setStatus(`selected=${selected.size} · archived=${archived.size} · refreshes=${refreshes} · selectMode=${selectMode}`);
+    report({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
   };
 
   // --- Gestures: outer pull-to-refresh ---
@@ -91,7 +76,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const startRefresh = () => {
     refreshing = true;
     refreshes++;
-    shell.log(`pull-to-refresh #${refreshes}`);
+    log(`pull-to-refresh #${refreshes}`);
     list.style.transition = 'transform 0.25s ease-out';
     spinner.style.transition = 'transform 0.25s ease-out, opacity 0.25s';
     setPull(PTR_HOLD);
@@ -235,7 +220,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           archived.add(i);
           rowWrap.style.display = 'none';
           if (openRowIdx === i) openRowIdx = null;
-          shell.log(`archived row #${i}`);
+          log(`archived row #${i}`);
           sync();
         } else if (Math.abs(s.x) > 10) {
           openRowIdx = i;
@@ -279,7 +264,7 @@ export function mount(root: HTMLElement): DemoCleanup {
               selectMode = true;
               selected.add(i);
               row.dataset['selected'] = 'true';
-              shell.log(`hold -> selectMode on row #${i}`);
+              log(`hold -> selectMode on row #${i}`);
               sync();
             },
           }),
@@ -295,7 +280,7 @@ export function mount(root: HTMLElement): DemoCleanup {
                   row.dataset['selected'] = 'true';
                 }
               } else {
-                shell.log(`open row #${i}`);
+                log(`open row #${i}`);
               }
               sync();
             },

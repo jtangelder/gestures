@@ -13,7 +13,7 @@
 import { attachSurface, exclusive, simultaneous, standardPlugins, type GestureHandle } from '@gestures/dom';
 import { elementProjector } from '@gestures/dom/projectors';
 import { pan, rotate, tap, transform } from '@gestures/recognizers';
-import { autoMount, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 interface StickyNote {
   id: string;
@@ -24,24 +24,13 @@ interface StickyNote {
   editing: boolean;
 }
 
-export function mount(root: HTMLElement): DemoCleanup {
+export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(root, '08 · Infinite Whiteboard & Node Graph', 'An infinite canvas with movable, editable notes.', {
-    about: 'An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once.',
-    gestures: [
-      { name: 'Drag the background', how: 'pan the whiteboard (Hand tool, or Select tool with two fingers)' },
-      { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom the whole board' },
-      { name: 'Twist with two fingers', how: 'rotate a note, or the board when you start on the background' },
-      { name: 'Drag a note', how: 'move it; adding a second finger takes over and moves the whole board instead' },
-      { name: 'Double-tap a note', how: 'edit its text; tap outside or press Esc to finish' },
-      { name: 'Tool button', how: 'switch between Select and Hand' },
-    ],
-  });
 
   const viewport = el('div', { className: 'wb-viewport', id: 'wb-viewport', tabindex: 0 });
   const world = el('div', { className: 'wb-world', id: 'wb-world' });
   viewport.append(world);
-  shell.stage.append(viewport);
+  root.append(viewport);
 
   let tool: 'select' | 'hand' = 'select';
   let cam = { x: 0, y: 0, scale: 1 };
@@ -54,8 +43,8 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   const sync = () => {
     world.style.transform = `translate3d(${cam.x.toFixed(1)}px, ${cam.y.toFixed(1)}px, 0) scale(${cam.scale.toFixed(3)})`;
-    shell.setStatus(`tool=${tool} · cam=(${Math.round(cam.x)},${Math.round(cam.y)}) ${cam.scale.toFixed(2)}×`);
-    shell.setState({ tool, cam: { ...cam }, notes: notes.map((n) => ({ ...n })) });
+    setStatus(`tool=${tool} · cam=(${Math.round(cam.x)},${Math.round(cam.y)}) ${cam.scale.toFixed(2)}×`);
+    report({ tool, cam: { ...cam }, notes: notes.map((n) => ({ ...n })) });
   };
 
   // --- Gestures: canvas (parent Surface) ---
@@ -117,7 +106,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       }
       // Rebuild so pan/rotate are disabled while editing (drags select text instead of moving).
       nodeHandle.update({ gestures: buildNodeGestures() });
-      shell.log(`${note.id} editing=${note.editing}`);
+      log(`${note.id} editing=${note.editing}`);
       sync();
     };
 
@@ -161,7 +150,7 @@ export function mount(root: HTMLElement): DemoCleanup {
             id: `${note.id}-tap`,
             taps: 1,
             onRecognize: () => {
-              shell.log(`selected ${note.id}`);
+              log(`selected ${note.id}`);
             },
           }),
         ),
@@ -203,7 +192,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     for (const u of nodeUpdaters) u();
     sync();
   });
-  shell.controls.append(toolBtn);
+  controls.append(toolBtn);
   sync();
 
   return () => {

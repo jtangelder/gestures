@@ -7,19 +7,143 @@ import { build } from 'esbuild';
 const root = process.cwd();
 const demosDir = resolve(root, 'tests/demos');
 const defaultOutDir = resolve(demosDir, 'dist');
-export const SOURCE_BASE = 'https://github.com/jtangelder/gestures/blob/main/tests/demos';
+const REPO = 'https://github.com/jtangelder/gestures';
+export const SOURCE_BASE = `${REPO}/blob/main/tests/demos`;
 
 export const DEMOS = [
-  { id: '01-photo-lightbox', title: '01 · Photo Lightbox & Cropper', blurb: "Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos." },
-  { id: '02-card-deck', title: '02 · Swipeable Card Deck', blurb: "A Tinder-style card deck: swipe the top card away to like or pass, with the next card revealing as you drag." },
-  { id: '03-kanban-board', title: '03 · Kanban Board', blurb: "A kanban board where cards can be dragged between columns without breaking scrolling." },
-  { id: '04-inking-canvas', title: '04 · Stylus Inking Canvas', blurb: "A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers." },
-  { id: '05-bottom-sheet-drawer', title: '05 · Bottom Sheet & Edge Drawer', blurb: "An app shell with a navigation drawer you pull out from the screen edge and a bottom sheet with three resting heights." },
-  { id: '06-inbox-list', title: '06 · Inbox Swipe-to-Action & PTR', blurb: "An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several." },
-  { id: '07-cad-viewport', title: '07 · 3D Turntable / CAD Viewport', blurb: "A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender." },
-  { id: '08-whiteboard-nodes', title: '08 · Infinite Whiteboard & Nodes', blurb: "An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once." },
-  { id: '09-video-timeline', title: '09 · Video Timeline Scrubber', blurb: "A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube." },
-  { id: '10-audio-mixer', title: '10 · Multi-Touch Audio Mixer', blurb: "A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout." },
+  {
+    id: '01-photo-lightbox',
+    title: '01 · Photo Lightbox & Cropper',
+    subtitle: 'Zoom, pan and swipe through photos with natural momentum.',
+    about: 'Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos.',
+    gestures: [
+      { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom in and out (two fingers on touch, the wheel or a trackpad pinch on desktop)' },
+      { name: 'Drag', how: 'pan around a zoomed-in photo; it glides to a stop and bounces softly at the edges' },
+      { name: 'Double-tap', how: 'zoom into the spot you tapped; double-tap again to zoom back out' },
+      { name: 'Tap, then drag up or down', how: 'one-finger zoom, like in Maps' },
+      { name: 'Single tap', how: 'show or hide the photo caption and controls' },
+      { name: 'Quick horizontal swipe', how: 'jump to the next photo (when not zoomed in)' },
+    ],
+  },
+  {
+    id: '02-card-deck',
+    title: '02 · Swipeable Card Deck',
+    subtitle: 'Swipe cards away like Tinder, with undo.',
+    about: 'A Tinder-style card deck: swipe the top card away to like or pass, with the next card revealing as you drag.',
+    gestures: [
+      { name: 'Drag the card left or right', how: 'it follows your finger and tilts; release past the middle to commit, or let go earlier to snap back' },
+      { name: 'Quick flick', how: 'a fast swipe commits even over a short distance' },
+      { name: 'Like / Nope / Undo buttons', how: 'the same actions without gestures, so the deck stays keyboard and screen-reader friendly' },
+    ],
+  },
+  {
+    id: '03-kanban-board',
+    title: '03 · Kanban Board (Scrollable Columns + Nested Reorder)',
+    subtitle: 'Drag cards between scrolling columns without fighting the scroll.',
+    about: 'A kanban board where cards can be dragged between columns without breaking scrolling.',
+    gestures: [
+      { name: 'Swipe sideways', how: 'scroll the board horizontally' },
+      { name: 'Scroll up or down', how: 'scroll a column normally' },
+      { name: 'Press and hold a card, then drag', how: 'pick it up and move it to another column; the short hold is what separates dragging from scrolling' },
+      { name: 'Edit a card title', how: "type in a card's text field; text selection and the caret still work" },
+    ],
+  },
+  {
+    id: '04-inking-canvas',
+    title: '04 · Stylus Drawing & Inking Canvas',
+    subtitle: 'Draw with a pen while two fingers move the canvas.',
+    about: 'A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers.',
+    gestures: [
+      { name: 'Draw with a pen, mouse or finger', how: 'one contact draws a smooth, pressure-sensitive stroke' },
+      { name: 'Two fingers: pinch, twist and move', how: 'zoom, rotate and pan the canvas instead of drawing' },
+      { name: 'Double-tap with two fingers', how: 'undo the last stroke' },
+      { name: 'Double-tap with three fingers', how: 'redo it' },
+      { name: 'Hover a pen or mouse', how: 'shows a cursor preview before you touch down' },
+      { name: 'Pen-Only Mode button', how: 'ignore finger and palm touches so you can rest your hand on the screen' },
+    ],
+  },
+  {
+    id: '05-bottom-sheet-drawer',
+    title: '05 · Bottom Sheet & Edge Navigation Drawer',
+    subtitle: 'Edge-swipe drawer and a three-height bottom sheet.',
+    about: 'An app shell with a navigation drawer you pull out from the screen edge and a bottom sheet with three resting heights.',
+    gestures: [
+      { name: 'Swipe in from the left edge', how: 'pull out the navigation drawer; it follows the reading direction' },
+      { name: 'Drag the sheet up or down', how: 'it settles at the nearest of three heights, and a flick carries it further' },
+      { name: 'Scroll the list inside the sheet', how: 'scrolls the list first; the sheet only moves once the list reaches its top' },
+      { name: 'Esc or the system Back gesture', how: 'closes the drawer or sheet' },
+      { name: 'Toggle RTL button', how: 'flips the layout to right-to-left; the drawer then comes from the right' },
+    ],
+  },
+  {
+    id: '06-inbox-list',
+    title: '06 · Inbox List (Swipe-to-Action, Pull-to-Refresh & Multi-Select)',
+    subtitle: 'Swipe actions, pull-to-refresh and multi-select in one list.',
+    about: 'An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.',
+    gestures: [
+      { name: 'Swipe a row left', how: 'reveal its actions; swipe all the way to archive it' },
+      { name: 'Swipe a row right', how: 'reveal a quick action; opening another row closes the first' },
+      { name: 'Pull down at the top of the list', how: 'refresh, like in Twitter or Instagram: release past the ring to load new messages' },
+      { name: 'Press and hold a row', how: 'start multi-select; then tap rows to add or remove them' },
+      { name: 'Scroll', how: 'drag up or down to move through the list' },
+    ],
+  },
+  {
+    id: '07-cad-viewport',
+    title: '07 · 3D Turntable / CAD Viewport',
+    subtitle: 'Mouse-button camera controls for a 3D viewport.',
+    about: 'A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender.',
+    gestures: [
+      { name: 'Left-drag', how: 'orbit the model' },
+      { name: 'Middle-drag', how: 'pan the view' },
+      { name: 'Right-drag', how: 'roll the camera; a plain right-click still opens the context menu' },
+      { name: 'Scroll or trackpad pinch', how: 'zoom in and out' },
+      { name: 'Pointer Lock Fly button', how: 'capture the mouse for unlimited movement; press Esc to release' },
+      { name: 'Reset View button', how: 'return to the starting camera' },
+    ],
+  },
+  {
+    id: '08-whiteboard-nodes',
+    title: '08 · Infinite Whiteboard & Node Graph',
+    subtitle: 'An infinite canvas with movable, editable notes.',
+    about: 'An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once.',
+    gestures: [
+      { name: 'Drag the background', how: 'pan the whiteboard (Hand tool, or Select tool with two fingers)' },
+      { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom the whole board' },
+      { name: 'Twist with two fingers', how: 'rotate a note, or the board when you start on the background' },
+      { name: 'Drag a note', how: 'move it; adding a second finger takes over and moves the whole board instead' },
+      { name: 'Double-tap a note', how: 'edit its text; tap outside or press Esc to finish' },
+      { name: 'Tool button', how: 'switch between Select and Hand' },
+    ],
+  },
+  {
+    id: '09-video-timeline',
+    title: '09 · Video Timeline Scrubber & Media Player',
+    subtitle: 'Scrub a timeline, double-tap to seek, hold for 2× speed.',
+    about: 'A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube.',
+    gestures: [
+      { name: 'Drag the timeline', how: 'scrub through the video; flick it and it keeps gliding' },
+      { name: 'Pinch the timeline', how: 'zoom the time scale in and out' },
+      { name: '← / → on the focused timeline', how: 'step back and forward with the keyboard' },
+      { name: 'Double-tap the left or right half of the screen', how: 'skip 10 seconds back or forward' },
+      { name: 'Tap the screen', how: 'play or pause' },
+      { name: 'Press and hold the screen', how: 'play at 2× speed while you hold' },
+    ],
+  },
+  {
+    id: '10-audio-mixer',
+    title: '10 · Multi-Touch Audio Mixer & Dial Console',
+    subtitle: 'Many controls, many fingers, no cross-talk.',
+    about: 'A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout.',
+    gestures: [
+      { name: 'Drag a fader up or down', how: "change that channel's level; the knob above it shows the percentage" },
+      { name: 'Use several fingers', how: 'move different faders at the same time without interfering' },
+      { name: 'Hold Shift while dragging', how: 'fine control for precise adjustments' },
+      { name: 'Drag a dial up or down', how: 'adjust the channel\'s pan (shown as “pan N”)' },
+      { name: 'Double-tap a fader or dial', how: 'reset it to the default' },
+      { name: 'Force-click a dial (Safari on Mac)', how: 'recentre the pan' },
+    ],
+  },
 ];
 
 const alias = {
@@ -40,6 +164,8 @@ const alias = {
 
 const css = readFileSync(resolve(demosDir, 'demos.css'), 'utf8');
 
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
 export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {}) {
   mkdirSync(outDir, { recursive: true });
   for (const demo of DEMOS) {
@@ -53,16 +179,51 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
       alias,
     });
     const js = (res.outputFiles[0]?.text ?? '').replace(/<\/script>/gi, '<\\/script>');
+    const gesturesHtml = demo.gestures.map((g) => `<li><strong>${esc(g.name)}</strong> — ${esc(g.how)}</li>`).join('');
     const html = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${demo.title}</title>
+<title>${esc(demo.title)}</title>
 <style>${css}</style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="${esc(siteHome || 'index.html')}">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>${esc(demo.title)}</h1>
+      <p class="demo-sub">${esc(demo.subtitle)}</p>
+      <a class="demo-source" id="demo-source" href="${SOURCE_BASE}/${demo.id}.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">${esc(demo.about)}</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures">${gesturesHtml}</ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>${js}</script>
 </body>
 </html>`;
@@ -81,10 +242,10 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
 <div id="demo-root">
   <header class="demo-splash">
     <div class="demo-wide demo-topbar">
-      <a class="demo-brand" href="${siteHome || 'index.html'}">@gestures</a>
+      <a class="demo-brand" href="${esc(siteHome || 'index.html')}">@gestures</a>
       <nav class="demo-nav" aria-label="Primary">
-        ${siteHome ? `<a href="${siteHome}">Home</a>` : ''}
-        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        ${siteHome ? `<a href="${esc(siteHome)}">Home</a>` : ''}
+        <a href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
       </nav>
     </div>
     <div class="demo-wide demo-hero">
@@ -96,7 +257,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
   <main class="demo-wide demo-main">
     <ul class="demo-index-list">${DEMOS.map(
       (d) =>
-        `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html"><strong>${d.title}</strong><span class="demo-index-blurb">${d.blurb}</span></a><a class="demo-index-source" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li>`,
+        `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html"><strong>${esc(d.title)}</strong><span class="demo-index-blurb">${esc(d.about)}</span></a><a class="demo-index-source" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li>`,
     ).join('')}</ul>
   </main>
 </div>

@@ -13,25 +13,14 @@ import { MOD_SHIFT } from '@gestures/core';
 import { auditSurface, DomTraceRecorder } from '@gestures/devtools';
 import { attachSurface, forceTouchSensor, simultaneous, standardSensors, type GestureHandle } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
-import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(root, '10 · Multi-Touch Audio Mixer & Dial Console', 'Many controls, many fingers, no cross-talk.', {
-    about: 'A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout.',
-    gestures: [
-      { name: 'Drag a fader up or down', how: "change that channel's level; the knob above it shows the percentage" },
-      { name: 'Use several fingers', how: 'move different faders at the same time without interfering' },
-      { name: 'Hold Shift while dragging', how: 'fine control for precise adjustments' },
-      { name: 'Drag a dial up or down', how: "adjust the channel's pan (shown as “pan N”)" },
-      { name: 'Double-tap a fader or dial', how: 'reset it to the default' },
-      { name: 'Force-click a dial (Safari on Mac)', how: 'recentre the pan' },
-    ],
-  });
 
   const grid = el('div', { className: 'mixer-grid', id: 'mixer-grid' });
   const diag = el('div', { className: 'mixer-diag', id: 'mixer-diag' }, 'Devtools: ready');
-  shell.stage.append(grid, diag);
+  root.append(grid, diag);
 
   // --- Devtools ---
   // Passively records canonical Input Frames under `grid` (zero observer effect on recognition);
@@ -50,8 +39,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   // Cheap render: safe to call from pan onChange (i.e. every pointermove).
   const sync = () => {
     diag.textContent = `Devtools · anomalies=${anomalies.length} · auditWarnings=${warnings.length} · faders=[${faders.map((v) => Math.round(v * 100)).join(', ')}]`;
-    shell.setStatus(`Active mixer · anomalies=${anomalies.length}`);
-    shell.setState({ faders: [...faders], pans: [...pans], anomalies: anomalies.map((a) => a.code), warnings: warnings.map((w) => w.code) });
+    setStatus(`Active mixer · anomalies=${anomalies.length}`);
+    report({ faders: [...faders], pans: [...pans], anomalies: anomalies.map((a) => a.code), warnings: warnings.map((w) => w.code) });
   };
 
   // Expensive diagnostics: auditSurface() reads computed styles and analyze() walks the whole trace, so
@@ -110,7 +99,7 @@ export function mount(root: HTMLElement): DemoCleanup {
             onRecognize: () => {
               faders[idx] = 0.5;
               paintFader();
-              shell.log(`reset ${name} fader -> 50%`);
+              log(`reset ${name} fader -> 50%`);
               runDiagnostics();
             },
           }),
@@ -151,7 +140,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           if (f.kind === 'indirect' && f.modality === 'force' && f.stage === 2) {
             pans[idx] = 0;
             paintDial();
-            shell.log(`force-click reset ${name} dial`);
+            log(`force-click reset ${name} dial`);
             runDiagnostics();
           }
         },

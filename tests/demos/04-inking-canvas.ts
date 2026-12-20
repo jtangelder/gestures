@@ -16,7 +16,7 @@ import { createDelegatedInkBridge } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
 import { OneEuroFilter2D } from '@gestures/physics';
 import { asyncRecognizer, tap, transform, withPalmGuard, type StrokePoint } from '@gestures/recognizers';
-import { autoMount, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 interface InkSegment {
   readonly x0: number;
@@ -27,25 +27,14 @@ interface InkSegment {
   readonly eraser: boolean;
 }
 
-export function mount(root: HTMLElement): DemoCleanup {
+export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(root, '04 · Stylus Drawing & Inking Canvas', 'Draw with a pen while two fingers move the canvas.', {
-    about: 'A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers.',
-    gestures: [
-      { name: 'Draw with a pen, mouse or finger', how: 'one contact draws a smooth, pressure-sensitive stroke' },
-      { name: 'Two fingers: pinch, twist and move', how: 'zoom, rotate and pan the canvas instead of drawing' },
-      { name: 'Double-tap with two fingers', how: 'undo the last stroke' },
-      { name: 'Double-tap with three fingers', how: 'redo it' },
-      { name: 'Hover a pen or mouse', how: 'shows a cursor preview before you touch down' },
-      { name: 'Pen-Only Mode button', how: 'ignore finger and palm touches so you can rest your hand on the screen' },
-    ],
-  });
 
   const wrap = el('div', { className: 'ink-wrap', id: 'ink-wrap' });
   const canvas = el('canvas', { className: 'ink-canvas', id: 'ink-canvas' });
   const cursor = el('div', { className: 'ink-cursor', id: 'ink-cursor' });
   wrap.append(canvas, cursor);
-  shell.stage.append(wrap);
+  root.append(wrap);
 
   const ctx2d = canvas.getContext('2d');
   // Progressive Web Ink API: OS-composited "wet ink" ahead of our canvas paint (no-op where unsupported).
@@ -123,8 +112,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   };
 
   const sync = () => {
-    shell.setStatus(`strokes=${strokes} · undo=${undoCount} · redo=${redoCount} · shapes=${shapeCount} · scale=${cam.scale.toFixed(2)}×`);
-    shell.setState({
+    setStatus(`strokes=${strokes} · undo=${undoCount} · redo=${redoCount} · shapes=${shapeCount} · scale=${cam.scale.toFixed(2)}×`);
+    report({
       penOnly,
       strokes,
       undoCount,
@@ -163,7 +152,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     },
     onRecognize: () => {
       shapeCount++;
-      shell.log('asyncRecognizer -> closed loop');
+      log('asyncRecognizer -> closed loop');
       sync();
     },
   });
@@ -197,7 +186,7 @@ export function mount(root: HTMLElement): DemoCleanup {
               undone.push(popped);
               redraw();
             }
-            shell.log('2F double-tap -> Undo');
+            log('2F double-tap -> Undo');
             sync();
           },
         }),
@@ -211,7 +200,7 @@ export function mount(root: HTMLElement): DemoCleanup {
               history.push(restored);
               redraw();
             }
-            shell.log('3F double-tap -> Redo');
+            log('3F double-tap -> Redo');
             sync();
           },
         }),
@@ -293,7 +282,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     handle.update({ gestures: buildGestures() });
     sync();
   });
-  shell.controls.append(penOnlyBtn);
+  controls.append(penOnlyBtn);
   sync();
 
   return () => {

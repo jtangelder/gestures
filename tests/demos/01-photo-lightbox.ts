@@ -14,7 +14,7 @@ import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
 import { elementProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics, type MotionState } from '@gestures/physics/motion';
 import { quickScale, swipe, tap, transform } from '@gestures/recognizers';
-import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 const PHOTOS = [
   { title: 'Alpine Lake', bg: 'linear-gradient(135deg,#0ea5e9,#6366f1 55%,#ec4899)' },
@@ -22,19 +22,8 @@ const PHOTOS = [
   { title: 'Pine Forest', bg: 'linear-gradient(135deg,#10b981,#0f766e 60%,#1e3a8a)' },
 ];
 
-export function mount(root: HTMLElement): DemoCleanup {
+export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(root, '01 · Photo Lightbox & Cropper', 'Zoom, pan and swipe through photos with natural momentum.', {
-    about: 'Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos.',
-    gestures: [
-      { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom in and out (two fingers on touch, the wheel or a trackpad pinch on desktop)' },
-      { name: 'Drag', how: 'pan around a zoomed-in photo; it glides to a stop and bounces softly at the edges' },
-      { name: 'Double-tap', how: 'zoom into the spot you tapped; double-tap again to zoom back out' },
-      { name: 'Tap, then drag up or down', how: 'one-finger zoom, like in Maps' },
-      { name: 'Single tap', how: 'show or hide the photo caption and controls' },
-      { name: 'Quick horizontal swipe', how: 'jump to the next photo (when not zoomed in)' },
-    ],
-  });
 
   let photoIdx = 0;
   let chromeVisible = true;
@@ -43,12 +32,12 @@ export function mount(root: HTMLElement): DemoCleanup {
   const viewport = el('div', { className: 'lightbox-viewport', id: 'lightbox-viewport', tabindex: 0, 'aria-label': 'Photo viewer' });
   const photo = el('div', { className: 'lightbox-photo', id: 'lightbox-photo' }, PHOTOS[0]?.title ?? '');
   viewport.append(photo);
-  shell.stage.append(viewport);
+  root.append(viewport);
 
   const render = (s: MotionState) => {
     photo.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) scale(${s.scale.toFixed(3)}) rotate(${((s.rotationRad * 180) / Math.PI).toFixed(1)}deg)`;
-    shell.setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} · ${s.scale.toFixed(2)}× · (${Math.round(s.x)}, ${Math.round(s.y)}) · ${s.phase}`);
-    shell.setState({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
+    setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} · ${s.scale.toFixed(2)}× · (${Math.round(s.x)}, ${Math.round(s.y)}) · ${s.phase}`);
+    report({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
   };
 
   // --- Motion (physics) ---
@@ -80,7 +69,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     photo.style.background = item.bg;
     dismissed = false;
     motion.jumpTo({ x: 0, y: 0, scale: 1, rotationRad: 0 });
-    shell.log(`photo -> ${item.title}`);
+    log(`photo -> ${item.title}`);
   };
 
   // --- Gestures ---
@@ -101,7 +90,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           // allowRotate: false — a photo viewer should not tilt.
           transform({ minScale: 0.7, maxScale: 4.5, allowRotate: false }),
           // One-handed zoom: tap, then drag vertically on the second touch.
-          quickScale({ onStart: () => shell.log('quickScale:start') }),
+          quickScale({ onStart: () => log('quickScale:start') }),
         ),
         motion,
       ),
@@ -117,14 +106,14 @@ export function mount(root: HTMLElement): DemoCleanup {
             // photo is centred by grid layout. Reading clientWidth here is fine: a tap is not a hot path.
             const pivot = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
             motion.zoomTo(targetScale, { x: p.x, y: p.y }, pivot);
-            shell.log(`double-tap -> ${targetScale}x`);
+            log(`double-tap -> ${targetScale}x`);
           },
         }),
         tap({
           taps: 1,
           onRecognize: () => {
             chromeVisible = !chromeVisible;
-            shell.log(`single-tap -> chrome=${chromeVisible}`);
+            log(`single-tap -> chrome=${chromeVisible}`);
             render(motion.state);
           },
         }),
@@ -139,7 +128,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           else if (p.direction === 'right') setPhoto(photoIdx - 1);
           else if (p.direction === 'down') {
             dismissed = true;
-            shell.log('swipe-down -> dismiss');
+            log('swipe-down -> dismiss');
             render(motion.state);
           }
         },
@@ -152,7 +141,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const nextBtn = el('button', { id: 'btn-next' }, 'Next photo');
   resetBtn.addEventListener('click', () => setPhoto(0));
   nextBtn.addEventListener('click', () => setPhoto(photoIdx + 1));
-  shell.controls.append(resetBtn, nextBtn);
+  controls.append(resetBtn, nextBtn);
 
   render(motion.state);
 

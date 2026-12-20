@@ -14,24 +14,14 @@ import { attachSurface } from '@gestures/dom';
 import { bindDismiss } from '@gestures/dom/helpers';
 import { createMotion, withPhysics } from '@gestures/physics/motion';
 import { edge, pan } from '@gestures/recognizers';
-import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 const DETENTS = [0, 140, 260] as const; // 0 = full open, 140 = half, 260 = collapsed
 /** Closed drawer offset (px, along the inline axis). */
 const DRAWER_CLOSED_X = -220;
 
-export function mount(root: HTMLElement): DemoCleanup {
+export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(root, '05 · Bottom Sheet & Edge Navigation Drawer', 'Edge-swipe drawer and a three-height bottom sheet.', {
-    about: 'An app shell with a navigation drawer you pull out from the screen edge and a bottom sheet with three resting heights.',
-    gestures: [
-      { name: 'Swipe in from the left edge', how: 'pull out the navigation drawer; it follows the reading direction' },
-      { name: 'Drag the sheet up or down', how: 'it settles at the nearest of three heights, and a flick carries it further' },
-      { name: 'Scroll the list inside the sheet', how: 'scrolls the list first; the sheet only moves once the list reaches its top' },
-      { name: 'Esc or the system Back gesture', how: 'closes the drawer or sheet' },
-      { name: 'Toggle RTL button', how: 'flips the layout to right-to-left; the drawer then comes from the right' },
-    ],
-  });
 
   const stage = el('div', { className: 'shell-stage', id: 'shell-stage' });
   const drawer = el('aside', { className: 'shell-drawer', id: 'shell-drawer' }, el('strong', {}, 'Navigation'), el('p', {}, 'Press Escape to dismiss'));
@@ -41,7 +31,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   for (let i = 1; i <= 18; i++) list.append(el('p', {}, `Sheet item #${i}`));
   sheet.append(grip, list);
   stage.append(drawer, sheet);
-  shell.stage.append(stage);
+  root.append(stage);
 
   let drawerOpen = false;
   let drawerX = DRAWER_CLOSED_X;
@@ -50,8 +40,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   const updateDrawer = () => {
     const sign = rtl ? -1 : 1;
     drawer.style.transform = `translate3d(${(drawerX * sign).toFixed(1)}px, 0, 0)`;
-    shell.setState({ drawerOpen, rtl, sheetY: sheetMotion.state.y, sheetPhase: sheetMotion.state.phase });
-    shell.setStatus(`drawer=${drawerOpen ? 'open' : 'closed'} · sheetY=${Math.round(sheetMotion.state.y)} · dir=${rtl ? 'rtl' : 'ltr'}`);
+    report({ drawerOpen, rtl, sheetY: sheetMotion.state.y, sheetPhase: sheetMotion.state.phase });
+    setStatus(`drawer=${drawerOpen ? 'open' : 'closed'} · sheetY=${Math.round(sheetMotion.state.y)} · dir=${rtl ? 'rtl' : 'ltr'}`);
   };
 
   // --- Motion (physics) ---
@@ -88,7 +78,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       onEnd: () => {
         drawerOpen = drawerX > DRAWER_CLOSED_X / 2;
         drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
-        shell.log(`drawer -> ${drawerOpen ? 'open' : 'closed'}`);
+        log(`drawer -> ${drawerOpen ? 'open' : 'closed'}`);
         updateDrawer();
       },
     }),
@@ -123,11 +113,11 @@ export function mount(root: HTMLElement): DemoCleanup {
     if (drawerOpen) {
       drawerOpen = false;
       drawerX = DRAWER_CLOSED_X;
-      shell.log('dismiss -> closed drawer');
+      log('dismiss -> closed drawer');
       updateDrawer();
     } else if (sheetMotion.state.y < 250) {
       sheetMotion.animateTo({ y: 260 });
-      shell.log('dismiss -> collapsed sheet');
+      log('dismiss -> collapsed sheet');
     }
   });
 
@@ -143,7 +133,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     updateDrawer();
   });
   openSheetBtn.addEventListener('click', () => sheetMotion.animateTo({ y: 140 }));
-  shell.controls.append(rtlBtn, openSheetBtn);
+  controls.append(rtlBtn, openSheetBtn);
 
   sheet.style.transform = `translate3d(0, ${sheetMotion.state.y}px, 0)`;
   updateDrawer();

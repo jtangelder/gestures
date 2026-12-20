@@ -14,7 +14,7 @@ import { attachSurface, rafSchedulePlugin, simultaneous, type GestureHandle } fr
 import { regrabAnimation, releaseAnimation, scrubAnimation } from '@gestures/dom/helpers';
 import { createMotion, withPhysics, type MotionController } from '@gestures/physics/motion';
 import { pan, swipe, tap } from '@gestures/recognizers';
-import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 const ITEMS = ['Card A · Alpine', 'Card B · Canyon', 'Card C · Fjord', 'Card D · Glacier', 'Card E · Oasis'];
 
@@ -25,19 +25,11 @@ const FLY_OUT_X = 360;
 /** Seconds of release velocity added to the current position to project where a flick "would land". */
 const VELOCITY_PROJECTION_S = 0.12;
 
-export function mount(root: HTMLElement): DemoCleanup {
+export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(root, '02 · Swipeable Card Deck', 'Swipe cards away like Tinder, with undo.', {
-    about: 'A Tinder-style card deck: swipe the top card away to like or pass, with the next card revealing as you drag.',
-    gestures: [
-      { name: 'Drag the card left or right', how: 'it follows your finger and tilts; release past the middle to commit, or let go earlier to snap back' },
-      { name: 'Quick flick', how: 'a fast swipe commits even over a short distance' },
-      { name: 'Like / Nope / Undo buttons', how: 'the same actions without gestures, so the deck stays keyboard and screen-reader friendly' },
-    ],
-  });
 
   const stage = el('div', { className: 'deck-stage', id: 'deck-stage' });
-  shell.stage.append(stage);
+  root.append(stage);
 
   let topIdx = 0;
   const decisions: Array<{ card: string; choice: 'like' | 'nope' }> = [];
@@ -46,15 +38,15 @@ export function mount(root: HTMLElement): DemoCleanup {
   let bgAnim: Animation | null = null;
 
   const syncState = () => {
-    shell.setStatus(`Card ${Math.min(topIdx + 1, ITEMS.length)}/${ITEMS.length} · decisions=${decisions.length}`);
-    shell.setState({ topIdx, decisions: [...decisions] });
+    setStatus(`Card ${Math.min(topIdx + 1, ITEMS.length)}/${ITEMS.length} · decisions=${decisions.length}`);
+    report({ topIdx, decisions: [...decisions] });
   };
 
   const commitDecision = (choice: 'like' | 'nope') => {
     const label = ITEMS[topIdx];
     if (!label) return;
     decisions.push({ card: label, choice });
-    shell.log(`${choice.toUpperCase()} -> ${label}`);
+    log(`${choice.toUpperCase()} -> ${label}`);
     topIdx++;
     mountTopCard();
   };
@@ -165,7 +157,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           },
         }),
         // A tap (no movement past slop) inspects the card without disturbing the drag recognizers.
-        tap({ onRecognize: () => shell.log(`inspect ${currentLabel}`) }),
+        tap({ onRecognize: () => log(`inspect ${currentLabel}`) }),
       ),
     });
 
@@ -182,11 +174,11 @@ export function mount(root: HTMLElement): DemoCleanup {
     if (topIdx > 0) {
       topIdx--;
       decisions.pop();
-      shell.log('undo');
+      log('undo');
       mountTopCard();
     }
   });
-  shell.controls.append(nopeBtn, likeBtn, undoBtn);
+  controls.append(nopeBtn, likeBtn, undoBtn);
 
   mountTopCard();
 

@@ -13,26 +13,15 @@ import { attachSurface, hoverSensor, pointerLockSensor, simultaneous, standardPl
 import { requestSmartPointerLock } from '@gestures/dom/helpers';
 import { planarHomographyProjector } from '@gestures/dom/projectors';
 import { pan, pinch } from '@gestures/recognizers';
-import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
-export function mount(root: HTMLElement): DemoCleanup {
+export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(root, '07 · 3D Turntable / CAD Viewport', 'Mouse-button camera controls for a 3D viewport.', {
-    about: 'A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender.',
-    gestures: [
-      { name: 'Left-drag', how: 'orbit the model' },
-      { name: 'Middle-drag', how: 'pan the view' },
-      { name: 'Right-drag', how: 'roll the camera; a plain right-click still opens the context menu' },
-      { name: 'Scroll or trackpad pinch', how: 'zoom in and out' },
-      { name: 'Pointer Lock Fly button', how: 'capture the mouse for unlimited movement; press Esc to release' },
-      { name: 'Reset View button', how: 'return to the starting camera' },
-    ],
-  });
 
   const stage = el('div', { className: 'cad-stage', id: 'cad-stage', tabindex: 0, 'aria-label': '3D viewport' });
   const cube = el('div', { className: 'cad-cube', id: 'cad-cube' }, 'CAD Mesh');
   stage.append(cube);
-  shell.stage.append(stage);
+  root.append(stage);
 
   let yaw = 20;
   let pitch = -15;
@@ -45,10 +34,10 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   const render = () => {
     cube.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${zoom.toFixed(3)}) rotateX(${pitch.toFixed(1)}deg) rotateY(${yaw.toFixed(1)}deg) rotateZ(${roll.toFixed(1)}deg)`;
-    shell.setStatus(
+    setStatus(
       `yaw=${Math.round(yaw)}° pitch=${Math.round(pitch)}° roll=${Math.round(roll)}° pan=(${Math.round(tx)},${Math.round(ty)}) zoom=${zoom.toFixed(2)}×`,
     );
-    shell.setState({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
+    report({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
   };
 
   // `suppressRightDragContextMenu` (below) only cancels the menu that follows a right-button *drag*.
@@ -57,7 +46,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     if (!ev.defaultPrevented) {
       ctxMenuCount++;
       ev.preventDefault();
-      shell.log(`contextmenu preserved #${ctxMenuCount}`);
+      log(`contextmenu preserved #${ctxMenuCount}`);
       render();
     }
   });
@@ -130,7 +119,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const cubeProj = planarHomographyProjector(cube);
   const cubeHandle = attachSurface(cube, {
     projector: cubeProj,
-    gestures: pan({ id: 'cube-face', buttons: [0], onStart: () => shell.log('cube face hit via homography') }),
+    gestures: pan({ id: 'cube-face', buttons: [0], onStart: () => log('cube face hit via homography') }),
   });
 
   // --- Controls ---
@@ -138,7 +127,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const resetBtn = el('button', { id: 'btn-reset' }, 'Reset View');
   // Pointer Lock must be requested from a user gesture; the helper handles browser quirks/fallbacks.
   lockBtn.addEventListener('click', () => {
-    void requestSmartPointerLock(stage).catch(() => shell.log('pointerLock rejected'));
+    void requestSmartPointerLock(stage).catch(() => log('pointerLock rejected'));
   });
   resetBtn.addEventListener('click', () => {
     yaw = 20;
@@ -149,7 +138,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     zoom = 1;
     render();
   });
-  shell.controls.append(lockBtn, resetBtn);
+  controls.append(lockBtn, resetBtn);
   render();
 
   return () => {

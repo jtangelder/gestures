@@ -13,7 +13,7 @@
  */
 import { attachSurface, selectionArbiterPlugin, sequence, viewportStabilizerPlugin, type GestureHandle } from '@gestures/dom';
 import { hold, pan } from '@gestures/recognizers';
-import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 /** Board can scroll this far left (px); 0 is the resting position. */
 const BOARD_MIN_X = -200;
@@ -22,23 +22,9 @@ const COLUMN_WIDTH_PX = 220;
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup ---
-  const shell = mountDemoShell(
-    root,
-    '03 · Kanban Board (Scrollable Columns + Nested Reorder)',
-    'Drag cards between scrolling columns without fighting the scroll.',
-    {
-      about: 'A kanban board where cards can be dragged between columns without breaking scrolling.',
-      gestures: [
-        { name: 'Swipe sideways', how: 'scroll the board horizontally' },
-        { name: 'Scroll up or down', how: 'scroll a column normally' },
-        { name: 'Press and hold a card, then drag', how: 'pick it up and move it to another column; the short hold is what separates dragging from scrolling' },
-        { name: 'Edit a card title', how: "type in a card's text field; text selection and the caret still work" },
-      ],
-    },
-  );
 
   const board = el('div', { className: 'kanban-board', id: 'kanban-board' });
-  shell.stage.append(board);
+  root.append(board);
 
   const cols = ['Todo', 'Doing', 'Done'].map((name, ci) => {
     const col = el('section', { className: 'kanban-col', id: `col-${ci}`, 'data-col': String(ci) }, el('strong', {}, name));
@@ -52,8 +38,8 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   const updateState = () => {
     const layout = cols.map((col) => [...col.querySelectorAll('.kanban-card')].map((n) => n.id));
-    shell.setStatus(`Board x=${Math.round(boardScrollX)} · moves=${moves}`);
-    shell.setState({ boardScrollX, moves, layout });
+    setStatus(`Board x=${Math.round(boardScrollX)} · moves=${moves}`);
+    report({ boardScrollX, moves, layout });
   };
 
   // --- Gestures: outer board ---
@@ -110,7 +96,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           delayMs: 120, // shorter than the 400 ms default: a quick "press to pick up" for a drag handle
           onStart: () => {
             card.dataset['dragging'] = 'true';
-            shell.log(`hold -> grabbed ${id}`);
+            log(`hold -> grabbed ${id}`);
           },
           onCancel: () => {
             delete card.dataset['dragging'];
@@ -137,7 +123,7 @@ export function mount(root: HTMLElement): DemoCleanup {
               // geometry and rebinds sensors/plugins at the new position.
               h.adopt();
               moves++;
-              shell.log(`moved ${id} -> col ${targetCol}`);
+              log(`moved ${id} -> col ${targetCol}`);
             }
             updateState();
           },

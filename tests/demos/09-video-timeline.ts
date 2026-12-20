@@ -13,24 +13,13 @@ import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
 import { contentRectProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics } from '@gestures/physics/motion';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
-import { autoMount, clamp, el, mountDemoShell, type DemoCleanup } from './shared.js';
+import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 /** Intrinsic video width (content px) the screen projector maps pointer coordinates into. */
 const VIDEO_W = 640;
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
-  const shell = mountDemoShell(root, '09 · Video Timeline Scrubber & Media Player', 'Scrub a timeline, double-tap to seek, hold for 2× speed.', {
-    about: 'A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube.',
-    gestures: [
-      { name: 'Drag the timeline', how: 'scrub through the video; flick it and it keeps gliding' },
-      { name: 'Pinch the timeline', how: 'zoom the time scale in and out' },
-      { name: '← / → on the focused timeline', how: 'step back and forward with the keyboard' },
-      { name: 'Double-tap the left or right half of the screen', how: 'skip 10 seconds back or forward' },
-      { name: 'Tap the screen', how: 'play or pause' },
-      { name: 'Press and hold the screen', how: 'play at 2× speed while you hold' },
-    ],
-  });
 
   const wrap = el('div', { className: 'video-wrap', id: 'video-wrap' });
   const screen = el('div', { className: 'video-screen', id: 'video-screen', tabindex: 0, 'aria-label': 'Video player' }, '00:00 / 02:00');
@@ -49,7 +38,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   track.append(playhead);
   bar.append(track);
   wrap.append(screen, bar);
-  shell.stage.append(wrap);
+  root.append(wrap);
 
   const DURATION_S = 120;
   let playing = false;
@@ -76,8 +65,8 @@ export function mount(root: HTMLElement): DemoCleanup {
       playhead.style.left = `${pct.toFixed(2)}%`;
       track.setAttribute('aria-valuenow', String(Math.round(curSec)));
       screen.textContent = `${playing ? '▶' : '⏸'} ${fmt(curSec)} / ${fmt(DURATION_S)} · ${speed}×`;
-      shell.setStatus(`t=${curSec.toFixed(1)}s · ${playing ? 'playing' : 'paused'} · ${speed}× · zoom=${pxPerSec.toFixed(1)}px/s`);
-      shell.setState({ curSec, playing, speed, pxPerSec });
+      setStatus(`t=${curSec.toFixed(1)}s · ${playing ? 'playing' : 'paused'} · ${speed}× · zoom=${pxPerSec.toFixed(1)}px/s`);
+      report({ curSec, playing, speed, pxPerSec });
     },
   });
 
@@ -86,7 +75,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     const curSec = timelineMotion.state.x / pxPerSec;
     const nextSec = clamp(curSec + deltaSec, 0, DURATION_S);
     timelineMotion.jumpTo({ x: nextSec * pxPerSec });
-    shell.log(`seek ${deltaSec > 0 ? '+' : ''}${deltaSec}s -> ${nextSec.toFixed(1)}s`);
+    log(`seek ${deltaSec > 0 ? '+' : ''}${deltaSec}s -> ${nextSec.toFixed(1)}s`);
   };
 
   // --- Gestures: video screen ---
@@ -115,7 +104,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           taps: 1,
           onRecognize: () => {
             playing = !playing;
-            shell.log(playing ? 'play' : 'pause');
+            log(playing ? 'play' : 'pause');
             timelineMotion.jumpTo({ x: timelineMotion.state.x });
           },
         }),
@@ -125,12 +114,12 @@ export function mount(root: HTMLElement): DemoCleanup {
         delayMs: 180,
         onStart: () => {
           speed = 2;
-          shell.log('hold -> 2x speed');
+          log('hold -> 2x speed');
           timelineMotion.jumpTo({ x: timelineMotion.state.x });
         },
         onEnd: () => {
           speed = 1;
-          shell.log('release -> 1x speed');
+          log('release -> 1x speed');
           timelineMotion.jumpTo({ x: timelineMotion.state.x });
         },
         onCancel: () => {
