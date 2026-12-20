@@ -91,6 +91,7 @@ const EPS = 1e-6;
 export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   const { id, explicitId } = makeRecognizerId('pan', options.id);
   let cfg: PanOptions = { ...options };
+  // Chromium Aura/Android uses an 80ms UP stop tolerance for mouse (button-release micro-pause) vs 40ms for touch
   const makeVel = (strategy?: VelocityStrategy) =>
     new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
   let velocity = makeVel(cfg.velocityStrategy);
@@ -198,6 +199,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   ): RecognizerResult<PanPayload> => {
     const physical = Boolean(cfg.physical);
     let [vx, vy] = projectAxis(vel.vx, vel.vy);
+    // 1D anti-whiplash: 2D LSQ dot-product can stay positive via orthogonal drift while the locked axis reversed
     if (modality === 'direct' && ((lockedAxis === 'x' && vx * lastDirX < 0) || (lockedAxis === 'y' && vy * lastDirY < 0))) {
       vx = vy = 0;
     }
@@ -403,15 +405,17 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         const primary = frame.active[0];
         if (primary) ctx.requestCapture(primary.epoch);
       } else if (axis === 'lock' && lockedAxis !== 'both' && cfg.breakoutDistancePx !== undefined) {
+        // Rolling sticky-rail breakout: bound accumulated primary-axis travel by current orthogonal excursion
+        // so a deliberate 90-degree turn after a long 300px pan still breaks out cleanly, while gradual diagonal scrub stays locked.
         const isX = lockedAxis === 'x';
         const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
         railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
         const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
         const orthogonal = Math.abs(dLock);
         if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
-          const off = Math.sign(dLock) * cfg.breakoutDistancePx;
-          if (isX) railOffsetY = lockRawY + off;
-          else railOffsetX = lockRawX + off;
+          const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
+          if (isX) railOffsetY = lockRawY + offset;
+          else railOffsetX = lockRawX + offset;
           lockedAxis = 'both';
         }
       }

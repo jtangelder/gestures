@@ -105,14 +105,14 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
   const elState = getElementState(target);
   const sessions = (elState.sessions ??= new Set());
+  // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline Chrome/Firefox 90)
   let bindingController!: AbortController;
+  // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as HTMLElement).style : null;
   let holdsTouchGuard = false;
   const onTouchMove = (ev: Event) => {
     if (session.isActive && ev.cancelable && !isEditableElement(eventOrigin(ev))) ev.preventDefault();
   };
-
-  const notifySensorSync = () => elState.sync?.forEach((fn) => fn());
 
   /** Manages ref-counted inline `touch-action` (including `!important` restoration) when no policy plugin owns it. */
   const syncAutoTouchAction = (enabled: boolean) => {
@@ -123,36 +123,39 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
       if (wantGuard) target.addEventListener('touchmove', onTouchMove, { passive: false });
       else target.removeEventListener('touchmove', onTouchMove);
     }
-    if (!style || (!enabled && !elState._h?.has(session))) return;
+    if (!style || (!enabled && !elState.autoTouch?.[0].has(session))) return;
     const prop = 'touch-action';
-    const map = (elState._h ??= new Map());
+    const autoTouch = (elState.autoTouch ??= [new Map(), null]);
+    const map = autoTouch[0];
     if (enabled && userTouchActionMode !== 'manual') {
-      if (!map.size) elState._s = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+      if (!map.size) autoTouch[1] = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
       map.set(session, userTouchActionMode);
     } else {
       map.delete(session);
     }
-    const saved = elState._s;
+    const saved = autoTouch[1];
     if (!saved) return;
     let cssMode: Exclude<TouchActionMode, 'manual'> | '' = '';
-    map.forEach((m) => {
-      cssMode = !cssMode || cssMode === m ? m : 'auto';
+    map.forEach((mode) => {
+      cssMode = !cssMode || cssMode === mode ? mode : 'auto';
     });
     const computed =
       map.size && !editable
-        ? computeTouchAction(mergePolicies([...map.keys()].map((s) => s.policy)), cssMode || 'auto')
+        ? computeTouchAction(mergePolicies([...map.keys()].map((heldSession) => heldSession.policy)), cssMode || 'auto')
         : '';
     const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
     if (style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio) {
       if (nextValue) style.setProperty(prop, nextValue, nextPrio);
       else style.removeProperty(prop);
     }
-    if (!map.size) elState._s = null;
+    if (!map.size) autoTouch[1] = null;
   };
+
+  const notifySensors = () => elState.sync?.forEach((fn) => fn());
 
   const syncTouch = () => {
     syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');
-    notifySensorSync();
+    notifySensors();
   };
 
   const session = new GestureSession({
@@ -262,7 +265,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     bindingController.abort();
     sessions.delete(session);
     syncAutoTouchAction(false);
-    notifySensorSync();
+    notifySensors();
     setProjector();
     session.dispose();
   }

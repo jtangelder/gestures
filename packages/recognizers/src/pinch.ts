@@ -267,6 +267,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
           const slop = (cfg.slopPx ?? 8) / Math.max(1, ctx.metrics.visualScale);
           const sSlop = cfg.scaleSlop ?? 0.05;
+          // Require BOTH pixel span change >= slopPx AND scale ratio >= scaleSlop so close-together fingers don't misfire on 2px jitter
           if (Math.abs(snap.span - startSpan) < slop || Math.abs(snap.rmsScale - 1) < sSlop) {
             return { state: 'possible' };
           }

@@ -270,6 +270,8 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
                 shouldPrevent = isHorizSlider || sessionClaims((p) => Boolean(p.claimPanX));
                 break;
               case 'ArrowUp':
+                // WAI-ARIA Slider APG + iOS VoiceOver / Android TalkBack "adjustable" rotor swipes synthesize
+                // ArrowUp/ArrowDown even on horizontal sliders (`pan({ axis: 'x' })`), so route them along X.
                 frame = isHorizSlider
                   ? { kind: 'semantic', action: 'nudge', deltaX: step * increaseSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
                   : { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };

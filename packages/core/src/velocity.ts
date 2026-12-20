@@ -10,7 +10,8 @@ const centralWeight = (ageMs: number): number =>
 
 /**
  * Solves centered least-squares velocity at the newest sample (tRef = times[count - 1]).
- * Downgrades cleanly to linear OLS for count <= 4 and uses squared weights (w_i^2) matching AOSP.
+ * Downgrades cleanly to linear OLS for count <= 4 (3-4 sample quadratic fits ring under capacitive digitizer
+ * quantization) and uses squared weights (w_i^2) matching AOSP `VelocityTracker`.
  */
 function solveLsq(
   times: Float64Array,
@@ -60,7 +61,8 @@ function solveLsq(
   const sx2y = sumX2Y - sumX2 * sumY * invW;
   const sx2x2 = sumX4 - sumX2 * sumX2 * invW;
   const det = sxx * sx2x2 - sxx2 * sxx2;
-  // Dimensionless Cauchy-Schwarz conditioning check (det / (sxx * sx2x2) <= 1e-12) stays scale-invariant at 120-1000 Hz
+  // Dimensionless Cauchy-Schwarz conditioning check (det / (sxx * sx2x2) <= 1e-12): an absolute threshold
+  // underflows on 240-1000 Hz gaming mice & ProMotion coalesced streams where dtSec ~ 1e-3 (sxx * sx2x2 ~ 1e-18).
   const velocity = det <= 1e-12 * sxx * sx2x2 ? linearSlope : (sxy * sx2x2 - sx2y * sxx2) / det;
   return Number.isFinite(velocity) ? velocity : 0;
 }
@@ -138,6 +140,8 @@ export class VelocityEngine {
     const strategy = options.strategy ?? lsq2Restricted();
     const horizonMs = options.horizonMs !== undefined && options.horizonMs > 0 ? options.horizonMs : 100;
     const stopMs = minOr(options.assumeStoppedMs, 0, 40);
+    // Optical mice stop emitting pointermove the instant the hand pauses before releasing the microswitch,
+    // unlike capacitive touchscreens which stream continuous ~8-16ms frames until lift-off.
     const mouseStopMs = minOr(options.mouseLiftGapMs, 0, stopMs);
     const minGapMs = minOr(options.minSampleGapMs, 0, 1);
     const minSpeed = minOr(options.minSpeedPxPerSec, 0, 50);
@@ -173,7 +177,8 @@ export class VelocityEngine {
               reset();
               slot = 0;
             } else if (dt < minGapMs) {
-              // Overwrite in-place only on identical timestamps (1 ms quantization); decimate sub-minGapMs bursts without advancing lastTime
+              // Firefox `privacy.resistFingerprinting` / `reduceTimerPrecision` quantizes `timeStamp` to 1-2ms steps (W7),
+              // collapsing 120-240 Hz coalesced samples onto `dt === 0`; overwrite in-place to avoid singular 0/0 intervals.
               if (dt === 0) {
                 slot = (head - 1) & RING_MASK;
                 ringX[slot] = x;

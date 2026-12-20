@@ -8,8 +8,8 @@ import {
 
 export type WithPhysicsOptions = MotionOptions;
 
-const PHYSICS_CONFIG_TAG: unique symbol = Symbol();
-const AUTO_GET_STATE_TAG: unique symbol = Symbol();
+const PHYSICS_CONFIG_TAG: unique symbol = Symbol('gestures.physicsConfig');
+const AUTO_GET_STATE_TAG: unique symbol = Symbol('gestures.autoMotionGetState');
 
 /** Structural recognizer shape so @gestures/physics stays standalone with zero @gestures/core imports. */
 export interface PhysicsRecognizerLike {
@@ -90,8 +90,9 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   let lastVx = 0;
   let lastVy = 0;
 
+  // Arm all sibling leaves in the subtree so GestureSession's post-cycle maybeResetIdle() does not stop settling animations
   const armIdleReset = () => {
-    for (const t of leaves) preserveReset.add(t);
+    for (const token of leaves) preserveReset.add(token);
   };
 
   const motionGetState = Object.assign(() => motion.state, { [AUTO_GET_STATE_TAG]: true as const });
@@ -101,28 +102,28 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
     leaves.add(leafToken);
     const isQuickScale = inner.kind.endsWith('quick-scale');
     const isTransform = inner.kind === 'transform';
-    const syncTransform = (cfg?: Readonly<Record<string, unknown>>) => {
+    const ensureTransformStateSync = (cfg?: Readonly<Record<string, unknown>>) => {
       if (!isTransform) return;
       const gs = cfg?.['getState'];
       if (gs === undefined || (typeof gs === 'function' && AUTO_GET_STATE_TAG in gs)) {
         inner.updateOptions?.({ ...(cfg ?? {}), getState: motionGetState });
       }
     };
-    syncTransform(inner.config);
+    ensureTransformStateSync(inner.config);
 
     let leafState = 'idle';
     let optsSnapshot = initPhysicsOpts;
     let lastInnerH: PhysicsHandlersLike | undefined;
     let cachedHandlers: PhysicsHandlersLike | undefined;
 
-    const applyPayload = (p?: Record<string, unknown>) => {
-      if (!p) return;
-      const deltaX = isQuickScale ? 0 : numOr(p['deltaX']);
-      const deltaY = isQuickScale ? 0 : numOr(p['deltaY']);
-      const deltaScale = numOr(p['deltaScale'], 1);
-      const deltaRotationRad = numOr(p['deltaRotationRad']);
-      if (typeof p['vx'] === 'number') lastVx = p['vx'];
-      if (typeof p['vy'] === 'number') lastVy = p['vy'];
+    const applyPayload = (payload?: Record<string, unknown>) => {
+      if (!payload) return;
+      const deltaX = isQuickScale ? 0 : numOr(payload['deltaX']);
+      const deltaY = isQuickScale ? 0 : numOr(payload['deltaY']);
+      const deltaScale = numOr(payload['deltaScale'], 1);
+      const deltaRotationRad = numOr(payload['deltaRotationRad']);
+      if (typeof payload['vx'] === 'number') lastVx = payload['vx'];
+      if (typeof payload['vy'] === 'number') lastVy = payload['vy'];
       if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
         motion.move({ deltaX, deltaY, deltaScale, deltaRotationRad });
       }
@@ -139,13 +140,15 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         }
         applyPayload(payload);
       } else if (state === 'changed') {
+        // One-shot semantic actions (keyboard nudge/zoom/rotate/Home/End) emit 'changed' without 'began'/'ended':
+        // preserve running springs across the post-dispatch idle reset and release out of 'dragging' into snap/bound settlement.
         const oneShot = !activeLeaves.has(leafToken);
         if (oneShot) armIdleReset();
         const boundary = payload?.['boundary'];
         if (oneShot && (boundary === 'min' || boundary === 'max')) {
           const inf = boundary === 'min' ? -Infinity : Infinity;
-          const ax = inner.config?.['axis'];
-          motion.animateTo(ax === 'x' ? { x: inf } : ax === 'y' ? { y: inf } : { x: inf, y: inf });
+          const axis = inner.config?.['axis'];
+          motion.animateTo(axis === 'x' ? { x: inf } : axis === 'y' ? { y: inf } : { x: inf, y: inf });
         } else {
           applyPayload(payload);
           if (oneShot && activeLeaves.size === 0) motion.release();
@@ -221,11 +224,11 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           }
           if (nextInner !== undefined) {
             inner.updateOptions?.(nextInner);
-            syncTransform(nextInner);
+            ensureTransformStateSync(nextInner);
           }
         } else {
           inner.updateOptions?.(next);
-          syncTransform(next);
+          ensureTransformStateSync(next);
         }
       },
       onFrame(frame, ctx) {
@@ -253,6 +256,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         leafState = 'idle';
         inner.reset();
         if (preserveReset.delete(leafToken)) return;
+        // Reset outside a gesture termination cycle indicates session dispose/reconfiguration: stop running ticks
         activeLeaves.delete(leafToken);
         motion.stop();
       },

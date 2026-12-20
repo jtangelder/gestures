@@ -1,5 +1,6 @@
 import type {
   DeviceKind,
+  DirectContact,
   GestureEmitState,
   InputFrame,
   ModifierMask,
@@ -80,13 +81,16 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       if (durTimer !== undefined) ctx.cancelTimer(durTimer);
       if (itiTimer !== undefined) ctx.cancelTimer(itiTimer);
     }
-    durTimer = itiTimer = undefined;
+    durTimer = undefined;
+    itiTimer = undefined;
   };
 
   const reset = (ctx?: RecognizerContext) => {
     clearTimers(ctx);
-    tapCount = downTime = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
-    downActive = pendingInterCheck = false;
+    tapCount = 0;
+    downActive = false;
+    pendingInterCheck = false;
+    downTime = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
     lastUpTime = -Infinity;
     streamTrusted = true;
     downByEpoch.clear();
@@ -97,6 +101,9 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     return { state: 'failed' };
   };
 
+  const exceedsSlop = (contacts: readonly DirectContact[], slop: number): boolean =>
+    exceedsOriginLimit(downByEpoch, contacts, slop);
+
   const idleOrPossible = (): RecognizerResult<TapPayload> => ({ state: tapCount > 0 || downActive ? 'possible' : 'idle' });
 
   return {
@@ -105,10 +112,12 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     kind: 'tap',
     get policy() {
       const ptrs = cfg.pointers ?? 1;
+      const taps = cfg.taps ?? 1;
       return {
         minContacts: ptrs,
         claimPinchZoom: ptrs > 1,
-        suppressDoubleTapZoom: (cfg.taps ?? 1) > 1,
+        // Multi-tap surfaces set touch-action: manipulation so iOS Safari drops its 350ms double-tap-to-zoom delay
+        suppressDoubleTapZoom: taps > 1,
       };
     },
     get handlers() {
@@ -147,8 +156,10 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
 
       if (frame.kind !== 'direct') return idleOrPossible();
 
+      // 500ms default accommodates Android Accessibility triple-tap magnification's 250ms OS latency floor
       const maxDur = cfg.maxDurationMs ?? 500;
       const scale = Math.max(1, ctx.metrics.visualScale);
+      // Match Win32 GetDoubleClickTime (500ms mouse), Qt/pen (400ms), and Android/Gecko DOUBLE_TAP_TIMEOUT (300ms touch)
       const maxIti = cfg.maxIntervalMs ?? pickByDevice(deviceKind, 500, 400, 300);
 
       if (frame.phase === 'down') {
@@ -159,16 +170,21 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         if (!first) return { state: 'idle' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const pos = centroidOf(frame.active);
+        // Inter-tap radius: 5px desktop mouse (Win32 SM_CXDOUBLECLK / Qt), 14px pen, 100px touch (Android AOSP DOUBLE_TAP_SLOP)
         const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
-        const tooFar = () => Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop;
+        const tooFarFromLastTap = () => Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop;
         if (!downActive) {
           if (tapCount > 0) {
             if (first.deviceKind !== deviceKind) return fail(ctx);
             const iti = frame.timeStamp - lastUpTime;
-            if (iti < (cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0)) || iti > maxIti) return fail(ctx);
+            // Android AOSP DOUBLE_TAP_MIN_TIME = 40ms filters capacitive lift-off contact bounce on touchscreens,
+            // while high-polling desktop mice legitimately double-click faster and default to 0ms.
+            const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
+            if (iti < minIti || iti > maxIti) return fail(ctx);
             if (targetPtrs === 1 || frame.active.length === targetPtrs) {
-              if (tooFar()) return fail(ctx);
+              if (tooFarFromLastTap()) return fail(ctx);
             } else {
+              // 2-finger landings skew by up to ~100ms: defer centroid comparison until all targetPtrs arrive
               pendingInterCheck = true;
             }
           } else {
@@ -184,7 +200,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
           maxPtrs = Math.max(maxPtrs, frame.active.length);
           if (pendingInterCheck && frame.active.length === targetPtrs) {
             pendingInterCheck = false;
-            if (tooFar()) return fail(ctx);
+            if (tooFarFromLastTap()) return fail(ctx);
           }
         }
         lastX = pos.x;
@@ -197,17 +213,21 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         if (!downActive) return idleOrPossible();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (frame.timeStamp - downTime > maxDur) return fail(ctx);
+        const pos = centroidOf(frame.active);
         if (frame.active.length === maxPtrs) {
-          ({ x: lastX, y: lastY } = centroidOf(frame.active));
+          lastX = pos.x;
+          lastY = pos.y;
         }
-        if (exceedsOriginLimit(downByEpoch, frame.active, defaultSlop(deviceKind, scale, cfg.slopPx))) return fail(ctx);
+        const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+        if (exceedsSlop(frame.active, slop)) return fail(ctx);
         return { state: 'possible' };
       }
 
       if (frame.phase === 'up') {
         if (!downActive) return idleOrPossible();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        if (exceedsOriginLimit(downByEpoch, frame.changed, defaultSlop(deviceKind, scale, cfg.slopPx))) return fail(ctx);
+        const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+        if (exceedsSlop(frame.changed, slop)) return fail(ctx);
         if (targetPtrs === 1) {
           const lifted = frame.changed[0];
           if (lifted) {

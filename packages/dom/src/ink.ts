@@ -52,13 +52,15 @@ export function createDelegatedInkBridge(
     update(event: PointerEvent, color: string, diameterPx: number): boolean {
       if (!presenter || disposed || !event.isTrusted) return false;
       if (presentationArea && !presentationArea.isConnected) return false;
-      // Chromium throws RangeError if diameter <= 0 or non-finite
+      // Blink DelegatedInkTrailPresenter::updateInkTrailStartPoint() throws NotSupportedError whenever !(diameter > 0),
+      // which crashes naive `event.pressure * width` formulas on zero-pressure hover or touch frames.
       const diameter = Number.isFinite(diameterPx) ? Math.max(1, diameterPx) : 1;
       try {
         presenter.updateInkTrailStartPoint(event, { color, diameter });
         return true;
       } catch {
-        // Transient InvalidStateError or CSS color parse error affects only this frame
+        // Do not latch disabled: Chromium can throw transient InvalidStateError before first paint or off-surface
+        // and recovers cleanly on the next pointermove frame.
         return false;
       }
     },

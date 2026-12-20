@@ -105,8 +105,8 @@ export interface MotionOptions {
   readonly onSettle?: (state: MotionState) => void;
 }
 
-export const MOTION_CONTROLLER_TAG: unique symbol = Symbol();
-export const EXPLICIT_REDUCED_MOTION_TAG: unique symbol = Symbol();
+export const MOTION_CONTROLLER_TAG: unique symbol = Symbol('gestures.motionController');
+export const EXPLICIT_REDUCED_MOTION_TAG: unique symbol = Symbol('gestures.explicitReducedMotion');
 
 export interface MotionController {
   readonly [MOTION_CONTROLLER_TAG]: true;
@@ -145,7 +145,11 @@ const MAX_FLING_VEL = 3600;
 const MIN_DECAY_LAUNCH_VEL = 60;
 const DECAY_STOP_VEL = 12;
 const MIN_SCALE_FLOOR = 0.05;
-const ANDROID_EXP = 1 / 0.35;
+const ANDROID_SPLINE_INFLECTION = 0.35;
+const ANDROID_SPLINE_EXP = 1 / ANDROID_SPLINE_INFLECTION;
+const ANDROID_DECAY_SENTINEL = -1;
+const OVERSCROLL_RELEASE_DAMPING = 0.35;
+const WALL_IMPACT_DAMPING = 0.45;
 const AXES: readonly AxisKey[] = ['scale', 'rotationRad', 'x', 'y'];
 
 const isOut = (value: number, bounds?: AxisBounds): boolean =>
@@ -191,10 +195,10 @@ function resolveSpring(opt?: MotionSpringOption): MotionSpringConfig {
   return !opt || opt === 'snappy' ? SPRING_SNAPPY : opt === 'smooth' ? SPRING_SMOOTH : opt === 'bouncy' ? SPRING_BOUNCY : opt;
 }
 
-/** Returns 0 for disabled, -1 for Android spline, or >0 iOS decel rate. */
+/** Returns 0 for disabled, ANDROID_DECAY_SENTINEL (-1) for Android spline, or >0 iOS decel rate. */
 function resolveDecay(opt?: MotionDecayOption): number {
   if (opt === false) return 0;
-  if (opt === 'android') return -1;
+  if (opt === 'android') return ANDROID_DECAY_SENTINEL;
   return opt === 'fast' ? IOS_DECEL_FAST : typeof opt === 'object' && opt !== null ? opt.rate : IOS_DECEL_NORMAL;
 }
 
@@ -436,7 +440,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     if (isOut(current, bounds)) {
       const clampedEdge = clampToBounds(current, bounds);
       const target = snap ? clampToBounds(resolveSnap(snap, clampedEdge, current, v), bounds) : clampedEdge;
-      settleAxisTo(axis, target, v * 0.35, startMs);
+      settleAxisTo(axis, target, v * OVERSCROLL_RELEASE_DAMPING, startMs);
       return;
     }
 
@@ -448,7 +452,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       return;
     }
 
-    // 3. Free coasting with iOS or Android decay (x / y only)
+    // 3. Free coasting with iOS exponential decay or Android OverScroller spline (x / y only)
     if (
       !rate ||
       Math.abs(v) < MIN_DECAY_LAUNCH_VEL ||
@@ -464,6 +468,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       return;
     }
 
+    // Analytical boundary collision time & impact velocity for both Android spline and iOS exponential decay
     let hitBound = 0;
     let hitTimeMs: number | undefined;
     let hitVel = 0;
@@ -475,9 +480,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
           hitTimeMs = 0;
           hitVel = v;
         } else if (delta * spline.distance > 0 && Math.abs(delta) < Math.abs(spline.distance)) {
-          const r = 1 - delta / spline.distance;
-          hitTimeMs = spline.durationMs * (1 - r ** 0.35);
-          hitVel = v * r ** 0.65;
+          const remainingRatio = 1 - delta / spline.distance;
+          hitTimeMs = spline.durationMs * (1 - remainingRatio ** ANDROID_SPLINE_INFLECTION);
+          hitVel = v * remainingRatio ** (1 - ANDROID_SPLINE_INFLECTION);
         }
       } else {
         const hit = decayHitBoundary(current, v, hitBound, rate);
@@ -495,7 +500,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         const elapsedMs = Math.max(0, now - startMs);
         if (hitTimeMs !== undefined && elapsedMs >= hitTimeMs) {
           if (bounce) {
-            startSpring(axis, hitBound, hitBound, hitVel * 0.45, startMs + hitTimeMs, 0);
+            // Critically damped (bounce: 0) wall absorption starting at exact impact time (startMs + hitTimeMs)
+            // so the axis overshoots smoothly past hitBound and returns monotonically without oscillating back inside.
+            startSpring(axis, hitBound, hitBound, hitVel * WALL_IMPACT_DAMPING, startMs + hitTimeMs, 0);
             return Boolean(anims[axis]?.[1](now));
           }
           setAxisRest(axis, hitBound);
@@ -506,9 +513,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
             setAxisRest(axis, current + spline.distance);
             return false;
           }
-          const rem = 1 - elapsedMs / spline.durationMs;
-          pos[axis] = raw[axis] = current + spline.distance * (1 - rem ** ANDROID_EXP);
-          vel[axis] = v * rem ** (ANDROID_EXP - 1);
+          // Monotone power-law OverScroller curve matching initial velocity v (since distance * (1/0.35) / T ≈ v)
+          const remainingTimeRatio = 1 - elapsedMs / spline.durationMs;
+          pos[axis] = raw[axis] = current + spline.distance * (1 - remainingTimeRatio ** ANDROID_SPLINE_EXP);
+          vel[axis] = v * remainingTimeRatio ** (ANDROID_SPLINE_EXP - 1);
           return true;
         }
         const sample = sampleDecay(current, v, elapsedMs, rate);
@@ -593,6 +601,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       clearAnims();
       let vx = velocity.vx ?? 0;
       let vy = velocity.vy ?? 0;
+      // Clamp 2D fling speed Euclideanly so diagonal flings preserve their exact heading angle
       const speed = Math.hypot(vx, vy);
       if (speed > MAX_FLING_VEL) {
         const scale = MAX_FLING_VEL / speed;
@@ -668,16 +677,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       opts = { ...opts, ...next };
       if (!disposed && 'bounds' in next && phase === 'idle') {
         syncOverscroll();
-        let needsSettle = false;
-        const now = ticker.now();
         const b = resolveBounds();
-        for (const axis of AXES) {
-          if (isOut(pos[axis], b?.[axis])) {
-            settleAxisTo(axis, clampTarget(axis, pos[axis], b), 0, now);
-            needsSettle = true;
-          }
-        }
-        if (needsSettle) ensureRunning();
+        if (AXES.some((axis) => isOut(pos[axis], b?.[axis]))) controller.animateTo({});
       }
     },
     stop() {

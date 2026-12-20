@@ -13,7 +13,9 @@ export async function requestSmartPointerLock(target: Element): Promise<void> {
     const res = fn.call(target, { unadjustedMovement: true });
     if (res && typeof (res as Promise<void>).then === 'function') await res;
   } catch (err) {
-    // Cross-realm DOMException check (never rely strictly on instanceof Error across iframes)
+    // Cross-realm DOMException check (never rely strictly on instanceof Error across iframes).
+    // macOS Safari 18.4+ throws NotSupportedError for { unadjustedMovement: true } on built-in trackpads
+    // when no external accessory mouse is attached (WebKit hasAccessoryMousePointingDevice()).
     const name = err && typeof err === 'object' ? (err as { readonly name?: unknown }).name : undefined;
     if (name === 'NotSupportedError') {
       const fallback = fn.call(target);

@@ -188,6 +188,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
             if (!moved) vel.addSample(frame.timeStamp, up.x, up.y);
           }
         } else if (!frozen) {
+          // Freeze velocity clock on the FIRST finger lift of a 2+ finger swipe so >40ms inter-finger lift stagger never zeroes release velocity
           frozen = true;
           freezeTime = frame.timeStamp;
         }
@@ -223,6 +224,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
           const perpVel = horiz ? v.vy : v.vx;
 
           if (Math.abs(perpDisp) > Math.abs(primaryDisp) * tanMax) return { state: 'failed' };
+          // Enforce both displacement cone and release velocity cone so orthogonal end-hooks cannot commit as straight swipes
           if (primaryVel * primaryDisp <= 0 || Math.abs(primaryVel) < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) {
             return { state: 'failed' };
           }

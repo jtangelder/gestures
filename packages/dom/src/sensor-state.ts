@@ -10,8 +10,8 @@ import type {
 } from '@gestures/core';
 
 // Bitmask flags matching @gestures/core MOD_SHIFT | MOD_CTRL | MOD_ALT | MOD_META
-const SHIFT_BIT = 1;
-const CTRL_BIT = 2;
+export const SHIFT_BIT = 1;
+export const CTRL_BIT = 2;
 const ALT_BIT = 4;
 const META_BIT = 8;
 
@@ -43,11 +43,14 @@ export interface ElementSensorState {
   lastPointerUpTime?: number;
   selectionYielded?: boolean;
   captureCallbacks?: Set<(epoch: ContactEpoch) => void>;
+  /** Callbacks notified when attached sessions or policies change on this element (e.g. lazy Safari GestureEvent binding). */
   sync?: Set<() => void>;
   sessions?: Set<GestureSession>;
   shouldInterceptWheel?: ((frame: IndirectScrollFrame | IndirectPinchFrame) => 'intercept' | 'passthrough') | null;
-  _h?: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>;
-  _s?: readonly [value: string, priority: string] | null;
+  autoTouch?: [
+    holders: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>,
+    saved: readonly [value: string, priority: string] | null,
+  ];
 }
 
 const ELEMENT_STATES = /* @__PURE__ */ new WeakMap<Element, ElementSensorState>();
@@ -109,6 +112,7 @@ export function acquireKeyModifiers(doc: Document): readonly [mask: () => number
   if (!tracker) {
     const ac = new AbortController();
     const t: [number, number, AbortController] = [0, 0, ac];
+    // Never fall back to opener globalThis on detached documents
     const win = doc.defaultView;
     const onKey = (ev: Event) => {
       const k = (ev as KeyboardEvent).key;
@@ -160,10 +164,17 @@ export function getLastDocumentTouchTime(doc: Document | null | undefined): numb
   return doc ? (DOC_TOUCH_TIMES.get(doc) ?? -Infinity) : -Infinity;
 }
 
-/** Returns the innermost composed event target across Shadow DOM boundaries. */
+/**
+ * Returns the innermost composed event target across Shadow DOM boundaries.
+ * Must be read synchronously inside the listener because WHATWG DOM clears `composedPath()` to `[]` after dispatch.
+ */
 export const eventOrigin = (ev: Event): EventTarget | null => (ev.composedPath?.()[0] ?? ev.target) as EventTarget | null;
 
-/** Walks the flat DOM tree (slotted -> parentElement -> ShadowRoot.host), safe across realms/iframes. */
+/**
+ * Walks the flat DOM tree (slotted -> parentElement -> ShadowRoot.host).
+ * Uses structural `nodeType` checks rather than `instanceof` because Blink keeps opener prototypes while Gecko
+ * transplants prototypes after `adoptNode()` into Document PiP / same-origin iframes.
+ */
 export function flatParent(el: Element): Element | null {
   const direct = (el as Element & { readonly assignedSlot?: Element | null }).assignedSlot ?? el.parentElement;
   if (direct) return direct;
@@ -181,7 +192,11 @@ export function getDocSelection(doc: Document | null | undefined): Selection | n
   return (doc?.defaultView?.getSelection?.() ?? doc?.getSelection?.() ?? null) as Selection | null;
 }
 
-/** Detects keyboard Enter/Space and screen-reader/assistive-technology synthetic click events. */
+/**
+ * Detects keyboard Enter/Space and screen-reader/assistive-technology synthetic click events.
+ * Checks `ev.buttons === 1` on `click` because Blink's `SimulatedClickCreationScope::kFromAccessibility`
+ * synthesizes VoiceOver/TalkBack clicks with `detail: 1, pointerType: 'mouse', buttons: 1` (unlike real mouse `click` where `buttons === 0`).
+ */
 export function isAssistiveClick(
   ev: MouseEvent & { readonly pointerId?: number; readonly pointerType?: string; readonly mozInputSource?: number },
 ): boolean {
@@ -195,6 +210,7 @@ export function isAssistiveClick(
 /**
  * Cross-realm editable check walking the flat tree from Text/Element targets and honoring
  * `contenteditable="false"` islands, `plaintext-only`, and `inherit`.
+ * Used to keep `touch-action` unrestricted on inputs so Chromium Android (API 34+) stylus handwriting (`kInternalNotWritable`) stays enabled.
  */
 export function isEditableElement(target: EventTarget | null | undefined): boolean {
   for (let cur = resolveElement(target); cur; cur = flatParent(cur)) {

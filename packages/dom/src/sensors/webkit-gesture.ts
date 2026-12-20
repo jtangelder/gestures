@@ -35,7 +35,8 @@ export function webkitGestureSensor(): Sensor<Element> {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
       const win = doc.defaultView;
-      // Check 'GestureEvent' in owner window (NOT 'ongesturestart' and never opener globalThis)
+      // Check 'GestureEvent' in owner window — NEVER 'ongesturestart' in win (WebKit DOMWindow.idl gates
+      // ongesturestart behind Conditional=IOS_GESTURE_EVENTS, making it false on macOS Safari!).
       if (!win || !('GestureEvent' in win)) return;
 
       const elState = getElementState(target);
@@ -52,6 +53,8 @@ export function webkitGestureSensor(): Sensor<Element> {
         !elState.sessions?.size ||
         [...elState.sessions].some((s) => !!(s.policy.requireSafariGesture && !s.policy.preservePinchZoom));
 
+      // Exclude touchscreen gestures document-wide: iOS WKTouchEventsGestureRecognizer synthesizes GestureEvent from
+      // an unordered NSSet (swapping 3+ finger pairs), so multi-touch screens always use PointerEvent geometry instead.
       const hasActiveTouch = (): boolean => (elState.activeTouchCount ?? 0) > 0 || getDocumentTouchCount(doc) > 0;
 
       const emitPinch = (
@@ -102,6 +105,7 @@ export function webkitGestureSensor(): Sensor<Element> {
           if (hasActiveTouch() || !wantsSafariGesture()) return;
           elState.projector?.sync?.();
         } else {
+          // Enforce isTrusted lock-in during active trusted Safari GestureEvent sessions
           if (!active || (sessionTrusted && !event.isTrusted)) return;
           if (!isEnd && hasActiveTouch()) {
             cancelActive(event.timeStamp);
@@ -109,10 +113,16 @@ export function webkitGestureSensor(): Sensor<Element> {
           }
         }
 
+        // Reject out-of-content-rect starts before claiming/preventing native GestureEvent
         const clientX = event.clientX || 0;
         const clientY = event.clientY || 0;
         const projected = elState.projector?.projectPoint(clientX, clientY, !isStart);
         if (isStart && projected === null) return;
+        if (projected) ({ x: lastX, y: lastY } = projected);
+        else if (!elState.projector) {
+          lastX = clientX;
+          lastY = clientY;
+        }
 
         claimedIndirect.add(event);
         if (event.cancelable) event.preventDefault();
@@ -130,16 +140,10 @@ export function webkitGestureSensor(): Sensor<Element> {
 
         const scale = event.scale > 0 ? event.scale : 1;
         const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : 0;
-        const deltaScale = isStart ? 1 : prevScale > 0 ? scale / prevScale : 1;
+        const deltaScale = isStart ? 1 : scale / prevScale;
         const deltaRotationRad = isStart ? 0 : (rotationDeg - prevRotationDeg) * DEG_TO_RAD;
         prevScale = scale;
         prevRotationDeg = rotationDeg;
-
-        if (projected) ({ x: lastX, y: lastY } = projected);
-        else if (!elState.projector) {
-          lastX = clientX;
-          lastY = clientY;
-        }
 
         emitPinch(
           isStart ? 'start' : isEnd ? 'end' : 'move',
@@ -159,6 +163,8 @@ export function webkitGestureSensor(): Sensor<Element> {
         keyMods = null;
       };
 
+      // Only bind { passive: false } gesturestart/change/end when a session actually needs Safari GestureEvent;
+      // binding unconditionally on iOS/iPadOS adds target to WebKit's synchronous touch dispatch regions (W47).
       const syncBinding = () => {
         if (signal.aborted) return;
         const want = wantsSafariGesture();
@@ -166,7 +172,7 @@ export function webkitGestureSensor(): Sensor<Element> {
           listenerAc = new AbortController();
           keyMods = acquireKeyModifiers(doc);
           const opts: AddEventListenerOptions = { passive: false, signal: listenerAc.signal };
-          WEBKIT_GESTURE_EVENTS.forEach((t) => target.addEventListener(t, onGesture, opts));
+          WEBKIT_GESTURE_EVENTS.forEach((eventType) => target.addEventListener(eventType, onGesture, opts));
           bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), listenerAc.signal);
         } else if (!want && listenerAc) {
           cancelActive(docNow(doc));
@@ -182,8 +188,7 @@ export function webkitGestureSensor(): Sensor<Element> {
         () => {
           elState.sync?.delete(syncBinding);
           unbind();
-          if (active) elState.safariGestureActive = false;
-          active = false;
+          if (active) active = elState.safariGestureActive = false;
         },
         { once: true },
       );

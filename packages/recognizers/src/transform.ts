@@ -418,6 +418,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
 
         const first = activeMode === 'none';
         if (first) {
+          // Gate 'possible' -> 'began' on pan/pinch/rotate slop so sub-slop touch jitter never steals sibling tap()/hold(),
+          // then emit full accumulated delta from down on 'began' (no permanent pose subtraction) to preserve INV-8 continuity.
           if (cfg.slopPx !== 0 && !slopBypassed) {
             const vis = Math.max(1, ctx.metrics.visualScale);
             const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);

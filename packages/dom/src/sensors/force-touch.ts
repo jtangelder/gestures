@@ -103,6 +103,7 @@ export function forceTouchSensor(): Sensor<Element> {
           ) {
             return;
           }
+          // Synchronous preventDefault() on webkitmouseforcewillbegin suppresses macOS Safari's native Look Up dictionary popover
           if (ev.cancelable) ev.preventDefault();
         },
         { passive: false, signal: ac.signal },
@@ -153,7 +154,8 @@ export function forceTouchSensor(): Sensor<Element> {
           const ev = raw as WebKitForceEvent;
           if (active && sessionTrusted && !ev.isTrusted) return;
           const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
-          // Ignore bogus webkitForce === 0 spike on MouseForceUp while primary button stays held!
+          // WebKit WebEventConversion.cpp::forceForEvent() hardcodes webkitForce = 0 on MouseForceUp even while the
+          // finger remains depressed in click stage 1 — wait for actual pointerup/mouseup before ending the session.
           if ((ev.webkitForce ?? 0) === 0 && primaryHeld) return;
           if (!active) return;
           if (primaryHeld) {

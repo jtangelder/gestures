@@ -79,6 +79,8 @@ export function feedVelocity(
         lastT = s.timeStamp;
       }
     }
+    // Do NOT append outer (frame.timeStamp, x, y) after coalesced[len - 1]: frame.coalesced already ends
+    // with the latest hardware sample, and VSYNC-resampled outer events repeat those coords at a later timestamp.
   } else {
     vel.addSample(frame.timeStamp, x, y);
   }

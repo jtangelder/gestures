@@ -6,6 +6,8 @@ import type {
   Sensor,
 } from '@gestures/core';
 import {
+  CTRL_BIT,
+  SHIFT_BIT,
   acquireKeyModifiers,
   bindPageVisibilityCancel,
   claimedIndirect,
@@ -22,6 +24,11 @@ export interface TrackpadSensorOptions {
 type NativeMomentumWheelEvent = WheelEvent & {
   readonly momentum?: boolean | 'none' | 'start' | 'update' | 'end';
 };
+
+const MOMENTUM_WINDOW = 4;
+const MOMENTUM_MASK = MOMENTUM_WINDOW - 1;
+const SAFARI_GESTURE_SUPPRESS_MS = 200;
+const DISCRETE_CTRL_WHEEL_PX = 50;
 
 const numOr = (v: number | undefined, fallback: number, allowZero?: boolean): number =>
   v !== undefined && Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) ? v : fallback;
@@ -46,19 +53,18 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const controller = new AbortController();
       const [readKeyMask, releaseKeyMods] = acquireKeyModifiers(doc);
 
-      // Cache page height via ResizeObserver — never force layout reflow inside the wheel handler
+      // Cache page height via ResizeObserver — never force layout reflow inside the wheel handler (W66)
       let cachedPageHeight = win && win.innerHeight > 0 ? win.innerHeight : 800;
       const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver ?? globalThis.ResizeObserver;
-      const resizeObserver =
-        typeof RO === 'function'
-          ? new RO((e) => {
-              const h = e[0]?.contentRect.height;
-              if (h && h > 0) cachedPageHeight = h;
-            })
-          : null;
+      const resizeObserver = RO
+        ? new RO((entries) => {
+            const height = entries[0]?.contentRect.height;
+            if (height && height > 0) cachedPageHeight = height;
+          })
+        : null;
       resizeObserver?.observe(target);
 
-      // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (Chrome Linux guard), else 4-sample ring
+      // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (W31 Chrome Linux guard), else 4-sample ring
       let sawNativeMomentum = false;
       const history = [0, 0, 0, 0];
       let historyLen = 0;
@@ -84,13 +90,16 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const shouldIntercept = (frame: IndirectPinchFrame | IndirectScrollFrame): boolean =>
         elState.shouldInterceptWheel?.(frame) === 'intercept' ||
-        !!(elState.sessions && [...elState.sessions].some((s) => s.shouldInterceptWheel(frame) === 'intercept'));
+        [...(elState.sessions ?? [])].some((s) => s.shouldInterceptWheel(frame) === 'intercept');
 
       const dispatchIndirect = (frame: IndirectPinchFrame | IndirectScrollFrame, nativeEvent: WheelEvent) => {
         if (frame.modality === 'scroll') {
+          // Latch Tick-#1 passthrough so we never hijack an ongoing native compositor scroll mid-stream (W30)
           scrollIntercepted ??= shouldIntercept(frame);
           if (!scrollIntercepted) return;
         }
+        // Once a scroll session is intercepted on Tick #1, keep preventDefault() latched across momentum ticks (W32)
+        // so default pan() (acceptMomentum: false) does not leak inertial ticks into macOS Safari back-swipe navigation.
         if ((frame.modality === 'scroll' && frame.isMomentum) || shouldIntercept(frame)) {
           claimedIndirect.add(nativeEvent);
           if (nativeEvent.cancelable) nativeEvent.preventDefault();
@@ -103,18 +112,23 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const mode = activeMode;
         if (!mode) return;
         const wasPassthrough = mode === 'scroll' && !scrollIntercepted;
-        const isTrusted = sessionTrusted;
-        const scale = cumulativeScale;
-        activeMode = scrollIntercepted = null;
+        activeMode = null;
         historyLen = prevDx = prevDy = 0;
         lethargyMomentum = false;
-        sessionTrusted = true;
-        cumulativeScale = 1;
         if (!wasPassthrough) {
-          const base = { kind: 'indirect' as const, phase, timeStamp, x: lastX, y: lastY, isDiscrete: false, isTrusted, modifiers: 0 };
+          const base = {
+            kind: 'indirect' as const,
+            phase,
+            timeStamp,
+            x: lastX,
+            y: lastY,
+            isDiscrete: false,
+            isTrusted: sessionTrusted,
+            modifiers: 0,
+          };
           sink(
             mode === 'pinch'
-              ? { ...base, modality: 'pinch', deltaScale: 1, scale }
+              ? { ...base, modality: 'pinch', deltaScale: 1, scale: cumulativeScale }
               : { ...base, modality: 'scroll', deltaX: 0, deltaY: 0, isMomentum: false },
           );
         }
@@ -122,9 +136,12 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const classifyMomentum = (event: NativeMomentumWheelEvent, dx: number, dy: number): boolean => {
         const native = event.momentum;
+        // Only latch sawNativeMomentum on truthy non-'none' values: Chromium Linux/Windows reports `momentum === false`
+        // on every wheel tick even during trackpad inertia because only macOS NSEvent populates momentumPhase (W31).
         if (native && native !== 'none') return (sawNativeMomentum = true);
         if (sawNativeMomentum) return false;
 
+        // Direction flip signals fresh user input -> reset deceleration buffer
         if (prevDx * dx + prevDy * dy < 0) {
           historyLen = 0;
           lethargyMomentum = false;
@@ -132,35 +149,48 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         prevDx = dx;
         prevDy = dy;
 
-        const mag = Math.hypot(dx, dy);
+        const magnitude = Math.hypot(dx, dy);
         if (historyLen >= 3) {
-          const p1 = history[(historyPos - 1) & 3] as number;
-          const p2 = history[(historyPos - 2) & 3] as number;
-          const p3 = history[(historyPos - 3) & 3] as number;
-          if (mag > p1 * 1.25 && mag > 4) lethargyMomentum = false;
-          else if (mag > 0 && mag <= p1 + 1.5 && p1 <= p2 + 1.5 && mag + p1 < (p2 + p3) * 0.85) lethargyMomentum = true;
+          const prev1 = history[(historyPos - 1) & MOMENTUM_MASK] as number;
+          const prev2 = history[(historyPos - 2) & MOMENTUM_MASK] as number;
+          const prev3 = history[(historyPos - 3) & MOMENTUM_MASK] as number;
+          if (magnitude > prev1 * 1.25 && magnitude > 4) {
+            lethargyMomentum = false;
+          } else if (
+            // Allow +1.5px adjacent jitter and compare 2-sample smoothed pair against prior pair so OS-quantized integer tails still classify (W51)
+            magnitude > 0 &&
+            magnitude <= prev1 + 1.5 &&
+            prev1 <= prev2 + 1.5 &&
+            magnitude + prev1 < (prev2 + prev3) * 0.85
+          ) {
+            lethargyMomentum = true;
+          }
         }
-        history[historyPos] = mag;
-        historyPos = (historyPos + 1) & 3;
-        if (historyLen < 4) historyLen++;
+        history[historyPos] = magnitude;
+        historyPos = (historyPos + 1) & MOMENTUM_MASK;
+        if (historyLen < MOMENTUM_WINDOW) historyLen++;
         return lethargyMomentum;
       };
 
       const onWheel = (raw: Event) => {
         const event = raw as NativeMomentumWheelEvent;
-        // CRITICAL: Line 1 MUST read deltaMode BEFORE deltaX / deltaY / deltaZ (Firefox unit lock-in)
+        // CRITICAL (W48): Line 1 MUST read `deltaMode` BEFORE `deltaX`/`deltaY`/`deltaZ` — Firefox `WheelEvent::DeltaX()`
+        // (`dom/events/WheelEvent.cpp`) lazily mutates `mDeltaMode` into `DOM_DELTA_PIXEL` if `deltaX` is accessed first!
         const deltaMode = event.deltaMode;
         const rawX = event.deltaX;
         const rawY = event.deltaY;
         if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
+        // Enforce isTrusted lock-in during active trusted wheel/pinch sessions
         if (claimedIndirect.has(event) || (activeMode !== null && sessionTrusted && !event.isTrusted)) return;
 
         const trackedMask = readKeyMask();
         const modifiers = readModifiers(event) | trackedMask;
-        const isCtrl = (modifiers & 2) !== 0;
+        const isCtrl = (modifiers & CTRL_BIT) !== 0;
+        // Suppress Safari 15+ paired `wheel(ctrlKey: true)` double-zoom during & 200ms after native GestureEvent (W49)
         if (
           isCtrl &&
-          (elState.safariGestureActive || event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity) < 200)
+          (elState.safariGestureActive ||
+            event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity) < SAFARI_GESTURE_SUPPRESS_MS)
         ) {
           if (event.cancelable) event.preventDefault();
           return;
@@ -169,11 +199,13 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const scaleUnit = deltaMode === 1 ? pxPerLine : deltaMode === 2 ? cachedPageHeight : 1;
         let deltaX = rawX * scaleUnit;
         let deltaY = rawY * scaleUnit;
+        // Ignore zero-delta ctrl+wheel pings from macOS `smartMagnifyWithEvent` / Chromium `kGesturePinchEnd` (W52)
         if (isCtrl && deltaX === 0 && deltaY === 0) return;
 
         if (activeMode === null) elState.projector?.sync?.();
-        const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
-        const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
+        const clientX = event.clientX || 0;
+        const clientY = event.clientY || 0;
+        // Reject out-of-content-rect wheel starts before preventDefault(); clamp/retain while active
         const projected = elState.projector?.projectPoint(clientX, clientY, activeMode !== null);
         if (projected === null && activeMode === null) return;
         if (projected) ({ x: lastX, y: lastY } = projected);
@@ -188,6 +220,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         if (isFirst) {
           sessionTrusted = event.isTrusted;
           scrollIntercepted = null;
+          cumulativeScale = 1;
         } else {
           sessionTrusted = sessionTrusted && event.isTrusted;
         }
@@ -205,26 +238,25 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         };
 
         if (isCtrl) {
-          const isDiscrete = deltaMode !== 0 || ((trackedMask & 2) !== 0 && Math.abs(deltaY) >= 50);
+          // Physical Ctrl key (tracked via keydown, unlike OS-synthesized trackpad pinch ctrlKey) + >=50px notch = discrete mouse wheel zoom
+          const isDiscrete = deltaMode !== 0 || ((trackedMask & CTRL_BIT) !== 0 && Math.abs(deltaY) >= DISCRETE_CTRL_WHEEL_PX);
           const deltaScale = isDiscrete
             ? deltaY < 0
               ? discreteFactor
               : deltaY > 0
                 ? 1 / discreteFactor
                 : 1
-            : Math.exp(-Math.max(-50, Math.min(50, deltaY)) / 100);
-          if (isFirst) cumulativeScale = 1;
+            : Math.exp(-Math.max(-DISCRETE_CTRL_WHEEL_PX, Math.min(DISCRETE_CTRL_WHEEL_PX, deltaY)) / 100);
           cumulativeScale *= deltaScale;
           dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
         } else {
-          if ((modifiers & 1) !== 0 && deltaX === 0 && deltaY !== 0) {
+          // Normalize desktop & iPadOS Magic Keyboard Shift+Wheel vertical ticks to horizontal scroll before projection (W50)
+          if ((modifiers & SHIFT_BIT) !== 0 && deltaX === 0 && deltaY !== 0) {
             deltaX = deltaY;
             deltaY = 0;
           }
           if (elState.projector) {
-            const pd = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY);
-            deltaX = pd.dx;
-            deltaY = pd.dy;
+            ({ dx: deltaX, dy: deltaY } = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
           }
           const isDiscrete = deltaMode !== 0;
           dispatchIndirect(
