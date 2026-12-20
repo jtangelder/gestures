@@ -7,7 +7,7 @@ import { hold, pan, pinch, rotate, swipe, tap } from '@gestures/recognizers';
 import { resolveFuzzRuns } from './config.js';
 import { GestureOracle } from './oracle.js';
 
-/** Ch. 37 / W04 / T77 opaque pointerId pool (negative, zero, small, int32 max, uint32 max). */
+/** opaque pointerId pool (negative, zero, small, int32 max, uint32 max). */
 const OPAQUE_POINTER_IDS = [-1, 0, 1, 2, 2147483647, 4294967295] as const;
 
 interface TrackedTarget {
@@ -281,7 +281,7 @@ class PointerUpCmd implements fc.Command<DomFuzzModel, DomFuzzReal> {
   }
 }
 
-/** Browser-zeroed pointercancel (clientX: 0, clientY: 0 — Ch. 37 INV-4 / W01). */
+/** Browser-zeroed pointercancel (clientX: 0, clientY: 0 — INV-4). */
 class ZeroedPointerCancelCmd implements fc.Command<DomFuzzModel, DomFuzzReal> {
   constructor(
     readonly pointerId: number,
@@ -431,7 +431,7 @@ class DestroyAndRemountCmd implements fc.Command<DomFuzzModel, DomFuzzReal> {
   }
 }
 
-describe('T41 / T77: Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)', () => {
+describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)', () => {
   const origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
 
   beforeEach(() => {
@@ -461,7 +461,7 @@ describe('T41 / T77: Stateful DOM Model-Checking Fuzzer (12,000+ transitions, IN
     );
     const arbDt = fc.oneof(
       { weight: 6, arbitrary: fc.integer({ min: 1, max: 40 }) },
-      { weight: 2, arbitrary: fc.constant(0) }, // W40 duplicate timestamp
+      { weight: 2, arbitrary: fc.constant(0) }, // duplicate timestamp
       { weight: 1, arbitrary: fc.integer({ min: 45, max: 320 }) },
     );
 
@@ -533,7 +533,7 @@ describe('T41 / T77: Stateful DOM Model-Checking Fuzzer (12,000+ transitions, IN
               this.handle.dispose();
               this.handle = null;
             }
-            // Flush any pending setTimeout(0) W96 click-suppressor disarm timer
+            // Flush any pending setTimeout(0) click-suppressor disarm timer
             vi.advanceTimersByTime(10);
             oracle.markDisposed();
           },
@@ -640,7 +640,7 @@ describe('T41 / T77: Stateful DOM Model-Checking Fuzzer (12,000+ transitions, IN
       { numRuns: runs },
     );
 
-    // Non-vacuous volume check: default runs drive >= 12,000 stateful DOM transitions (Ch. 37 T41)
+    // Non-vacuous volume check: default runs drive >= 12,000 stateful DOM transitions
     if (!process.env['FUZZ_RUNS']) {
       expect(totalTransitions).toBeGreaterThanOrEqual(12_000);
     }

@@ -7,7 +7,7 @@ import { getElementState } from '../src/sensor-state.js';
 
 const sid = (n: number): SurfaceId => n as SurfaceId;
 
-describe('Document Coordinator (Task 12: T51)', () => {
+describe('Document Coordinator', () => {
   it('shares singleton per ownerDocument, caps epochs at 64, yields boundary to ancestor, and releases barriers on dispose', () => {
     const coord = getDocumentCoordinator(document);
     expect(getDocumentCoordinator(document)).toBe(coord);
@@ -46,7 +46,7 @@ describe('Document Coordinator (Task 12: T51)', () => {
     expect(coord.claim(ep2, sid(1), { minContacts: 2 })).toBe('claimed');
     expect(log).toContain('child:preempt');
 
-    // T51: Barrier auto-releases when peer disposes mid-gesture
+    // Barrier auto-releases when peer disposes mid-gesture
     const ep3 = asContactEpoch(3);
     coord.registerBarrier(ep3, sid(1));
     expect(coord.claim(ep3, sid(2))).toBe('waiting-barrier');
@@ -64,8 +64,8 @@ describe('Document Coordinator (Task 12: T51)', () => {
   });
 });
 
-describe('Ref-Counted SurfacePolicy (Task 13: T36, T37, T47, T53)', () => {
-  it('computes strict minimal touch-action lattice without W20/W23 traps', () => {
+describe('Ref-Counted SurfacePolicy', () => {
+  it('computes strict minimal touch-action lattice without directional or standalone pinch-zoom traps', () => {
     expect(computeTouchAction({ claimPanX: true })).toBe('pan-y');
     expect(computeTouchAction({ claimPanX: true, preservePinchZoom: true })).toBe('pan-y pinch-zoom');
     expect(computeTouchAction({ claimPanY: true })).toBe('pan-x');
@@ -75,7 +75,7 @@ describe('Ref-Counted SurfacePolicy (Task 13: T36, T37, T47, T53)', () => {
     expect(computeTouchAction({})).toBe('');
   });
 
-  it('T53: ref-counts overlapping leases and restores exact original inline style + !important priority at 1->0', () => {
+  it('ref-counts overlapping leases and restores exact original inline style + !important priority at 1->0', () => {
     const el = document.createElement('div');
     el.style.setProperty('touch-action', 'manipulation', 'important');
     document.body.appendChild(el);

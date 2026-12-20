@@ -50,7 +50,7 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   await expect(page.locator('#payloadCode')).toContainText('"totalX"');
   await page.mouse.up();
 
-  // 3. Child Button click & Popover light-dismiss preserved by deferred setPointerCapture (W72)
+  // 3. Child Button click & Popover light-dismiss preserved by deferred setPointerCapture
   await page.locator('#childButton').click();
   await expect(page.locator('#childClickCount')).toHaveText('1');
 
@@ -76,7 +76,7 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   const cxCard = Math.round((cardBox?.x ?? 0) + (cardBox?.width ?? 100) * 0.5);
   const cyCard = Math.round((cardBox?.y ?? 0) + (cardBox?.height ?? 20) * 0.5);
 
-  // Use deterministic CDP virtual timestamps so trace snapshots cannot inject >40ms velocity stalls (Ch. 37 §38.1.3)
+  // Use deterministic CDP virtual timestamps so trace snapshots cannot inject >40ms velocity stalls
   let tSec = Date.now() / 1000;
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',

@@ -55,7 +55,7 @@ export async function getGesturesBrowserBundle(): Promise<string> {
   return cachedBundle;
 }
 
-/** Enables Chromium CDP multi-touch emulation with up to `maxTouchPoints` simultaneous touches (Ch. 37 §38.2). */
+/** Enables Chromium CDP multi-touch emulation with up to `maxTouchPoints` simultaneous touches. */
 export async function enableCdpTouch(cdp: CDPSession, maxTouchPoints = 5): Promise<void> {
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints });
 }

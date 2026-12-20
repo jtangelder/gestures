@@ -29,7 +29,7 @@ function makePointerEvent(
   return ev;
 }
 
-describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T33)', () => {
+describe('DocumentDispatcher & BrowserPointerSensor', () => {
   it('lazily binds document/window listeners ONLY while contacts > 0 and aborts cleanly at 0', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
@@ -53,7 +53,7 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     el.remove();
   });
 
-  it('T02 & CB-10: preserves non-primary finger-walking and purges all leaked touches of same deviceKind on fresh primary down', () => {
+  it('preserves non-primary finger-walking and purges all leaked touches of same deviceKind on fresh primary down', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -79,7 +79,7 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     el.remove();
   });
 
-  it('T03 & W01: synthesizes terminal cancel/lostpointercapture coords from last valid sample (never 0,0) and defaults altitudeAngle to pi/2', () => {
+  it('synthesizes terminal cancel/lostpointercapture coords from last valid sample (never 0,0) and defaults altitudeAngle to pi/2', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -173,7 +173,7 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     expect(frames.at(-1)?.phase).toBe('move');
     expect(frames.at(-1)?.active).toHaveLength(1);
 
-    // Subsequent lostpointercapture on a DETACHED child DOES reap/cancel (W5)
+    // Subsequent lostpointercapture on a DETACHED child DOES reap/cancel
     child.remove();
     const detachedLpc = makePointerEvent('lostpointercapture', { pointerId: 5, pointerType: 'touch', clientX: 0, clientY: 0 });
     Object.defineProperties(detachedLpc, { target: { value: child }, isTrusted: { value: true } });

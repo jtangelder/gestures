@@ -55,7 +55,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     };
 
     // Bind on `target.ownerDocument` (capture phase) rather than `target`: per UI Events / Blink
-    // `MouseEventManager::DispatchMouseClickIfNeeded` (W96), when a drag starts inside `target` and releases
+    // `MouseEventManager::DispatchMouseClickIfNeeded`, when a drag starts inside `target` and releases
     // outside `target`, the UA synthesizes `click` on their lowest common ancestor (e.g. a wrapping `<a href>`),
     // which never traverses `target`!
     target.ownerDocument.addEventListener(

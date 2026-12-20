@@ -53,7 +53,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const controller = new AbortController();
       const [readKeyMask, releaseKeyMods] = acquireKeyModifiers(doc);
 
-      // Cache page height via ResizeObserver — never force layout reflow inside the wheel handler (W66)
+      // Cache page height via ResizeObserver — never force layout reflow inside the wheel handler
       let cachedPageHeight = win && win.innerHeight > 0 ? win.innerHeight : 800;
       const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver ?? globalThis.ResizeObserver;
       const resizeObserver = RO
@@ -64,7 +64,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         : null;
       resizeObserver?.observe(target);
 
-      // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (W31 Chrome Linux guard), else 4-sample ring
+      // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (guarded against Chromium Linux false), else 4-sample ring
       let sawNativeMomentum = false;
       const history = [0, 0, 0, 0];
       let historyLen = 0;
@@ -94,11 +94,11 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const dispatchIndirect = (frame: IndirectPinchFrame | IndirectScrollFrame, nativeEvent: WheelEvent) => {
         if (frame.modality === 'scroll') {
-          // Latch Tick-#1 passthrough so we never hijack an ongoing native compositor scroll mid-stream (W30)
+          // Latch Tick-#1 passthrough so we never hijack an ongoing native compositor scroll mid-stream
           scrollIntercepted ??= shouldIntercept(frame);
           if (!scrollIntercepted) return;
         }
-        // Once a scroll session is intercepted on Tick #1, keep preventDefault() latched across momentum ticks (W32)
+        // Once a scroll session is intercepted on Tick #1, keep preventDefault() latched across momentum ticks
         // so default pan() (acceptMomentum: false) does not leak inertial ticks into macOS Safari back-swipe navigation.
         if ((frame.modality === 'scroll' && frame.isMomentum) || shouldIntercept(frame)) {
           claimedIndirect.add(nativeEvent);
@@ -137,7 +137,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const classifyMomentum = (event: NativeMomentumWheelEvent, dx: number, dy: number): boolean => {
         const native = event.momentum;
         // Only latch sawNativeMomentum on truthy non-'none' values: Chromium Linux/Windows reports `momentum === false`
-        // on every wheel tick even during trackpad inertia because only macOS NSEvent populates momentumPhase (W31).
+        // on every wheel tick even during trackpad inertia because only macOS NSEvent populates momentumPhase.
         if (native && native !== 'none') return (sawNativeMomentum = true);
         if (sawNativeMomentum) return false;
 
@@ -157,7 +157,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           if (magnitude > prev1 * 1.25 && magnitude > 4) {
             lethargyMomentum = false;
           } else if (
-            // Allow +1.5px adjacent jitter and compare 2-sample smoothed pair against prior pair so OS-quantized integer tails still classify (W51)
+            // Allow +1.5px adjacent jitter and compare 2-sample smoothed pair against prior pair so OS-quantized integer tails still classify
             magnitude > 0 &&
             magnitude <= prev1 + 1.5 &&
             prev1 <= prev2 + 1.5 &&
@@ -174,7 +174,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const onWheel = (raw: Event) => {
         const event = raw as NativeMomentumWheelEvent;
-        // CRITICAL (W48): Line 1 MUST read `deltaMode` BEFORE `deltaX`/`deltaY`/`deltaZ` — Firefox `WheelEvent::DeltaX()`
+        // CRITICAL: Line 1 MUST read `deltaMode` BEFORE `deltaX`/`deltaY`/`deltaZ` — Firefox `WheelEvent::DeltaX()`
         // (`dom/events/WheelEvent.cpp`) lazily mutates `mDeltaMode` into `DOM_DELTA_PIXEL` if `deltaX` is accessed first!
         const deltaMode = event.deltaMode;
         const rawX = event.deltaX;
@@ -186,7 +186,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const trackedMask = readKeyMask();
         const modifiers = readModifiers(event) | trackedMask;
         const isCtrl = (modifiers & CTRL_BIT) !== 0;
-        // Suppress Safari 15+ paired `wheel(ctrlKey: true)` double-zoom during & 200ms after native GestureEvent (W49)
+        // Suppress Safari 15+ paired `wheel(ctrlKey: true)` double-zoom during & 200ms after native GestureEvent
         if (
           isCtrl &&
           (elState.safariGestureActive ||
@@ -199,7 +199,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const scaleUnit = deltaMode === 1 ? pxPerLine : deltaMode === 2 ? cachedPageHeight : 1;
         let deltaX = rawX * scaleUnit;
         let deltaY = rawY * scaleUnit;
-        // Ignore zero-delta ctrl+wheel pings from macOS `smartMagnifyWithEvent` / Chromium `kGesturePinchEnd` (W52)
+        // Ignore zero-delta ctrl+wheel pings from macOS `smartMagnifyWithEvent` / Chromium `kGesturePinchEnd`
         if (isCtrl && deltaX === 0 && deltaY === 0) return;
 
         if (activeMode === null) elState.projector?.sync?.();
@@ -250,7 +250,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           cumulativeScale *= deltaScale;
           dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
         } else {
-          // Normalize desktop & iPadOS Magic Keyboard Shift+Wheel vertical ticks to horizontal scroll before projection (W50)
+          // Normalize desktop & iPadOS Magic Keyboard Shift+Wheel vertical ticks to horizontal scroll before projection
           if ((modifiers & SHIFT_BIT) !== 0 && deltaX === 0 && deltaY !== 0) {
             deltaX = deltaY;
             deltaY = 0;

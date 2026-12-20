@@ -116,7 +116,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
     el.remove();
   });
 
-  it('cancels cleanly when an uncaptured mouse button is released outside the window and re-enters with buttons === 0 (W7)', () => {
+  it('cancels cleanly when an uncaptured mouse button is released outside the window and re-enters with buttons === 0', () => {
     vi.useFakeTimers();
     try {
       const el = document.createElement('div');
@@ -255,7 +255,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
       el.dispatchEvent(wheelEv({ deltaY: 40, ctrlKey: false, timeStamp: 80 }));
       expect(panSamples.some((s) => s.dy < 0)).toBe(true);
 
-      // 3. Shift+Wheel converts vertical wheel into horizontal pan delta (W98)
+      // 3. Shift+Wheel converts vertical wheel into horizontal pan delta
       panSamples.length = 0;
       el.dispatchEvent(wheelEv({ deltaX: 0, deltaY: 50, shiftKey: true, timeStamp: 120 }));
       expect(panSamples.some((s) => Math.abs(s.dx) > 0 && s.dy === 0)).toBe(true);

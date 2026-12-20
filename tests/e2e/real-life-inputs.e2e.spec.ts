@@ -286,7 +286,7 @@ test('interactive <input> text selection and child <button> touch tap vs drag in
     });
   });
 
-  // 1. Mouse drag across <input> selects text inside <input> and MUST NOT trigger card pan (W108)
+  // 1. Mouse drag across <input> selects text inside <input> and MUST NOT trigger card pan
   const fieldBox = await page.locator('#field').boundingBox();
   if (!fieldBox) throw new Error('missing field box');
   await page.mouse.move(fieldBox.x + 12, fieldBox.y + fieldBox.height / 2);

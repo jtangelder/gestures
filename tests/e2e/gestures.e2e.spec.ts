@@ -99,7 +99,7 @@ test('CDP multi-touch pinch recognizes real trusted 2-finger spread with touch-a
   expect(trusted.every(Boolean)).toBe(true);
 });
 
-test('W72: deferred setPointerCapture preserves child <button> click and popover="auto" light-dismiss', async ({ page }) => {
+test('deferred setPointerCapture preserves child <button> click and popover="auto" light-dismiss', async ({ page }) => {
   await page.setContent(`
     <div id="surface" style="width:400px;height:300px;">
       <button id="btn" type="button" style="width:100px;height:40px;">Click me</button>
@@ -135,7 +135,7 @@ test('W72: deferred setPointerCapture preserves child <button> click and popover
   expect(res.popOpen).toBe(false);
 });
 
-test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom and real planarHomographyProjector(el) inverts CSS 3D transform (T48, T50)', async ({ page }) => {
+test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom and real planarHomographyProjector(el) inverts CSS 3D transform', async ({ page }) => {
   await page.setContent(`
     <div id="host" style="zoom:2;"></div>
     <div id="stage3d" style="width:200px;height:200px;margin:80px;transform:perspective(600px) rotateY(25deg) scale(1.2);transform-origin:center;background:#ddd;"></div>
@@ -180,7 +180,7 @@ test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom an
   expect((localPt.rightPt?.x ?? 0)).toBeGreaterThan(localPt.center?.x ?? 999);
 });
 
-test('T46: popover drag-out light-dismiss & cross-iframe pointer capture continuity', async ({ page }) => {
+test('popover drag-out light-dismiss & cross-iframe pointer capture continuity', async ({ page }) => {
   await page.setContent(`
     <div id="surface" style="width:420px;height:260px;background:#f4f4f5;position:relative;">
       <div id="pop" popover="auto" style="width:120px;height:60px;">Open popover</div>
@@ -246,7 +246,7 @@ test('T46: popover drag-out light-dismiss & cross-iframe pointer capture continu
   expect(res.panMaxX).toBeGreaterThan(200);
 });
 
-test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and zero forced style/layout in LoAF across dirty-DOM moves, mid-drag scroll, and pointerup', async ({ page }) => {
+test('1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and zero forced style/layout in LoAF across dirty-DOM moves, mid-drag scroll, and pointerup', async ({ page }) => {
   await page.setContent(`<div id="surface" style="width:600px;height:400px;will-change:transform;"></div>`);
   await page.addScriptTag({ content: bundleJs });
 
@@ -399,7 +399,7 @@ test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and
         const frameStart = performance.now();
         for (let step = 1; step <= 20; step++) {
           if (step === 10) {
-            // Exercise viewportMetricsPlugin's mid-gesture scroll dirty flag prior to pointerup (CB-03)
+            // Exercise viewportMetricsPlugin's mid-gesture scroll dirty flag prior to pointerup
             document.dispatchEvent(new Event('scroll'));
           }
           document.dispatchEvent(

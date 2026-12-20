@@ -122,7 +122,7 @@ describe('@gestures/recognizers audit regressions', () => {
     const f2 = pt(100, 0, 0, 2);
     s.dispatch(df('down', 0, [f1, f2]));
     s.dispatch(df('move', 16, [pt(20, 0, 16, 1), pt(120, 0, 16, 2)]));
-    // Partial cancel drops f2 while f1 survives -> pan stays active (W19)
+    // Partial cancel drops f2 while f1 survives -> pan stays active
     s.dispatch(df('cancel', 32, [pt(20, 0, 32, 1)], [pt(120, 0, 32, 2)]));
     expect(events).not.toContain('cancel');
     expect(s.isActive).toBe(true);

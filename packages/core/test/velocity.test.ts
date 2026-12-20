@@ -25,8 +25,8 @@ describe('ClockScheduler (ManualClock)', () => {
   });
 });
 
-describe('VelocityEngine (T28–T32, T35)', () => {
-  it('T28: estimates constant 1000 px/s across 60, 120, and 240 Hz for all strategies', () => {
+describe('VelocityEngine', () => {
+  it('estimates constant 1000 px/s across 60, 120, and 240 Hz for all strategies', () => {
     for (const strategy of [lsq2Restricted(), impulse(), wlsq2Central()]) {
       for (const hz of [60, 120, 240]) {
         const dt = 1000 / hz;
@@ -43,7 +43,7 @@ describe('VelocityEngine (T28–T32, T35)', () => {
     }
   });
 
-  it('T29: handles duplicate timestamps (dt === 0) without NaN or Infinity', () => {
+  it('handles duplicate timestamps (dt === 0) without NaN or Infinity', () => {
     for (const strategy of [lsq2Restricted(), impulse(), wlsq2Central()]) {
       const tracker = new VelocityEngine({ strategy });
       tracker.addSample(10, 0, 0);
@@ -58,7 +58,7 @@ describe('VelocityEngine (T28–T32, T35)', () => {
     }
   });
 
-  it('T30: resets velocity to 0 after pausing > 40 ms before pointerup', () => {
+  it('resets velocity to 0 after pausing > 40 ms before pointerup', () => {
     const tracker = new VelocityEngine({ strategy: lsq2Restricted() });
     for (let i = 0; i < 6; i++) {
       tracker.addSample(i * 10, i * 10, 0);
@@ -83,7 +83,7 @@ describe('VelocityEngine (T28–T32, T35)', () => {
     expect(v.vx).toBeCloseTo(1000, -1);
   });
 
-  it('T31: discards capacitive lift-off peel on endSample so fling direction never flips', () => {
+  it('discards capacitive lift-off peel on endSample so fling direction never flips', () => {
     const tracker = new VelocityEngine({ strategy: lsq2Restricted() });
     for (let i = 0; i < 8; i++) {
       tracker.addSample(i * 8, i * 8, 0); // +1000 px/s
@@ -107,7 +107,7 @@ describe('VelocityEngine (T28–T32, T35)', () => {
     expect(v.vx).toBeGreaterThanOrEqual(0);
   });
 
-  it('T35: ignores non-monotonic negative timestamps safely', () => {
+  it('ignores non-monotonic negative timestamps safely', () => {
     const tracker = new VelocityEngine({ strategy: impulse() });
     tracker.addSample(100, 0, 0);
     tracker.addSample(110, 10, 0);

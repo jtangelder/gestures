@@ -25,7 +25,7 @@ const WEBKIT_GESTURE_EVENTS = ['gesturestart', 'gesturechange', 'gestureend'] as
 
 /**
  * Safari macOS/iPadOS trackpad GestureEvent sensor with lazy `{ passive: false }` binding (avoids
- * iOS `W47` sync touch IPC on non-pinch surfaces), document-wide touchscreen exclusion, key-tracked
+ * iOS WebKit synchronous touch IPC on non-pinch surfaces), document-wide touchscreen exclusion, key-tracked
  * modifiers, blur cleanup, and paired wheel double-zoom suppression.
  */
 export function webkitGestureSensor(): Sensor<Element> {
@@ -164,7 +164,7 @@ export function webkitGestureSensor(): Sensor<Element> {
       };
 
       // Only bind { passive: false } gesturestart/change/end when a session actually needs Safari GestureEvent;
-      // binding unconditionally on iOS/iPadOS adds target to WebKit's synchronous touch dispatch regions (W47).
+      // binding unconditionally on iOS/iPadOS adds target to WebKit's synchronous touch dispatch regions.
       const syncBinding = () => {
         if (signal.aborted) return;
         const want = wantsSafariGesture();

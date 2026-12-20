@@ -63,7 +63,7 @@ export function createViewportKeyboardStabilizer(
 
   const ac = new AbortController();
   // Under pinch-zoom (`vv.scale > 1`), WebKit `VisualViewport::height()` and Blink `DOMVisualViewport::height()`
-  // divide visual height by `pageScaleFactor` (W112); multiplying by `scale` recovers layout-equivalent visual dimensions.
+  // divide visual height by `pageScaleFactor`; multiplying by `scale` recovers layout-equivalent visual dimensions.
   const effectiveVvWidth = (v: VisualViewport): number => v.width * (v.scale > 0 ? v.scale : 1);
   const effectiveVvHeight = (v: VisualViewport): number => v.height * (v.scale > 0 ? v.scale : 1);
 
@@ -111,7 +111,7 @@ export function createViewportKeyboardStabilizer(
     const effWidth = effectiveVvWidth(vv);
     const effHeight = effectiveVvHeight(vv);
     // Portrait <-> landscape rotation swaps physical axes; iOS Safari often dispatches `visualViewport.resize`
-    // before legacy `orientationchange`, so reset baselineHeight whenever width changes axis (W113).
+    // before legacy `orientationchange`, so reset baselineHeight whenever width changes axis.
     if (Math.abs(effWidth - baselineWidth) > ORIENTATION_AXIS_CHANGE_PX) {
       baselineWidth = effWidth;
       baselineHeight = effHeight;
@@ -227,7 +227,7 @@ export function viewportStabilizerPlugin(options: Omit<ViewportStabilizerOptions
       onChange(next) {
         if (tracking) {
           // PointerEvent.clientX/Y are layout-viewport coords (`clientY = visualY + vv.offsetTop`, Blink
-          // BrowserControlsOffsetManager / iOS dynamic toolbar W111): when `offsetTop` shifts +80 mid-drag, a
+          // BrowserControlsOffsetManager / iOS dynamic toolbar): when `offsetTop` shifts +80 mid-drag, a
           // stationary finger jumps +80 in `clientY` and must be shifted by `baseOffset - next.offset` (-80).
           const nextShiftX = baseOffsetX - next.offsetX;
           const nextShiftY = baseOffsetY - next.offsetY;

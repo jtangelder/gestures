@@ -80,13 +80,13 @@ function makeStubRecognizer(
   };
 }
 
-describe('Algebra & GestureSession (T10, T22–T24)', () => {
+describe('Algebra & GestureSession', () => {
   it('rejects duplicate recognizer references with DuplicateRecognizerError', () => {
     const a = makeStubRecognizer('dup');
     expect(() => new GestureSession({ gestures: exclusive(a, a) })).toThrow(DuplicateRecognizerError);
   });
 
-  it('T22 & T24: exclusive(doubleTap, singleTap) defers dependent until blocker fails or cancels it on commit', () => {
+  it('exclusive(doubleTap, singleTap) defers dependent until blocker fails or cancels it on commit', () => {
     const clock = createManualClock(0);
     const emitted: string[] = [];
     let blockerTimer: TimerId | undefined;
@@ -124,7 +124,7 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     expect(emitted).toEqual(['single:ended:single-fired']);
   });
 
-  it('T23: simultaneous is strictly non-transitive (A<->B, B<->C does NOT allow A and C together)', () => {
+  it('simultaneous is strictly non-transitive (A<->B, B<->C does NOT allow A and C together)', () => {
     const events: string[] = [];
     const a = makeStubRecognizer('a', {
       onFrame: () => ({ state: 'began', payload: 'A' }),
@@ -193,7 +193,7 @@ describe('Algebra & GestureSession (T10, T22–T24)', () => {
     expect(emitted).toEqual(['hold:ended', 'pan:changed']);
   });
 
-  it('T10: calling dispose() inside onEmit cancels live slot cleanly without dispatching to remaining recognizers', () => {
+  it('calling dispose() inside onEmit cancels live slot cleanly without dispatching to remaining recognizers', () => {
     const seen: string[] = [];
     const a = makeStubRecognizer('a', {
       onFrame: () => ({ state: 'began', payload: 'A' }),

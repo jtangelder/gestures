@@ -17,7 +17,7 @@ import {
   SPRING_SNAPPY,
 } from '../src/index.js';
 
-describe('Decay, Android Spline, Rubber-Band & Focal Camera (Task 9)', () => {
+describe('Decay, Android Spline, Rubber-Band & Focal Camera', () => {
   it('projects iOS exponential decay and computes exact boundary collision in ms', () => {
     const landing = projectDecay(0, 1000, IOS_DECEL_NORMAL);
     expect(landing).toBeCloseTo(499.5, 0);
@@ -53,7 +53,7 @@ describe('Decay, Android Spline, Rubber-Band & Focal Camera (Task 9)', () => {
     expect(slow.distance).toBeGreaterThan(projectAndroidSpline(1000, 0.015, 160).distance);
   });
 
-  it('T34: rubberBandInverse inverts rubberBand within 1e-9 and clamps safely at |y| >= d', () => {
+  it('rubberBandInverse inverts rubberBand within 1e-9 and clamps safely at |y| >= d', () => {
     for (const x of [-400, -50, 0, 25, 180, 900]) {
       const b = rubberBand(x, 500, 0.55);
       const inv = rubberBandInverse(b, 500, 0.55);
@@ -67,7 +67,7 @@ describe('Decay, Android Spline, Rubber-Band & Focal Camera (Task 9)', () => {
     expect(rubberBandInverse(-500, 500, 0.55)).toBeLessThan(0);
   });
 
-  it('T18: applyFocalTransform clamps scale BEFORE solving translation and supports optional FocalDelta fields', () => {
+  it('applyFocalTransform clamps scale BEFORE solving translation and supports optional FocalDelta fields', () => {
     const start = { x: 0, y: 0, scale: 4, rotationRad: 0 };
     // Already at maxScale=4, user keeps pinching outward at focal (150, 150) without panning
     const next = applyFocalTransform(
@@ -91,7 +91,7 @@ describe('Decay, Android Spline, Rubber-Band & Focal Camera (Task 9)', () => {
   });
 });
 
-describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter (Task 10)', () => {
+describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
   it('evaluates underdamped, critical, and overdamped springs stably in ms across large dt stalls', () => {
     const smooth = new Spring({ ...SPRING_SMOOTH, from: 0, to: 100, velocity: 0 });
     const snappy = new Spring({ ...SPRING_SNAPPY, from: 0, to: 100, velocity: 200 });

@@ -132,7 +132,7 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
 
     // Never pass CSS Transforms Level 2 individual properties (`translate`, `rotate`, `scale`) as raw strings to
     // `new DOMMatrix(...)`: real browsers throw `SyntaxError` on 3D forms like `translate: 10px 20px 30px`,
-    // `rotate: y 45deg`, or `scale: 2 1.5 0.5` because `DOMMatrix` only parses CSS `transform` functions (W80).
+    // `rotate: y 45deg`, or `scale: 2 1.5 0.5` because `DOMMatrix` only parses CSS `transform` functions.
     const hasTranslate = Boolean(cs.translate && cs.translate !== 'none');
     const hasRotate = Boolean(cs.rotate && cs.rotate !== 'none');
     const hasScale = Boolean(cs.scale && cs.scale !== 'none');
@@ -195,7 +195,7 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
   // Anchor the transformed local box's screen-space bounding box to getBoundingClientRect() (zero zoom double-scaling).
   // Under 3D perspective (`m14 != 0` or `m24 != 0`), a post-projection screen translation `(dx, dy)` MUST pre-multiply
   // `T(dx, dy, 0) * acc` so `(x/w + dx, y/w + dy) = ((x + dx*w)/w, (y + dy*w)/w)` — shifting only `m41`/`m42`
-  // divides `(dx, dy)` by perspective depth `w(u, v)` and warps off-origin points by 100+ px (W81).
+  // divides `(dx, dy)` by perspective depth `w(u, v)` and warps off-origin points by 100+ px.
   const localW = (el as HTMLElement).offsetWidth || (rect ? rect.width / zoom : 0);
   const localH = (el as HTMLElement).offsetHeight || (rect ? rect.height / zoom : 0);
   let shiftX = rLeft;

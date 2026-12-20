@@ -6,8 +6,8 @@ import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { a11ySensor, attach, pointerSensor } from '../src/index.js';
 import { elementProjector, planarHomographyProjector, viewportProjector } from '../src/projectors.js';
 
-describe('Projectors (Task 16: T48, T49, T50)', () => {
-  it('T48: PlanarHomographyProjector inverts 3D perspective + affine transforms accurately with zero move reflows', () => {
+describe('Projectors', () => {
+  it('PlanarHomographyProjector inverts 3D perspective + affine transforms accurately with zero move reflows', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -47,7 +47,7 @@ describe('Projectors (Task 16: T48, T49, T50)', () => {
     el.remove();
   });
 
-  it('T49: PlanarHomographyProjector returns null cleanly for singular rotateY(90deg), horizon, and behind-camera points', () => {
+  it('PlanarHomographyProjector returns null cleanly for singular rotateY(90deg), horizon, and behind-camera points', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -78,7 +78,7 @@ describe('Projectors (Task 16: T48, T49, T50)', () => {
     el.remove();
   });
 
-  it('T50: PlanarHomographyProjector respects currentCSSZoom, elementProjector caches rect with zero move reflows, and projectLogicalAxes preserves right-handed coords', () => {
+  it('PlanarHomographyProjector respects currentCSSZoom, elementProjector caches rect with zero move reflows, and projectLogicalAxes preserves right-handed coords', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     Object.defineProperty(el, 'currentCSSZoom', { value: 2, configurable: true });
@@ -125,7 +125,7 @@ describe('Projectors (Task 16: T48, T49, T50)', () => {
   });
 });
 
-describe('A11ySensor (Task 17)', () => {
+describe('A11ySensor', () => {
   it('deduplicates real pointer clicks vs AT synthetic clicks, drives pan/pinch/rotate/tap via keyboard, and preserves orthogonal scroll keys', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);

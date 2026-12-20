@@ -145,7 +145,7 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
     }
   });
 
-  it('imports all 5 built ESM packages cleanly in plain Node 22+ SSR without DOM globals or global pollution (T79)', async () => {
+  it('imports all 5 built ESM packages cleanly in plain Node 22+ SSR without DOM globals or global pollution', async () => {
     await withExternalConsumer((consumerDir) => {
       const probeScript = path.join(consumerDir, 'ssr-probe.mjs');
       writeFileSync(

@@ -33,7 +33,7 @@ export interface GestureSnapshotRow {
 }
 
 /**
- * Ch. 37 numeric tolerance snapshot diff oracle (`±0.5 px`, `±25 px/s`, `±0.01 scale`, `±0.5°`):
+ * numeric tolerance snapshot diff oracle (`±0.5 px`, `±25 px/s`, `±0.01 scale`, `±0.5°`):
  * compares deterministic gesture replay snapshots against golden expectations without brittle
  * floating-point equality.
  */
@@ -100,7 +100,7 @@ function toSnapshotRows(oracle: GestureOracle): GestureSnapshotRow[] {
 }
 
 describe('Golden JSONL trace deterministic replay & snapshot diffing (tests/traces/)', () => {
-  it('diffGestureSnapshots detects numeric drift outside Ch. 37 tolerances and accepts values inside tolerances', () => {
+  it('diffGestureSnapshots detects numeric drift outside snapshot tolerances and accepts values inside tolerances', () => {
     const base: GestureSnapshotRow[] = [
       { kind: 'pan', state: 'ended', totalX: 120, totalY: 0, vx: 800, vy: 0 },
       { kind: 'pinch', state: 'ended', scale: 2.0 },
@@ -217,7 +217,7 @@ describe('Golden JSONL trace deterministic replay & snapshot diffing (tests/trac
     session.dispose();
   });
 
-  it('replays zeroed-cancel.jsonl without (0, 0) coordinate teleportation or leaked state (W01 / INV-4)', () => {
+  it('replays zeroed-cancel.jsonl without (0, 0) coordinate teleportation or leaked state (INV-4)', () => {
     const frames = loadTrace('zeroed-cancel.jsonl');
     expect(frames).toHaveLength(4);
     const clock = createManualClock(0);
@@ -236,7 +236,7 @@ describe('Golden JSONL trace deterministic replay & snapshot diffing (tests/trac
     session.dispose();
   });
 
-  it('replays coalesced-8000hz.jsonl with stable bounded velocity and exact pan displacement (W101)', () => {
+  it('replays coalesced-8000hz.jsonl with stable bounded velocity and exact pan displacement', () => {
     const frames = loadTrace('coalesced-8000hz.jsonl');
     expect(frames).toHaveLength(4);
     const clock = createManualClock(0);

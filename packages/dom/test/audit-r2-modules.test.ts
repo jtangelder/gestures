@@ -35,8 +35,8 @@ function pe(type: string, init: PointerEventInit & { timeStamp?: number } = {}):
   return ev;
 }
 
-describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
-  it('W105: attach + standardSensors + standardPlugins + opt-in plugins registers ZERO touchstart/touchmove/touchend listeners', () => {
+describe('Slice R2-3: Policy, Plugins, and Opt-In Modules', () => {
+  it('attach + standardSensors + standardPlugins + opt-in plugins registers ZERO touchstart/touchmove/touchend listeners', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const added: string[] = [];
@@ -72,7 +72,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('SurfacePolicy: RootSelectionLock (-webkit-user-select + selectstart), W104 keyboard contextmenu, WP07 pen contextmenu, WM08 dblclick, W97 middle-click, W100 side buttons, W110 selectionYielded dragstart', () => {
+  it('SurfacePolicy: RootSelectionLock (-webkit-user-select + selectstart), keyboard contextmenu, pen contextmenu, dblclick, middle-click, side buttons, selectionYielded dragstart', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -88,7 +88,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
       { suppressSideButtonNavigation: true },
     );
 
-    // Activate drag -> acquires RootSelectionLock on documentElement (W108 / W109 / T72)
+    // Activate drag -> acquires RootSelectionLock on documentElement
     lease.setActive(true);
     expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
     expect(document.documentElement.style.getPropertyValue('-webkit-user-select')).toBe('none');
@@ -101,20 +101,20 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(document.documentElement.style.getPropertyValue('user-select')).toBe('');
     expect(document.documentElement.style.getPropertyValue('-webkit-user-select')).toBe('');
 
-    // W104: Keyboard/AT contextmenu with pointerType === '' is NEVER swallowed even after touch!
+    // Keyboard/AT contextmenu with pointerType === '' is NEVER swallowed even after touch!
     getElementState(el).lastPointerType = 'touch';
     const kbCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     Object.defineProperty(kbCtx, 'pointerType', { value: '' });
     el.dispatchEvent(kbCtx);
     expect(kbCtx.defaultPrevented).toBe(false);
 
-    // WP07: Pen press-and-hold contextmenu IS suppressed
+    // Pen press-and-hold contextmenu IS suppressed
     const penCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     Object.defineProperty(penCtx, 'pointerType', { value: 'pen' });
     el.dispatchEvent(penCtx);
     expect(penCtx.defaultPrevented).toBe(true);
 
-    // CB-06 / WM08: 'while-active' allows idle double-click word selection, but blocks double-click while active
+    // 'while-active' allows idle double-click word selection, but blocks double-click while active
     const idleDblDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 });
     el.dispatchEvent(idleDblDown);
     expect(idleDblDown.defaultPrevented).toBe(false);
@@ -124,17 +124,17 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(activeDblDown.defaultPrevented).toBe(true);
     lease.setActive(false);
 
-    // W97 / T63: Middle-click autoscroll suppressed
+    // Middle-click autoscroll suppressed
     const midDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 });
     el.dispatchEvent(midDown);
     expect(midDown.defaultPrevented).toBe(true);
 
-    // W100 / T67: Side mouse buttons (3 & 4) navigation suppressed
+    // Side mouse buttons (3 & 4) navigation suppressed
     const sideUp = new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 3 });
     el.dispatchEvent(sideUp);
     expect(sideUp.defaultPrevented).toBe(true);
 
-    // W110 / T71: selectionYielded lets native dragstart proceed for selected text
+    // selectionYielded lets native dragstart proceed for selected text
     getElementState(el).selectionYielded = true;
     const dragEv = new Event('dragstart', { bubbles: true, cancelable: true });
     el.dispatchEvent(dragEv);
@@ -145,7 +145,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('surfacePolicyPlugin: W96 post-drag click suppression (incl. off-target ancestor <a href>) with setTimeout(0) disarm & keyboard click preservation, plus W92 macOS early right-click drag contextmenu', async () => {
+  it('surfacePolicyPlugin: post-drag click suppression (incl. off-target ancestor <a href>) with setTimeout(0) disarm & keyboard click preservation, plus macOS early right-click drag contextmenu', async () => {
     vi.useFakeTimers();
     const link = document.createElement('a');
     link.href = '#nav';
@@ -172,7 +172,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
       gestures: [pan({ axis: 'both', slopPx: 4, buttons: [0, 2], onChange: (p) => rightPans.push(p.totalX) }), hold({ delayMs: 50 })],
     });
 
-    // 1. Desktop mouse drag -> post-drag physical click (detail: 1) MUST be suppressed (W96 / T62)
+    // 1. Desktop mouse drag -> post-drag physical click (detail: 1) MUST be suppressed
     childBtn.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 10 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 26 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, button: 0, buttons: 0, timeStamp: 42 }));
@@ -182,7 +182,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(postDragClick.defaultPrevented).toBe(true);
     expect(clicks).toEqual([]);
 
-    // 2. CB-07 / W96: Drag starting inside `el` and releasing outside `el` on `outsideSibling` synthesizes click on common ancestor `link` -> MUST be suppressed!
+    // 2. Drag starting inside `el` and releasing outside `el` on `outsideSibling` synthesizes click on common ancestor `link` -> MUST be suppressed!
     childBtn.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 60 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 0, buttons: 1, timeStamp: 76 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 0, button: 0, buttons: 0, timeStamp: 92 }));
@@ -208,7 +208,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(laterClick.defaultPrevented).toBe(false);
     expect(clicks).toEqual(['detail:0', 'detail:1']);
 
-    // 4. CB-07 / W92: macOS/Linux fires `contextmenu` synchronously on `pointerdown(button: 2)` BEFORE slop is crossed;
+    // 4. macOS/Linux fires `contextmenu` synchronously on `pointerdown(button: 2)` BEFORE slop is crossed;
     // preventing it while right button is pressed avoids DocumentDispatcher's unprevented-contextmenu cancel!
     rightPans.length = 0;
     el.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 2, buttons: 2, timeStamp: 200 }));
@@ -225,7 +225,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     vi.useRealTimers();
   });
 
-  it('viewportMetricsPlugin defers projector.invalidate() while active without synchronous pointerup reflow (CB-03), maps vertical writing-mode ResizeObserver axes, and inputGuardsPlugin scopes IME blocking to composing target (CB-09)', () => {
+  it('viewportMetricsPlugin defers projector.invalidate() while active without synchronous pointerup reflow, maps vertical writing-mode ResizeObserver axes, and inputGuardsPlugin scopes IME blocking to composing target', () => {
     const el = document.createElement('div');
     const input = document.createElement('input');
     const sendBtn = document.createElement('button');
@@ -253,13 +253,13 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
       gestures: tap({ onRecognize: sendTaps }),
     });
 
-    // W108: Pointerdown starting inside nested <input> yields cleanly (never starts parent pan)
+    // Pointerdown starting inside nested <input> yields cleanly (never starts parent pan)
     input.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 20 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 0, timeStamp: 30 }));
     expect(panStarts).not.toHaveBeenCalled();
 
-    // CB-09: Active IME composition in `input` blocks `input` gestures, but DOES NOT block external `sendBtn` tap!
+    // Active IME composition in `input` blocks `input` gestures, but DOES NOT block external `sendBtn` tap!
     input.dispatchEvent(new Event('compositionstart', { bubbles: true, composed: true }));
     sendBtn.dispatchEvent(pe('pointerdown', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 1, timeStamp: 40 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 0, timeStamp: 55 }));
@@ -275,7 +275,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 1, timeStamp: 216 }));
     expect(panStarts).toHaveBeenCalledTimes(1);
 
-    // CB-03 / W113: window resize/scroll while drag is active defers projector.invalidate() until pointerup,
+    // window resize/scroll while drag is active defers projector.invalidate() until pointerup,
     // AND pointerup MUST NOT synchronously invoke projector.sync() / getBoundingClientRect() forced reflow!
     invalidate.mockClear();
     syncSpy.mockClear();
@@ -326,7 +326,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('selection.ts: selectionArbiterPlugin prioritizes handleSelector over nearby selection, uses 2px mouse vs 44px touch handle zone, & yields on Shift+Click (CB-06)', () => {
+  it('selection.ts: selectionArbiterPlugin prioritizes handleSelector over nearby selection, uses 2px mouse vs 44px touch handle zone, & yields on Shift+Click', () => {
     const el = document.createElement('div');
     const handleEl = document.createElement('div');
     handleEl.className = 'drag-handle';
@@ -363,19 +363,19 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 80, clientY: 60, buttons: 0, timeStamp: 42 }));
     expect(starts).toEqual([]);
 
-    // 2. CB-06: Desktop mouse 30px outside selection (x=20 vs left=50) does NOT hit 44px touch handle halo -> gesture proceeds!
+    // 2. Desktop mouse 30px outside selection (x=20 vs left=50) does NOT hit 44px touch handle halo -> gesture proceeds!
     el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 60, buttons: 1, timeStamp: 50 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 1, timeStamp: 66 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 0, timeStamp: 82 }));
     expect(starts).toEqual(['pan']);
 
-    // 3. CB-06: Desktop Shift+Click yields for native range extension
+    // 3. Desktop Shift+Click yields for native range extension
     el.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 60, buttons: 1, shiftKey: true, timeStamp: 90 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 1, shiftKey: true, timeStamp: 106 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 0, shiftKey: true, timeStamp: 122 }));
     expect(starts).toEqual(['pan']);
 
-    // 4. CB-06: Explicit `.drag-handle` works EVEN when touching inside/near active selection (x=100, y=60)!
+    // 4. Explicit `.drag-handle` works EVEN when touching inside/near active selection (x=100, y=60)!
     handleEl.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 60, buttons: 1, timeStamp: 130 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 60, buttons: 1, timeStamp: 146 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 60, buttons: 0, timeStamp: 162 }));
@@ -387,7 +387,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('viewport-stabilizer.ts (CB-01): initializes pre-shifted offsets, compensates mid-gesture shift with correct sign, handles pinch-zoom scale & rotation, and preserves Tier-1 VirtualKeyboard', () => {
+  it('viewport-stabilizer.ts: initializes pre-shifted offsets, compensates mid-gesture shift with correct sign, handles pinch-zoom scale & rotation, and preserves Tier-1 VirtualKeyboard', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -486,7 +486,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     else delete (window as { visualViewport?: unknown }).visualViewport;
   });
 
-  it('content-rect.ts: letterboxed object-fit contain/cover/fill projection, clamping, and zero hot-path reflows (T82)', () => {
+  it('content-rect.ts: letterboxed object-fit contain/cover/fill projection, clamping, and zero hot-path reflows', () => {
     // 16:9 video (1920x1080) inside 800x600 container -> contain fits 800x450 centered at y=75
     const rect = computeContentRect(800, 600, 1920, 1080, 'contain');
     expect(rect.x).toBeCloseTo(0, 5);
@@ -564,7 +564,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(await bridge.attach()).toBe(true);
     expect(bridge.isActive).toBe(true);
 
-    // Untrusted event is ignored (W117)
+    // Untrusted event is ignored
     const untrusted = pe('pointermove', { clientX: 5, clientY: 5 });
     expect(bridge.update(untrusted, '#000', 0)).toBe(false);
     expect(updateTrail).not.toHaveBeenCalled();
@@ -575,7 +575,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(bridge.update(trusted, '#000', 0)).toBe(true);
     expect(updateTrail).toHaveBeenCalledWith(trusted, { color: '#000', diameter: 1 });
 
-    // CB-13: Transient updateInkTrailStartPoint throw returns false for that frame WITHOUT permanently killing bridge.isActive
+    // Transient updateInkTrailStartPoint throw returns false for that frame WITHOUT permanently killing bridge.isActive
     updateTrail.mockImplementationOnce(() => {
       throw new Error('InvalidStateError');
     });
@@ -604,8 +604,8 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     canvas.remove();
   });
 
-  it('CB-01 Tier-1 VirtualKeyboard preservation, CB-03 vertical writing-mode ResizeObserver, CB-04 WebKit post-mount touch-action rAF flush, & CB-06 getCaretPoint non-finite guard', () => {
-    // 1. CB-01: Tier-1 VirtualKeyboard keyboardHeight is NOT overwritten to 0 by subsequent visualViewport scroll
+  it('preserves Tier-1 VirtualKeyboard across visualViewport scroll, maps vertical writing-mode ResizeObserver axes, flushes WebKit post-mount touch-action in rAF, and guards non-finite getCaretPoint', () => {
+    // 1. Tier-1 VirtualKeyboard keyboardHeight is NOT overwritten to 0 by subsequent visualViewport scroll
     const vk = Object.assign(new EventTarget(), {
       overlaysContent: true,
       boundingRect: { height: 280 },
@@ -637,7 +637,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     if (origVK) Object.defineProperty(window.navigator, 'virtualKeyboard', origVK);
     else delete (window.navigator as { virtualKeyboard?: unknown }).virtualKeyboard;
 
-    // 2. CB-03: Vertical writing-mode swaps ResizeObserver borderBoxSize inlineSize (height) and blockSize (width)
+    // 2. Vertical writing-mode swaps ResizeObserver borderBoxSize inlineSize (height) and blockSize (width)
     let roCallback: ResizeObserverCallback | null = null;
     const origRO = globalThis.ResizeObserver;
     class MockRO {
@@ -678,7 +678,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     vertEl.remove();
     Object.defineProperty(window, 'ResizeObserver', { value: origRO, configurable: true });
 
-    // 3. CB-04 / W22: Dynamic post-mount touch-action mutation on WebKit schedules a coalesced rAF flush
+    // 3. Dynamic post-mount touch-action mutation on WebKit schedules a coalesced rAF flush
     const origSupports = globalThis.CSS?.supports;
     const cssObj = (globalThis.CSS ??= {} as typeof CSS);
     cssObj.supports = ((prop: string, val?: string) => prop === '-webkit-touch-callout' && val === 'none') as typeof CSS.supports;
@@ -701,7 +701,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     cafSpy.mockRestore();
     if (origSupports) cssObj.supports = origSupports;
 
-    // 4. CB-06: Non-finite coordinates or throwing caretPositionFromPoint in getCaretPoint return null without throwing
+    // 4. Non-finite coordinates or throwing caretPositionFromPoint in getCaretPoint return null without throwing
     const docWithCaret = document as Document & { caretPositionFromPoint?: () => never };
     const origCaret = docWithCaret.caretPositionFromPoint;
     docWithCaret.caretPositionFromPoint = () => {
@@ -714,7 +714,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     else delete docWithCaret.caretPositionFromPoint;
   });
 
-  it('CB-05 (homography.ts): 3D perspective screen-anchor pre-multiplication T(dx,dy)*acc and CSS Transforms L2 3D individual translate/rotate/scale', () => {
+  it('homography.ts: 3D perspective screen-anchor pre-multiplication T(dx,dy)*acc and CSS Transforms L2 3D individual translate/rotate/scale', () => {
     const parent = document.createElement('div');
     const card = document.createElement('div');
     Object.defineProperty(card, 'offsetWidth', { value: 200, configurable: true });

@@ -354,7 +354,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       expect(visLog).toContain('pan:cancelled');
       expect(visLog).not.toContain('pan:ended');
 
-      // 3. Mid-drag element detachment (W5) + re-attach recovery + hidden visibilitychange
+      // 3. Mid-drag element detachment + re-attach recovery + hidden visibilitychange
       await page.evaluate(() => {
         const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
         const root = document.getElementById('root') as HTMLElement;
@@ -500,7 +500,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     }
   });
 
-  test('T61: hybrid touch -> immediate mouse interleaving never triggers stuck touch mute and supports CDP touch emulation + staggered release', async ({ page }) => {
+  test('hybrid touch -> immediate mouse interleaving never triggers stuck touch mute and supports CDP touch emulation + staggered release', async ({ page }) => {
     await page.setViewportSize({ width: 460, height: 420 });
     await page.setContent(`<div id="hybrid" style="width:360px;height:220px;margin:20px;background:#f1f5f9;"></div>`);
     await page.addScriptTag({ content: bundleJs });
@@ -551,7 +551,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     }
   });
 
-  test('T62: W96 post-drag click suppression suppresses stray child <button> click, disarms after off-target up, and preserves keyboard Enter', async ({ page }) => {
+  test('post-drag click suppression suppresses stray child <button> click, disarms after off-target up, and preserves keyboard Enter', async ({ page }) => {
     await page.setViewportSize({ width: 500, height: 400 });
     await page.setContent(`
       <div id="surface" style="width:360px;height:180px;margin:20px;background:#e2e8f0;padding:16px;">
@@ -619,7 +619,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(3);
   });
 
-  test('T71 / T72: RootSelectionLock blocks sibling text selection during drag and selectionArbiterPlugin yields on active selection', async ({ page }) => {
+  test('RootSelectionLock blocks sibling text selection during drag and selectionArbiterPlugin yields on active selection', async ({ page }) => {
     await page.setViewportSize({ width: 500, height: 420 });
     await page.setContent(`
       <p id="sibling-text" style="margin:16px;font-size:16px;">Sibling selectable paragraph outside drag surface.</p>
@@ -660,7 +660,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(pBox).not.toBeNull();
     expect(tBox).not.toBeNull();
 
-    // 1. T72: Drag from empty surface whitespace sweeping across sibling text -> RootSelectionLock engages & prevents sibling text highlight, then restores!
+    // 1. Drag from empty surface whitespace sweeping across sibling text -> RootSelectionLock engages & prevents sibling text highlight, then restores!
     await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
     await page.mouse.down();
     await page.mouse.move((sBox?.x ?? 20) + 140, (sBox?.y ?? 80) + 110, { steps: 6 });
@@ -678,7 +678,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(lockRes.rootUserSelectAfter).toBe('');
     expect(lockRes.selectedText).toBe('');
 
-    // 2. T71: Dragging directly on rendered text glyphs yields to native text selection (real caretPositionFromPoint / caretRangeFromPoint)
+    // 2. Dragging directly on rendered text glyphs yields to native text selection (real caretPositionFromPoint / caretRangeFromPoint)
     const tx = (tBox?.x ?? 32) + 8;
     const ty = (tBox?.y ?? 96) + (tBox?.height ?? 16) / 2;
     await page.mouse.move(tx, ty);
@@ -692,7 +692,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(afterGlyphDrag.panStarts).toBe(1);
     expect(afterGlyphDrag.selectedText.length).toBeGreaterThan(2);
 
-    // 3. T71 / CB-06: Touch within the 44px selection-handle zone around an active selection yields, and mouse inside the selected rect yields!
+    // 3. Touch within the 44px selection-handle zone around an active selection yields, and mouse inside the selected rect yields!
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
@@ -724,7 +724,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(await page.evaluate(() => (window as unknown as { __panStarts: number }).__panStarts)).toBe(2);
   });
 
-  test('T78: real Chromium same-origin <iframe> adoptNode() + handle.adopt() cancels active drag and resumes recognition inside iframe', async ({ page }) => {
+  test('real Chromium same-origin <iframe> adoptNode() + handle.adopt() cancels active drag and resumes recognition inside iframe', async ({ page }) => {
     await page.setViewportSize({ width: 560, height: 420 });
     await page.setContent(`
       <div id="host" style="width:220px;height:140px;margin:16px;">
@@ -793,7 +793,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(postAdoptLog).toContain('pan:ended');
   });
 
-  test('T80 & T46: Element.moveBefore() preserves active drag + capture via connectedMoveCallback, and inside-popover drag-out keeps popover open', async ({ page }) => {
+  test('Element.moveBefore() preserves active drag + capture via connectedMoveCallback, and inside-popover drag-out keeps popover open', async ({ page }) => {
     await page.setViewportSize({ width: 540, height: 480 });
     await page.setContent(`
       <div id="slot-a" style="width:240px;height:120px;margin:12px;border:1px dashed #94a3b8;"></div>
@@ -860,7 +860,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       });
     });
 
-    // 1. T80: Active drag across Element.moveBefore()
+    // 1. Active drag across Element.moveBefore()
     const cardBox = await page.locator('#move-card').boundingBox();
     expect(cardBox).not.toBeNull();
     const cx = (cardBox?.x ?? 20) + 30;
@@ -895,7 +895,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       expect(moveRes.disconnectCallbacks).toBe(0);
     }
 
-    // 2. T46: Inside-popover drag crossing outside popover bounds completes drag WITHOUT closing popover!
+    // 2. Inside-popover drag crossing outside popover bounds completes drag WITHOUT closing popover!
     await page.evaluate(() => {
       (document.getElementById('inner-pop') as HTMLElement & { showPopover(): void }).showPopover();
     });

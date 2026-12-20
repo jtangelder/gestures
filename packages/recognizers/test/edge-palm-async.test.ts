@@ -18,7 +18,7 @@ const c = (x: number, y: number, t: number, overrides: Partial<DirectContact> = 
 const df = (phase: DirectContactFrame['phase'], t: number, contacts: DirectContact[]): DirectContactFrame =>
   makeDirectFrame(phase, t, phase === 'up' || phase === 'cancel' ? [] : contacts, contacts);
 
-describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
+describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
   it('edge respects safeInsets deadzone and activates only on inward drags from the configured edge', () => {
     const out: EdgePayload[] = [];
     const session = new GestureSession({

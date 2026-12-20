@@ -176,7 +176,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
   const elState = getElementState(el);
 
   // macOS (`NSView rightMouseDown:`) and Linux/GTK fire `contextmenu` synchronously on `pointerdown(button: 2)`
-  // BEFORE the pointer moves past slop (`anyActive` is still false), whereas Windows fires `contextmenu` AFTER `pointerup` (W92).
+  // BEFORE the pointer moves past slop (`anyActive` is still false), whereas Windows fires `contextmenu` AFTER `pointerup`.
   // Tracking `rightButtonDown` lets `suppressRightDragContextMenu` prevent macOS/Linux early `contextmenu` (avoiding
   // DocumentDispatcher's unprevented-contextmenu cancel) while preserving Windows stationary right-click menus!
   let rightReleaseAc: AbortController | null = null;
@@ -210,7 +210,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
       if (!ev.cancelable) return;
       const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
       if (stack.suppressTouchCtx) {
-        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType (W104)
+        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType
         const lastPtr = elState.lastPointerType;
         const isTouchOrPen =
           rawPtr !== undefined
@@ -423,7 +423,7 @@ function syncPolicyFlags(
 ): void {
   stack.dragMode = dragMode;
   stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
-  // 'while-active' preserves idle double-click word selection on readable cards/lists (WM08 / W108),
+  // 'while-active' preserves idle double-click word selection on readable cards/lists,
   // whereas 'surface' (sliders/canvases) blocks double-click text selection unconditionally.
   stack.suppressDblClick = !editable && (selMode === 'surface' || (selMode === 'while-active' && anyActive));
   stack.suppressMiddleClick = !editable && (Boolean(merged.suppressMiddleClickAutoscroll) || optMiddle);
@@ -492,7 +492,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
     taChanged = applyOrRestoreProp(style, stack.saved, 'touch-action', '');
   }
   // iOS/iPadOS WebKit caches `touch-action` in `RenderLayer::EventRegion` inside the UIProcess compositor and
-  // only flushes `invalidateEventRegion` during `Page::updateRendering()` (W22): schedule a coalesced rAF when
+  // only flushes `invalidateEventRegion` during `Page::updateRendering()`: schedule a coalesced rAF when
   // `touch-action` mutates post-mount (e.g. `quickScale` Tap #1 -> Tap #2 or `handle.update()`) so WebKit commits
   // the new region before the next `touchstart` arrives.
   if (taChanged && stack.mounted && stack.touchActionRafId === null) {

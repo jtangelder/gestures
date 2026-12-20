@@ -80,7 +80,7 @@ export function sphericalToTilt(
  * Pure ES2022 W3C Pointer Events L3 stylus contact normalizer cross-deriving `(tiltX, tiltY)`
  * and `(altitudeAngle, azimuthAngle)` when a browser or OS driver supplies only one pair:
  * Windows Ink / WinPointer drivers often populate `(tiltX, tiltY)` while leaving `altitudeAngle === pi/2`,
- * whereas iPadOS WebKit Apple Pencil populates spherical `(altitudeAngle, azimuthAngle)` directly (W114).
+ * whereas iPadOS WebKit Apple Pencil populates spherical `(altitudeAngle, azimuthAngle)` directly.
  */
 export function normalizeStylusContact(contact: DirectContact): DirectContact {
   const hasTilt = Math.abs(contact.tiltX) > ANGLE_EPS || Math.abs(contact.tiltY) > ANGLE_EPS;

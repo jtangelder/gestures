@@ -63,8 +63,8 @@ function we(init: WheelEventInit & { timeStamp?: number } = {}): WheelEvent {
   return ev;
 }
 
-describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
-  it('sensor-state: editable/text-editable detection across Text nodes, contenteditable islands, and input types (W108/W112/W119)', () => {
+describe('@gestures/dom Round 2 audit fixes', () => {
+  it('sensor-state: editable/text-editable detection across Text nodes, contenteditable islands, and input types', () => {
     const host = document.createElement('div');
     host.setAttribute('contenteditable', 'true');
     const child = document.createElement('span');
@@ -112,7 +112,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     host.remove();
   });
 
-  it('attach.adopt() and pointerSensor cross-realm rebinding cleanly migrate documents and cancel on pointerlockchange (W119/W125/T78)', () => {
+  it('attach.adopt() and pointerSensor cross-realm rebinding cleanly migrate documents and cancel on pointerlockchange', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const invalidate = vi.fn();
@@ -136,7 +136,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
       }),
     });
 
-    // Pointer lock change while armed cancels active direct drag with 'environment-change' (W125)
+    // Pointer lock change while armed cancels active direct drag with 'environment-change'
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
     el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 0, buttons: 1, timeStamp: 20 }));
     document.dispatchEvent(new Event('pointerlockchange'));
@@ -188,7 +188,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     expect(getDocumentTouchCount(doc3)).toBe(0);
   });
 
-  it('pointerSensor: W101 >=4ms coalesced downsampling, W115 stylus telemetry/eraser/pressure, W7 chord release, T82 clamp, W124 LRU cancel', () => {
+  it('pointerSensor: >=4ms coalesced downsampling, stylus telemetry/eraser/pressure, chord release, projection clamp, LRU cancel', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const clampArgs: Array<boolean | undefined> = [];
@@ -210,7 +210,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
       },
     });
 
-    // 1. W115: Apple Pencil USB-C pressure===0 fallback -> 0.5 (hasPressure: false), altitudeAngle===0 w/ zero tilt -> PI/2, persistentDeviceId > 0, sticky eraser on up
+    // 1. Apple Pencil USB-C pressure===0 fallback -> 0.5 (hasPressure: false), altitudeAngle===0 w/ zero tilt -> PI/2, persistentDeviceId > 0, sticky eraser on up
     el.dispatchEvent(
       pe('pointerdown', {
         pointerId: 10,
@@ -237,7 +237,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     expect(downContact?.isEraser).toBe(true);
     expect(downContact?.persistentDeviceId).toBe(777);
 
-    // 2. W101: 40 coalesced samples at 0.5ms spacing -> time-bucketed retaining oldest [0] and newest [last]
+    // 2. 40 coalesced samples at 0.5ms spacing -> time-bucketed retaining oldest [0] and newest [last]
     const samples: PointerEvent[] = [];
     for (let i = 0; i < 40; i++) {
       samples.push(
@@ -301,7 +301,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     expect(frames[2]?.changed[0]?.isEraser).toBe(true);
     expect(getElementState(el).activePenCount).toBe(0);
 
-    // 3. W7 / W115: chord release of startMask button on pointermove emits 'up'
+    // 3. chord release of startMask button on pointermove emits 'up'
     frames.length = 0;
     el.dispatchEvent(pe('pointerdown', { pointerId: 20, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 200 }));
     el.dispatchEvent(pe('pointermove', { pointerId: 20, pointerType: 'mouse', isPrimary: true, clientX: 5, clientY: 0, button: 2, buttons: 3, timeStamp: 210 }));
@@ -310,7 +310,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     expect(frames.at(-1)?.phase).toBe('up');
     expect(frames.at(-1)?.active.length).toBe(0);
 
-    // 4. W124: LRU eviction at 33rd contact emits explicit cancel frame for victim
+    // 4. LRU eviction at 33rd contact emits explicit cancel frame for victim
     frames.length = 0;
     for (let i = 1; i <= 33; i++) {
       el.dispatchEvent(pe('pointerdown', { pointerId: 100 + i, pointerType: 'touch', isPrimary: i === 1, clientX: i, clientY: i, buttons: 1, timeStamp: 300 + i }));
@@ -324,7 +324,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('trackpadSensor: W98 Shift+Wheel horizontal scroll, W125 blur/visibility cancel, T82 null projection guard', () => {
+  it('trackpadSensor: Shift+Wheel horizontal scroll, blur/visibility cancel, null projection guard', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     let allowProject = false;
@@ -343,13 +343,13 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
       },
     });
 
-    // T82: null projection when idle rejects before preventDefault()
+    // null projection when idle rejects before preventDefault()
     const rejected = we({ deltaX: 0, deltaY: 20, deltaMode: 0, timeStamp: 10 });
     el.dispatchEvent(rejected);
     expect(rejected.defaultPrevented).toBe(false);
     expect(frames.length).toBe(0);
 
-    // W98: Shift + vertical wheel maps to horizontal deltaX
+    // Shift + vertical wheel maps to horizontal deltaX
     allowProject = true;
     const shiftWheel = we({ deltaX: 0, deltaY: 40, shiftKey: true, deltaMode: 0, timeStamp: 20 });
     el.dispatchEvent(shiftWheel);
@@ -357,7 +357,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     expect(frames[0]?.deltaX).toBe(40);
     expect(frames[0]?.deltaY).toBe(0);
 
-    // W125: window blur cancels active wheel session immediately
+    // window blur cancels active wheel session immediately
     window.dispatchEvent(new Event('blur'));
     expect(frames.at(-1)?.phase).toBe('cancel');
 
@@ -365,7 +365,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('hoverSensor: W16 document-wide post-touch suppression and W114 activePenCount suppression', () => {
+  it('hoverSensor: document-wide post-touch suppression and activePenCount suppression', () => {
     const el1 = document.createElement('div');
     const el2 = document.createElement('div');
     document.body.append(el1, el2);
@@ -380,7 +380,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
       },
     });
 
-    // Touch on el1 suppresses synthetic mouse hover on el2 within 500ms (W16 document-wide)
+    // Touch on el1 suppresses synthetic mouse hover on el2 within 500ms (document-wide)
     el1.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 1, timeStamp: 1000 }));
     el1.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 0, timeStamp: 1020 }));
     el2.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 10, buttons: 0, timeStamp: 1200 }));
@@ -390,7 +390,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el2.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 12, clientY: 12, buttons: 0, timeStamp: 1600 }));
     expect(hoverFrames.length).toBe(1);
 
-    // W114: active pen contact suppresses concurrent iPadOS split-pipeline pen hover
+    // active pen contact suppresses concurrent iPadOS split-pipeline pen hover
     el2.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'pen', isPrimary: true, clientX: 12, clientY: 12, buttons: 1, timeStamp: 1700 }));
     el2.dispatchEvent(pe('pointermove', { pointerId: 4, pointerType: 'pen', isPrimary: false, clientX: 14, clientY: 14, buttons: 0, timeStamp: 1710 }));
     expect(hoverFrames.length).toBe(1);
@@ -401,7 +401,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el2.remove();
   });
 
-  it('pointerLockSensor & forceTouchSensor: W123 NaN/(0,0) guard, W121 moveBefore lock check, W125 blur/pagehide cancel', () => {
+  it('pointerLockSensor & forceTouchSensor: NaN/(0,0) guard, moveBefore lock check, blur/pagehide cancel', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     let lockedEl: Element | null = el;
@@ -419,7 +419,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
       },
     });
 
-    // Drop NaN and initial (0, 0) ping before seenFirstMove (W123)
+    // Drop NaN and initial (0, 0) ping before seenFirstMove
     const zeroEv = pe('pointermove', { timeStamp: 10 });
     Object.defineProperty(zeroEv, 'movementX', { value: 0 });
     Object.defineProperty(zeroEv, 'movementY', { value: 0 });
@@ -437,11 +437,11 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     document.dispatchEvent(goodEv);
     expect(deltaFrames.length).toBe(1);
 
-    // W125: window blur cancels active pointer-lock session
+    // window blur cancels active pointer-lock session
     window.dispatchEvent(new Event('blur'));
     expect(deltaFrames.at(-1)?.phase).toBe('cancel');
 
-    // Re-lock and verify W121 synchronous lock drop detection
+    // Re-lock and verify synchronous lock drop detection
     lockedEl = el;
     document.dispatchEvent(new Event('pointerlockchange'));
     lockedEl = null;
@@ -453,7 +453,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
 
     hLock.dispose();
 
-    // Force Touch pagehide cancel (W125)
+    // Force Touch pagehide cancel
     const forceFrames: InputFrame[] = [];
     const hForce = attach(el, {
       sensors: [forceTouchSensor()],
@@ -471,7 +471,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     delete (document as { pointerLockElement?: Element | null }).pointerLockElement;
   });
 
-  it('a11ySensor & bindDismiss: W104 nested button check + AT click dedup, W107 slider RTL/Page/Home/End + CloseWatcher', () => {
+  it('a11ySensor & bindDismiss: nested button check + AT click dedup, slider RTL/Page/Home/End + CloseWatcher', () => {
     const el = document.createElement('div');
     el.setAttribute('role', 'slider');
     el.setAttribute('aria-orientation', 'horizontal');
@@ -492,7 +492,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
       },
     });
 
-    // Click on <span> inside <button> is NOT hijacked by outer surface (W104 ancestor walk)
+    // Click on <span> inside <button> is NOT hijacked by outer surface (ancestor walk)
     icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
     expect(taps).toBe(0);
 
@@ -510,7 +510,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     el.dispatchEvent(atClick);
     expect(taps).toBe(2);
 
-    // W107 / CB-12: RTL horizontal slider keeps ArrowRight physical +24 (logical -24 decrease), maps ArrowUp/PageUp to -step/-pageStep toward RTL max (logical +increase), and supports Home/End
+    // RTL horizontal slider keeps ArrowRight physical +24 (logical -24 decrease), maps ArrowUp/PageUp to -step/-pageStep toward RTL max (logical +increase), and supports Home/End
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
@@ -522,7 +522,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     expect(semanticFrames.at(-2)).toMatchObject({ action: 'nudge', boundary: 'max' });
     expect(semanticFrames.at(-1)).toMatchObject({ action: 'nudge', deltaX: -96, deltaY: 0 });
 
-    // defaultPrevented keydown is ignored (W107)
+    // defaultPrevented keydown is ignored
     const prevented = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
     prevented.preventDefault();
     const countBefore = semanticFrames.length;
@@ -576,7 +576,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     expect(dprRemoveSpy).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 
-  it('webkitGestureSensor rejects null projection before preventDefault (T82) and lazily binds only when GestureEvent is needed (CB-02)', () => {
+  it('webkitGestureSensor rejects null projection before preventDefault and lazily binds only when GestureEvent is needed', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const origGE = Object.getOwnPropertyDescriptor(window, 'GestureEvent');
@@ -587,7 +587,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
       sensors: [pointerSensor(), webkitGestureSensor()],
       gestures: tap(),
     });
-    // CB-02 / W47: tap-only surface MUST NOT register passive:false gesturestart/gesturechange on iOS WebKit
+    // tap-only surface MUST NOT register passive:false gesturestart/gesturechange on iOS WebKit
     expect(addSpy.mock.calls.some(([t]) => t === 'gesturestart')).toBe(false);
 
     // Updating gestures to pinch() dynamically binds GestureEvent listeners; reverting to tap() unbinds them
@@ -620,11 +620,11 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     else delete (window as { GestureEvent?: unknown }).GestureEvent;
   });
 
-  it('CB-08 / CB-10 / CB-11 / CB-12: key-tracked modifiers & momentum latch, detached child multi-touch reap & untrusted indirect lock-in, barrier cancel, and Shadow DOM RTL slider', () => {
+  it('key-tracked modifiers & momentum latch, detached child multi-touch reap & untrusted indirect lock-in, barrier cancel, and Shadow DOM RTL slider', () => {
     const origGE = Object.getOwnPropertyDescriptor(window, 'GestureEvent');
     Object.defineProperty(window, 'GestureEvent', { value: function GestureEvent() {}, configurable: true });
 
-    // 1. CB-08: iPadOS Shift+Wheel with event.shiftKey === false (via window keydown) swaps vertical wheel to horizontal,
+    // 1. iPadOS Shift+Wheel with event.shiftKey === false (via window keydown) swaps vertical wheel to horizontal,
     // quantized +1px tail [24, 18, 19, 14, 15] classifies momentum, and momentum ticks stay preventDefault()-ed after pan intercepts!
     const wheelEl = document.createElement('div');
     document.body.appendChild(wheelEl);
@@ -671,7 +671,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     hWheel.dispose();
     wheelEl.remove();
 
-    // 2. CB-10: Rejected null-projected pointerdown does not mutate lastPointerType; detached child lostpointercapture reaps ALL multi-touch contacts;
+    // 2. Rejected null-projected pointerdown does not mutate lastPointerType; detached child lostpointercapture reaps ALL multi-touch contacts;
     // trusted force-touch ignores untrusted window mouseup
     const surface = document.createElement('div');
     const childCard = document.createElement('div');
@@ -728,7 +728,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     hForce.dispose();
     surface.remove();
 
-    // 3. CB-11: DocumentCoordinator active barrier cancels blocked surface cleanly without firing onStart/onChange split-brain
+    // 3. DocumentCoordinator active barrier cancels blocked surface cleanly without firing onStart/onChange split-brain
     const outer = document.createElement('div');
     const inner = document.createElement('div');
     outer.appendChild(inner);
@@ -763,7 +763,7 @@ describe('@gestures/dom Round 2 audit fixes (Ch. 32-39)', () => {
     hOuter.dispose();
     outer.remove();
 
-    // 4. CB-12: Shadow DOM host dir="rtl" is detected by inner role="slider" and horizontal pan({ axis: 'x' }) responds to ArrowUp
+    // 4. Shadow DOM host dir="rtl" is detected by inner role="slider" and horizontal pan({ axis: 'x' }) responds to ArrowUp
     const host = document.createElement('div');
     host.setAttribute('dir', 'rtl');
     document.body.appendChild(host);

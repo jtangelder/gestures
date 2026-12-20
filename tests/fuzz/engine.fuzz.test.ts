@@ -23,7 +23,7 @@ import {
 import { hold, pan, pinch, quickScale, rotate, swipe, tap, transform } from '@gestures/recognizers';
 import { GestureOracle } from './oracle.js';
 
-describe('T41: 10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physics Invariants)', () => {
+describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physics Invariants)', () => {
   it('fuzzes GestureSession + GestureOracle across 5,000 chaotic multi-modal event sequences', () => {
     const arbCoord = fc.double({ min: -200, max: 1400, noNaN: true, noDefaultInfinity: true });
     const stepArb = fc.record({

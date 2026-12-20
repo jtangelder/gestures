@@ -81,7 +81,7 @@ export interface OracleOptions {
 }
 
 /**
- * Multi-layer continuous invariant oracle for `@gestures/core` `GestureSession` (Ch. 37 `INV-1`–`INV-8`):
+ * Multi-layer continuous invariant oracle for `@gestures/core` `GestureSession` (`INV-1`–`INV-8`):
  * 1. Finite numeric bounds & velocity hypot consistency (`INV-6`)
  * 2. Scoped payload field isolation across all recognizer kinds (including `transform` and `edge`)
  * 3. Strict FSM lifecycle grammar (`began -> changed* -> ended|cancelled`, zero post-dispose emits — `INV-3`)

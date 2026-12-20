@@ -27,7 +27,7 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     expect(toScreenPoint(150, 200, tf)).toEqual({ x: 150, y: 298 });
     expect(toScreenPoint(900, 900, tf)).toEqual({ x: 386, y: 840 });
 
-    // Ch. 37 / W118: MOBILE_SAFE_INSETS protects iOS edge-back (32pt), Dynamic Island (62pt), Home indicator (36pt), Android Predictive Back (44dp)
+    // MOBILE_SAFE_INSETS protects iOS edge-back (32pt), Dynamic Island (62pt), Home indicator (36pt), Android Predictive Back (44dp)
     expect(clampToSafeTouchRegion(5, 10, { width: 390, height: 844 }, 'ios')).toEqual({
       x: MOBILE_SAFE_INSETS.iosHorizontalEdgePt,
       y: MOBILE_SAFE_INSETS.iosTopDynamicIslandPt,

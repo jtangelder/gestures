@@ -9,4 +9,4 @@ Attaching `window` move/up/cancel listeners per attached element dispatches call
 
 ## Consequences
 - Native events normalize once per tick and route strictly in flat-tree order.
-- Document-level `lostpointercapture` reaps all contacts on detached elements (solving WebKit `elementWasRemovedSlow()` `W5` while preserving `moveBefore()`).
+- Document-level `lostpointercapture` reaps all contacts on detached elements (solving WebKit `elementWasRemovedSlow()` while preserving `moveBefore()`).

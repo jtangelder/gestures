@@ -177,7 +177,7 @@ export class VelocityEngine {
               reset();
               slot = 0;
             } else if (dt < minGapMs) {
-              // Firefox `privacy.resistFingerprinting` / `reduceTimerPrecision` quantizes `timeStamp` to 1-2ms steps (W7),
+              // Firefox `privacy.resistFingerprinting` / `reduceTimerPrecision` quantizes `timeStamp` to 1-2ms steps,
               // collapsing 120-240 Hz coalesced samples onto `dt === 0`; overwrite in-place to avoid singular 0/0 intervals.
               if (dt === 0) {
                 slot = (head - 1) & RING_MASK;

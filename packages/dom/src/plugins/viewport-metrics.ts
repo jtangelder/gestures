@@ -8,7 +8,7 @@ import { getElementState, normalizeWritingMode, readTextDirection } from '../sen
 /**
  * Tracks ResizeObserver bounds, visualViewport.scale, writing-mode/direction,
  * DPR transitions, `<video>` intrinsic resizes, and cold-boundary projector
- * syncing with zero pointermove, pointerup, wheel, or scroll-tick reflows (W66).
+ * syncing with zero pointermove, pointerup, wheel, or scroll-tick reflows.
  */
 export function viewportMetricsPlugin(): AttachPlugin {
   return tagPlugin('viewport-metrics', (ctx) => {
@@ -86,7 +86,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
     };
     const schedulePostStrokeSync = () => {
       // Invalidate projector synchronously on stroke end, but defer `getBoundingClientRect()` / `getComputedStyle()`
-      // to `requestAnimationFrame` so `pointerup` (counted directly toward W3C INP / LoAF `forcedStyleAndLayoutDuration`, W66)
+      // to `requestAnimationFrame` so `pointerup` (counted directly toward W3C INP / LoAF `forcedStyleAndLayoutDuration`)
       // never forces synchronous style+layout recalculation right after `surfacePolicyPlugin` restores `user-select`.
       elState.projector?.invalidate();
       if (syncRafId !== null) return;
@@ -163,7 +163,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
     );
 
     // Re-sync cached projector & origin ONLY on cold stroke start when an earlier scroll/resize marked metrics dirty
-    // (`pendingSync === true`) before the deferred rAF flush ran; clean pointerdowns incur zero style/layout reads (W66).
+    // (`pendingSync === true`) before the deferred rAF flush ran; clean pointerdowns incur zero style/layout reads.
     ctx.target.addEventListener(
       'pointerdown',
       () => {

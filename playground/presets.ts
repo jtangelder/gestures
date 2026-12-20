@@ -99,7 +99,7 @@ export const PRESETS: readonly PresetDef[] = [
     id: 'carousel',
     label: 'Horizontal Carousel (Strict pan-y)',
     shortLabel: 'Carousel (pan-y)',
-    description: 'Horizontal pan + left/right swipe with strict touch-action: pan-y preserving iOS vertical scroll (W21).',
+    description: 'Horizontal pan + left/right swipe with strict touch-action: pan-y preserving iOS vertical scroll.',
     patch: {
       panAxis: 'x',
       preservePinchZoom: false,
@@ -168,7 +168,7 @@ export const PRESETS: readonly PresetDef[] = [
     id: 'canvas-transform',
     label: '2D Canvas (Unified transform)',
     shortLabel: '2D Transform',
-    description: 'Pre-clamped focal camera transform (T18): pan + pinch + rotate + trackpad + keyboard with zero zoom-limit drift.',
+    description: 'Pre-clamped focal camera transform: pan + pinch + rotate + trackpad + keyboard with zero zoom-limit drift.',
     patch: {
       enableTransform: true,
       enablePan: false,

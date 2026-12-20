@@ -26,7 +26,7 @@ export interface CalibrationPoint {
   readonly clientY: number;
 }
 
-/** Ch. 37 / W118 OS edge-swipe & chrome exclusion insets preventing system gesture hijacking. */
+/** OS edge-swipe & chrome exclusion insets preventing system gesture hijacking. */
 export const MOBILE_SAFE_INSETS = {
   /** Android Predictive Back (`config_backGestureInset * 1.33 ≈ 43 dp`). Use >= 44 dp. */
   androidEdgeBackDp: 44,

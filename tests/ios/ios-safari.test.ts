@@ -144,7 +144,7 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
   }, 540_000);
 
   afterEach(async () => {
-    // Ch. 37 §38.3.3 mandatory releaseActions teardown preventing leaked WebDriver pointer state across tests
+    // Mandatory releaseActions teardown preventing leaked WebDriver pointer state across tests
     if (wd) {
       await wd.releaseActions().catch(() => {
         // Best-effort release if simulator session closed

@@ -299,7 +299,7 @@ function createVmDomRealm(name: string): MockRealm {
   return factory(name);
 }
 
-describe('T78 / W119: Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
+describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
   it('handles Blink-style adoptNode() + handle.adopt() across two distinct node:vm realms with zero opener listener leaks', () => {
     const realmA = createVmDomRealm('opener-realm');
     const realmB = createVmDomRealm('pip-realm');

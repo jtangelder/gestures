@@ -28,14 +28,14 @@ function makeContact(epoch: number, x: number, y: number, t = 0): DirectContact 
   };
 }
 
-describe('MultiTouchGeometry (T13–T17, T19)', () => {
+describe('MultiTouchGeometry', () => {
   it('wraps shortest angle deltas cleanly across ±pi in both directions', () => {
     expect(shortestAngleDelta(Math.PI * 1.9)).toBeCloseTo(-Math.PI * 0.1, 10);
     expect(shortestAngleDelta(-Math.PI * 1.9)).toBeCloseTo(Math.PI * 0.1, 10);
     expect(shortestAngleDelta(-Math.PI)).toBeCloseTo(Math.PI, 10);
   });
 
-  it('T13 & T14: produces zero centroid, scale, or rotation jump when adding or removing fingers', () => {
+  it('produces zero centroid, scale, or rotation jump when adding or removing fingers', () => {
     const geom = new MultiTouchGeometry();
     geom.update([makeContact(1, 100, 100, 0)]);
     const moved1 = geom.update([makeContact(1, 140, 120, 16)]);
@@ -62,7 +62,7 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     expect(lifted2.deltaScale).toBeCloseTo(1, 10);
   });
 
-  it('T15: unwraps continuous rotation across ±180 deg branch cut in CW and CCW directions', () => {
+  it('unwraps continuous rotation across ±180 deg branch cut in CW and CCW directions', () => {
     const geom = new MultiTouchGeometry();
     const r = 100;
     const steps = 72; // 5 deg per step -> full 360 deg + extra
@@ -86,7 +86,7 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     }
   });
 
-  it('T16: guards overlapping / coincident fingers (span === 0) without NaN or Infinity', () => {
+  it('guards overlapping / coincident fingers (span === 0) without NaN or Infinity', () => {
     const geom = new MultiTouchGeometry();
     geom.update([makeContact(1, 50, 50, 0), makeContact(2, 150, 50, 0)]);
     const collapsed = geom.update([makeContact(1, 100, 50, 16), makeContact(2, 100, 50, 16)]);
@@ -97,7 +97,7 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     expect(collapsed.deltaRotationRad).toBe(0);
   });
 
-  it('T17: rotating equilateral triangle (N=3) or square (N=4) yields scale === 1.000 (immune to MAD error)', () => {
+  it('rotating equilateral triangle (N=3) or square (N=4) yields scale === 1.000 (immune to MAD error)', () => {
     for (const n of [3, 4]) {
       const geom = new MultiTouchGeometry();
       const radius = 100;
@@ -114,7 +114,7 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     }
   });
 
-  it('T19: maintains zero cumulative IEEE-754 drift over 1,000 fixed-topology frames', () => {
+  it('maintains zero cumulative IEEE-754 drift over 1,000 fixed-topology frames', () => {
     const geom = new MultiTouchGeometry();
     geom.update([makeContact(1, 0, 0, 0), makeContact(2, 100, 0, 0)]);
     let snap = geom.update([makeContact(1, 0, 0, 1), makeContact(2, 100, 0, 1)]);
@@ -176,7 +176,7 @@ describe('MultiTouchGeometry (T13–T17, T19)', () => {
     expect(joined.totalX).toBeCloseTo(40, 6);
   });
 
-  it('roundtrips W3C PE L3 tiltToSpherical and sphericalToTilt cleanly across quadrants and poles (W115/T75)', async () => {
+  it('roundtrips W3C PE L3 tiltToSpherical and sphericalToTilt cleanly across quadrants and poles', async () => {
     const { tiltToSpherical, sphericalToTilt } = await import('../src/geometry.js');
     for (const [tx, ty] of [
       [0, 0],

@@ -384,7 +384,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         }
         if (existing) cancelKey(key, event);
 
-        // A fresh primary down invalidates all stale leaked contacts of that deviceKind (W2);
+        // A fresh primary down invalidates all stale leaked contacts of that deviceKind;
         // valid multi-touch finger-walking uses isPrimary: false on subsequent fingers.
         if (event.isPrimary) {
           cancelContacts(

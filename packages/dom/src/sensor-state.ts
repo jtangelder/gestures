@@ -106,7 +106,7 @@ export function bindPageVisibilityCancel(doc: Document, onCancel: (ev: Event) =>
   );
 }
 
-/** Ref-counted per-Document 4-modifier key tracker for Safari GestureEvent and iPadOS WheelEvent (W50). */
+/** Ref-counted per-Document 4-modifier key tracker for Safari GestureEvent and iPadOS WheelEvent. */
 export function acquireKeyModifiers(doc: Document): readonly [mask: () => number, release: () => void] {
   let tracker = KEY_MOD_TRACKERS.get(doc);
   if (!tracker) {
@@ -212,7 +212,7 @@ export function isAssistiveClick(
  * `contenteditable="false"` islands, `plaintext-only`, and inherited `contenteditable` ancestors.
  * Deliberately avoids reading `HTMLElement.prototype.isContentEditable`: in Blink C++ (`HTMLElement::isContentEditableForBinding`),
  * reading `.isContentEditable` calls `Document::UpdateStyleAndLayoutTreeForNode` (to resolve `-webkit-user-modify`),
- * forcing synchronous style recalculation inside `pointermove`/`pointerup` (W66).
+ * forcing synchronous style recalculation inside `pointermove`/`pointerup`.
  * Also keeps `touch-action` unrestricted on inputs so Chromium Android (API 34+) stylus handwriting (`kInternalNotWritable`) stays enabled.
  */
 export function isEditableElement(target: EventTarget | null | undefined): boolean {

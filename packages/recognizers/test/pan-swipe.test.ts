@@ -18,7 +18,7 @@ const c = (x: number, y: number, t: number, epoch = 1, deviceKind: DirectContact
 const df = (phase: DirectContactFrame['phase'], t: number, contacts: DirectContact[]): DirectContactFrame =>
   makeDirectFrame(phase, t, phase === 'up' || phase === 'cancel' ? [] : contacts, contacts);
 
-describe('pan recognizer (Task 6)', () => {
+describe('pan recognizer', () => {
   it('enforces strict pan-y default policy for horizontal pan and opt-in preservePinchZoom', () => {
     const strict = pan({ axis: 'x' });
     expect(strict.policy.claimPanX).toBe(true);
@@ -158,7 +158,7 @@ describe('pan recognizer (Task 6)', () => {
   });
 });
 
-describe('swipe recognizer (Task 6: T26, T31, T32)', () => {
+describe('swipe recognizer', () => {
   it('recognizes fast directional swipe passing all 4 gates', () => {
     const swipes: SwipePayload[] = [];
     const session = new GestureSession({
@@ -176,7 +176,7 @@ describe('swipe recognizer (Task 6: T26, T31, T32)', () => {
     expect(swipes[0]?.speed).toBeGreaterThan(300);
   });
 
-  it('T26: aborts swipe on velocity-displacement reversal (swipe right then flick back left)', () => {
+  it('aborts swipe on velocity-displacement reversal (swipe right then flick back left)', () => {
     const swipes: SwipePayload[] = [];
     const session = new GestureSession({
       gestures: swipe({ onRecognize: (p) => swipes.push(p) }),
@@ -204,7 +204,7 @@ describe('swipe recognizer (Task 6: T26, T31, T32)', () => {
     expect(swipes).toEqual([]);
   });
 
-  it('consumes coalesced pointermove samples across >40ms vsync stalls and discards lift-off peel on up (T31)', () => {
+  it('consumes coalesced pointermove samples across >40ms vsync stalls and discards lift-off peel on up', () => {
     const swipes: SwipePayload[] = [];
     const session = new GestureSession({
       gestures: swipe({ directions: ['left', 'right'], onRecognize: (p) => swipes.push(p) }),

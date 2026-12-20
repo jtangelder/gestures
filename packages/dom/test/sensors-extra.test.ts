@@ -15,8 +15,8 @@ function makeWheel(init: WheelEventInit): WheelEvent {
   return ev;
 }
 
-describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors (Task 14: T40, T52, T56–T59)', () => {
-  it('T56 & W48: reads deltaMode BEFORE deltaX/Y, sync Tick-#1 preventDefault, smooth vs discrete pinch, and native momentum', () => {
+describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
+  it('reads deltaMode BEFORE deltaX/Y, sync Tick-#1 preventDefault, smooth vs discrete pinch, and native momentum', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -29,7 +29,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors (Task 14:
       if (f.kind === 'indirect') frames.push(f);
     }, ac.signal);
 
-    // W48 trap check: deltaMode MUST be accessed before deltaX / deltaY
+    // Firefox deltaMode lazy-mutation guard: deltaMode MUST be accessed before deltaX / deltaY
     const wEv = makeWheel({ deltaX: 0, deltaY: 0, deltaMode: 0 });
     Object.defineProperties(wEv, {
       deltaMode: { get: () => { readOrder.push('deltaMode'); return 0; } },
@@ -89,7 +89,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors (Task 14:
     el.remove();
   });
 
-  it('T58 & W45/W46: WebKitGestureSensor checks GestureEvent in window, suppresses paired wheel double-zoom, and respects touch exclusion', () => {
+  it('WebKitGestureSensor checks GestureEvent in window, suppresses paired wheel double-zoom, and respects touch exclusion', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -137,7 +137,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors (Task 14:
     el.remove();
   });
 
-  it('T59 & W55: ForceTouchSensor prevents Look Up and ignores MouseForceUp zero-spike while buttons & 1 is held', () => {
+  it('ForceTouchSensor prevents Look Up and ignores MouseForceUp zero-spike while buttons & 1 is held', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -155,7 +155,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors (Task 14:
     el.dispatchEvent(Object.assign(new Event('webkitmouseforcechanged', { bubbles: true }), { webkitForce: 2.2, buttons: 1, clientX: 10, clientY: 10 }));
     expect(frames.at(-1)?.modality === 'force' && frames.at(-1)?.stage).toBe(2);
 
-    // W55: webkitmouseforceup with webkitForce === 0 while buttons & 1 is STILL pressed -> ignored!
+    // webkitmouseforceup with webkitForce === 0 while buttons & 1 is STILL pressed -> ignored!
     const countBefore = frames.length;
     el.dispatchEvent(Object.assign(new Event('webkitmouseforceup', { bubbles: true }), { webkitForce: 0, buttons: 1, clientX: 10, clientY: 10 }));
     expect(frames.length).toBe(countBefore);
@@ -164,13 +164,13 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors (Task 14:
     el.remove();
   });
 
-  it('W93: PointerLockSensor falls back on NotSupportedError for unadjustedMovement and clamps first-50ms warp spikes >300px', async () => {
+  it('PointerLockSensor falls back on NotSupportedError for unadjustedMovement and clamps first-50ms warp spikes >300px', async () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
     const frames: IndirectManipulationFrame[] = [];
 
-    // W93 fallback test: first call with unadjustedMovement throws NotSupportedError -> retries plain!
+    // Fallback test: first call with unadjustedMovement throws NotSupportedError -> retries plain!
     const reqMock = vi.fn((opts?: { unadjustedMovement?: boolean }) => {
       if (opts?.unadjustedMovement) return Promise.reject(Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }));
       return Promise.resolve();

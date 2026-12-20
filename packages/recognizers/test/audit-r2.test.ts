@@ -40,8 +40,8 @@ const df = (
   extra: Partial<DirectContactFrame> = {},
 ): DirectContactFrame => makeDirectFrame(phase, t, active, changed, { coalesced: [], ...extra });
 
-describe('Round 2 Ch. 32-39 recognizer regressions', () => {
-  it('W116 / T76: withPalmGuard preserves live and possible pen strokes when resting palm lands/cancels and latches rejected epochs', () => {
+describe('39 recognizer regressions', () => {
+  it('withPalmGuard preserves live and possible pen strokes when resting palm lands/cancels and latches rejected epochs', () => {
     const events: string[] = [];
     const s = new GestureSession({
       gestures: withPalmGuard(
@@ -82,7 +82,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(guard.filterFrame(df('up', 30, [], [shrunkUp]))).toBeNull();
   });
 
-  it('W116 / T76: withPalmGuard touchDeferralMs rolls back 30ms resting-palm cancels atomically, replays crisp taps, and preempts on pen', () => {
+  it('withPalmGuard touchDeferralMs rolls back 30ms resting-palm cancels atomically, replays crisp taps, and preempts on pen', () => {
     const clock = createManualClock(0);
     const events: string[] = [];
     const s = new GestureSession({
@@ -140,7 +140,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(events).toEqual(['pan:start', 'pan:change', 'pan:end']);
   });
 
-  it('W99 / T65 / T61: filters non-primary mouse buttons & macOS Ctrl+Left-Drag, applies per-device slop (4/6/10) & double-tap windows (500/400/300), and exposes deviceKind', () => {
+  it('filters non-primary mouse buttons & macOS Ctrl+Left-Drag, applies per-device slop (4/6/10) & double-tap windows (500/400/300), and exposes deviceKind', () => {
     const taps: string[] = [];
     const pans: PanPayload[] = [];
     const swipes: SwipePayload[] = [];
@@ -186,7 +186,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(penPans).toHaveLength(1);
     expect(penPans[0]?.deviceKind).toBe('pen');
 
-    // Desktop mouse double-click window = 500ms, interTapSlopPx = 5px; W106 tap maxDurationMs = 500ms
+    // Desktop mouse double-click window = 500ms, interTapSlopPx = 5px; tap maxDurationMs = 500ms
     const clock = createManualClock(0);
     const dbls: number[] = [];
     const sDbl = new GestureSession({ clock, gestures: tap({ taps: 2, onRecognize: (p) => dbls.push(p.taps) }) });
@@ -197,20 +197,20 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     sDbl.dispatch(df('up', 470, [], [pt(103, 100, 470, 2, { deviceKind: 'mouse' })]));
     expect(dbls).toEqual([2]);
 
-    // W106 Android Magnification >= 500ms tap duration tolerance + race(tap, hold)
-    const w106: string[] = [];
-    const s106 = new GestureSession({
+    // Android Magnification >= 500ms tap duration tolerance + race(tap, hold)
+    const magEvents: string[] = [];
+    const sMag = new GestureSession({
       clock,
       gestures: race(
-        tap({ onRecognize: () => w106.push('tap') }),
-        hold({ delayMs: 400, onStart: () => w106.push('hold') }),
+        tap({ onRecognize: () => magEvents.push('tap') }),
+        hold({ delayMs: 400, onStart: () => magEvents.push('hold') }),
       ),
     });
     clock.set(1000);
-    s106.dispatch(df('down', 1000, [pt(50, 50, 1000, 3)]));
+    sMag.dispatch(df('down', 1000, [pt(50, 50, 1000, 3)]));
     clock.advance(350);
-    s106.dispatch(df('up', 1350, [], [pt(50, 50, 1350, 3)]));
-    expect(w106).toEqual(['tap']);
+    sMag.dispatch(df('up', 1350, [], [pt(50, 50, 1350, 3)]));
+    expect(magEvents).toEqual(['tap']);
 
     // Swipe, Edge, Transform expose deviceKind and policies include suppressNativeDrag
     const sRecs = swipe({ onRecognize: (p) => swipes.push(p) });
@@ -239,13 +239,13 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(transforms[0]?.deviceKind).toBe('mouse');
   });
 
-  it('W113 / W124 / W107 / W115: suppressVelocity resets velocity, slopPx:0 ignores dist===0, semantic zero-delta skipped, chord updates async/tap/hold, hold supports per-device delay & suppressSelection', async () => {
+  it('suppressVelocity resets velocity, slopPx:0 ignores dist===0, semantic zero-delta skipped, chord updates async/tap/hold, hold supports per-device delay & suppressSelection', async () => {
     // 1. suppressVelocity: true flushes VelocityEngine so mid-drag viewport shift produces speed === 0
     const panMoves: PanPayload[] = [];
     const sPan = new GestureSession({
       gestures: pan({ axis: 'lock', slopPx: 0, onChange: (p) => panMoves.push(p) }),
     });
-    // W124: stationary dist === 0 must not lock axis to 'x'
+    // stationary dist === 0 must not lock axis to 'x'
     sPan.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
     sPan.dispatch(df('move', 8, [pt(100, 100, 8, 1)]));
     expect(panMoves).toHaveLength(0);
@@ -255,13 +255,13 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     sPan.dispatch(df('move', 48, [pt(100, 260, 48, 1)], undefined, { suppressVelocity: true }));
     expect(panMoves.at(-1)?.speed).toBe(0);
 
-    // W107: orthogonal semantic nudge on axis: 'x' pan emits 0 events (no bogus 0,0 onChange)
+    // orthogonal semantic nudge on axis: 'x' pan emits 0 events (no bogus 0,0 onChange)
     const semMoves: PanPayload[] = [];
     const sSem = new GestureSession({ gestures: pan({ axis: 'x', onChange: (p) => semMoves.push(p) }) });
     sSem.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: 10, isTrusted: true });
     expect(semMoves).toHaveLength(0);
 
-    // W115: chord frames recorded in asyncRecognizer and checked for slop in tap/hold
+    // chord frames recorded in asyncRecognizer and checked for slop in tap/hold
     let stroke: readonly StrokePoint[] = [];
     const sAsync = new GestureSession({
       gestures: asyncRecognizer({
@@ -288,7 +288,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     sHold.dispatch(df('down', 0, [pt(50, 50, 0, 1, { deviceKind: 'mouse' })]));
     expect(held).toEqual(['mouse']);
 
-    // quickScale W106 500ms tap1 tolerance + chord move support
+    // quickScale 500ms tap1 tolerance + chord move support
     const clock = createManualClock(0);
     const qsScales: number[] = [];
     const sQs = new GestureSession({ clock, gestures: quickScale({ onStart: (p) => qsScales.push(p.scale) }) });
@@ -302,7 +302,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(qsScales[0]).toBeGreaterThan(1);
   });
 
-  it('CB-18: ignores VSYNC-delayed outer pointermove after coalesced samples, blocks 1D axis-locked braking whiplash, and uses rolling sticky-rail breakout', () => {
+  it('ignores VSYNC-delayed outer pointermove after coalesced samples, blocks 1D axis-locked braking whiplash, and uses rolling sticky-rail breakout', () => {
     // 1. VSYNC-delayed duplicate outer event (t=24, x=60) after coalesced [4..12ms -> 20..60px] (5000 px/s) must not bend velocity down
     let endPan: PanPayload | undefined;
     const sCoal = new GestureSession({
@@ -361,8 +361,8 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(scrubLast?.totalY).toBe(0);
   });
 
-  it('CB-16 / CB-17 / CB-19 / CB-20: pinch AND-gates slop, 2F swipe survives >40ms lift stagger & checks velocity cone, semantic originX/Y aligns, and transform gates slop + tracks velocity', () => {
-    // 1. CB-19: 3px spread at 40px initial span (7.5% > 5%, but 3px < 8px slopPx) must stay possible
+  it('pinch AND-gates slop, 2F swipe survives >40ms lift stagger & checks velocity cone, semantic originX/Y aligns, and transform gates slop + tracks velocity', () => {
+    // 1. 3px spread at 40px initial span (7.5% > 5%, but 3px < 8px slopPx) must stay possible
     let pinchStarted = 0;
     const sPinch = new GestureSession({
       gestures: pinch({ slopPx: 8, scaleSlop: 0.05, onStart: () => { pinchStarted++; } }),
@@ -373,7 +373,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     sPinch.dispatch(df('move', 32, [pt(95, 100, 32, 1), pt(145, 100, 32, 2)]));
     expect(pinchStarted).toBe(1);
 
-    // 2. CB-20: 2-finger swipe survives 55ms finger-lift stagger, and strict swipe rejects orthogonal end-hook velocity
+    // 2. 2-finger swipe survives 55ms finger-lift stagger, and strict swipe rejects orthogonal end-hook velocity
     const twoFSwipes: string[] = [];
     const sSw2 = new GestureSession({
       gestures: swipe({ pointers: 2, onRecognize: (p) => twoFSwipes.push(p.direction) }),
@@ -402,7 +402,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     sHook.dispatch(df('up', 145, [], [pt(100, 30, 145, 1)]));
     expect(hookSwipes).toEqual([]);
 
-    // 3. CB-17: Semantic zoom/rotate uses originX/originY offset center across transform, pinch, and rotate
+    // 3. Semantic zoom/rotate uses originX/originY offset center across transform, pinch, and rotate
     let semTr: TransformPayload | undefined;
     let semPiFocal = [0, 0];
     let semRoFocal = [0, 0];
@@ -425,7 +425,7 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(semTr?.y).toBeCloseTo(0, 5);
     expect(semRoFocal).toEqual([320, 230]);
 
-    // 4. CB-16 + default direct-pointer slop gate on transform(): sub-slop wiggle yields to tap(), and brisk drag emits vx/vy/speed
+    // 4. Default direct-pointer slop gate on transform(): sub-slop wiggle yields to tap(), and brisk drag emits vx/vy/speed
     const tapHits: number[] = [];
     let trEnd: TransformPayload | undefined;
     const sTr = new GestureSession({

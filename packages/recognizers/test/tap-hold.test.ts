@@ -26,7 +26,7 @@ function frame(
   return makeDirectFrame(phase, t, phase === 'up' || phase === 'cancel' ? [] : [c], [c], { isTrusted: c.isTrusted });
 }
 
-describe('tap recognizer (Task 5: T20, T21, T27)', () => {
+describe('tap recognizer', () => {
   it('recognizes single tap, double tap, and exclusive(doubleTap, singleTap) cleanly', () => {
     const clock = createManualClock(0);
     const recognized: string[] = [];
@@ -58,7 +58,7 @@ describe('tap recognizer (Task 5: T20, T21, T27)', () => {
     expect(recognized).toEqual(['dbl:2']);
   });
 
-  it('T20: enforces 40ms minIntervalMs on touch bounce but 0ms on rapid mouse/pen double-click', () => {
+  it('enforces 40ms minIntervalMs on touch bounce but 0ms on rapid mouse/pen double-click', () => {
     const clock = createManualClock(0);
     const touchHits: number[] = [];
     const sTouch = new GestureSession({
@@ -85,7 +85,7 @@ describe('tap recognizer (Task 5: T20, T21, T27)', () => {
     expect(mouseHits).toEqual([2]);
   });
 
-  it('T21: aborts tap on WCAG 2.2 SC 2.5.2 pointer-up outside bounds or excessive slop/duration', () => {
+  it('aborts tap on WCAG 2.2 SC 2.5.2 pointer-up outside bounds or excessive slop/duration', () => {
     const clock = createManualClock(0);
     const hits: TapPayload[] = [];
     const session = new GestureSession({

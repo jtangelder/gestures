@@ -1091,8 +1091,8 @@ describe('withPhysics() composition integration', () => {
     motion.dispose();
   });
 
-  it('CB-14: runs true monotone Android spline decay with boundary bounce/clamp, non-oscillating wall rebound, and Euclidean diagonal clamping', () => {
-    // 1. CB-14.1: Free Android fling reports phase === 'decaying', decelerates monotonically without overshoot, and lasts ~durationMs
+  it('runs true monotone Android spline decay with boundary bounce/clamp, non-oscillating wall rebound, and Euclidean diagonal clamping', () => {
+    // 1. Free Android fling reports phase === 'decaying', decelerates monotonically without overshoot, and lasts ~durationMs
     const tAndroid = createTestTicker(0);
     const androidSamples: MotionState[] = [];
     const expected = projectAndroidSpline(2000);
@@ -1135,7 +1135,7 @@ describe('withPhysics() composition integration', () => {
     expect(androidClamp.state.x).toBeCloseTo(150, 1);
     androidClamp.dispose();
 
-    // 2. CB-14.2: Wall impact advances immediately past hitAt on impact tick and never oscillates back inside the bound
+    // 2. Wall impact advances immediately past hitAt on impact tick and never oscillates back inside the bound
     const tWall = createTestTicker(0);
     const wallStates: MotionState[] = [];
     const wallMotion = createMotion({
@@ -1157,7 +1157,7 @@ describe('withPhysics() composition integration', () => {
     }
     wallMotion.dispose();
 
-    // 3. CB-14.3: Diagonal fling clamps Euclidean speed so 2:1 heading angle is preserved instead of skewing to 1.2:1
+    // 3. Diagonal fling clamps Euclidean speed so 2:1 heading angle is preserved instead of skewing to 1.2:1
     const tDiag = createTestTicker(0);
     const diag = createMotion({ decay: 'ios', ticker: tDiag });
     diag.fling({ vx: 6000, vy: 3000 });
@@ -1169,7 +1169,7 @@ describe('withPhysics() composition integration', () => {
     diag.dispose();
   });
 
-  it('CB-15 & CB-16: settles semantic nudges/snaps/Home-End boundaries out of dragging and flings withPhysics(transform())', () => {
+  it('settles semantic nudges/snaps/Home-End boundaries out of dragging and flings withPhysics(transform())', () => {
     const ticker = createTestTicker(0);
     const updates: MotionState[] = [];
     let settles = 0;
@@ -1211,7 +1211,7 @@ describe('withPhysics() composition integration', () => {
     session.dispose();
     motion.dispose();
 
-    // CB-16: withPhysics(transform()) launches decay fling after a brisk 1F pan
+    // withPhysics(transform()) launches decay fling after a brisk 1F pan
     const tCam = createTestTicker(0);
     const camMotion = createMotion({ decay: 'ios', ticker: tCam });
     const camSession = new GestureSession({

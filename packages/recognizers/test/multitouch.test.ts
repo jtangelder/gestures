@@ -23,8 +23,8 @@ import { makeContact, makeDirectFrame as df } from './helpers.js';
 const c = (x: number, y: number, t: number, epoch: number, deviceKind: DirectContact['deviceKind'] = 'touch'): DirectContact =>
   makeContact(x, y, t, epoch, { deviceKind });
 
-describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
-  it('T25: pinch promotes staggered 1F->2F cleanly using RMS span and supports indirect + semantic zoom', () => {
+describe('pinch, rotate, transform, and quickScale', () => {
+  it('pinch promotes staggered 1F->2F cleanly using RMS span and supports indirect + semantic zoom', () => {
     const events: PinchPayload[] = [];
     const session = new GestureSession({
       gestures: pinch({ onChange: (p) => events.push(p) }),
@@ -111,7 +111,7 @@ describe('pinch, rotate, transform, and quickScale (Task 7)', () => {
     expect(events.at(-1)?.deltaRotationRad).toBeCloseTo(0.25, 5);
   });
 
-  it('T18: transform maintains pre-clamped focal camera state with zero zoom-limit drift', () => {
+  it('transform maintains pre-clamped focal camera state with zero zoom-limit drift', () => {
     const out: TransformPayload[] = [];
     const session = new GestureSession({
       gestures: transform({

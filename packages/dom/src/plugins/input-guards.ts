@@ -106,7 +106,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
 
     const unregisterGuard = dispatcher.registerGuard((event, target) => {
       const originNode = eventOrigin(event) as Node | null;
-      // Auto-recover if the composing input unmounted without firing compositionend (W119)
+      // Auto-recover if the composing input unmounted without firing compositionend
       if (composing && composingTarget && !composingTarget.isConnected) {
         resetComposing();
       }

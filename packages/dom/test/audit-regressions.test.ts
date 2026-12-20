@@ -72,7 +72,7 @@ describe('@gestures/dom audit regressions', () => {
     child.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 0, timeStamp: 42 }));
     expect(phases).toEqual(['start', 'change', 'end']);
 
-    // Unprevented mouse contextmenu cancels active drag (W9/W92)
+    // Unprevented mouse contextmenu cancels active drag
     phases.length = 0;
     parent.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 100 }));
     parent.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 0, buttons: 1, timeStamp: 116 }));
@@ -112,7 +112,7 @@ describe('@gestures/dom audit regressions', () => {
     el.remove();
   });
 
-  it('pointerSensor preserves W5 multi-touch detach cancel-all, releases pointer capture, handles empty pointerType as unknown, keeps newest 32 coalesced, and guards null projection', () => {
+  it('pointerSensor preserves multi-touch detach cancel-all, releases pointer capture, handles empty pointerType as unknown, keeps newest 32 coalesced, and guards null projection', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -128,7 +128,7 @@ describe('@gestures/dom audit regressions', () => {
 
     pointerSensor().connect(el, (f) => frames.push(f), ac.signal);
 
-    // Empty pointerType -> 'unknown' (E4)
+    // Empty pointerType -> 'unknown'
     const unknownDown = pe('pointerdown', { pointerId: 9, pointerType: '', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 5 });
     Object.defineProperty(unknownDown, 'isTrusted', { value: true });
     el.dispatchEvent(unknownDown);
@@ -146,7 +146,7 @@ describe('@gestures/dom audit regressions', () => {
     document.dispatchEvent(unknownUp);
     expect(releaseCapture).toHaveBeenCalledWith(9);
 
-    // W5: Detaching target while 2 touches are active cancels BOTH contacts!
+    // Detaching target while 2 touches are active cancels BOTH contacts!
     frames.length = 0;
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 100 }));
     el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 50, clientY: 10, buttons: 1, timeStamp: 105 }));
@@ -176,7 +176,7 @@ describe('@gestures/dom audit regressions', () => {
     el.remove();
   });
 
-  it('trackpadSensor handles W51 Chrome Linux momentum:false fallback, Tick-#1 passthrough latch (W89), nested dedup, and zero-delta ctrl+wheel guard', () => {
+  it('trackpadSensor handles Chrome Linux momentum:false fallback, Tick-#1 passthrough latch, nested dedup, and zero-delta ctrl+wheel guard', () => {
     const parent = document.createElement('div');
     const child = document.createElement('div');
     parent.appendChild(child);
@@ -200,7 +200,7 @@ describe('@gestures/dom audit regressions', () => {
     expect(childFrames).toHaveLength(1);
     expect(parentFrames).toHaveLength(0);
 
-    // 2. W51: Chrome Linux emits momentum: false on ALL ticks -> lethargy fallback MUST still detect deceleration!
+    // 2. Chrome Linux emits momentum: false on ALL ticks -> lethargy fallback MUST still detect deceleration!
     const el = document.createElement('div');
     document.body.appendChild(el);
     const elFrames: InputFrame[] = [];
@@ -349,7 +349,7 @@ describe('@gestures/dom audit regressions', () => {
     window.cancelAnimationFrame = origCancelRaf;
     el.remove();
 
-    // Policy: editable element (<input>) must NOT get touch-action narrowed (W29), and contenteditable="false" IS NOT editable
+    // Policy: editable element (<input>) must NOT get touch-action narrowed, and contenteditable="false" IS NOT editable
     const input = document.createElement('input');
     document.body.appendChild(input);
     const hInput = attach(input, { plugins: [surfacePolicyPlugin()], gestures: pan({ axis: 'both' }) });

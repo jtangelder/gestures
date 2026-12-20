@@ -201,13 +201,13 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
           setYielded(false);
           return;
         }
-        // 3. Yield on desktop Shift+Click so native selection range extension works (W108)
+        // 3. Yield on desktop Shift+Click so native selection range extension works
         if (!isTouch && ev.shiftKey) {
           setYielded(true);
           return;
         }
         // 4. Yield when touching/clicking inside an active selection: touch uses the 44pt iOS WKContentViewInteraction
-        // selection-handle zone (W109), whereas desktop mouse/pen uses a tight 2px padding around the selected rects.
+        // selection-handle zone, whereas desktop mouse/pen uses a tight 2px padding around the selected rects.
         const hitOpts: SelectionHitOptions =
           options.handleZonePx !== undefined
             ? options
