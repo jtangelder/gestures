@@ -12,27 +12,29 @@
  * - `handle.adopt()` after reparenting a card into a new column.
  */
 import { attachSurface, selectionArbiterPlugin, sequence, viewportStabilizerPlugin, type GestureHandle } from '@gestures/dom';
+import { createMotion, withPhysics } from '@gestures/physics/motion';
 import { hold, pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
-/** Board can scroll this far left (px); 0 is the resting position. */
-const BOARD_MIN_X = -200;
 /** Approximate column pitch (px) used to turn a drop offset into a column delta. */
-const COLUMN_WIDTH_PX = 220;
+const COLUMN_WIDTH_PX = 252;
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup ---
 
   const board = el('div', { className: 'kanban-board', id: 'kanban-board' });
+  const track = el('div', { className: 'kanban-track', id: 'kanban-track' });
+  board.append(track);
   root.append(board);
 
   const cols = ['Todo', 'Doing', 'Done'].map((name, ci) => {
     const col = el('section', { className: 'kanban-col', id: `col-${ci}`, 'data-col': String(ci) }, el('strong', {}, name));
-    board.append(col);
+    track.append(col);
     return col;
   });
 
   const handles: GestureHandle[] = [];
+  let minBoardX = -200;
   let boardScrollX = 0;
   let moves = 0;
 
@@ -42,29 +44,52 @@ export function mount(root: HTMLElement): DemoCleanup {
     report({ boardScrollX, moves, layout });
   };
 
+  // Cache the horizontal scroll limit off the hot path via ResizeObserver so all columns are reachable
+  // on narrow mobile viewports without ever calling layout getters inside pointermove.
+  const measureBoard = () => {
+    minBoardX = Math.min(0, board.clientWidth - track.scrollWidth);
+  };
+  measureBoard();
+  const resizeObserver = new ResizeObserver(() => measureBoard());
+  resizeObserver.observe(board);
+
   // --- Gestures: outer board ---
 
-  // Outer board horizontal pan with boundary consumption
+  const boardMotion = createMotion({
+    bounds: () => ({ x: [minBoardX, 0] }),
+    decay: 'ios',
+    rubberBand: 45,
+    onUpdate: (s) => {
+      boardScrollX = s.x;
+      track.style.transform = `translate3d(${s.x.toFixed(1)}px, 0, 0)`;
+      updateState();
+    },
+    onSettle: (s) => {
+      boardScrollX = s.x;
+      updateState();
+    },
+  });
+
+  // Outer board horizontal pan with boundary consumption and inertial glide.
+  // Note: `.kanban-col` is an inner `overflow-y: auto` scroll container, so it also declares
+  // `touch-action: pan-y` in CSS (per Pointer Events, `touch-action` stops at the nearest scroller).
   handles.push(
     attachSurface(board, {
       // Vertical touch scrolling stays with the browser compositor; only horizontal drags reach JS.
       touchActionMode: 'pan-y',
-      gestures: pan({
-        axis: 'x',
-        // Report how much of each delta the board can actually use. At a limit nothing is consumed, so
-        // pan yields the remainder to an ancestor Surface via the Coordinator (and wheel input passes
-        // through to native scroll) rather than swallowing it.
-        canConsume: (dx) => {
-          const next = clamp(boardScrollX + dx, BOARD_MIN_X, 0);
-          return { consumedX: next - boardScrollX, consumedY: 0 };
-        },
-        // p.deltaX is the per-frame (already consumed) delta; accumulate it into our own scroll offset.
-        onChange: (p) => {
-          boardScrollX = clamp(boardScrollX + p.deltaX, BOARD_MIN_X, 0);
-          board.style.transform = `translate3d(${boardScrollX}px, 0, 0)`;
-          updateState();
-        },
-      }),
+      gestures: withPhysics(
+        pan({
+          axis: 'x',
+          // Report how much of each delta the board can actually use. At a limit nothing is consumed, so
+          // pan yields the remainder to an ancestor Surface via the Coordinator (and wheel input passes
+          // through to native scroll) rather than swallowing it.
+          canConsume: (dx) => {
+            const next = clamp(boardScrollX + dx, minBoardX, 0);
+            return { consumedX: next - boardScrollX, consumedY: 0 };
+          },
+        }),
+        boardMotion,
+      ),
     }),
   );
 
@@ -147,6 +172,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   updateState();
 
   return () => {
+    resizeObserver.disconnect();
+    boardMotion.dispose();
     for (const h of handles) h.dispose();
   };
 }

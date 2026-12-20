@@ -71,7 +71,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     }
 
     if (nextLabel) {
-      const bgCard = el('div', { className: 'deck-card', id: 'deck-bg-card' }, el('strong', {}, nextLabel));
+      // Match topCard's flex children (stamp placeholder + title) so the title doesn't jump when promoted.
+      const bgStamp = el('div', { className: 'deck-stamp', 'aria-hidden': 'true' }, 'LIKE');
+      const bgCard = el('div', { className: 'deck-card', id: 'deck-bg-card' }, bgStamp, el('strong', {}, nextLabel));
       stage.append(bgCard);
       if (typeof bgCard.animate === 'function') {
         // Paused reveal animation that is scrubbed by drag progress instead of played on a timer.

@@ -57,22 +57,78 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   const undone: InkSegment[][] = [];
   let cssWidth = 0;
   let cssHeight = 0;
+  let dpr = 1;
+
+  // Applies the current camera transform to the 2D context so the canvas fills the viewport at all
+  // zoom levels without clipping drawn strokes at element borders.
+  const applyCamera = () => {
+    if (!ctx2d) return;
+    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx2d.translate(cam.x, cam.y);
+    ctx2d.scale(cam.scale, cam.scale);
+    ctx2d.rotate((cam.rot * Math.PI) / 180);
+  };
+
+  // Inverts the camera transform: surface-local point -> infinite world drawing space.
+  const toCanvasPt = (x: number, y: number): { x: number; y: number } => {
+    const dx = x - cam.x;
+    const dy = y - cam.y;
+    if (cam.rot === 0) return { x: dx / cam.scale, y: dy / cam.scale };
+    const rad = (-cam.rot * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    return { x: (dx * cos - dy * sin) / cam.scale, y: (dx * sin + dy * cos) / cam.scale };
+  };
 
   const paintSegment = (seg: InkSegment) => {
     if (!ctx2d) return;
     ctx2d.beginPath();
     ctx2d.lineCap = 'round';
     ctx2d.lineJoin = 'round';
-    ctx2d.strokeStyle = seg.eraser ? '#fffdf8' : '#14181f';
+    ctx2d.strokeStyle = seg.eraser ? '#ffffff' : '#14181f';
     ctx2d.lineWidth = seg.width;
     ctx2d.moveTo(seg.x0, seg.y0);
     ctx2d.lineTo(seg.x1, seg.y1);
     ctx2d.stroke();
   };
 
+  // Subtle world-space dot grid so panning/zooming/rotating the infinite plane is visible.
+  const drawGrid = () => {
+    if (!ctx2d || cssWidth <= 0 || cssHeight <= 0) return;
+    const corners = [
+      toCanvasPt(0, 0),
+      toCanvasPt(cssWidth, 0),
+      toCanvasPt(0, cssHeight),
+      toCanvasPt(cssWidth, cssHeight),
+    ];
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pt of corners) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+    const step = 28 * Math.pow(2, Math.max(0, Math.ceil(Math.log2(1 / Math.max(0.05, cam.scale)))));
+    const r = 1.2 / Math.max(0.2, cam.scale);
+    ctx2d.fillStyle = '#d8dee8';
+    const startX = Math.floor(minX / step) * step;
+    const startY = Math.floor(minY / step) * step;
+    for (let x = startX; x <= maxX; x += step) {
+      for (let y = startY; y <= maxY; y += step) {
+        ctx2d.fillRect(x - r * 0.5, y - r * 0.5, r, r);
+      }
+    }
+  };
+
   const redraw = () => {
     if (!ctx2d) return;
+    ctx2d.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx2d.clearRect(0, 0, cssWidth, cssHeight);
+    applyCamera();
+    drawGrid();
     for (const stroke of history) {
       for (const seg of stroke) paintSegment(seg);
     }
@@ -84,32 +140,21 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     const rect = wrap.getBoundingClientRect();
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const targetW = Math.round(w * dpr);
-    const targetH = Math.round(h * dpr);
-    if (canvas.width === targetW && canvas.height === targetH && cssWidth === w && cssHeight === h) return;
+    const nextDpr = Math.max(1, window.devicePixelRatio || 1);
+    const targetW = Math.round(w * nextDpr);
+    const targetH = Math.round(h * nextDpr);
+    if (canvas.width === targetW && canvas.height === targetH && cssWidth === w && cssHeight === h && dpr === nextDpr) return;
     cssWidth = w;
     cssHeight = h;
+    dpr = nextDpr;
     canvas.width = targetW;
     canvas.height = targetH;
-    ctx2d?.setTransform(dpr, 0, 0, dpr, 0, 0);
     redraw();
   };
 
   resizeCanvas();
   const resizeObserver = new ResizeObserver(() => resizeCanvas());
   resizeObserver.observe(wrap);
-
-  // Inverts the camera transform: surface-local point -> canvas drawing space.
-  const toCanvasPt = (x: number, y: number): { x: number; y: number } => {
-    const dx = x - cam.x;
-    const dy = y - cam.y;
-    if (cam.rot === 0) return { x: dx / cam.scale, y: dy / cam.scale };
-    const rad = (-cam.rot * Math.PI) / 180;
-    const cos = Math.cos(rad);
-    const sin = Math.sin(rad);
-    return { x: (dx * cos - dy * sin) / cam.scale, y: (dx * sin + dy * cos) / cam.scale };
-  };
 
   const sync = () => {
     setStatus(`strokes=${strokes} · undo=${undoCount} · redo=${redoCount} · shapes=${shapeCount} · scale=${cam.scale.toFixed(2)}×`);
@@ -165,13 +210,15 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       simultaneous(
         transform({
           allowSinglePointerPan: false, // one contact = ink, so only 2+ fingers move the camera
-          origin: 'top-left', // matches the canvas's `transform-origin: 0 0`
+          origin: 'top-left', // matches ctx2d's origin at (0, 0)
+          minScale: 0.2,
+          maxScale: 6,
           // Re-sync from our camera on gesture start so focal-point math never drifts from what's rendered.
           getState: () => ({ x: cam.x, y: cam.y, scale: cam.scale, rotationRad: (cam.rot * Math.PI) / 180 }),
           // Payload carries the absolute pose (x, y, scale, rotationDeg), not deltas.
           onChange: (p) => {
             cam = { x: p.x, y: p.y, scale: p.scale, rot: p.rotationDeg };
-            canvas.style.transform = `translate3d(${cam.x.toFixed(1)}px, ${cam.y.toFixed(1)}px, 0) scale(${cam.scale.toFixed(3)}) rotate(${cam.rot.toFixed(1)}deg)`;
+            redraw();
             sync();
           },
         }),
@@ -282,7 +329,13 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     handle.update({ gestures: buildGestures() });
     sync();
   });
-  controls.append(penOnlyBtn);
+  const resetViewBtn = el('button', { id: 'btn-reset-view' }, 'Reset View');
+  resetViewBtn.addEventListener('click', () => {
+    cam = { x: 0, y: 0, scale: 1, rot: 0 };
+    redraw();
+    sync();
+  });
+  controls.append(penOnlyBtn, resetViewBtn);
   sync();
 
   return () => {

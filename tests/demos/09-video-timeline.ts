@@ -44,6 +44,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   let playing = false;
   let speed = 1;
   let pxPerSec = 4;
+  let rafId = 0;
+  let lastTick = 0;
 
   const fmt = (sec: number) => {
     const s = Math.max(0, Math.round(sec));
@@ -58,7 +60,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     bounds: { x: [0, DURATION_S * pxPerSec] },
     decay: 'fast',
     rubberBand: false,
-    // Single render path: every pan, fling, seek, and keyboard nudge ends up here.
+    // Single render path: every pan, fling, seek, playback tick, and keyboard nudge ends up here.
     onUpdate: (s) => {
       const curSec = clamp(s.x / pxPerSec, 0, DURATION_S);
       const pct = (curSec / DURATION_S) * 100;
@@ -69,6 +71,39 @@ export function mount(root: HTMLElement): DemoCleanup {
       report({ curSec, playing, speed, pxPerSec });
     },
   });
+
+  const stopPlayback = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const tickPlayback = (now: number) => {
+    rafId = 0;
+    if (!playing) return;
+    const dt = lastTick ? Math.min(0.1, Math.max(0, (now - lastTick) / 1000)) : 0;
+    lastTick = now;
+    // Pause clock advancement while the user is actively scrubbing or flinging the timeline.
+    if (timelineMotion.state.phase === 'idle' && dt > 0) {
+      const nextSec = timelineMotion.state.x / pxPerSec + dt * speed;
+      if (nextSec >= DURATION_S) {
+        playing = false;
+        timelineMotion.jumpTo({ x: DURATION_S * pxPerSec });
+        return;
+      }
+      timelineMotion.jumpTo({ x: nextSec * pxPerSec });
+    }
+    rafId = requestAnimationFrame(tickPlayback);
+  };
+
+  const startPlayback = () => {
+    if (timelineMotion.state.x / pxPerSec >= DURATION_S - 0.05) {
+      timelineMotion.jumpTo({ x: 0 });
+    }
+    lastTick = performance.now();
+    if (!rafId) rafId = requestAnimationFrame(tickPlayback);
+  };
 
   // Imperative seek: `jumpTo` sets the pose instantly (no spring) and fires `onUpdate`.
   const seekBy = (deltaSec: number) => {
@@ -105,6 +140,8 @@ export function mount(root: HTMLElement): DemoCleanup {
           onRecognize: () => {
             playing = !playing;
             log(playing ? 'play' : 'pause');
+            if (playing) startPlayback();
+            else stopPlayback();
             timelineMotion.jumpTo({ x: timelineMotion.state.x });
           },
         }),
@@ -159,6 +196,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   timelineMotion.jumpTo({ x: 0 });
 
   return () => {
+    stopPlayback();
     screenHandle.dispose();
     trackHandle.dispose();
     timelineMotion.dispose();

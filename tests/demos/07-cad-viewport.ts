@@ -12,7 +12,7 @@
 import { attachSurface, hoverSensor, pointerLockSensor, simultaneous, standardPlugins, standardSensors } from '@gestures/dom';
 import { requestSmartPointerLock } from '@gestures/dom/helpers';
 import { planarHomographyProjector } from '@gestures/dom/projectors';
-import { pan, pinch } from '@gestures/recognizers';
+import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
@@ -40,6 +40,17 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     report({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
   };
 
+  const resetView = () => {
+    yaw = 20;
+    pitch = -15;
+    roll = 0;
+    tx = 0;
+    ty = 0;
+    zoom = 1;
+    log('reset view');
+    render();
+  };
+
   // `suppressRightDragContextMenu` (below) only cancels the menu that follows a right-button *drag*.
   // A plain right-click still reaches this listener un-prevented, so app context menus keep working.
   stage.addEventListener('contextmenu', (ev) => {
@@ -60,12 +71,13 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     plugins: standardPlugins({
       surfacePolicy: { suppressMiddleClickAutoscroll: true, suppressRightDragContextMenu: true, suppressSideButtonNavigation: true },
     }),
-    // `simultaneous`: the button filters already make these mutually exclusive in practice, and
-    // pinch must coexist with any of them, so no priority ordering is needed.
+    // `simultaneous`: desktop button pans and touch multi-finger controls coexist without interfering.
     gestures: simultaneous(
       pan({
         id: 'orbit',
         buttons: [0],
+        // Cap at 1 pointer so a 2-finger touch gesture (pan/pinch/twist) doesn't also orbit.
+        maxPointers: 1,
         // Orbit is also the target for trackpad two-finger scroll (wheel) and pointer-lock deltas.
         acceptWheel: true,
         acceptDelta: true,
@@ -83,6 +95,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         acceptWheel: false,
         acceptDelta: false,
         onChange: (p) => {
+          // `buttons` filters mouse buttons only; guard deviceKind so touch uses 2-finger truck instead.
+          if (p.deviceKind !== 'mouse') return;
           tx += p.deltaX;
           ty += p.deltaY;
           render();
@@ -94,7 +108,28 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         acceptWheel: false,
         acceptDelta: false,
         onChange: (p) => {
+          if (p.deviceKind !== 'mouse') return;
           roll += p.deltaX * 0.5;
+          render();
+        },
+      }),
+      // Touch alternative to middle-drag: drag with two fingers to pan/truck the view.
+      pan({
+        id: 'truck-touch',
+        pointers: 2,
+        acceptWheel: false,
+        acceptDelta: false,
+        onChange: (p) => {
+          tx += p.deltaX;
+          ty += p.deltaY;
+          render();
+        },
+      }),
+      // Touch alternative to right-drag: twist with two fingers to roll the camera.
+      rotate({
+        id: 'roll-touch',
+        onChange: (p) => {
+          roll += (p.deltaRotationRad * 180) / Math.PI;
           render();
         },
       }),
@@ -105,6 +140,12 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           render();
         },
       }),
+      // Quick double-tap anywhere resets the camera to the default angle and zoom.
+      tap({
+        id: 'reset-dtap',
+        taps: 2,
+        onRecognize: resetView,
+      }),
     ),
     // `onFrame` observes raw Input Frames: here, hover frames from `hoverSensor()`.
     onFrame: (f) => {
@@ -114,12 +155,16 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     },
   });
 
-  // Also test planarHomographyProjector on the 3D-tilted cube face
-  // The projector inverts the cube's 3D CSS transform so coordinates are in the face's own plane.
+  // Also test planarHomographyProjector on the 3D-tilted cube face.
+  // Using `tap` (not `pan`) lets drags starting directly on the cube orbit the camera cleanly while
+  // tapping the face still resolves hit coordinates in the tilted face's own plane.
   const cubeProj = planarHomographyProjector(cube);
   const cubeHandle = attachSurface(cube, {
     projector: cubeProj,
-    gestures: pan({ id: 'cube-face', buttons: [0], onStart: () => log('cube face hit via homography') }),
+    gestures: tap({
+      id: 'cube-face',
+      onRecognize: (p) => log(`cube face hit via homography (${Math.round(p.x)}, ${Math.round(p.y)})`),
+    }),
   });
 
   // --- Controls ---
@@ -129,15 +174,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   lockBtn.addEventListener('click', () => {
     void requestSmartPointerLock(stage).catch(() => log('pointerLock rejected'));
   });
-  resetBtn.addEventListener('click', () => {
-    yaw = 20;
-    pitch = -15;
-    roll = 0;
-    tx = 0;
-    ty = 0;
-    zoom = 1;
-    render();
-  });
+  resetBtn.addEventListener('click', resetView);
   controls.append(lockBtn, resetBtn);
   render();
 

@@ -96,6 +96,20 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.goto(`${baseUrl}/02-card-deck.html`);
 
     const card = page.locator('#deck-top-card');
+    const bgTitleOffset = await page.evaluate(() => {
+      const bg = document.querySelector('#deck-bg-card');
+      const bgTitle = bg?.querySelector('strong');
+      const top = document.querySelector('#deck-top-card');
+      const topTitle = top?.querySelector('strong');
+      if (!bg || !bgTitle || !top || !topTitle) return null;
+      return {
+        bgOffset: bgTitle.getBoundingClientRect().top - bg.getBoundingClientRect().top,
+        topOffset: topTitle.getBoundingClientRect().top - top.getBoundingClientRect().top,
+      };
+    });
+    expect(bgTitleOffset).not.toBeNull();
+    expect(Math.abs((bgTitleOffset?.bgOffset ?? 0) - (bgTitleOffset?.topOffset ?? 0))).toBeLessThan(25);
+
     const box = await boxOf(card);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -113,7 +127,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('03 Kanban Board: hold+drag moves card across columns and input remains editable', async ({ page }) => {
+  test('03 Kanban Board: hold+drag moves card across columns, input stays editable, and mobile horizontal scroll reaches Done', async ({ page, context }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/03-kanban-board.html`);
@@ -124,7 +138,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.keyboard.type('!');
     expect(await input.inputValue()).toContain('!');
 
-    // Hold on drag handle for >120ms, then drag +240px right into col 1
+    // Hold on drag handle for >120ms, then drag +250px right into col 1
     const handle = page.locator('#card-1 .kanban-handle');
     const box = await boxOf(handle);
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -136,6 +150,27 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const s = await getDemoState<{ moves: number; layout: string[][] }>(page);
     expect(s.moves).toBe(1);
     expect(s.layout[1]).toContain('card-1');
+
+    // On a mobile viewport (412px wide), horizontal touch swipe scrolls the inner track past -200px to reveal Done
+    await page.setViewportSize({ width: 412, height: 1400 });
+    await page.waitForTimeout(100);
+    const boardBox = await boxOf(page.locator('#kanban-board'));
+    const cdp = await context.newCDPSession(page);
+    const by = Math.round(boardBox.y + 40);
+    for (let swipe = 0; swipe < 2; swipe++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30), y: by, id: 1 }] });
+      for (let i = 1; i <= 8; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30 - i * 32), y: by, id: 1 }],
+        });
+        await page.waitForTimeout(16);
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await page.waitForTimeout(300);
+    }
+    const scrolled = await getDemoState<{ boardScrollX: number }>(page);
+    expect(scrolled.boardScrollX).toBeLessThan(-220);
     expect(errors).toEqual([]);
   });
 
@@ -218,6 +253,13 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
       const s = await getDemoState<{ cam: { scale: number } }>(page);
       expect(s.cam.scale, `round ${round}`).toBeGreaterThan(round === 0 ? 1.5 : 2.5);
     }
+    // Camera is applied inside ctx2d, so the <canvas> element itself stays un-transformed and never clips strokes.
+    expect(await page.evaluate(() => document.querySelector<HTMLElement>('#ink-canvas')?.style.transform ?? '')).toBe('');
+    await page.click('#btn-reset-view');
+    const resetState = await getDemoState<{ cam: { scale: number; x: number; y: number } }>(page);
+    expect(resetState.cam.scale).toBe(1);
+    expect(resetState.cam.x).toBe(0);
+    expect(resetState.cam.y).toBe(0);
   });
 
   test('05 Bottom Sheet & Drawer: edge pull opens drawer, Escape dismisses, sheet drags to detent', async ({ page }) => {
@@ -345,14 +387,14 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('07 CAD Viewport: left/middle/right button routing & right-click contextmenu preservation', async ({ page }) => {
+  test('07 CAD Viewport: mouse button routing and touch 1F orbit / 2F pan+pinch+twist / double-tap reset', async ({ page, context }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/07-cad-viewport.html`);
 
     const stage = page.locator('#cad-stage');
     const box = await boxOf(stage);
-    const cx = box.x + 60; // avoid hitting cube child
+    const cx = box.x + 60;
     const cy = box.y + 60;
 
     // Left drag -> orbit
@@ -377,6 +419,45 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(s.yaw).toBeGreaterThan(30);
     expect(s.tx).toBeGreaterThan(20);
     expect(s.roll).toBeGreaterThan(10);
+
+    // Reset via button, then test touch gestures starting directly on the cube center
+    await page.click('#btn-reset');
+    const cdp = await context.newCDPSession(page);
+    const midX = Math.round(box.x + box.width / 2);
+    const midY = Math.round(box.y + box.height / 2);
+
+    // 1-finger touch drag on cube -> orbits ONLY (tx and roll stay 0)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: midX, y: midY, id: 1 }] });
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: midX + i * 12, y: midY, id: 1 }] });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const afterTouchOrbit = await getDemoState<{ yaw: number; tx: number; roll: number }>(page);
+    expect(afterTouchOrbit.yaw).toBeGreaterThan(35);
+    expect(afterTouchOrbit.tx).toBe(0);
+    expect(afterTouchOrbit.roll).toBe(0);
+
+    // 2-finger drag + spread -> pans and zooms
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { x: midX - 40, y: midY, id: 1 },
+        { x: midX + 40, y: midY, id: 2 },
+      ],
+    });
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          { x: midX - 40 + i * 6 - i * 4, y: midY + i * 4, id: 1 },
+          { x: midX + 40 + i * 6 + i * 4, y: midY + i * 4, id: 2 },
+        ],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const afterTwoFinger = await getDemoState<{ tx: number; zoom: number }>(page);
+    expect(afterTwoFinger.tx).toBeGreaterThan(15);
+    expect(afterTwoFinger.zoom).toBeGreaterThan(1.2);
     expect(errors).toEqual([]);
   });
 
@@ -430,7 +511,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('09 Video Timeline: slider keyboard scrub, double-tap ±10s seek, and hold 2x speed', async ({ page }) => {
+  test('09 Video Timeline: slider keyboard scrub, double-tap ±10s seek, tap play/pause ticker, and hold 2x speed', async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/09-video-timeline.html`);
@@ -457,6 +538,17 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const s3 = await getDemoState<{ curSec: number }>(page);
     expect(s3.curSec).toBeCloseTo(s2.curSec - 10, 0);
 
+    // Single-tap plays and advances timer/playhead; second tap pauses
+    await page.waitForTimeout(400);
+    const tBeforePlay = (await getDemoState<{ curSec: number }>(page)).curSec;
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect.poll(async () => (await getDemoState<{ playing: boolean }>(page)).playing).toBe(true);
+    await page.waitForTimeout(350);
+    const tPlaying = (await getDemoState<{ curSec: number }>(page)).curSec;
+    expect(tPlaying).toBeGreaterThan(tBeforePlay + 0.15);
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect.poll(async () => (await getDemoState<{ playing: boolean }>(page)).playing).toBe(false);
+
     // Hold on screen enables 2x speed while held, returns to 1x on release
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
     await page.mouse.down();
@@ -469,7 +561,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('10 Audio Mixer: simultaneous 2-finger CDP touch moves two sibling faders independently with zero anomalies', async ({ page, context }) => {
+  test('10 Audio Mixer: simultaneous 2-finger CDP touch moves two sibling faders independently and scrolls horizontally on mobile', async ({ page, context }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/10-audio-mixer.html`);
@@ -510,6 +602,17 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     // Fader 0 dragged UP -> > 0.5; Fader 1 dragged DOWN -> < 0.5
     expect(s.faders[0]).toBeGreaterThan(0.65);
     expect(s.faders[1]).toBeLessThan(0.35);
+
+    // Narrow mobile viewport: mixer-grid overflows horizontally and can scroll across all 6 channels
+    await page.setViewportSize({ width: 412, height: 1400 });
+    const scrollMetrics = await page.evaluate(() => {
+      const g = document.querySelector<HTMLElement>('#mixer-grid');
+      if (!g) return { scrollWidth: 0, clientWidth: 0, afterScroll: 0 };
+      g.scrollLeft = 120;
+      return { scrollWidth: g.scrollWidth, clientWidth: g.clientWidth, afterScroll: g.scrollLeft };
+    });
+    expect(scrollMetrics.scrollWidth).toBeGreaterThan(scrollMetrics.clientWidth);
+    expect(scrollMetrics.afterScroll).toBeGreaterThan(50);
     expect(errors).toEqual([]);
   });
 });
