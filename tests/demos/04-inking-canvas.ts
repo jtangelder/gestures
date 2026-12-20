@@ -58,6 +58,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let cssWidth = 0;
   let cssHeight = 0;
   let dpr = 1;
+  const darkMq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  let darkTheme = Boolean(darkMq?.matches);
+  const inkColor = () => (darkTheme ? '#eceef2' : '#14181f');
+  const eraserColor = () => (darkTheme ? '#1b1d20' : '#ffffff');
+  const gridColor = () => (darkTheme ? 'rgba(255, 255, 255, 0.14)' : '#d8dee8');
 
   // Applies the current camera transform to the 2D context so the canvas fills the viewport at all
   // zoom levels without clipping drawn strokes at element borders.
@@ -85,7 +90,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     ctx2d.beginPath();
     ctx2d.lineCap = 'round';
     ctx2d.lineJoin = 'round';
-    ctx2d.strokeStyle = seg.eraser ? '#ffffff' : '#14181f';
+    ctx2d.strokeStyle = seg.eraser ? eraserColor() : inkColor();
     ctx2d.lineWidth = seg.width;
     ctx2d.moveTo(seg.x0, seg.y0);
     ctx2d.lineTo(seg.x1, seg.y1);
@@ -113,7 +118,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     }
     const step = 28 * Math.pow(2, Math.max(0, Math.ceil(Math.log2(1 / Math.max(0.05, cam.scale)))));
     const r = 1.2 / Math.max(0.2, cam.scale);
-    ctx2d.fillStyle = '#d8dee8';
+    ctx2d.fillStyle = gridColor();
     const startX = Math.floor(minX / step) * step;
     const startY = Math.floor(minY / step) * step;
     for (let x = startX; x <= maxX; x += step) {
@@ -298,7 +303,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           sync();
         } else if (drawing && frame.phase === 'move' && ctx2d) {
           if (frame.nativeEvent instanceof PointerEvent) {
-            inkBridge.update(frame.nativeEvent, '#14181f', Math.max(2, (c.pressure || 0.5) * 6));
+            inkBridge.update(frame.nativeEvent, inkColor(), Math.max(2, (c.pressure || 0.5) * 6));
           }
           // `coalesced` holds every hardware sample since the last frame (high-rate pens report >60 Hz).
           for (const sample of frame.coalesced) {
@@ -326,6 +331,12 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     },
   });
 
+  const onThemeChange = (e: MediaQueryListEvent) => {
+    darkTheme = e.matches;
+    redraw();
+  };
+  darkMq?.addEventListener('change', onThemeChange);
+
   // --- Controls ---
   const penOnlyBtn = el('button', { id: 'btn-pen-only', 'aria-pressed': 'false' }, 'Pen-Only Mode');
   penOnlyBtn.addEventListener('click', () => {
@@ -344,6 +355,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   sync();
 
   return () => {
+    darkMq?.removeEventListener('change', onThemeChange);
     resizeObserver.disconnect();
     inkBridge.dispose();
     handle.dispose();

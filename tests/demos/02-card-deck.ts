@@ -104,7 +104,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         const progress = clamp(Math.abs(s.x) / 140, 0, 1);
         stamp.style.opacity = String(progress);
         stamp.textContent = s.x >= 0 ? 'LIKE' : 'NOPE';
-        stamp.style.color = s.x >= 0 ? '#16a34a' : '#dc2626';
+        stamp.style.color = s.x >= 0 ? 'var(--ok)' : 'var(--accent)';
         if (bgAnim) scrubAnimation(bgAnim, progress);
       },
       // Commit only once the fly-out spring has settled off-screen, so the exit animation finishes first.
