@@ -335,6 +335,13 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
     const res = await harness.call('collect', { waitQuiescentMs: 400 });
     expect(res.violations).toEqual([]);
     expect(res.viewportScale).toBeGreaterThan(1.05);
+
+    // On iOS Mobile Safari, dynamically restoring `maximum-scale=1` via JS does NOT reset `UIScrollView.zoomScale`
+    // once pinch-zoomed (`visualViewport.scale > 1`), leaving subsequent tests zoomed in (shifting stage coordinates
+    // off-screen). Reloading in the same tab resets `UIScrollView.zoomScale` cleanly back to `1.0`.
+    await harness.call('reloadPage', {});
+    harness.prepareReconnect();
+    await harness.waitForClient(30_000);
   }, 180_000);
 
   it('fuzzes randomized real iOS Safari touch intents and chaotic multi-touch traces with sentinel recovery', async () => {
@@ -412,9 +419,13 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
       { numRuns: CHAOTIC_RUNS, endOnFailure: true },
     );
 
-    // Sentinel recovery probe
+    // Release any lingering XCUITest/WDA virtual pointer state and re-measure stage rect before Sentinel recovery probe
+    await wd.releaseActions().catch(() => {
+      // Best-effort release
+    });
+    const freshChaos = await harness.call('resetScroll', { scrollTop: 0, scrollLeft: 0 });
     await harness.call('clearEvents', {});
-    await dispatchTrace(chaosStage.rect, [
+    await dispatchTrace(freshChaos.rect, [
       { kind: 'down', id: 1, x: 55, y: 140, pointerType: 'touch' },
       { kind: 'wait', ms: 20 },
       { kind: 'move', id: 1, x: 220, y: 140, pointerType: 'touch' },

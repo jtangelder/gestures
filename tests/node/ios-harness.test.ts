@@ -223,6 +223,24 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
         body: JSON.stringify({ message: 'window.error: sample' }),
       });
       expect(srv.browserErrors).toEqual(['window.error: sample']);
+
+      // 4. Same-tab reloadPage reconnection handshake (resets connection latch until reloaded client polls /next)
+      expect(bundleText).toContain('reloadPage');
+      srv.prepareReconnect();
+      expect(srv.isConnected).toBe(false);
+      const reconnectWait = srv.waitForClient(5_000);
+      const reloadCall = srv.call('reloadPage', {});
+      const reconnectPoll = await fetch(`${srv.url}next`);
+      await reconnectWait;
+      expect(srv.isConnected).toBe(true);
+      const reloadEnv = (await reconnectPoll.json()) as { id: number; op: string };
+      expect(reloadEnv.op).toBe('reloadPage');
+      await fetch(`${srv.url}reply`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: reloadEnv.id, ok: true, value: { ok: true } }),
+      });
+      expect(await reloadCall).toEqual({ ok: true });
     } finally {
       await srv.close();
     }

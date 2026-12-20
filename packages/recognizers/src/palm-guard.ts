@@ -257,7 +257,7 @@ function wrapPalmGuardLeaf<TPayload>(
   };
 
   const holdCurrentState = (): RecognizerResult<TPayload> => ({
-    state: isLive(innerState) ? 'unchanged' : innerState === 'possible' ? 'possible' : 'idle',
+    state: isLive(innerState) ? 'unchanged' : innerState === 'possible' || buffered.length > 0 ? 'possible' : 'idle',
   });
 
   const wrapped: Recognizer<TPayload> = {
@@ -324,7 +324,7 @@ function wrapPalmGuardLeaf<TPayload>(
             inner.onCancel('platform-cancel', ctx);
             return { state: 'cancelled', cancelReason: 'platform-cancel' };
           }
-          return { state: innerState === 'possible' ? 'possible' : 'idle' };
+          return holdCurrentState();
         }
 
         if (deferralMs > 0) {
@@ -353,7 +353,16 @@ function wrapPalmGuardLeaf<TPayload>(
 
         return track(inner.onFrame(filtered, ctx));
       }
-      return track(inner.onFrame(frame, ctx));
+
+      // While a single-touch deferral buffer is pending (`buffered.length > 0`), `inner` has not received `down` yet
+      // (`innerState === 'idle'`). Keep reporting `'possible'` if `inner` ignores interleaved indirect/semantic frames
+      // so `race()`/`exclusive()` siblings still preempt `deferTimer`, or cancel `deferTimer` if `inner` acted on it.
+      const res = track(inner.onFrame(frame, ctx));
+      if (buffered.length > 0) {
+        if (res.state === 'idle') return { state: 'possible' };
+        clearDefer(ctx);
+      }
+      return res;
     },
     onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<TPayload> {
       if (tid === deferTimer) {

@@ -451,5 +451,51 @@ describe('Round 2 Ch. 32-39 recognizer regressions', () => {
     expect(trEnd?.vx).toBeGreaterThan(1500);
     expect(trEnd?.speed).toBeCloseTo(Math.hypot(trEnd?.vx ?? 0, trEnd?.vy ?? 0), 5);
   });
+
+  it('Nightly Deep Fuzz seed 703354345: withPalmGuard(hold, { touchDeferralMs }) stays possible across interleaved indirect frames so race() preemption cancels deferTimer cleanly', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    const session = new GestureSession({
+      clock,
+      gestures: race(
+        tap({ taps: 1, onRecognize: () => events.push('tap') }),
+        withPalmGuard(
+          hold({ delayMs: 120, onStart: () => events.push('hold:start') }),
+          { touchDeferralMs: 25 },
+        ),
+      ),
+    });
+
+    // 1. Touch down enters 25ms palm deferral buffer (inner hold has not seen down yet)
+    clock.set(10);
+    session.dispatch(df('down', 10, [pt(15, 15, 10, 1)]));
+
+    // 2. Interleaved indirect wheel frame arrives before 25ms deferral timer expires
+    clock.set(12);
+    session.dispatch({
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'start',
+      timeStamp: 12,
+      x: 15,
+      y: 15,
+      deltaX: 0,
+      deltaY: 0,
+      isMomentum: false,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+
+    // 3. Touch lifts at 20ms (< 25ms deferral): tap wins race() and MUST preempt withPalmGuard's pending deferTimer
+    clock.set(20);
+    session.dispatch(df('up', 20, [], [pt(15, 15, 20, 1)]));
+    expect(events).toEqual(['tap']);
+
+    // 4. Settling timers 300ms MUST NOT replay the stale buffered down into hold
+    clock.advance(300);
+    expect(events).toEqual(['tap']);
+    expect(session.isActive).toBe(false);
+  });
 });
 

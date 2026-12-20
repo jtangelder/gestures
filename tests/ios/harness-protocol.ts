@@ -63,6 +63,7 @@ export interface RpcRequestMap {
   waitScrollIdle: { readonly timeoutMs?: number };
   collect: { readonly waitQuiescentMs?: number };
   disposeStage: Record<string, never>;
+  reloadPage: Record<string, never>;
 }
 
 export interface RpcResponseMap {
@@ -75,6 +76,7 @@ export interface RpcResponseMap {
   waitScrollIdle: { readonly scrollTop: number; readonly scrollLeft: number };
   collect: IosCollectResult;
   disposeStage: { readonly touchAction: string };
+  reloadPage: { readonly ok: true };
 }
 
 export type RpcOp = keyof RpcRequestMap;

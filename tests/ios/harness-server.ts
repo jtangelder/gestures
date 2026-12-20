@@ -221,6 +221,21 @@ export class HarnessServer {
     res.end('Not Found');
   }
 
+  /** Resets connection latch before an in-tab page reload so `waitForClient()` awaits the reloaded client. */
+  prepareReconnect(): void {
+    this.#clientConnected = false;
+    this.#commandQueue = [];
+    if (this.#activePollTimer) {
+      clearTimeout(this.#activePollTimer);
+      this.#activePollTimer = null;
+    }
+    if (this.#activePollRes) {
+      this.#activePollRes.writeHead(204);
+      this.#activePollRes.end();
+      this.#activePollRes = null;
+    }
+  }
+
   async waitForClient(timeoutMs = 30_000): Promise<void> {
     if (this.#clientConnected) return;
     return new Promise<void>((resolve, reject) => {

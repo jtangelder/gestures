@@ -34,6 +34,7 @@ let activeLifecycles = new Set<string>();
 let calibrationOverlay: HTMLDivElement | null = null;
 let pendingCalibrationHit: IosCalibrationHit | null = null;
 let calibrationResolve: ((hit: IosCalibrationHit) => void) | null = null;
+let reloading = false;
 
 function setViewportMeta(allowPinchZoom: boolean): void {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
@@ -66,17 +67,27 @@ function readScrollPosition(): { scrollTop: number; scrollLeft: number } {
 
 function measureStageRect(): { left: number; top: number; width: number; height: number } {
   if (!activeScroller) throw new Error('measureStageRect called without an active stage');
+  const r = activeScroller.getBoundingClientRect();
+  // Project layout-viewport getBoundingClientRect() through visualViewport so calibrated screen coords stay exact
+  // even if Mobile Safari shifts visualViewport offsetLeft/offsetTop or zoom scale.
+  const vv = window.visualViewport;
+  const scale = vv && vv.scale > 0 ? vv.scale : 1;
+  const offsetX = vv?.offsetLeft ?? 0;
+  const offsetY = vv?.offsetTop ?? 0;
   if (activeIsPageScroll) {
-    const r = activeScroller.getBoundingClientRect();
     return {
-      left: r.left,
-      top: Math.max(16, r.top),
-      width: r.width,
-      height: Math.min(280, Math.max(200, window.innerHeight - 100)),
+      left: (r.left - offsetX) * scale,
+      top: Math.max(16, (r.top - offsetY) * scale),
+      width: r.width * scale,
+      height: Math.min(280, Math.max(200, (vv?.height ?? window.innerHeight) * scale - 100)),
     };
   }
-  const r = activeScroller.getBoundingClientRect();
-  return { left: r.left, top: r.top, width: r.width, height: r.height };
+  return {
+    left: (r.left - offsetX) * scale,
+    top: (r.top - offsetY) * scale,
+    width: r.width * scale,
+    height: r.height * scale,
+  };
 }
 
 function nextFrames(count = 2): Promise<void> {
@@ -397,6 +408,14 @@ const handlers: { [K in RpcOp]: (params: RpcRequestMap[K]) => Promise<RpcRespons
     tearDownStage();
     return { touchAction };
   },
+
+  reloadPage() {
+    tearDownStage();
+    // Defer actual navigation until `pollLoop()` finishes POSTing `/reply`, then halt polling on the old page so it
+    // cannot send a stale `/next` request before Mobile Safari resets `UIScrollView.zoomScale` to `1.0`.
+    reloading = true;
+    return { ok: true };
+  },
 };
 
 function reportError(message: string): void {
@@ -427,6 +446,10 @@ async function pollLoop(): Promise<void> {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: env.id, ok: true, value }),
         });
+        if (reloading) {
+          window.location.replace(`/?reload=${Date.now()}`);
+          return;
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.stack || err.message : String(err);
         await fetch('/reply', {
