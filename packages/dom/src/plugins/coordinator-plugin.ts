@@ -63,6 +63,9 @@ export function coordinatorPlugin(): AttachPlugin {
         lastDirectFrame = frame.phase === 'hover' ? lastDirectFrame : frame;
         const epoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
         if (frame.phase === 'down' && epoch !== null) {
+          if (currentEpoch !== null && currentEpoch !== epoch) {
+            coordinator.leaveEpoch(currentEpoch, surfaceId);
+          }
           currentEpoch = epoch;
           coordinator.observe(epoch, surfaceId);
         } else if (reanchorEpoch !== null && currentEpoch === reanchorEpoch && frame.phase === 'move' && frame.active.length > 0) {

@@ -197,7 +197,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           const dx = pt.x - dragStartX;
           const dy = pt.y - dragStartY;
           const dist = Math.hypot(dx, dy);
-          if (dist < dragSlop) return { state: 'possible' };
+          if (dist === 0 || dist < dragSlop) return { state: 'possible' };
           const maxAngle = cfg.maxAngleDeg ?? 45;
           const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180);
           if (Math.abs(dy) === 0 || Math.abs(dx) > Math.abs(dy) * tanCone) {

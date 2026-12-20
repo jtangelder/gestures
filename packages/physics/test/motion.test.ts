@@ -1228,4 +1228,210 @@ describe('withPhysics() composition integration', () => {
     camSession.dispose();
     camMotion.dispose();
   });
+
+  it('guards tick() and ensureRunning() against re-entrant animateTo(), grab(), stop(), move(), and dispose() inside onUpdate', () => {
+    // 1. Re-entrant animateTo() inside onUpdate must not leak a duplicate rAF loop
+    const t1 = createTestTicker(0);
+    let retargeted = false;
+    const m1 = createMotion({
+      ticker: t1,
+      onUpdate: (s) => {
+        if (!retargeted && s.x > 10) {
+          retargeted = true;
+          m1.animateTo({ x: 200 });
+        }
+      },
+    });
+    m1.animateTo({ x: 100 });
+    t1.advance(48, 3);
+    expect(retargeted).toBe(true);
+    expect(t1.pendingCount).toBe(1);
+    m1.stop();
+    expect(t1.pendingCount).toBe(0);
+    m1.dispose();
+
+    // 2. Re-entrant grab() inside onUpdate must keep phase === 'dragging' and never fire stale onSettle
+    const t2 = createTestTicker(0);
+    let grabbed = false;
+    let settles2 = 0;
+    const m2 = createMotion({
+      ticker: t2,
+      onUpdate: (s) => {
+        if (!grabbed && s.x > 10) {
+          grabbed = true;
+          m2.grab();
+        }
+      },
+      onSettle: () => settles2++,
+    });
+    m2.animateTo({ x: 100 });
+    t2.advance(48, 3);
+    expect(grabbed).toBe(true);
+    expect(t2.pendingCount).toBe(0);
+    expect(m2.state.phase).toBe('dragging');
+    t2.advance(16);
+    expect(m2.state.phase).toBe('dragging');
+    expect(settles2).toBe(0);
+    m2.dispose();
+
+    // 3. Re-entrant dispose() inside onUpdate must not schedule a leaked frame
+    const t3 = createTestTicker(0);
+    const m3 = createMotion({
+      ticker: t3,
+      onUpdate: (s) => {
+        if (s.x > 10) m3.dispose();
+      },
+    });
+    m3.animateTo({ x: 100 });
+    t3.advance(48, 3);
+    expect(t3.pendingCount).toBe(0);
+
+    // 4. Re-entrant animateTo() on settling frame must suppress stale onSettle
+    const t4 = createTestTicker(0);
+    let restarted = false;
+    const settlePhases: string[] = [];
+    const m4 = createMotion({
+      ticker: t4,
+      onUpdate: (s) => {
+        if (!restarted && s.phase === 'idle') {
+          restarted = true;
+          m4.animateTo({ x: 200 });
+        }
+      },
+      onSettle: (s) => settlePhases.push(s.phase),
+    });
+    m4.animateTo({ x: 50 });
+    t4.drain(200, 16);
+    expect(restarted).toBe(true);
+    expect(settlePhases).toEqual(['idle']);
+    expect(m4.state.x).toBeCloseTo(200, 1);
+    m4.dispose();
+  });
+
+  it('zeroes stale velocity on stopped axes after partial animateTo(), partial jumpTo(), and move()', () => {
+    // 1. Partial animateTo({ x }) during 2D fling must zero vy on idle settle
+    const t1 = createTestTicker(0);
+    let settled: MotionState | null = null;
+    const m1 = createMotion({ ticker: t1, onSettle: (s) => { settled = s; } });
+    m1.fling({ vx: 500, vy: 500 });
+    t1.advance(16);
+    m1.animateTo({ x: 100 });
+    t1.drain(200, 16);
+    expect(m1.state.phase).toBe('idle');
+    expect(m1.state.vy).toBe(0);
+    expect((settled as MotionState | null)?.vy).toBe(0);
+    m1.dispose();
+
+    // 2. Partial jumpTo({ x }) during 2D fling must zero vy
+    const t2 = createTestTicker(0);
+    const m2 = createMotion({ ticker: t2 });
+    m2.fling({ vx: 500, vy: 500 });
+    t2.advance(16);
+    m2.jumpTo({ x: 0 });
+    expect(m2.state.phase).toBe('idle');
+    expect(m2.state.vy).toBe(0);
+    m2.dispose();
+
+    // 3. Direct move() interrupting an active fling must zero stale vx/vy
+    const t3 = createTestTicker(0);
+    const m3 = createMotion({ ticker: t3 });
+    m3.fling({ vx: 500, vy: 500 });
+    t3.advance(16);
+    m3.move({ deltaX: 5 });
+    expect(m3.state.phase).toBe('dragging');
+    expect(m3.state.vx).toBe(0);
+    expect(m3.state.vy).toBe(0);
+    m3.dispose();
+  });
+
+  it('allows immediate pull-back after grabbing deep wall-bounce overscroll and reverses cleanly under rubberBand: false', () => {
+    // 1. Deep overscroll beyond bound + rubberDim must not pin raw at 1e8 on grab()
+    const t1 = createTestTicker(0);
+    const m1 = createMotion({
+      ticker: t1,
+      initial: { x: 490 },
+      bounds: { x: [0, 500] },
+      rubberBand: 30,
+    });
+    m1.fling({ vx: 3600 });
+    for (let i = 0; i < 4; i++) t1.advance(16);
+    expect(m1.state.x).toBeGreaterThan(530);
+    m1.grab();
+    m1.move({ deltaX: -200 });
+    expect(m1.state.x).toBeLessThan(529);
+    m1.move({ deltaX: -400 });
+    expect(m1.state.x).toBeLessThan(500);
+    m1.dispose();
+
+    // 2. Hard clamp (rubberBand: false) reverses immediately with zero accumulated dead zone
+    const m2 = createMotion({
+      initial: { x: 100, scale: 4 },
+      bounds: { x: [0, 100], scale: [1, 4] },
+      rubberBand: false,
+    });
+    m2.grab();
+    m2.move({ deltaX: 50, deltaScale: 2 });
+    expect(m2.state.x).toBe(100);
+    expect(m2.state.scale).toBe(4);
+    m2.move({ deltaX: -20, deltaScale: 0.5 });
+    expect(m2.state.x).toBeCloseTo(80, 4);
+    expect(m2.state.scale).toBeCloseTo(2, 4);
+    m2.dispose();
+  });
+
+  it('keeps withPhysics() animations running across idle sibling taps/ignored buttons and restores auto-synced reducedMotion on updateOptions()', () => {
+    const ticker = createTestTicker(0);
+    const motion = createMotion({ ticker, bounds: { scale: [0.5, 3] } });
+    let taps = 0;
+    const session = new GestureSession({
+      gestures: [withPhysics(pinch(), motion), tap({ onRecognize: () => taps++ })],
+    });
+
+    // 1. Sibling 1F tap during motion.zoomTo(2) must NOT freeze the spring on pointerup
+    motion.zoomTo(2);
+    ticker.advance(16);
+    expect(motion.state.phase).toBe('settling');
+    session.dispatch(directFrame('down', 100, [makeContact(1, 50, 50, 100)]));
+    session.dispatch(directFrame('up', 120, [], [makeContact(1, 50, 50, 120)]));
+    expect(taps).toBe(1);
+    expect(motion.state.phase).toBe('settling');
+    expect(ticker.pendingCount).toBe(1);
+
+    // 2. Semantic tap (which skips idle pinch in dispatch) also must NOT freeze the spring
+    session.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 140, isTrusted: true });
+    expect(taps).toBe(2);
+    expect(motion.state.phase).toBe('settling');
+    expect(ticker.pendingCount).toBe(1);
+
+    // 3. Explicit session.dispose() MUST still stop the running animation
+    session.dispose();
+    expect(motion.state.phase).toBe('idle');
+    expect(ticker.pendingCount).toBe(0);
+    motion.dispose();
+
+    // 4. Removing explicit reducedMotion: true via updateOptions() restores auto-synced metrics.reducedMotion: false
+    const t2 = createTestTicker(0);
+    const s2 = new GestureSession({
+      metrics: { reducedMotion: false },
+      gestures: withPhysics(pan({ axis: 'x', slopPx: 4 }), {
+        bounds: { x: [-100, 100] },
+        snap: { x: [0] },
+        reducedMotion: true,
+        ticker: t2,
+      }),
+    });
+    s2.updateOptions({
+      gestures: withPhysics(pan({ axis: 'x', slopPx: 4 }), {
+        bounds: { x: [-100, 100] },
+        snap: { x: [0] },
+        ticker: t2,
+      }),
+    });
+    s2.dispatch(directFrame('down', 0, [makeContact(1, 50, 50, 0)]));
+    s2.dispatch(directFrame('move', 16, [makeContact(1, 110, 50, 16)]));
+    s2.dispatch(directFrame('up', 32, [], [makeContact(1, 110, 50, 32)]));
+    expect(t2.pendingCount).toBe(1);
+    s2.dispose();
+  });
 });
+

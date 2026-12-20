@@ -192,6 +192,7 @@ function wrapPalmGuardLeaf<TPayload>(
   let innerState: RecognizerState = 'idle';
   let deferTimer: TimerId | undefined;
   let buffered: DirectContactFrame[] = [];
+  const passedEpochs = new Set<number>();
 
   const isLive = (s: RecognizerState) => s === 'began' || s === 'changed';
 
@@ -312,19 +313,34 @@ function wrapPalmGuardLeaf<TPayload>(
 
         const filtered = guard.filterFrame(frame);
         if (!filtered) {
-          if (buffered.length > 0 && (frame.phase === 'cancel' || frame.active.length === 0)) {
-            clearDefer(ctx);
-            return { state: 'idle' };
-          }
           const validCount = guard.countValidTouches(frame.active);
           const hasSurvivor = frame.active.some((c) => !guard.isPalm(c, frame.timeStamp, validCount));
           if (hasSurvivor) return holdCurrentState();
+          const touchedKnown =
+            frame.changed.some((c) => passedEpochs.has(c.epoch)) || frame.active.some((c) => passedEpochs.has(c.epoch));
+          if (buffered.length > 0 && (touchedKnown || frame.phase === 'cancel' || frame.active.length === 0)) {
+            clearDefer(ctx);
+            passedEpochs.clear();
+            return { state: touchedKnown ? 'failed' : 'idle' };
+          }
           if (isLive(innerState)) {
             innerState = 'idle';
+            passedEpochs.clear();
             inner.onCancel('platform-cancel', ctx);
             return { state: 'cancelled', cancelReason: 'platform-cancel' };
           }
+          if (innerState === 'possible' && touchedKnown) {
+            innerState = 'idle';
+            passedEpochs.clear();
+            inner.onCancel('platform-cancel', ctx);
+            return { state: 'failed' };
+          }
           return holdCurrentState();
+        }
+
+        for (const c of filtered.active) passedEpochs.add(c.epoch);
+        if (filtered.phase === 'up' || filtered.phase === 'cancel') {
+          for (const c of filtered.changed) passedEpochs.delete(c.epoch);
         }
 
         if (deferralMs > 0) {
@@ -372,16 +388,29 @@ function wrapPalmGuardLeaf<TPayload>(
     },
     onCancel(reason, ctx) {
       clearDefer(ctx);
+      passedEpochs.clear();
       innerState = 'idle';
       guard.resetActive();
       inner.onCancel(reason, ctx);
     },
     reset() {
       clearDefer();
+      passedEpochs.clear();
       innerState = 'idle';
       guard.resetActive();
       inner.reset();
     },
+    ...(inner.onDispose
+      ? {
+          onDispose() {
+            clearDefer();
+            passedEpochs.clear();
+            innerState = 'idle';
+            guard.resetActive();
+            inner.onDispose?.();
+          },
+        }
+      : {}),
   };
   return wrapped;
 }

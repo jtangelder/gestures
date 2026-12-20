@@ -259,7 +259,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         if (phase === 'possible') {
           const slop = defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
           const dist = Math.hypot(tx, ty);
-          if (dist < slop) return { state: 'possible' };
+          if (dist === 0 || dist < slop) return { state: 'possible' };
           const inward = inwardDelta(phys, tx, ty);
           const perp = phys === 'left' || phys === 'right' ? Math.abs(ty) : Math.abs(tx);
           if (inward <= 0 || perp > inward) {

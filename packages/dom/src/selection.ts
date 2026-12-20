@@ -1,6 +1,7 @@
 import type { AttachPlugin } from './attach.js';
 import { tagPlugin } from './plugin-util.js';
 import {
+  bindPageVisibilityCancel,
   eventOrigin,
   getDocSelection,
   getElementState,
@@ -176,6 +177,8 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
     const target = ctx.target;
     const doc = target.ownerDocument;
     const elState = getElementState(target);
+    const yieldedPointers = new Set<number>();
+    let releaseAc: AbortController | null = null;
     let yielded = false;
 
     const setYielded = (value: boolean) => {
@@ -183,27 +186,63 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
       elState.selectionYielded = value;
     };
 
+    const disarmRelease = () => {
+      releaseAc?.abort();
+      releaseAc = null;
+    };
+
+    const clearYielded = () => {
+      yieldedPointers.clear();
+      disarmRelease();
+      setYielded(false);
+    };
+
+    const trackYieldedPointer = (pointerId: number) => {
+      yieldedPointers.add(pointerId);
+      setYielded(true);
+      if (!releaseAc) {
+        releaseAc = new AbortController();
+        const onRelease = (raw: Event) => {
+          yieldedPointers.delete((raw as PointerEvent).pointerId);
+          if (yieldedPointers.size === 0) clearYielded();
+        };
+        // Listen in bubble phase so DocumentDispatcher (capture phase) processes pointerup while yielded is still true
+        const opts = { passive: true, signal: releaseAc.signal } as const;
+        doc.addEventListener('pointerup', onRelease, opts);
+        doc.addEventListener('pointercancel', onRelease, opts);
+        bindPageVisibilityCancel(doc, clearYielded, releaseAc.signal);
+      }
+    };
+
     target.addEventListener(
       'pointerdown',
       (raw) => {
         const ev = raw as PointerEvent;
+        // Fresh primary press supersedes any missed pointerup; secondary fingers during an active yielded selection stay yielded
+        if (ev.isPrimary && yieldedPointers.size > 0) {
+          clearYielded();
+        } else if (!ev.isPrimary && yielded) {
+          if (yieldedPointers.size > 0) trackYieldedPointer(ev.pointerId);
+          return;
+        }
+
         const origin = eventOrigin(ev);
         const originEl = resolveElement(origin);
         const isTouch = ev.pointerType === 'touch';
 
         // 1. Always yield inside editable descendants
         if (origin && origin !== target && isEditableElement(origin)) {
-          setYielded(true);
+          trackYieldedPointer(ev.pointerId);
           return;
         }
         // 2. Explicit drag handles take priority even when adjacent text is selected
         if (handleSelector && originEl && typeof originEl.closest === 'function' && originEl.closest(handleSelector)) {
-          setYielded(false);
+          clearYielded();
           return;
         }
         // 3. Yield on desktop Shift+Click so native selection range extension works
         if (!isTouch && ev.shiftKey) {
-          setYielded(true);
+          trackYieldedPointer(ev.pointerId);
           return;
         }
         // 4. Yield when touching/clicking inside an active selection: touch uses the 44pt iOS WKContentViewInteraction
@@ -213,15 +252,15 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
             ? options
             : { ...options, handleZonePx: isTouch ? TOUCH_HANDLE_ZONE_PX : POINTER_SELECTION_PAD_PX };
         if (isPointInOrNearActiveSelection(doc, ev.clientX, ev.clientY, hitOpts)) {
-          setYielded(true);
+          trackYieldedPointer(ev.pointerId);
           return;
         }
         // 5. For mouse/pen (or touch when allowTouchSwipeOnText is false), yield when landing directly on text glyphs
         if ((!isTouch || !allowTouchSwipeOnText) && isPointDirectlyOnTextGlyph(doc, ev.clientX, ev.clientY, glyphPaddingPx, options.shadowRoots)) {
-          setYielded(true);
+          trackYieldedPointer(ev.pointerId);
           return;
         }
-        setYielded(false);
+        clearYielded();
       },
       { capture: true, passive: true, signal: ctx.signal },
     );
@@ -242,9 +281,9 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
-      if (yielded && frame.kind === 'direct') {
+      if (yielded && frame.kind === 'direct' && frame.phase !== 'hover') {
         if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
-          setYielded(false);
+          clearYielded();
         }
         return false;
       }
@@ -254,7 +293,7 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
     ctx.signal.addEventListener(
       'abort',
       () => {
-        setYielded(false);
+        clearYielded();
       },
       { once: true },
     );

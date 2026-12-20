@@ -414,8 +414,13 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         const orthogonal = Math.abs(dLock);
         if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
           const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
-          if (isX) railOffsetY = lockRawY + offset;
-          else railOffsetX = lockRawX + offset;
+          if (isX) {
+            railOffsetY = lockRawY + offset;
+            slopY = 0;
+          } else {
+            railOffsetX = lockRawX + offset;
+            slopX = 0;
+          }
           lockedAxis = 'both';
         }
       }

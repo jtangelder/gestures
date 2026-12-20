@@ -32,16 +32,34 @@ import {
   type DomTraceEntry,
 } from '@gestures/devtools';
 import {
+  a11ySensor,
   attach,
+  attachSurface,
+  hoverSensor,
+  inputGuardsPlugin,
   pointerSensor,
   rafSchedulePlugin,
+  selectionArbiterPlugin,
   trackpadSensor,
   webkitGestureSensor,
   type TouchActionMode,
 } from '@gestures/dom';
 import { applySurfacePolicy, type PolicyLease } from '../../packages/dom/src/policy.js';
 import { computeContentRect, contentRectProjector, planarHomographyProjector } from '@gestures/dom/projectors';
-import { asyncRecognizer, hold, pan, pinch, rotate, swipe, tap, transform } from '@gestures/recognizers';
+import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics/motion';
+import {
+  asyncRecognizer,
+  edge,
+  hold,
+  pan,
+  pinch,
+  quickScale,
+  rotate,
+  swipe,
+  tap,
+  transform,
+  withPalmGuard,
+} from '@gestures/recognizers';
 import { runCoreTrace } from '../harness/trace.js';
 import { fuzzOptions } from './config.js';
 import { arbChaoticTrace } from './generators.js';
@@ -1143,4 +1161,410 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       fuzzOptions(100, { seedOffset: 74 }),
     );
   });
+
+  // =========================================================================
+  // 7. GRANULAR STATEFUL PHYSICS FUZZER: MotionController + withPhysics
+  // =========================================================================
+
+  it('fuzzes stateful MotionController + withPhysics sequences (re-entrancy, partial retargets, deep overscroll grab, sibling taps)', () => {
+    type MotionAction =
+      | { readonly kind: 'grab' }
+      | { readonly kind: 'move'; readonly dx: number; readonly dy: number; readonly ds: number }
+      | { readonly kind: 'fling'; readonly vx: number; readonly vy: number }
+      | { readonly kind: 'animateX'; readonly x: number }
+      | { readonly kind: 'jumpX'; readonly x: number }
+      | { readonly kind: 'step'; readonly dt: number }
+      | { readonly kind: 'stop' }
+      | { readonly kind: 'siblingTap' };
+
+    const arbAction: fc.Arbitrary<MotionAction> = fc.oneof(
+      fc.constant<MotionAction>({ kind: 'grab' }),
+      fc.record({
+        kind: fc.constant('move' as const),
+        dx: fc.integer({ min: -160, max: 160 }),
+        dy: fc.integer({ min: -160, max: 160 }),
+        ds: fc.constantFrom(0.8, 1, 1.25),
+      }),
+      fc.record({
+        kind: fc.constant('fling' as const),
+        vx: fc.integer({ min: -3600, max: 3600 }),
+        vy: fc.integer({ min: -3600, max: 3600 }),
+      }),
+      fc.record({ kind: fc.constant('animateX' as const), x: fc.integer({ min: -250, max: 250 }) }),
+      fc.record({ kind: fc.constant('jumpX' as const), x: fc.integer({ min: -250, max: 250 }) }),
+      fc.record({ kind: fc.constant('step' as const), dt: fc.integer({ min: 8, max: 32 }) }),
+      fc.constant<MotionAction>({ kind: 'stop' }),
+      fc.constant<MotionAction>({ kind: 'siblingTap' }),
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 25, max: 100 }),
+        fc.constantFrom<'none' | 'retarget' | 'grab' | 'stop'>('none', 'retarget', 'grab', 'stop'),
+        fc.array(arbAction, { minLength: 5, maxLength: 25 }),
+        (rubberDim, reentrantMode, actions) => {
+          let nowMs = 0;
+          let seq = 0;
+          const pending = new Map<number, (t: number) => void>();
+          const ticker: MotionTicker = {
+            now: () => nowMs,
+            requestFrame(cb) {
+              const id = ++seq;
+              pending.set(id, cb);
+              return id;
+            },
+            cancelFrame(id) {
+              pending.delete(id);
+            },
+          };
+          const stepTicker = (dt: number) => {
+            nowMs += dt;
+            const batch = [...pending.entries()];
+            pending.clear();
+            for (const [, cb] of batch) cb(nowMs);
+          };
+
+          let reentrantFired = false;
+          const motion = createMotion({
+            bounds: { x: [-200, 200], y: [-200, 200], scale: [0.5, 3] },
+            rubberBand: rubberDim,
+            ticker,
+            onUpdate: (s) => {
+              if (reentrantMode === 'none' || reentrantFired || s.phase === 'dragging' || s.phase === 'idle') return;
+              reentrantFired = true;
+              if (reentrantMode === 'retarget') motion.animateTo({ x: 0 });
+              else if (reentrantMode === 'grab') motion.grab();
+              else motion.stop();
+            },
+            onSettle: (s) => {
+              // Settled state MUST always be idle with zero residual velocity
+              expect(s.phase).toBe('idle');
+              expect(s.vx).toBe(0);
+              expect(s.vy).toBe(0);
+            },
+          });
+
+          const session = new GestureSession({
+            gestures: [withPhysics(pinch(), motion), tap()],
+          });
+
+          const checkInvariants = () => {
+            const st: MotionState = motion.state;
+            expect(pending.size).toBeLessThanOrEqual(1);
+            expect(Number.isFinite(st.x) && Number.isFinite(st.y) && Number.isFinite(st.scale)).toBe(true);
+            if (st.phase === 'idle') {
+              expect(pending.size).toBe(0);
+              expect(st.vx).toBe(0);
+              expect(st.vy).toBe(0);
+            } else if (st.phase === 'dragging') {
+              expect(pending.size).toBe(0);
+              expect(st.vx).toBe(0);
+              expect(st.vy).toBe(0);
+            } else {
+              expect(pending.size).toBe(1);
+            }
+          };
+
+          let tapTs = 1000;
+          try {
+            for (const act of actions) {
+              if (act.kind === 'grab') {
+                motion.grab();
+              } else if (act.kind === 'move') {
+                motion.move({ deltaX: act.dx, deltaY: act.dy, deltaScale: act.ds });
+              } else if (act.kind === 'fling') {
+                motion.fling({ vx: act.vx, vy: act.vy });
+              } else if (act.kind === 'animateX') {
+                motion.animateTo({ x: act.x });
+              } else if (act.kind === 'jumpX') {
+                motion.jumpTo({ x: act.x });
+              } else if (act.kind === 'step') {
+                stepTicker(act.dt);
+              } else if (act.kind === 'stop') {
+                motion.stop();
+              } else {
+                const phaseBefore = motion.state.phase;
+                const pendingBefore = pending.size;
+                tapTs += 40;
+                const c: DirectContact = {
+                  epoch: asContactEpoch(tapTs),
+                  pointerId: 1,
+                  deviceKind: 'touch',
+                  isPrimary: true,
+                  x: 50,
+                  y: 50,
+                  width: 14,
+                  height: 14,
+                  pressure: 0.5,
+                  hasPressure: false,
+                  altitudeAngle: Math.PI / 2,
+                  azimuthAngle: 0,
+                  tiltX: 0,
+                  tiltY: 0,
+                  twist: 0,
+                  tangentialPressure: 0,
+                  button: 0,
+                  buttons: 1,
+                  isEraser: false,
+                  timeStamp: tapTs,
+                  isTrusted: true,
+                };
+                session.dispatch({ kind: 'direct', phase: 'down', timeStamp: tapTs, active: [c], changed: [c], coalesced: [c], predicted: [], isTrusted: true, modifiers: 0 });
+                session.dispatch({ kind: 'direct', phase: 'up', timeStamp: tapTs + 10, active: [], changed: [{ ...c, buttons: 0, timeStamp: tapTs + 10 }], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+                // An unrelated sibling 1F tap MUST NEVER stop a running withPhysics(pinch()) animation
+                if (phaseBefore === 'decaying' || phaseBefore === 'settling') {
+                  expect(motion.state.phase).toBe(phaseBefore);
+                  expect(pending.size).toBe(pendingBefore);
+                }
+              }
+              checkInvariants();
+            }
+
+            // Explicit session.dispose() MUST always stop any pending physics loop
+            session.dispose();
+            expect(pending.size).toBe(0);
+            expect(motion.state.phase).toBe('idle');
+          } finally {
+            session.dispose();
+            motion.dispose();
+          }
+        },
+      ),
+      fuzzOptions(100, { seedOffset: 75 }),
+    );
+  });
+
+  // =========================================================================
+  // 8. GRANULAR RECOGNIZER EDGE-CASE FUZZER: Palm flattening, slop=0, partial cancel, semantic mid-gesture
+  // =========================================================================
+
+  it('fuzzes recognizer boundary invariants (flattening palms, slop=0 zero-move, 2F tap partial cancel, mid-gesture semantic zoom/rotate, early pan breakout)', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(0, 20, 40), // touchDeferralMs
+        fc.integer({ min: 95, max: 160 }), // flattened palm width > 90
+        fc.integer({ min: 5, max: 35 }), // flatten time ms
+        fc.double({ min: 1.15, max: 2.5, noNaN: true, noDefaultInfinity: true }), // semantic zoomFactor
+        fc.double({ min: 0.15, max: 1.0, noNaN: true, noDefaultInfinity: true }), // semantic deltaRotationRad
+        fc.integer({ min: 12, max: 24 }), // breakoutDistancePx
+        (deferralMs, palmWidth, flattenMs, semZoom, semRot, breakoutPx) => {
+          const mkPt = (id: number, x: number, y: number, t: number, width = 16, active = true): DirectContact => ({
+            epoch: asContactEpoch(id),
+            pointerId: id,
+            deviceKind: 'touch',
+            isPrimary: id === 1,
+            x,
+            y,
+            width,
+            height: width,
+            pressure: active ? 0.5 : 0,
+            hasPressure: false,
+            altitudeAngle: Math.PI / 2,
+            azimuthAngle: 0,
+            tiltX: 0,
+            tiltY: 0,
+            twist: 0,
+            tangentialPressure: 0,
+            button: 0,
+            buttons: active ? 1 : 0,
+            isEraser: false,
+            timeStamp: t,
+            isTrusted: true,
+          });
+          const mkDf = (phase: DirectContactFrame['phase'], t: number, active: DirectContact[], changed = active): DirectContactFrame => ({
+            kind: 'direct',
+            phase,
+            timeStamp: t,
+            active,
+            changed,
+            coalesced: [],
+            predicted: [],
+            isTrusted: true,
+            modifiers: 0,
+          });
+
+          // 8a. Flattening palm must NEVER fire a ghost hold after lift
+          const clock = createManualClock(0);
+          let ghostHolds = 0;
+          const sPalm = new GestureSession({
+            clock,
+            gestures: withPalmGuard(hold({ delayMs: 250, onStart: () => ghostHolds++ }), {
+              touchDeferralMs: deferralMs,
+              maxTouchDiameterPx: 90,
+            }),
+          });
+          sPalm.dispatch(mkDf('down', 0, [mkPt(1, 100, 100, 0, 20)]));
+          clock.advance(flattenMs);
+          sPalm.dispatch(mkDf('move', flattenMs, [mkPt(1, 100, 100, flattenMs, palmWidth)]));
+          clock.advance(60);
+          sPalm.dispatch(mkDf('up', flattenMs + 60, [], [mkPt(1, 100, 100, flattenMs + 60, palmWidth, false)]));
+          clock.advance(350);
+          expect(ghostHolds).toBe(0);
+          sPalm.dispose();
+
+          // 8b. Zero-move under slopPx: 0 must NOT fail edge() or quickScale()
+          let edgeBegan = 0;
+          const sEdge = new GestureSession({
+            metrics: { width: 320, height: 320 },
+            gestures: edge({ edge: 'left', slopPx: 0, onStart: () => edgeBegan++ }),
+          });
+          sEdge.dispatch(mkDf('down', 0, [mkPt(1, 6, 120, 0)]));
+          sEdge.dispatch(mkDf('move', 8, [mkPt(1, 6, 120, 8)]));
+          sEdge.dispatch(mkDf('move', 16, [mkPt(1, 36, 120, 16)]));
+          expect(edgeBegan).toBe(1);
+          sEdge.dispose();
+
+          let qsBegan = 0;
+          const sQs = new GestureSession({ gestures: quickScale({ dragSlopPx: 0, onStart: () => qsBegan++ }) });
+          sQs.dispatch(mkDf('down', 0, [mkPt(1, 120, 120, 0)]));
+          sQs.dispatch(mkDf('up', 20, [], [mkPt(1, 120, 120, 20, 16, false)]));
+          sQs.dispatch(mkDf('down', 80, [mkPt(2, 120, 120, 80)]));
+          sQs.dispatch(mkDf('move', 88, [mkPt(2, 120, 120, 88)]));
+          sQs.dispatch(mkDf('move', 96, [mkPt(2, 120, 150, 96)]));
+          expect(qsBegan).toBe(1);
+          sQs.dispose();
+
+          // 8c. Partial finger cancel on 2F tap must NEVER recognize
+          let tap2 = 0;
+          const sTap2 = new GestureSession({ gestures: tap({ pointers: 2, onRecognize: () => tap2++ }) });
+          const c1 = mkPt(1, 80, 80, 0);
+          const c2 = mkPt(2, 140, 80, 5);
+          sTap2.dispatch(mkDf('down', 0, [c1], [c1]));
+          sTap2.dispatch(mkDf('down', 5, [c1, c2], [c2]));
+          sTap2.dispatch(mkDf('cancel', 15, [c1], [c2]));
+          sTap2.dispatch(mkDf('up', 25, [], [mkPt(1, 80, 80, 25, 16, false)]));
+          expect(tap2).toBe(0);
+          sTap2.dispose();
+
+          // 8d. Mid-gesture semantic zoom & rotate must NEVER reverse on subsequent direct move
+          let lastPinchDelta = 0;
+          let lastRotDelta = 0;
+          const sSem = new GestureSession({
+            gestures: simultaneous(
+              pinch({ slopPx: 2, scaleSlop: 0.01, onChange: (p) => { lastPinchDelta = p.deltaScale; } }),
+              rotate({ minAngleDeg: 2, arcSlopPx: 2, onChange: (p) => { lastRotDelta = p.deltaRotationRad; } }),
+            ),
+          });
+          sSem.dispatch(mkDf('down', 0, [mkPt(1, 0, 0, 0), mkPt(2, 100, 0, 0)]));
+          sSem.dispatch(mkDf('move', 16, [mkPt(1, 0, 0, 16), mkPt(2, 130, 40, 16)]));
+          sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: semZoom, timeStamp: 20, isTrusted: true });
+          sSem.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: semRot, timeStamp: 22, isTrusted: true });
+          sSem.dispatch(mkDf('move', 32, [mkPt(1, 0, 0, 32), mkPt(2, 132, 46, 32)]));
+          expect(lastPinchDelta).toBeGreaterThan(1);
+          expect(lastRotDelta).toBeGreaterThan(0);
+          sSem.dispose();
+
+          // 8e. Sticky-rail early breakout must NEVER jump backwards on the orthogonal axis
+          let breakoutDy = 0;
+          const sPan = new GestureSession({
+            gestures: pan({
+              axis: 'lock',
+              slopPx: 10,
+              catchUpDistancePx: 32,
+              breakoutDistancePx: breakoutPx,
+              onChange: (p) => { breakoutDy = p.deltaY; },
+            }),
+          });
+          sPan.dispatch(mkDf('down', 0, [mkPt(1, 0, 0, 0)]));
+          sPan.dispatch(mkDf('move', 16, [mkPt(1, 10, 5, 16)]));
+          sPan.dispatch(mkDf('move', 32, [mkPt(1, 10, 5 + breakoutPx + 2, 32)]));
+          expect(breakoutDy).toBeGreaterThanOrEqual(0);
+          sPan.dispose();
+        },
+      ),
+      fuzzOptions(80, { seedOffset: 76 }),
+    );
+  });
+
+  // =========================================================================
+  // 9. GRANULAR DOM PLUGIN & SENSOR FUZZER: Missed up, A11y, IME detach, Manual policy, Selection arbiter
+  // =========================================================================
+
+  it('fuzzes DOM plugin/sensor boundary invariants (missed pointerup, a11y AT click after drag, detached IME, manual touch-action, selectionArbiter + hover)', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 20, max: 550 }), // delay between mouse pointerup and AT click (< 600ms)
+        fc.integer({ min: 5, max: 90 }), // post-compositionend delay (< 100ms)
+        fc.constantFrom('none', 'pan-x', 'pan-y', 'manipulation'), // user manual touch-action value
+        (atDelayMs, postImeMs, userTouchAction) => {
+          const el = document.createElement('div');
+          el.style.touchAction = 'auto';
+          const childInput = document.createElement('input');
+          el.appendChild(childInput);
+          document.body.appendChild(el);
+
+          const mkEv = (type: string, init: PointerEventInit, ts: number, trusted = true) => {
+            const ev = new PointerEvent(type, { bubbles: true, cancelable: true, ...init });
+            Object.defineProperty(ev, 'timeStamp', { value: ts, configurable: true });
+            Object.defineProperty(ev, 'isTrusted', { value: trusted, configurable: true });
+            return ev;
+          };
+
+          const seenFrames: string[] = [];
+          const taps: string[] = [];
+          const handle = attachSurface(el, {
+            touchActionMode: 'manual',
+            sensors: [pointerSensor(), hoverSensor(), a11ySensor()],
+            plugins: [inputGuardsPlugin(), selectionArbiterPlugin()],
+            onFrame: (f) => {
+              if (f.kind === 'direct') seenFrames.push(f.phase);
+            },
+            gestures: [pan({ slopPx: 5 }), tap({ onRecognize: (p) => taps.push(p.deviceKind) })],
+          });
+
+          try {
+            el.style.touchAction = userTouchAction;
+
+            // 9a. Missed pointerup on mouse followed by fresh primary click must still recognize tap
+            el.dispatchEvent(mkEv('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, pressure: 0.5, clientX: 10, clientY: 10 }, 10));
+            el.dispatchEvent(mkEv('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, pressure: 0.5, clientX: 12, clientY: 12 }, 100));
+            el.dispatchEvent(mkEv('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 0, pressure: 0, clientX: 12, clientY: 12 }, 120));
+            expect(taps).toContain('mouse');
+
+            // 9b. Real mouse drag ending on el (pressure: 0) followed by AT click within 600ms must emit semantic tap
+            taps.length = 0;
+            el.dispatchEvent(mkEv('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, pressure: 0.5, clientX: 10, clientY: 10 }, 200));
+            el.dispatchEvent(mkEv('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: -1, buttons: 1, pressure: 0.5, clientX: 60, clientY: 10 }, 220));
+            el.dispatchEvent(mkEv('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 0, pressure: 0, clientX: 60, clientY: 10 }, 240));
+            const atClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 });
+            Object.defineProperty(atClick, 'isTrusted', { value: true });
+            Object.defineProperty(atClick, 'timeStamp', { value: 240 + atDelayMs });
+            el.dispatchEvent(atClick);
+            expect(taps).toEqual(['semantic']);
+
+            // 9c. Click on editable child + IME compositionend + input detach must not leave yielded stuck or block document
+            const cs = new CompositionEvent('compositionstart', { bubbles: true });
+            Object.defineProperty(cs, 'timeStamp', { value: 1000 });
+            childInput.dispatchEvent(cs);
+            const ce = new CompositionEvent('compositionend', { bubbles: true });
+            Object.defineProperty(ce, 'timeStamp', { value: 1005 });
+            childInput.dispatchEvent(ce);
+            childInput.dispatchEvent(mkEv('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, pressure: 0.5, clientX: 10, clientY: 10 }, 1006));
+            document.dispatchEvent(mkEv('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 0, pressure: 0, clientX: 10, clientY: 10 }, 1008));
+            childInput.remove();
+
+            seenFrames.length = 0;
+            el.dispatchEvent(mkEv('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 0, pressure: 0, clientX: 40, clientY: 40 }, 1010));
+            expect(seenFrames).toContain('hover');
+
+            const t1 = 1005 + Math.floor(postImeMs / 2);
+            const t2 = 1005 + postImeMs;
+            el.dispatchEvent(mkEv('pointerdown', { pointerId: 3, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 40, clientY: 40 }, t1));
+            document.dispatchEvent(mkEv('pointerup', { pointerId: 3, pointerType: 'touch', isPrimary: true, buttons: 0, clientX: 40, clientY: 40 }, t1 + 2));
+            el.dispatchEvent(mkEv('pointerdown', { pointerId: 4, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 40, clientY: 40 }, t2));
+            document.dispatchEvent(mkEv('pointerup', { pointerId: 4, pointerType: 'touch', isPrimary: true, buttons: 0, clientX: 40, clientY: 40 }, t2 + 2));
+            expect(seenFrames.filter((p) => p === 'down')).toHaveLength(2);
+          } finally {
+            handle.dispose();
+          }
+
+          // 9d. Manual touch-action preserved on dispose
+          expect(el.style.touchAction).toBe(userTouchAction);
+          el.remove();
+        },
+      ),
+      fuzzOptions(60, { seedOffset: 77 }),
+    );
+  });
 });
+

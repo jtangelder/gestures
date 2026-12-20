@@ -129,20 +129,21 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       let lastConsumedUpTime = -Infinity;
       let pendingWasVirtual = false;
 
-      const isVirtualPtr = (ev: PointerEvent & { readonly mozInputSource?: number }): boolean =>
+      // Real physical mouse pointerup always reports pressure===0 and detail===0; only check pressure===0 on pointerdown
+      const isVirtualPtr = (ev: PointerEvent & { readonly mozInputSource?: number }, isDown: boolean): boolean =>
         ev.isTrusted &&
         (ev.pointerType === '' ||
           ev.pointerId === -1 ||
           ev.mozInputSource === 0 ||
           (ev.width === 0 && ev.height === 0) ||
-          (ev.pointerType === 'mouse' && ev.width === 1 && ev.height === 1 && ev.pressure === 0 && ev.detail === 0));
+          (isDown && ev.pointerType === 'mouse' && ev.width === 1 && ev.height === 1 && ev.pressure === 0 && ev.detail === 0));
 
       // Self-contained pairing: capture-phase passive tracking works even without pointerSensor
       target.addEventListener(
         'pointerdown',
         (raw) => {
           pendingClickTime = undefined;
-          pendingWasVirtual = isVirtualPtr(raw as PointerEvent);
+          pendingWasVirtual = isVirtualPtr(raw as PointerEvent, true);
         },
         { capture: true, passive: true, signal: ac.signal },
       );
@@ -151,7 +152,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         (raw) => {
           const ev = raw as PointerEvent;
           pendingClickTime = ev.timeStamp;
-          pendingWasVirtual = pendingWasVirtual || isVirtualPtr(ev);
+          pendingWasVirtual = pendingWasVirtual || isVirtualPtr(ev, false);
         },
         { capture: true, passive: true, signal: ac.signal },
       );
@@ -170,8 +171,14 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         (raw) => {
           const ev = raw as ClickEventLike;
           const origin = eventOrigin(ev);
-          // Do not hijack clicks on nested native links/buttons (or icons inside them) inside a gesture container
-          if (hasNativeActivatableAncestor(origin, target)) return;
+          // Do not hijack clicks on nested native links/buttons (or icons inside them) inside a gesture container,
+          // but consume any pending pointerup token so a subsequent AT click on the container isn't dropped.
+          if (hasNativeActivatableAncestor(origin, target)) {
+            pendingClickTime = undefined;
+            pendingWasVirtual = false;
+            if (elState.lastPointerUpTime !== undefined) lastConsumedUpTime = elState.lastPointerUpTime;
+            return;
+          }
 
           const isATClick = isAssistiveClick(ev);
           const sharedUp = elState.lastPointerUpTime;

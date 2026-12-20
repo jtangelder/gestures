@@ -5,7 +5,11 @@ import { asContactEpoch } from '@gestures/core';
 import { normalizeStylusContact } from '@gestures/core/geometry';
 import { hold, pan, tap } from '@gestures/recognizers';
 import {
+  a11ySensor,
   attach,
+  attachSurface,
+  coordinatorPlugin,
+  hoverSensor,
   inputGuardsPlugin,
   pointerSensor,
   rafSchedulePlugin,
@@ -804,4 +808,281 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules', () => {
     csSpy.mockRestore();
     parent.remove();
   });
+
+  it('pointerSensor purges stale mouse/pen pointerdown instead of emitting a bogus chord while preserving genuine secondary-button chords', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const phases: string[] = [];
+    let taps = 0;
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      onFrame: (f) => {
+        if (f.kind === 'direct') phases.push(`${f.phase}:ep${f.active[0]?.epoch ?? f.changed[0]?.epoch}`);
+      },
+      gestures: tap({ onRecognize: () => taps++ }),
+    });
+
+    // 1. Left-button down where pointerup is missed (e.g. released outside window), followed by a fresh left click
+    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: 10, clientY: 10, timeStamp: 0 }));
+    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: 15, clientY: 15, timeStamp: 500 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 0, clientX: 15, clientY: 15, timeStamp: 520 }));
+    expect(taps).toBe(1);
+    expect(phases.some((p) => p.startsWith('chord:'))).toBe(false);
+    // Fresh click must mint a distinct epoch after cancelling the stale one
+    const downEpochs = phases.filter((p) => p.startsWith('down:'));
+    expect(downEpochs).toHaveLength(2);
+    expect(downEpochs[0]).not.toBe(downEpochs[1]);
+
+    // 2. Genuine chord (primary button 1 still held while secondary button 2 joins -> buttons === 3) still emits 'chord' on same epoch
+    phases.length = 0;
+    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1, clientX: 20, clientY: 20, timeStamp: 600 }));
+    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 2, buttons: 3, clientX: 20, clientY: 20, timeStamp: 620 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 0, clientX: 20, clientY: 20, timeStamp: 640 }));
+    expect(phases[1]?.startsWith('chord:')).toBe(true);
+    expect(phases[0]?.split(':')[1]).toBe(phases[1]?.split(':')[1]);
+
+    handle.dispose();
+    el.remove();
+  });
+
+  it('a11ySensor does not flag real mouse pointerup as virtual or drop subsequent keyboard/AT clicks after drags or nested button clicks', () => {
+    const card = document.createElement('div');
+    const nestedBtn = document.createElement('button');
+    card.appendChild(nestedBtn);
+    document.body.appendChild(card);
+
+    const taps: string[] = [];
+    const handle = attachSurface(card, {
+      gestures: [pan({ slopPx: 5 }), tap({ onRecognize: (p) => taps.push(p.deviceKind) })],
+    });
+
+    const trustedPe = (type: string, x: number, y: number, t: number, pressure: number, buttons: number) => {
+      const ev = pe(type, {
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+        clientX: x,
+        clientY: y,
+        width: 1,
+        height: 1,
+        pressure,
+        button: 0,
+        buttons,
+        detail: 0,
+        timeStamp: t,
+      });
+      Object.defineProperty(ev, 'isTrusted', { value: true });
+      return ev;
+    };
+
+    // 1. Real mouse drag ending with pointerup on card (pressure: 0, detail: 0) -> post-drag click suppressed -> AT click 200ms later MUST fire!
+    card.dispatchEvent(trustedPe('pointerdown', 10, 10, 10, 0.5, 1));
+    card.dispatchEvent(trustedPe('pointermove', 50, 10, 30, 0.5, 1));
+    card.dispatchEvent(trustedPe('pointerup', 50, 10, 50, 0, 0));
+    const postDragClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 50, clientY: 10 });
+    Object.defineProperty(postDragClick, 'isTrusted', { value: true });
+    Object.defineProperty(postDragClick, 'timeStamp', { value: 52 });
+    card.dispatchEvent(postDragClick);
+
+    const atClick1 = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 });
+    Object.defineProperty(atClick1, 'isTrusted', { value: true });
+    Object.defineProperty(atClick1, 'timeStamp', { value: 250 });
+    card.dispatchEvent(atClick1);
+    expect(taps).toEqual(['semantic']);
+
+    // 2. Real mouse click on nested <button> followed by AT click on card within 600ms MUST NOT drop the AT click
+    taps.length = 0;
+    nestedBtn.dispatchEvent(trustedPe('pointerdown', 10, 10, 1000, 0.5, 1));
+    nestedBtn.dispatchEvent(trustedPe('pointerup', 10, 10, 1020, 0, 0));
+    const btnClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+    Object.defineProperty(btnClick, 'isTrusted', { value: true });
+    Object.defineProperty(btnClick, 'timeStamp', { value: 1022 });
+    nestedBtn.dispatchEvent(btnClick);
+
+    const atClick2 = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 });
+    Object.defineProperty(atClick2, 'isTrusted', { value: true });
+    Object.defineProperty(atClick2, 'timeStamp', { value: 1200 });
+    card.dispatchEvent(atClick2);
+    expect(taps).toContain('semantic');
+
+    // 3. Genuine VoiceOver/TalkBack virtual pointerdown (mouse, 1x1, pressure: 0, detail: 0) + click MUST still deduplicate!
+    const el2 = document.createElement('div');
+    document.body.appendChild(el2);
+    const dedupTaps: string[] = [];
+    const h2 = attach(el2, {
+      sensors: [pointerSensor(), a11ySensor()],
+      gestures: tap({ onRecognize: (p) => dedupTaps.push(p.deviceKind) }),
+    });
+    el2.dispatchEvent(trustedPe('pointerdown', 10, 10, 2000, 0, 1));
+    el2.dispatchEvent(trustedPe('pointerup', 10, 10, 2010, 0, 0));
+    const pairedAtClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 });
+    Object.defineProperty(pairedAtClick, 'isTrusted', { value: true });
+    Object.defineProperty(pairedAtClick, 'timeStamp', { value: 2015 });
+    el2.dispatchEvent(pairedAtClick);
+    expect(dedupTaps).toEqual(['mouse']);
+
+    h2.dispose();
+    el2.remove();
+    handle.dispose();
+    card.remove();
+  });
+
+  it('inputGuardsPlugin clears lastCompositionEnd on detached input/blur and preserves manual touch-action on policy teardown', () => {
+    const surface = document.createElement('div');
+    surface.style.touchAction = 'pan-y';
+    const input = document.createElement('input');
+    document.body.append(surface, input);
+
+    const phases: string[] = [];
+    const handle = attachSurface(surface, {
+      touchActionMode: 'manual',
+      onFrame: (f) => {
+        if (f.kind === 'direct') phases.push(f.phase);
+      },
+      gestures: pan({ axis: 'both' }),
+    });
+
+    // User mutates inline touch-action while attached in manual mode
+    surface.style.touchAction = 'none';
+
+    // IME composition ends, then input unmounts -> neither tap #1 nor tap #2 on unrelated surface may be blocked
+    const cStart = new CompositionEvent('compositionstart', { bubbles: true });
+    Object.defineProperty(cStart, 'timeStamp', { value: 1000 });
+    input.dispatchEvent(cStart);
+    const cEnd = new CompositionEvent('compositionend', { bubbles: true });
+    Object.defineProperty(cEnd, 'timeStamp', { value: 1010 });
+    input.dispatchEvent(cEnd);
+    input.remove();
+
+    surface.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 1, timeStamp: 1020 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 0, timeStamp: 1030 }));
+    surface.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: true, buttons: 1, timeStamp: 1040 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'touch', isPrimary: true, buttons: 0, timeStamp: 1050 }));
+    expect(phases).toEqual(['down', 'up', 'down', 'up']);
+
+    // Stacked modal dialogs: earlier-in-DOM d1 opened AFTER later-in-DOM d2 must be the active top modal
+    const d1 = document.createElement('dialog');
+    const d2 = document.createElement('dialog');
+    const inner1 = document.createElement('div');
+    const inner2 = document.createElement('div');
+    d1.appendChild(inner1);
+    d2.appendChild(inner2);
+    document.body.append(d1, d2);
+    const openSet = new Set<Element>([d1, d2]);
+    const origQsa = document.querySelectorAll.bind(document);
+    const qsaSpy = vi.spyOn(document, 'querySelectorAll').mockImplementation((sel: string) =>
+      sel === 'dialog:modal' ? ([d1, d2].filter((d) => openSet.has(d)) as unknown as NodeListOf<Element>) : origQsa(sel),
+    );
+    vi.spyOn(d1, 'matches').mockImplementation((sel: string) => sel === ':modal' && openSet.has(d1));
+    vi.spyOn(d2, 'matches').mockImplementation((sel: string) => sel === ':modal' && openSet.has(d2));
+
+    const openEvent = (state: 'open' | 'closed') => {
+      const ev = new Event('toggle', { bubbles: false });
+      Object.defineProperty(ev, 'newState', { value: state });
+      return ev;
+    };
+    d2.dispatchEvent(openEvent('open'));
+    d1.dispatchEvent(openEvent('open'));
+
+    const d1Phases: string[] = [];
+    const d2Phases: string[] = [];
+    const h1 = attachSurface(inner1, {
+      onFrame: (f) => {
+        if (f.kind === 'direct') d1Phases.push(f.phase);
+      },
+      gestures: pan(),
+    });
+    const h2 = attachSurface(inner2, {
+      onFrame: (f) => {
+        if (f.kind === 'direct') d2Phases.push(f.phase);
+      },
+      gestures: pan(),
+    });
+
+    inner2.dispatchEvent(pe('pointerdown', { pointerId: 20, pointerType: 'touch', isPrimary: true, buttons: 1, timeStamp: 1100 }));
+    inner1.dispatchEvent(pe('pointerdown', { pointerId: 21, pointerType: 'touch', isPrimary: true, buttons: 1, timeStamp: 1110 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 21, pointerType: 'touch', isPrimary: true, buttons: 0, timeStamp: 1120 }));
+    expect(d2Phases).toEqual([]);
+    expect(d1Phases).toEqual(['down', 'up']);
+
+    // Closing d1 returns top-layer priority to d2
+    openSet.delete(d1);
+    d1.dispatchEvent(openEvent('closed'));
+    inner2.dispatchEvent(pe('pointerdown', { pointerId: 22, pointerType: 'touch', isPrimary: true, buttons: 1, timeStamp: 1130 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 22, pointerType: 'touch', isPrimary: true, buttons: 0, timeStamp: 1140 }));
+    expect(d2Phases).toEqual(['down', 'up']);
+
+    h1.dispose();
+    h2.dispose();
+    qsaSpy.mockRestore();
+    d1.remove();
+    d2.remove();
+
+    // Manual touch-action must remain 'none' (not clobbered back to mount-time 'pan-y') on dispose
+    handle.dispose();
+    expect(surface.style.touchAction).toBe('none');
+    surface.remove();
+  });
+
+  it('selectionArbiterPlugin clears yielded after blocked editable-child click and keeps multi-touch finger #2 from un-yielding finger #1', () => {
+    const el = document.createElement('div');
+    const childInput = document.createElement('input');
+    el.appendChild(childInput);
+    document.body.appendChild(el);
+
+    const seen: string[] = [];
+    const handle = attach(el, {
+      sensors: [pointerSensor(), hoverSensor()],
+      plugins: [inputGuardsPlugin(), selectionArbiterPlugin()],
+      onFrame: (f) => {
+        if (f.kind === 'direct') seen.push(`${f.phase}:${f.active.length}`);
+      },
+      gestures: pan({ slopPx: 2 }),
+    });
+
+    // 1. Clicking editable child <input> (blocked by inputGuardsPlugin before pointerSensor) must not stick yielded=true on hover
+    childInput.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 10, clientY: 10, timeStamp: 10 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 10, clientY: 10, timeStamp: 20 }));
+    el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 50, clientY: 50, timeStamp: 40 }));
+    expect(seen).toContain('hover:0');
+
+    // 2. While finger #1 is yielded (Shift+pointerdown), finger #2 landing without Shift must NOT un-yield the active stroke
+    seen.length = 0;
+    el.dispatchEvent(pe('pointerdown', { pointerId: 10, pointerType: 'pen', isPrimary: true, shiftKey: true, buttons: 1, clientX: 20, clientY: 20, timeStamp: 100 }));
+    el.dispatchEvent(pe('pointerdown', { pointerId: 11, pointerType: 'touch', isPrimary: false, shiftKey: false, buttons: 1, clientX: 80, clientY: 80, timeStamp: 110 }));
+    expect(seen).toEqual([]);
+
+    // Cleanly recovers once both yielded pointers lift
+    document.dispatchEvent(pe('pointerup', { pointerId: 11, pointerType: 'touch', isPrimary: false, buttons: 0, clientX: 80, clientY: 80, timeStamp: 120 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 10, pointerType: 'pen', isPrimary: true, buttons: 0, clientX: 20, clientY: 20, timeStamp: 130 }));
+    el.dispatchEvent(pe('pointerdown', { pointerId: 12, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 40, clientY: 40, timeStamp: 200 }));
+    expect(seen).toEqual(['down:1']);
+
+    document.dispatchEvent(pe('pointerup', { pointerId: 12, pointerType: 'touch', isPrimary: true, buttons: 0, clientX: 40, clientY: 40, timeStamp: 210 }));
+    handle.dispose();
+    el.remove();
+  });
+
+  it('coordinatorPlugin releases the previous epoch when finger-walking switches active[0] to a new epoch', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      gestures: pan({ axis: 'both', slopPx: 4 }),
+    });
+
+    // Finger 1 down -> Finger 2 down -> Finger 1 lifts -> Finger 3 down -> Finger 2 & 3 lift
+    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 10, clientY: 10, timeStamp: 0 }));
+    el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, buttons: 1, clientX: 40, clientY: 10, timeStamp: 10 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 0, clientX: 10, clientY: 10, timeStamp: 20 }));
+    el.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'touch', isPrimary: false, buttons: 1, clientX: 70, clientY: 10, timeStamp: 30 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'touch', isPrimary: false, buttons: 0, clientX: 40, clientY: 10, timeStamp: 40 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'touch', isPrimary: false, buttons: 0, clientX: 70, clientY: 10, timeStamp: 50 }));
+
+    expect(handle.session.isActive).toBe(false);
+    handle.dispose();
+    el.remove();
+  });
 });
+

@@ -349,6 +349,8 @@ export interface Recognizer<TPayload = unknown> {
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
   onCancel(reason: CancelReason, ctx: RecognizerContext): void;
   reset(): void;
+  /** Optional teardown hook invoked when the owning GestureSession disposes or drops this recognizer. */
+  onDispose?(): void;
 }
 
 export type CombinatorKind = 'simultaneous' | 'exclusive' | 'sequence' | 'race';

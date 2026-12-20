@@ -236,6 +236,9 @@ function applyBound(
   return [raw, 0];
 }
 
+// Cap inverted overscroll so grabbing a deep wall-bounce or shrunk-bound pose never hits the rubberBandInverse singularity
+const MAX_INVERT_RATIO = 0.9;
+
 function invertBound(
   value: number,
   bounds: AxisBounds | undefined,
@@ -244,9 +247,10 @@ function invertBound(
 ): number {
   if (!bounds || rubberDim <= 0) return value;
   const [min, max] = bounds;
+  const maxOver = rubberDim * MAX_INVERT_RATIO;
   let raw = value;
-  if (value > max) raw = max + rubberBandInverse(value - max, rubberDim);
-  else if (value < min) raw = min + rubberBandInverse(value - min, rubberDim);
+  if (value > max) raw = max + rubberBandInverse(Math.min(value - max, maxOver), rubberDim);
+  else if (value < min) raw = min + rubberBandInverse(Math.max(value - min, -maxOver), rubberDim);
   return minFloor !== undefined && raw < minFloor ? minFloor : raw;
 }
 
@@ -376,12 +380,16 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     over.scale = axisOverscroll(pos.scale, b?.scale);
   };
 
+  let animGen = 0;
+
   const clearAnims = () => {
+    animGen++;
     if (frameId !== null) {
       ticker.cancelFrame(frameId);
       frameId = null;
     }
     for (const axis of AXES) anims[axis] = null;
+    zeroVelocity();
   };
 
   const computeAnimPhase = (): MotionPhase => {
@@ -399,6 +407,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const tick = (now: number) => {
     frameId = null;
     if (disposed) return;
+    const gen = animGen;
 
     let anyActive = false;
     for (const axis of AXES) {
@@ -409,6 +418,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     phase = anyActive ? computeAnimPhase() : 'idle';
     emitUpdate();
 
+    // Bail if onUpdate() called stop(), grab(), move(), dispose(), or started a new animation re-entrantly
+    if (disposed || animGen !== gen) return;
     if (anyActive) frameId = ticker.requestFrame(tick);
     else opts.onSettle?.(snapshot());
   };
@@ -416,11 +427,12 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const ensureRunning = () => {
     const nextPhase = computeAnimPhase();
     if (nextPhase === 'idle') {
+      const gen = animGen;
       phase = 'idle';
       zeroVelocity();
       syncOverscroll();
       emitUpdate();
-      opts.onSettle?.(snapshot());
+      if (!disposed && animGen === gen) opts.onSettle?.(snapshot());
       return;
     }
     phase = nextPhase;
@@ -570,12 +582,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       if (disposed) return;
       clearAnims();
       syncRawFromPos();
-      zeroVelocity();
       phase = 'dragging';
     },
     move(delta) {
       if (disposed) return;
-      if (frameId !== null) {
+      if (AXES.some((axis) => anims[axis] !== null)) {
         clearAnims();
         syncRawFromPos();
       }
@@ -590,8 +601,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
       for (const axis of AXES) {
         const bounds = resolveBounds()?.[axis];
-        const [val, ov] = applyBound(raw[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
+        const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
+        const [val, ov] = applyBound(raw[axis], bounds, dim, axisFloor(axis));
         pos[axis] = val;
+        // Under hard clamping (rubberBand: false), keep raw pinned to the bound so reversing moves immediately
+        if (dim <= 0) raw[axis] = val;
         if (axis !== 'rotationRad') over[axis] = ov;
       }
       emitUpdate();
@@ -622,6 +636,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     },
     animateTo(target, velocity = {}) {
       if (disposed) return;
+      const prevVel = { ...vel };
       clearAnims();
       const now = ticker.now();
       const b = targetBoundsFor(target);
@@ -637,7 +652,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
               ? clampTarget(axis, pos[axis], b)
               : undefined;
         if (clamped === undefined) continue;
-        const initialV = axis === 'x' ? (velocity.vx ?? vel.x) : axis === 'y' ? (velocity.vy ?? vel.y) : vel[axis];
+        const initialV = axis === 'x' ? (velocity.vx ?? prevVel.x) : axis === 'y' ? (velocity.vy ?? prevVel.y) : prevVel[axis];
         settleAxisTo(axis, clamped, initialV, now);
       }
       ensureRunning();
@@ -683,7 +698,6 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     },
     stop() {
       clearAnims();
-      zeroVelocity();
       phase = 'idle';
     },
     dispose() {

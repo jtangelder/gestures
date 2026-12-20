@@ -395,7 +395,9 @@ export class GestureSession {
         this.#cancelSlot(slot, reason);
       }
       if (finalizeDispose) {
-        (this.#leaves[slot] as Recognizer<unknown>).reset();
+        const recognizer = this.#leaves[slot] as Recognizer<unknown>;
+        recognizer.reset();
+        recognizer.onDispose?.();
       }
     }
 
@@ -606,11 +608,18 @@ export class GestureSession {
     this.#blockedBy = plan.blockedBy;
     this.#sequencePredecessors = plan.sequencePredecessors;
     if (!preserveLeaves) {
+      const prevLeaves = this.#leaves;
       this.#generation++;
       this.#leaves = plan.leaves;
       this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
       this.#hasUnlockedSuccessor = false;
       this.#resetAllSlots();
+      if (prevLeaves.length > 0) {
+        const nextSet = new Set(plan.leaves);
+        for (const oldLeaf of prevLeaves) {
+          if (!nextSet.has(oldLeaf)) oldLeaf.onDispose?.();
+        }
+      }
     }
     this.#syncPolicy();
   }

@@ -25,6 +25,7 @@ export interface PhysicsRecognizerLike {
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
   onCancel(reason: never, ctx: never): void;
   reset(): void;
+  onDispose?(): void;
 }
 
 /** Structural combinator node shape matching `GestureCombinatorNode`. */
@@ -34,12 +35,6 @@ export interface PhysicsCombinatorLike {
 }
 
 export type PhysicsGestureNodeLike = PhysicsRecognizerLike | PhysicsCombinatorLike;
-
-interface RecognizerResultLike {
-  readonly state: string;
-  readonly payload?: Record<string, unknown>;
-  readonly cancelReason?: string;
-}
 
 interface RecognizerContextLike {
   readonly metrics?: { readonly reducedMotion?: boolean };
@@ -83,23 +78,15 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   const motion = external ? optionsOrMotion : createMotion(optionsOrMotion);
   const initPhysicsOpts = external ? undefined : optionsOrMotion;
   const activeLeaves = new Set<object>();
-  const leaves = new Set<object>();
-  const preserveReset = new Set<object>();
   let explicitRm = external ? Boolean(motion[EXPLICIT_REDUCED_MOTION_TAG]) : optionsOrMotion.reducedMotion !== undefined;
   let syncedRm = false;
   let lastVx = 0;
   let lastVy = 0;
 
-  // Arm all sibling leaves in the subtree so GestureSession's post-cycle maybeResetIdle() does not stop settling animations
-  const armIdleReset = () => {
-    for (const token of leaves) preserveReset.add(token);
-  };
-
   const motionGetState = Object.assign(() => motion.state, { [AUTO_GET_STATE_TAG]: true as const });
 
   const wrapLeaf = (inner: PhysicsRecognizerLike): PhysicsRecognizerLike => {
     const leafToken = {};
-    leaves.add(leafToken);
     const isQuickScale = inner.kind.endsWith('quick-scale');
     const isTransform = inner.kind === 'transform';
     const ensureTransformStateSync = (cfg?: Readonly<Record<string, unknown>>) => {
@@ -111,7 +98,6 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
     };
     ensureTransformStateSync(inner.config);
 
-    let leafState = 'idle';
     let optsSnapshot = initPhysicsOpts;
     let lastInnerH: PhysicsHandlersLike | undefined;
     let cachedHandlers: PhysicsHandlersLike | undefined;
@@ -141,9 +127,8 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         applyPayload(payload);
       } else if (state === 'changed') {
         // One-shot semantic actions (keyboard nudge/zoom/rotate/Home/End) emit 'changed' without 'began'/'ended':
-        // preserve running springs across the post-dispatch idle reset and release out of 'dragging' into snap/bound settlement.
+        // release out of 'dragging' into snap/bound settlement immediately.
         const oneShot = !activeLeaves.has(leafToken);
-        if (oneShot) armIdleReset();
         const boundary = payload?.['boundary'];
         if (oneShot && (boundary === 'min' || boundary === 'max')) {
           const inf = boundary === 'min' ? -Infinity : Infinity;
@@ -154,7 +139,6 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           if (oneShot && activeLeaves.size === 0) motion.release();
         }
       } else if (state === 'ended' && activeLeaves.delete(leafToken)) {
-        armIdleReset();
         applyPayload(payload);
         if (activeLeaves.size === 0) motion.release({ vx: lastVx, vy: lastVy });
       }
@@ -164,7 +148,6 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
     const onCancelHandler = (cancelPayload: { readonly reason: string }) => {
       const wasLive = activeLeaves.delete(leafToken);
       if (cancelPayload?.reason === 'disposed') {
-        preserveReset.clear();
         motion.stop();
       } else if (wasLive && activeLeaves.size === 0) {
         motion.release();
@@ -172,23 +155,11 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       lastInnerH?.onCancel?.(cancelPayload);
     };
 
-    const trackLifecycle = (rawRes: unknown, ctx?: RecognizerContextLike): unknown => {
-      const res = rawRes as RecognizerResultLike | null | undefined;
-      if (!res || typeof res !== 'object') return rawRes;
-
+    const syncReducedMotion = (rawRes: unknown, ctx?: RecognizerContextLike): unknown => {
       const metricRm = ctx?.metrics?.reducedMotion;
-      if (!explicitRm && metricRm !== undefined && metricRm !== syncedRm) {
+      if (metricRm !== undefined && metricRm !== syncedRm) {
         syncedRm = metricRm;
-        motion.updateOptions({ reducedMotion: metricRm });
-      }
-
-      const st = res.state;
-      const wasPossible = leafState === 'possible';
-      if (st !== 'unchanged') leafState = st;
-      if (st === 'possible' || st === 'began' || (st === 'changed' && activeLeaves.has(leafToken))) {
-        preserveReset.delete(leafToken);
-      } else if (st === 'ended' || st === 'cancelled' || ((st === 'failed' || st === 'idle') && wasPossible)) {
-        armIdleReset();
+        if (!explicitRm) motion.updateOptions({ reducedMotion: metricRm });
       }
       return rawRes;
     };
@@ -220,7 +191,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           if (nextPhys) {
             optsSnapshot = nextPhys;
             explicitRm = nextPhys.reducedMotion !== undefined;
-            motion.updateOptions(nextPhys);
+            motion.updateOptions(explicitRm ? nextPhys : { ...nextPhys, reducedMotion: syncedRm });
           }
           if (nextInner !== undefined) {
             inner.updateOptions?.(nextInner);
@@ -232,32 +203,28 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         }
       },
       onFrame(frame, ctx) {
-        return trackLifecycle(inner.onFrame(frame, ctx), ctx as unknown as RecognizerContextLike);
+        return syncReducedMotion(inner.onFrame(frame, ctx), ctx as unknown as RecognizerContextLike);
       },
       ...(inner.onTimer
         ? {
             onTimer(timerId, now, ctx) {
-              return trackLifecycle(inner.onTimer?.(timerId, now, ctx), ctx as unknown as RecognizerContextLike);
+              return syncReducedMotion(inner.onTimer?.(timerId, now, ctx), ctx as unknown as RecognizerContextLike);
             },
           }
         : {}),
       onCancel(reason, ctx) {
-        leafState = 'idle';
         inner.onCancel(reason, ctx);
         if ((reason as unknown as string) === 'disposed') {
-          preserveReset.clear();
           activeLeaves.delete(leafToken);
           motion.stop();
-        } else {
-          armIdleReset();
         }
       },
       reset() {
-        leafState = 'idle';
         inner.reset();
-        if (preserveReset.delete(leafToken)) return;
-        // Reset outside a gesture termination cycle indicates session dispose/reconfiguration: stop running ticks
+      },
+      onDispose() {
         activeLeaves.delete(leafToken);
+        inner.onDispose?.();
         motion.stop();
       },
     };

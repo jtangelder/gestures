@@ -85,6 +85,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     isTrusted,
   });
 
+  let semanticScale = 1;
+
   const reset = () => {
     geom.reset();
     phase = 'idle';
@@ -92,6 +94,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     startSpan = 0;
     lastScale = 1;
     emittedScale = 1;
+    semanticScale = 1;
     lastFocalX = lastFocalY = lastModifiers = 0;
     streamTrusted = true;
   };
@@ -142,9 +145,12 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       if (frame.kind === 'semantic') {
         if (frame.action === 'zoom' && cfg.acceptSemantic !== false) {
           const factor = frame.scaleFactor > 0 ? frame.scaleFactor : 1;
-          // Track cumulative scale across repeated semantic zoom actions (overwritten by geom on direct strokes)
+          // Track cumulative scale across repeated semantic zoom actions and offset active geometry streams
           lastScale *= factor;
-          if (phase === 'active') emittedScale *= factor;
+          if (phase === 'active') {
+            semanticScale *= factor;
+            emittedScale *= factor;
+          }
           return {
             state: 'changed',
             payload: makePayload(
@@ -178,7 +184,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
             if (wasPossible) reset();
             return { state: wasPossible ? 'failed' : 'idle' };
           }
-          const endScale = frame.scale > 0 ? frame.scale : lastScale * (frame.deltaScale > 0 ? frame.deltaScale : 1);
+          const endScale =
+            frame.scale > 0 ? frame.scale * semanticScale : lastScale * (frame.deltaScale > 0 ? frame.deltaScale : 1);
           const dScale = emittedScale > 0 ? endScale / emittedScale : 1;
           const payload = makePayload(
             endScale,
@@ -208,14 +215,15 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         const first = !indirectActive;
         source = 'indirect';
         phase = 'active';
-        const dScale = emittedScale > 0 ? frame.scale / emittedScale : frame.deltaScale;
-        emittedScale = lastScale = frame.scale;
+        const effectiveScale = frame.scale * semanticScale;
+        const dScale = emittedScale > 0 ? effectiveScale / emittedScale : frame.deltaScale;
+        emittedScale = lastScale = effectiveScale;
         lastFocalX = frame.x;
         lastFocalY = frame.y;
         return {
           state: first ? 'began' : 'changed',
           payload: makePayload(
-            frame.scale,
+            effectiveScale,
             dScale,
             frame.x,
             frame.y,
@@ -253,7 +261,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         const snap = geom.update(frame.active);
         lastFocalX = snap.centroidX;
         lastFocalY = snap.centroidY;
-        lastScale = snap.rmsScale;
+        const effectiveScale = snap.rmsScale * semanticScale;
+        lastScale = effectiveScale;
 
         if (phase === 'idle') {
           phase = 'possible';
@@ -274,12 +283,12 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
           phase = 'active';
           for (const c of frame.active) ctx.requestCapture(c.epoch);
         }
-        const deltaScale = emittedScale > 0 ? snap.rmsScale / emittedScale : snap.deltaRmsScale;
-        emittedScale = snap.rmsScale;
+        const deltaScale = emittedScale > 0 ? effectiveScale / emittedScale : snap.deltaRmsScale;
+        emittedScale = effectiveScale;
         return {
           state: first ? 'began' : 'changed',
           payload: makePayload(
-            snap.rmsScale,
+            effectiveScale,
             deltaScale,
             snap.centroidX,
             snap.centroidY,

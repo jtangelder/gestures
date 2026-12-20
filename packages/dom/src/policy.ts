@@ -404,7 +404,10 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
     stack.rootLockDoc = null;
   }
   syncTouchScrollGuard(el, stack, false);
-  for (const prop of stack.saved.keys()) applyOrRestoreProp(el.style, stack.saved, prop, '');
+  for (const prop of stack.saved.keys()) {
+    if (prop === 'touch-action' && !stack.managedTouchAction) continue;
+    applyOrRestoreProp(el.style, stack.saved, prop, '');
+  }
   stack.listenersAc.abort();
   POLICY_STACKS.delete(el);
 }

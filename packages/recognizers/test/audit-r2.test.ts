@@ -1,4 +1,5 @@
 import {
+  exclusive,
   GestureSession,
   MOD_CTRL,
   race,
@@ -497,5 +498,222 @@ describe('39 recognizer regressions', () => {
     expect(events).toEqual(['tap']);
     expect(session.isActive).toBe(false);
   });
+
+  it('cancels deferral buffer and possible inner hold when a narrow touch flattens into a palm mid-stroke (both deferred and non-deferred)', () => {
+    for (const touchDeferralMs of [40, 0]) {
+      const clock = createManualClock(0);
+      const events: string[] = [];
+      const session = new GestureSession({
+        clock,
+        gestures: withPalmGuard(
+          hold({ delayMs: 300, onStart: () => events.push('hold:start') }),
+          { touchDeferralMs, maxTouchDiameterPx: 90 },
+        ),
+      });
+
+      // Narrow initial landing (20px), then flattens into a palm (100px) at t=15ms, lifts at t=100ms
+      session.dispatch(df('down', 0, [pt(100, 100, 0, 1, { width: 20, height: 20 })]));
+      clock.advance(15);
+      session.dispatch(df('move', 15, [pt(100, 100, 15, 1, { width: 100, height: 100 })]));
+      clock.advance(85);
+      session.dispatch(df('up', 100, [], [pt(100, 100, 100, 1, { width: 100, height: 100, buttons: 0 })]));
+      clock.advance(350);
+
+      expect(events).toEqual([]);
+      expect(session.isActive).toBe(false);
+      session.dispose();
+    }
+
+    // Unrelated oversized palm landing during a double-tap ITI must NOT cancel tap #1's pending ITI
+    const clock2 = createManualClock(0);
+    let doubleTaps = 0;
+    const sTap = new GestureSession({
+      clock: clock2,
+      gestures: withPalmGuard(tap({ taps: 2, onRecognize: () => doubleTaps++ }), { maxTouchDiameterPx: 90 }),
+    });
+    sTap.dispatch(df('down', 0, [pt(50, 50, 0, 1, { width: 14, height: 14 })]));
+    sTap.dispatch(df('up', 20, [], [pt(50, 50, 20, 1, { width: 14, height: 14, buttons: 0 })]));
+    // Oversized palm brushes screen during ITI at t=60ms
+    clock2.set(60);
+    sTap.dispatch(df('down', 60, [pt(200, 200, 60, 2, { width: 120, height: 120 })]));
+    sTap.dispatch(df('up', 80, [], [pt(200, 200, 80, 2, { width: 120, height: 120, buttons: 0 })]));
+    // Valid tap #2 at t=120ms still completes the double tap
+    clock2.set(120);
+    sTap.dispatch(df('down', 120, [pt(52, 52, 120, 3, { width: 14, height: 14 })]));
+    sTap.dispatch(df('up', 140, [], [pt(52, 52, 140, 3, { width: 14, height: 14, buttons: 0 })]));
+    expect(doubleTaps).toBe(1);
+    sTap.dispose();
+  });
+
+  it('preserves transform() wheel onEnd velocity at lastWheelTime, avoids blocking exclusive() 1F pan when allowSinglePointerPan is false, and fails zero-delta indirect end', () => {
+    // 1. Wheel idle-end computes velocity at lastWheelTime (matching pan()) rather than zeroing after +150ms idle lag
+    let endVy = 0;
+    const sWheel = new GestureSession({
+      gestures: transform({ onEnd: (p) => { endVy = p.vy; } }),
+    });
+    const mkWheel = (phase: 'start' | 'move' | 'end', t: number, deltaY: number) => ({
+      kind: 'indirect' as const,
+      modality: 'scroll' as const,
+      phase,
+      timeStamp: t,
+      x: 100,
+      y: 100,
+      deltaX: 0,
+      deltaY,
+      isMomentum: false,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+    sWheel.dispatch(mkWheel('start', 0, -20));
+    sWheel.dispatch(mkWheel('move', 16, -20));
+    sWheel.dispatch(mkWheel('move', 32, -20));
+    sWheel.dispatch(mkWheel('move', 48, -20));
+    sWheel.dispatch(mkWheel('end', 198, 0));
+    expect(endVy).toBeGreaterThan(500);
+    sWheel.dispose();
+
+    // 2. allowSinglePointerPan: false must stay 'idle' on 1F input so exclusive() 1F pan runs live during drag
+    const panEvents: string[] = [];
+    const sExcl = new GestureSession({
+      gestures: exclusive(
+        transform({ allowSinglePointerPan: false }),
+        pan({ slopPx: 5, onStart: () => panEvents.push('start'), onChange: () => panEvents.push('change') }),
+      ),
+    });
+    sExcl.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sExcl.dispatch(df('move', 16, [pt(30, 0, 16, 1)]));
+    expect(panEvents).toEqual(['start', 'change']);
+    sExcl.dispose();
+
+    // 3. Indirect zero-delta pinch start -> end must fail (not 'idle') so exclusive() sibling flushes
+    const sibEvents: string[] = [];
+    const sInd = new GestureSession({
+      gestures: exclusive(
+        transform(),
+        {
+          id: 'sib' as unknown as ReturnType<typeof pan>['id'],
+          kind: 'sib',
+          policy: {},
+          onFrame(f) {
+            if (f.kind === 'indirect' && f.phase === 'start') return { state: 'ended', payload: 'flushed' };
+            return { state: 'idle' };
+          },
+          onCancel() {},
+          reset() {},
+        },
+      ),
+      onEmit: (ev) => sibEvents.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    sInd.dispatch({
+      kind: 'indirect',
+      modality: 'pinch',
+      phase: 'start',
+      timeStamp: 10,
+      x: 50,
+      y: 50,
+      deltaScale: 1,
+      scale: 1,
+      deltaRotationRad: 0,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+    expect(sibEvents).toEqual([]);
+    sInd.dispatch({
+      kind: 'indirect',
+      modality: 'pinch',
+      phase: 'end',
+      timeStamp: 30,
+      x: 50,
+      y: 50,
+      deltaScale: 1,
+      scale: 1,
+      deltaRotationRad: 0,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+    expect(sibEvents).toEqual(['sib:ended']);
+    sInd.dispose();
+  });
+
+  it('fails multi-finger tap when one finger cancels, preserves mid-gesture semantic pinch/rotate, guards slopPx:0 zero-move on edge/quickScale, and avoids backward pan breakout jump', () => {
+    // 1. 2-finger tap must fail when finger 2 receives pointercancel
+    let taps2 = 0;
+    const sTap2 = new GestureSession({ gestures: tap({ pointers: 2, onRecognize: () => taps2++ }) });
+    const f1 = pt(50, 50, 0, 1);
+    const f2 = pt(100, 50, 5, 2, { isPrimary: false });
+    sTap2.dispatch(df('down', 0, [f1], [f1]));
+    sTap2.dispatch(df('down', 5, [f1, f2], [f2]));
+    sTap2.dispatch(df('cancel', 20, [f1], [f2]));
+    sTap2.dispatch(df('up', 30, [], [pt(50, 50, 30, 1, { buttons: 0 })]));
+    expect(taps2).toBe(0);
+    sTap2.dispose();
+
+    // 2. Semantic zoom/rotate mid-gesture must not be reversed on the next direct move
+    const pinchDeltas: number[] = [];
+    const rotDeltas: number[] = [];
+    const sSem = new GestureSession({
+      gestures: simultaneous(
+        pinch({ slopPx: 2, scaleSlop: 0.01, onChange: (p) => pinchDeltas.push(p.deltaScale) }),
+        rotate({ minAngleDeg: 2, arcSlopPx: 2, onChange: (p) => rotDeltas.push(p.deltaRotationRad) }),
+      ),
+    });
+    sSem.dispatch(df('down', 0, [pt(0, 0, 0, 1), pt(100, 0, 0, 2, { isPrimary: false })]));
+    // Expand 1.5x and rotate ~20deg
+    sSem.dispatch(df('move', 16, [pt(0, 0, 16, 1), pt(141, 51, 16, 2, { isPrimary: false })]));
+    sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 2, timeStamp: 24, isTrusted: true });
+    sSem.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.5, timeStamp: 26, isTrusted: true });
+    // Tiny further expansion + rotation -> deltas MUST stay positive / > 1, never undo the semantic step!
+    sSem.dispatch(df('move', 32, [pt(0, 0, 32, 1), pt(143, 56, 32, 2, { isPrimary: false })]));
+    expect(pinchDeltas.at(-1)).toBeGreaterThan(1);
+    expect(rotDeltas.at(-1)).toBeGreaterThan(0);
+    sSem.dispose();
+
+    // 3. Zero-displacement pointermove must not fail edge({ slopPx: 0 }) or quickScale({ dragSlopPx: 0 })
+    let edgeStarts = 0;
+    const sEdge = new GestureSession({
+      metrics: { width: 300, height: 300 },
+      gestures: edge({ edge: 'left', slopPx: 0, onStart: () => edgeStarts++ }),
+    });
+    sEdge.dispatch(df('down', 0, [pt(5, 100, 0, 1)]));
+    sEdge.dispatch(df('move', 8, [pt(5, 100, 8, 1)]));
+    sEdge.dispatch(df('move', 16, [pt(40, 100, 16, 1)]));
+    expect(edgeStarts).toBe(1);
+    sEdge.dispose();
+
+    let qsStarts = 0;
+    const sQs = new GestureSession({
+      gestures: quickScale({ dragSlopPx: 0, onStart: () => qsStarts++ }),
+    });
+    sQs.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
+    sQs.dispatch(df('up', 20, [], [pt(100, 100, 20, 1, { buttons: 0 })]));
+    sQs.dispatch(df('down', 80, [pt(100, 100, 80, 2)]));
+    sQs.dispatch(df('move', 88, [pt(100, 100, 88, 2)]));
+    sQs.dispatch(df('move', 96, [pt(100, 140, 96, 2)]));
+    expect(qsStarts).toBe(1);
+    sQs.dispose();
+
+    // 4. Sticky-rail axis:'lock' breakout during catch-up blend < 1 must not jump backwards on the orthogonal axis
+    const breakoutSteps: PanPayload[] = [];
+    const sPan = new GestureSession({
+      gestures: pan({
+        axis: 'lock',
+        slopPx: 10,
+        catchUpDistancePx: 32,
+        breakoutDistancePx: 20,
+        onChange: (p) => breakoutSteps.push(p),
+      }),
+    });
+    sPan.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sPan.dispatch(df('move', 16, [pt(10, 5, 16, 1)])); // locks to 'x'
+    sPan.dispatch(df('move', 32, [pt(10, 26, 32, 1)])); // breaks out downward (+21px)
+    expect(breakoutSteps.at(-1)?.lockedAxis).toBe('both');
+    expect(breakoutSteps.at(-1)?.deltaY).toBeGreaterThanOrEqual(0);
+    expect(breakoutSteps.at(-1)?.totalY).toBeGreaterThanOrEqual(0);
+    sPan.dispose();
+  });
 });
+
 

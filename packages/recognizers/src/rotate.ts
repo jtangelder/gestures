@@ -81,11 +81,13 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     isTrusted,
   });
 
+  let semanticRot = 0;
+
   const reset = () => {
     geom.reset();
     phase = 'idle';
     source = null;
-    lastRot = emittedRot = lastFocalX = lastFocalY = lastModifiers = 0;
+    lastRot = emittedRot = semanticRot = lastFocalX = lastFocalY = lastModifiers = 0;
     streamTrusted = true;
   };
 
@@ -130,9 +132,12 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
       if (frame.kind === 'semantic') {
         if (frame.action === 'rotate' && cfg.acceptSemantic !== false) {
           const dRot = frame.deltaRotationRad;
-          // Track cumulative angle across repeated semantic rotate actions (overwritten by geom on direct strokes)
+          // Track cumulative angle across repeated semantic rotate actions and offset active geometry streams
           lastRot += dRot;
-          if (phase === 'active') emittedRot += dRot;
+          if (phase === 'active') {
+            semanticRot += dRot;
+            emittedRot += dRot;
+          }
           return {
             state: 'changed',
             payload: makePayload(
@@ -169,7 +174,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
             if (wasPossible) reset();
             return { state: wasPossible ? 'failed' : 'idle' };
           }
-          const finalRot = frame.modality === 'rotate' ? frame.rotationRad : lastRot + dRot;
+          const finalRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : lastRot + dRot;
           const payload = makePayload(
             finalRot,
             finalRot - emittedRot,
@@ -185,7 +190,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         }
         streamTrusted = streamTrusted && frame.isTrusted;
         const baseRot = indirectActive ? lastRot : 0;
-        const nextRot = frame.modality === 'rotate' ? frame.rotationRad : baseRot + dRot;
+        const nextRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : baseRot + dRot;
         const hasRotChange = Math.abs(dRot) > 1e-6 || Math.abs(nextRot) > 1e-6;
         if (!indirectActive && !hasRotChange) {
           source = 'indirect';
@@ -230,7 +235,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         const snap = geom.update(frame.active);
         lastFocalX = snap.centroidX;
         lastFocalY = snap.centroidY;
-        lastRot = snap.rotationRad;
+        const effectiveRot = snap.rotationRad + semanticRot;
+        lastRot = effectiveRot;
 
         if (phase === 'idle') {
           phase = 'possible';
@@ -248,12 +254,12 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           phase = 'active';
           for (const c of frame.active) ctx.requestCapture(c.epoch);
         }
-        const deltaRot = snap.rotationRad - emittedRot;
-        emittedRot = snap.rotationRad;
+        const deltaRot = effectiveRot - emittedRot;
+        emittedRot = effectiveRot;
         return {
           state: first ? 'began' : 'changed',
           payload: makePayload(
-            snap.rotationRad,
+            effectiveRot,
             deltaRot,
             snap.centroidX,
             snap.centroidY,

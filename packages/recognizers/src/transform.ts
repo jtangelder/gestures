@@ -105,6 +105,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   let camRot = finiteOr(cfg.initial?.rotationRad, 0);
 
   let activeMode: 'none' | 'direct' | 'indirect' = 'none';
+  let indirectPossible = false;
   let geomSeeded = false;
   let slopBypassed = false;
   let startSpan = 0;
@@ -180,6 +181,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     geom.reset();
     vel.reset();
     activeMode = 'none';
+    indirectPossible = false;
     geomSeeded = false;
     slopBypassed = false;
     startSpan = indX = indY = lastWheelTime = 0;
@@ -312,13 +314,16 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       if (frame.kind === 'indirect') {
         if (activeMode === 'direct') return { state: 'unchanged' };
         if (frame.phase === 'cancel' || frame.phase === 'end') {
-          if (activeMode !== 'indirect') return { state: 'idle' };
+          if (activeMode !== 'indirect') {
+            const wasPossible = indirectPossible;
+            if (wasPossible) resetGesture();
+            return { state: wasPossible ? 'failed' : 'idle' };
+          }
           if (frame.phase === 'cancel') {
             resetGesture();
             return { state: 'cancelled' };
           }
-          vel.endSample(frame.timeStamp);
-          const v = vel.compute(frame.timeStamp);
+          const v = frame.modality === 'scroll' ? vel.compute(lastWheelTime) : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
           const fx = 'x' in frame ? frame.x : 0;
           const fy = 'y' in frame ? frame.y : 0;
           const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
@@ -331,9 +336,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           const dRot = frame.deltaRotationRad ?? 0;
           streamTrusted = streamTrusted && frame.isTrusted;
           if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
+            indirectPossible = true;
             return { state: 'possible' };
           }
           if (first) syncExternalState();
+          indirectPossible = false;
           activeMode = 'indirect';
           resolveOrigin(ctx);
           const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
@@ -346,8 +353,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (frame.modality === 'scroll' && wheelAllowed) {
           if (frame.isMomentum && !cfg.acceptMomentum) {
             if (activeMode === 'indirect') {
-              vel.endSample(frame.timeStamp);
-              const v = vel.compute(frame.timeStamp);
+              const v = vel.compute(lastWheelTime);
               const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
               resetGesture();
               return { state: 'ended', payload };
@@ -387,23 +393,22 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           return { state: activeMode === 'direct' ? 'unchanged' : 'failed' };
         }
         if (activeMode === 'none' && frame.active.length === frame.changed.length) resetGesture();
-        if (frame.active.length >= minPtrs) {
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          deviceKind = frame.active[0]?.deviceKind ?? 'touch';
-          const snap = geom.update(frame.active);
-          if (!geomSeeded) {
-            geomSeeded = true;
-            startSpan = snap.span;
-            vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
-          } else if (frame.active.length >= 2 && startSpan === 0) {
-            startSpan = snap.span;
-          }
+        if (frame.active.length < minPtrs) return holdState();
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        deviceKind = frame.active[0]?.deviceKind ?? 'touch';
+        const snap = geom.update(frame.active);
+        if (!geomSeeded) {
+          geomSeeded = true;
+          startSpan = snap.span;
+          vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
+        } else if (frame.active.length >= 2 && startSpan === 0) {
+          startSpan = snap.span;
         }
         return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (frame.active.length < minPtrs) return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
+        if (frame.active.length < minPtrs) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
         const p0 = frame.active[0];

@@ -274,7 +274,9 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       }
 
       if (frame.phase === 'cancel') {
-        if (downActive && frame.active.length > 0) return { state: 'possible' };
+        if (downActive && frame.active.length > 0 && !frame.changed.some((c) => downByEpoch.has(c.epoch))) {
+          return { state: 'possible' };
+        }
         return fail(ctx);
       }
 

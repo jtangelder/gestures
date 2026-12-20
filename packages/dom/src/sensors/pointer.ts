@@ -358,7 +358,11 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const key = contactKey(deviceKind, event);
         const existing = contactsByKey.get(key);
         if (existing && !canReplace(existing)) return;
-        const isChord = Boolean(existing && isMouseOrPen(deviceKind));
+        const buttons = event.buttons;
+        const prevMask = startMaskByKey.get(key);
+        // Only classify as a chord when the original pressed button is still held alongside a newly pressed button;
+        // otherwise a missed pointerup left a stale contact that must be purged for this fresh primary press.
+        const chordBase = prevMask && (buttons & prevMask) && buttons !== prevMask ? existing : undefined;
         let victimKey: string | undefined;
         if (!existing && contactsByKey.size >= MAX_ACTIVE_CONTACTS) {
           contactsByKey.forEach((contact, candidateKey) => {
@@ -367,9 +371,9 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           if (!victimKey) return;
         }
 
-        let epoch = existing?.epoch ?? eventEpochs.get(event);
+        let epoch = chordBase?.epoch ?? eventEpochs.get(event);
         if (!epoch) eventEpochs.set(event, (epoch = asContactEpoch(++epochSeq)));
-        const contact = normalize(event, epoch, isChord ? existing : undefined);
+        const contact = normalize(event, epoch, chordBase);
         if (!contact) return;
 
         elState.lastPointerType = deviceKind;
@@ -377,29 +381,25 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         elState.lastPointerDownTime = event.timeStamp;
         if (deviceKind === 'touch') recordDocumentTouchTime(doc, event.timeStamp);
 
-        if (isChord) {
+        if (chordBase) {
           contactsByKey.set(key, contact);
           emit('chord', [contact], event);
           return;
         }
-        if (existing) cancelKey(key, event);
-
-        // A fresh primary down invalidates all stale leaked contacts of that deviceKind;
-        // valid multi-touch finger-walking uses isPrimary: false on subsequent fingers.
-        if (event.isPrimary) {
-          cancelContacts(
-            'platform-cancel',
-            event.timeStamp,
-            event,
-            (candidate) => candidate.deviceKind === deviceKind && canReplace(candidate),
-          );
-        }
-
-        // Evict oldest contact with explicit cancel frame when active count hits MAX_ACTIVE_CONTACTS
-        if (victimKey) cancelKey(victimKey, event);
+        // Purge any duplicate/evicted contact, and on a fresh primary down invalidate all stale contacts of the same
+        // deviceKind (valid multi-touch finger-walking uses isPrimary: false on subsequent fingers).
+        cancelContacts(
+          'platform-cancel',
+          event.timeStamp,
+          event,
+          (candidate, candidateKey) =>
+            candidateKey === key ||
+            candidateKey === victimKey ||
+            (event.isPrimary && candidate.deviceKind === deviceKind && canReplace(candidate)),
+        );
 
         contactsByKey.set(key, contact);
-        if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, event.buttons);
+        if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, buttons);
         syncCounts();
         emit('down', [contact], event);
       };

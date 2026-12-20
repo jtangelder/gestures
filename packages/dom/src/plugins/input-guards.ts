@@ -75,6 +75,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       composing = false;
       composingTarget = null;
       lastComposingTarget = null;
+      lastCompositionEnd = -Infinity;
     };
     bindPageVisibilityCancel(doc, resetComposing, controller.signal);
 
@@ -91,13 +92,25 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       );
     }
 
+    const openDialogs: Element[] = [];
     doc.addEventListener('fullscreenchange', onEnvironmentChange, passiveOpts);
     // Only cancel on top-layer popover/dialog toggles, never unrelated <details> accordions
     doc.addEventListener(
       'toggle',
       (event) => {
         const el = event.target as Element | null;
-        if (el && (el.tagName === 'DIALOG' || el.hasAttribute?.('popover'))) onEnvironmentChange(event);
+        if (!el) return;
+        if (el.tagName === 'DIALOG') {
+          const idx = openDialogs.indexOf(el);
+          if (idx >= 0) openDialogs.splice(idx, 1);
+          const newState = (event as Event & { readonly newState?: string }).newState;
+          if (newState === 'open' || (newState === undefined && el.matches?.(':modal'))) {
+            openDialogs.push(el);
+          }
+          onEnvironmentChange(event);
+        } else if (el.hasAttribute?.('popover')) {
+          onEnvironmentChange(event);
+        }
       },
       captureOpts,
     );
@@ -118,6 +131,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
         const imeNode = composing ? composingTarget : lastComposingTarget;
         if (imeNode && imeNode !== doc && !imeNode.isConnected) {
           lastComposingTarget = null;
+          lastCompositionEnd = -Infinity;
         } else {
           const imeEl = imeNode && imeNode.nodeType === 1 ? (imeNode as Element) : (imeNode?.parentElement ?? null);
           if (!imeNode || imeNode === doc || (imeEl !== null && (flatContains(imeEl, target) || flatContains(imeEl, originNode)))) {
@@ -138,8 +152,12 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
         }
         const modals = doc.querySelectorAll('dialog:modal');
         if (!modals.length) return false;
-        // Check the topmost stacked modal dialog across flat DOM / Shadow DOM boundaries
-        const topModal = modals[modals.length - 1] as Element;
+        // Prefer tracked top-layer open order over DOM tree order for stacked modals
+        for (let i = openDialogs.length - 1; i >= 0; i--) {
+          const d = openDialogs[i] as Element;
+          if (!d.isConnected || !d.matches?.(':modal')) openDialogs.splice(i, 1);
+        }
+        const topModal = (openDialogs[openDialogs.length - 1] ?? modals[modals.length - 1]) as Element;
         return !flatContains(topModal, target) || (originNode !== null && !flatContains(topModal, originNode));
       } catch {
         return false;
