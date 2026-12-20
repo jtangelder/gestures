@@ -103,13 +103,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .deck-stage { display: grid; place-items: center; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; }
 .deck-card { position: absolute; width: 240px; height: 300px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column; justify-content: space-between; padding: 18px; will-change: transform; }
 .deck-stamp { font-weight: 800; font-size: 1.1rem; letter-spacing: 0.08em; padding: 4px 10px; border: 2px solid currentColor; border-radius: 6px; width: fit-content; opacity: 0; }
-.kanban-board { display: flex; gap: 12px; padding: 12px; height: 380px; overflow: hidden; }
-.kanban-col { flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; }
+.kanban-board { position: relative; height: 380px; overflow: hidden; }
+.kanban-track { display: flex; gap: 12px; padding: 12px; height: 100%; width: max-content; will-change: transform; }
+.kanban-col { flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; touch-action: pan-y; }
 .kanban-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; will-change: transform; }
 .kanban-handle { font-size: 0.72rem; color: var(--muted); cursor: grab; display: inline-block; padding: 2px 6px; background: var(--surface-subtle); border-radius: 4px; width: fit-content; }
 .kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 5; position: relative; }
 .ink-wrap { position: relative; width: 100%; height: 380px; background: var(--surface); overflow: hidden; }
-.ink-canvas { width: 100%; height: 100%; display: block; transform-origin: 0 0; }
+.ink-canvas { width: 100%; height: 100%; display: block; }
 .ink-cursor { position: absolute; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
 .shell-stage { position: relative; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; overflow: hidden; }
 .shell-drawer { position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 220px; background: #202327; color: #fff; padding: 16px; transform: translateX(-220px); will-change: transform; z-index: 4; }
@@ -118,13 +119,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .shell-sheet-grip::after { content: ''; width: 42px; height: 4px; border-radius: 999px; background: var(--border-strong); }
 .shell-sheet-list { flex: 1; overflow-y: auto; padding: 0 14px 14px; }
 .inbox-frame { position: relative; height: 380px; overflow: hidden; background: var(--surface-subtle); }
-.inbox-wrap { height: 100%; overflow-y: auto; position: relative; }
+.inbox-wrap { height: 100%; overflow-y: auto; position: relative; overscroll-behavior-y: contain; }
 .inbox-list { will-change: transform; background: var(--surface); }
-.ptr-spinner { position: absolute; top: 0; left: 50%; margin-left: -18px; width: 36px; height: 36px; border-radius: 50%; opacity: 0; pointer-events: none; z-index: 0; background: conic-gradient(var(--accent) var(--ptr-progress, 0deg), var(--border) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
-.ptr-spinner[data-armed="true"] { background: var(--accent); }
-.ptr-spinner[data-loading="true"] { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
-@keyframes ptr-spin { to { rotate: 360deg; } }
-@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"] { animation-duration: 2.4s; } }
+.ptr-spinner { position: absolute; top: 0; left: 50%; margin-left: -18px; width: 36px; height: 36px; opacity: 0; pointer-events: none; z-index: 0; }
+.ptr-spinner::after { content: ''; display: block; width: 100%; height: 100%; border-radius: 50%; background: conic-gradient(var(--accent) var(--ptr-progress, 0deg), var(--border) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
+.ptr-spinner[data-armed="true"]::after { background: var(--accent); }
+.ptr-spinner[data-loading="true"]::after { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } }
 .inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--accent-soft); }
 .inbox-row { position: relative; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); }
@@ -142,14 +144,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .timeline-bar { height: 86px; background: #202327; color: #e5e7eb; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 16px; }
 .timeline-track { position: relative; height: 36px; width: 100%; background: #2d3138; border-radius: 6px; overflow: hidden; }
 .timeline-playhead { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--accent); left: 50%; }
-.mixer-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 14px; height: 320px; background: #16181b; color: #f8fafc; }
+.mixer-grid { display: grid; grid-template-columns: repeat(6, minmax(84px, 1fr)); gap: 10px; padding: 14px; height: 320px; overflow-x: auto; overscroll-behavior-x: contain; background: #16181b; color: #f8fafc; }
 .fader-col { display: flex; flex-direction: column; align-items: center; gap: 8px; background: #202327; border-radius: 8px; padding: 10px 6px; }
 .fader-track { position: relative; width: 32px; flex: 1; background: #16181b; border-radius: 999px; }
 .fader-thumb { position: absolute; left: 2px; right: 2px; height: 24px; border-radius: 6px; background: var(--accent); top: 50%; transform: translateY(-50%); }
 .dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; font-size: 0.72rem; }
 .mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #16181b; color: #9ba1ab; border-top: 1px solid #202327; }
 .dial-pan { color: #9ba1ab; font-size: 0.68rem; }
-.inbox-wrap { overscroll-behavior-y: contain; }
 </style>
 </head>
 <body>
@@ -164,15 +165,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
     </div>
     <div class="demo-wide demo-hero">
       <h1>07 · 3D Turntable / CAD Viewport</h1>
-      <p class="demo-sub">Mouse-button camera controls for a 3D viewport.</p>
+      <p class="demo-sub">Mouse-button and multi-touch camera controls for a 3D viewport.</p>
       <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/07-cad-viewport.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
   <main class="demo-wide demo-main">
     <section class="demo-intro" id="demo-intro" aria-label="About this demo">
-      <p class="demo-about">A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender.</p>
+      <p class="demo-about">A 3D viewport where each mouse button and touch gesture controls the camera differently, like in CAD or Blender.</p>
       <h2>Gestures to try</h2>
-      <ul class="demo-gestures"><li><strong>Left-drag</strong> — orbit the model</li><li><strong>Middle-drag</strong> — pan the view</li><li><strong>Right-drag</strong> — roll the camera; a plain right-click still opens the context menu</li><li><strong>Scroll (wheel or two-finger trackpad)</strong> — orbit the model</li><li><strong>Ctrl/⌘ + scroll or trackpad pinch</strong> — zoom in and out</li><li><strong>Pointer Lock Fly button</strong> — capture the mouse for unlimited movement; press Esc to release</li><li><strong>Reset View button</strong> — return to the starting camera</li></ul>
+      <ul class="demo-gestures"><li><strong>One-finger drag or left-drag (or scroll)</strong> — orbit the model</li><li><strong>Two-finger drag or middle-drag</strong> — pan the view</li><li><strong>Two-finger twist or right-drag</strong> — roll the camera; a plain right-click still opens the context menu</li><li><strong>Pinch or Ctrl/⌘ + scroll</strong> — zoom in and out</li><li><strong>Double-tap or Reset View button</strong> — return to the starting camera</li><li><strong>Pointer Lock Fly button</strong> — capture the mouse for unlimited movement; press Esc to release</li></ul>
     </section>
     <section class="demo-showcase">
       <div class="demo-controls" id="demo-controls"></div>
@@ -4376,6 +4377,223 @@ a { color: var(--accent); text-underline-offset: 3px; }
       vel.addSample(frame.timeStamp, x, y);
     }
   }
+  function exceedsOriginLimit(origins, contacts, limit) {
+    for (const c of contacts) {
+      const origin = origins.get(c.epoch);
+      if (origin && Math.hypot(c.x - origin[0], c.y - origin[1]) > limit) return true;
+    }
+    return false;
+  }
+
+  // packages/recognizers/src/tap.ts
+  function tap(options = {}) {
+    const { id, explicitId } = makeRecognizerId("tap", options.id);
+    let cfg = { ...options };
+    let tapCount = 0;
+    let downActive = false;
+    let downTime = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let lastUpTime = -Infinity;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let maxPtrs = 0;
+    let pendingInterCheck = false;
+    let deviceKind = "touch";
+    let streamTrusted = true;
+    let durTimer;
+    let itiTimer;
+    const downByEpoch = /* @__PURE__ */ new Map();
+    const clearTimers = (ctx) => {
+      if (ctx) {
+        if (durTimer !== void 0) ctx.cancelTimer(durTimer);
+        if (itiTimer !== void 0) ctx.cancelTimer(itiTimer);
+      }
+      durTimer = void 0;
+      itiTimer = void 0;
+    };
+    const reset = (ctx) => {
+      clearTimers(ctx);
+      tapCount = 0;
+      downActive = false;
+      pendingInterCheck = false;
+      downTime = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
+      lastUpTime = -Infinity;
+      streamTrusted = true;
+      downByEpoch.clear();
+    };
+    const fail = (ctx) => {
+      reset(ctx);
+      return { state: "failed" };
+    };
+    const exceedsSlop = (contacts, slop) => exceedsOriginLimit(downByEpoch, contacts, slop);
+    const idleOrPossible = () => ({ state: tapCount > 0 || downActive ? "possible" : "idle" });
+    return {
+      id,
+      explicitId,
+      kind: "tap",
+      get policy() {
+        const ptrs = cfg.pointers ?? 1;
+        const taps = cfg.taps ?? 1;
+        return {
+          minContacts: ptrs,
+          claimPinchZoom: ptrs > 1,
+          suppressDoubleTapZoom: taps > 1
+        };
+      },
+      get handlers() {
+        return cfg;
+      },
+      get config() {
+        return cfg;
+      },
+      updateOptions(next) {
+        cfg = { ...next };
+      },
+      onFrame(frame, ctx) {
+        const targetTaps = Math.max(1, cfg.taps ?? 1);
+        const targetPtrs = Math.max(1, cfg.pointers ?? 1);
+        if (frame.kind === "semantic") {
+          if (frame.action === "tap" && cfg.acceptSemantic !== false) {
+            if (targetTaps !== 1) return fail(ctx);
+            reset(ctx);
+            return {
+              state: "ended",
+              payload: {
+                x: frame.x ?? ctx.metrics.width * 0.5,
+                y: frame.y ?? ctx.metrics.height * 0.5,
+                taps: 1,
+                pointers: 1,
+                deviceKind: "semantic",
+                modifiers: 0,
+                timeStamp: frame.timeStamp,
+                isTrusted: frame.isTrusted
+              }
+            };
+          }
+          return idleOrPossible();
+        }
+        if (frame.kind !== "direct") return idleOrPossible();
+        const maxDur = cfg.maxDurationMs ?? 500;
+        const scale = Math.max(1, ctx.metrics.visualScale);
+        const maxIti = cfg.maxIntervalMs ?? pickByDevice(deviceKind, 500, 400, 300);
+        if (frame.phase === "down") {
+          if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return fail(ctx);
+          if (downActive && frame.active.length === frame.changed.length) reset(ctx);
+          if (frame.active.length > targetPtrs) return fail(ctx);
+          const first = frame.active[0];
+          if (!first) return { state: "idle" };
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+          const pos = centroidOf(frame.active);
+          const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
+          const tooFarFromLastTap = () => Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop;
+          if (!downActive) {
+            if (tapCount > 0) {
+              if (first.deviceKind !== deviceKind) return fail(ctx);
+              const iti = frame.timeStamp - lastUpTime;
+              const minIti = cfg.minIntervalMs ?? (deviceKind === "touch" ? 40 : 0);
+              if (iti < minIti || iti > maxIti) return fail(ctx);
+              if (targetPtrs === 1 || frame.active.length === targetPtrs) {
+                if (tooFarFromLastTap()) return fail(ctx);
+              } else {
+                pendingInterCheck = true;
+              }
+            } else {
+              deviceKind = first.deviceKind;
+            }
+            clearTimers(ctx);
+            downByEpoch.clear();
+            downActive = true;
+            downTime = frame.timeStamp;
+            maxPtrs = frame.active.length;
+            durTimer = ctx.scheduleTimer(maxDur);
+          } else {
+            maxPtrs = Math.max(maxPtrs, frame.active.length);
+            if (pendingInterCheck && frame.active.length === targetPtrs) {
+              pendingInterCheck = false;
+              if (tooFarFromLastTap()) return fail(ctx);
+            }
+          }
+          lastX = pos.x;
+          lastY = pos.y;
+          for (const contact of frame.changed) downByEpoch.set(contact.epoch, [contact.x, contact.y]);
+          return { state: "possible" };
+        }
+        if (frame.phase === "move" || frame.phase === "chord") {
+          if (!downActive) return idleOrPossible();
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+          if (frame.timeStamp - downTime > maxDur) return fail(ctx);
+          const pos = centroidOf(frame.active);
+          if (frame.active.length === maxPtrs) {
+            lastX = pos.x;
+            lastY = pos.y;
+          }
+          const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+          if (exceedsSlop(frame.active, slop)) return fail(ctx);
+          return { state: "possible" };
+        }
+        if (frame.phase === "up") {
+          if (!downActive) return idleOrPossible();
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+          const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+          if (exceedsSlop(frame.changed, slop)) return fail(ctx);
+          if (targetPtrs === 1) {
+            const lifted = frame.changed[0];
+            if (lifted) {
+              lastX = lifted.x;
+              lastY = lifted.y;
+            }
+          }
+          if (frame.active.length > 0) return { state: "possible" };
+          clearTimers(ctx);
+          downActive = false;
+          pendingInterCheck = false;
+          downByEpoch.clear();
+          if (frame.timeStamp - downTime > maxDur || maxPtrs !== targetPtrs) return fail();
+          const b = cfg.bounds;
+          if (b) {
+            const pad = cfg.boundsHysteresisPx ?? 0;
+            if (lastX < b.minX - pad || lastX > b.maxX + pad || lastY < b.minY - pad || lastY > b.maxY + pad) {
+              return fail();
+            }
+          }
+          tapCount++;
+          lastUpTime = frame.timeStamp;
+          lastTapX = lastX;
+          lastTapY = lastY;
+          if (tapCount >= targetTaps) {
+            const payload = {
+              x: lastX,
+              y: lastY,
+              taps: tapCount,
+              pointers: targetPtrs,
+              deviceKind,
+              modifiers: frame.modifiers,
+              timeStamp: frame.timeStamp,
+              isTrusted: streamTrusted
+            };
+            reset();
+            return { state: "ended", payload };
+          }
+          itiTimer = ctx.scheduleTimer(maxIti);
+          return { state: "possible" };
+        }
+        if (frame.phase === "cancel") {
+          if (downActive && frame.active.length > 0) return { state: "possible" };
+          return fail(ctx);
+        }
+        return idleOrPossible();
+      },
+      onTimer(tid, _now, ctx) {
+        if (tid === durTimer || tid === itiTimer) return fail(ctx);
+        return { state: "possible" };
+      },
+      onCancel(_reason, ctx) {
+        reset(ctx);
+      },
+      reset: () => reset()
+    };
+  }
 
   // packages/core/src/velocity.ts
   var RING_CAPACITY = 32;
@@ -5187,6 +5405,237 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
   }
 
+  // packages/recognizers/src/rotate.ts
+  var RAD_TO_DEG = 180 / Math.PI;
+  var DEG_TO_RAD3 = Math.PI / 180;
+  function rotate(options = {}) {
+    const { id, explicitId } = makeRecognizerId("rotate", options.id);
+    let cfg = { ...options };
+    const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
+    let phase = "idle";
+    let source = null;
+    let lastRot = 0;
+    let emittedRot = 0;
+    let lastFocalX = 0;
+    let lastFocalY = 0;
+    let lastModifiers = 0;
+    let streamTrusted = true;
+    const makePayload = (rotationRad, deltaRotationRad, focalX, focalY, pointers, modality, timeStamp, isTrusted) => ({
+      rotationRad,
+      deltaRotationRad,
+      rotationDeg: rotationRad * RAD_TO_DEG,
+      focalX,
+      focalY,
+      pointers,
+      modality,
+      modifiers: modality === "semantic" ? 0 : lastModifiers,
+      timeStamp,
+      isTrusted
+    });
+    const reset = () => {
+      geom.reset();
+      phase = "idle";
+      source = null;
+      lastRot = emittedRot = lastFocalX = lastFocalY = lastModifiers = 0;
+      streamTrusted = true;
+    };
+    const holdState = () => ({ state: phase === "active" ? "unchanged" : phase });
+    return {
+      id,
+      explicitId,
+      kind: "rotate",
+      get policy() {
+        return {
+          claimPinchZoom: true,
+          suppressSelection: "while-active",
+          suppressNativeDrag: "surface",
+          requireSafariGesture: cfg.acceptIndirect !== false,
+          minContacts: 2
+        };
+      },
+      get handlers() {
+        return cfg;
+      },
+      get config() {
+        return cfg;
+      },
+      updateOptions(next) {
+        cfg = { ...next };
+        geom.setMinSpanPx(cfg.minSpanPx ?? 16);
+      },
+      onActivate(seed) {
+        reset();
+        if (seed.activeContacts.length >= 2) {
+          const snap = geom.update(seed.activeContacts);
+          phase = "possible";
+          source = "direct";
+          lastFocalX = snap.centroidX;
+          lastFocalY = snap.centroidY;
+          streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
+        }
+      },
+      onFrame(frame, ctx) {
+        if ("modifiers" in frame) lastModifiers = frame.modifiers;
+        if (frame.kind === "semantic") {
+          if (frame.action === "rotate" && cfg.acceptSemantic !== false) {
+            const dRot = frame.deltaRotationRad;
+            lastRot += dRot;
+            if (phase === "active") emittedRot += dRot;
+            return {
+              state: "changed",
+              payload: makePayload(
+                lastRot,
+                dRot,
+                frame.x ?? ctx.metrics.width * 0.5,
+                frame.y ?? ctx.metrics.height * 0.5,
+                0,
+                "semantic",
+                frame.timeStamp,
+                frame.isTrusted
+              )
+            };
+          }
+          return holdState();
+        }
+        if (frame.kind === "indirect" && cfg.acceptIndirect !== false && (frame.modality === "rotate" || frame.modality === "pinch" && frame.deltaRotationRad !== void 0)) {
+          if (source === "direct") return holdState();
+          const indirectActive = source === "indirect" && phase === "active";
+          const dRot = frame.deltaRotationRad ?? 0;
+          if (frame.phase === "cancel") {
+            if (source !== "indirect") return holdState();
+            reset();
+            return { state: indirectActive ? "cancelled" : "failed" };
+          }
+          if (frame.phase === "end") {
+            if (!indirectActive) {
+              const wasPossible = source === "indirect";
+              if (wasPossible) reset();
+              return { state: wasPossible ? "failed" : "idle" };
+            }
+            const finalRot = frame.modality === "rotate" ? frame.rotationRad : lastRot + dRot;
+            const payload = makePayload(
+              finalRot,
+              finalRot - emittedRot,
+              frame.x,
+              frame.y,
+              0,
+              "indirect",
+              frame.timeStamp,
+              streamTrusted && frame.isTrusted
+            );
+            reset();
+            return { state: "ended", payload };
+          }
+          streamTrusted = streamTrusted && frame.isTrusted;
+          const baseRot = indirectActive ? lastRot : 0;
+          const nextRot = frame.modality === "rotate" ? frame.rotationRad : baseRot + dRot;
+          const hasRotChange = Math.abs(dRot) > 1e-6 || Math.abs(nextRot) > 1e-6;
+          if (!indirectActive && !hasRotChange) {
+            source = "indirect";
+            phase = "possible";
+            lastFocalX = frame.x;
+            lastFocalY = frame.y;
+            return { state: "possible" };
+          }
+          const first = !indirectActive;
+          source = "indirect";
+          phase = "active";
+          const deltaRot = nextRot - emittedRot;
+          emittedRot = lastRot = nextRot;
+          lastFocalX = frame.x;
+          lastFocalY = frame.y;
+          return {
+            state: first ? "began" : "changed",
+            payload: makePayload(lastRot, deltaRot, frame.x, frame.y, 0, "indirect", frame.timeStamp, streamTrusted)
+          };
+        }
+        if (frame.kind !== "direct") return holdState();
+        if (source === "indirect") return holdState();
+        if (frame.phase === "down") {
+          if (frame.active.length >= 2) {
+            streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+            const snap = geom.update(frame.active);
+            if (phase === "idle") {
+              phase = "possible";
+              source = "direct";
+            }
+            lastFocalX = snap.centroidX;
+            lastFocalY = snap.centroidY;
+          }
+          return holdState();
+        }
+        if (frame.phase === "move" || frame.phase === "chord") {
+          if (frame.active.length < 2) return holdState();
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+          const snap = geom.update(frame.active);
+          lastFocalX = snap.centroidX;
+          lastFocalY = snap.centroidY;
+          lastRot = snap.rotationRad;
+          if (phase === "idle") {
+            phase = "possible";
+            source = "direct";
+            return { state: "possible" };
+          }
+          const first = phase === "possible";
+          if (first) {
+            const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
+            const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD3;
+            const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD3;
+            const radius = Math.max(snap.span * 0.5, 1);
+            const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
+            if (Math.abs(snap.rotationRad) < limit) return { state: "possible" };
+            phase = "active";
+            for (const c of frame.active) ctx.requestCapture(c.epoch);
+          }
+          const deltaRot = snap.rotationRad - emittedRot;
+          emittedRot = snap.rotationRad;
+          return {
+            state: first ? "began" : "changed",
+            payload: makePayload(
+              snap.rotationRad,
+              deltaRot,
+              snap.centroidX,
+              snap.centroidY,
+              frame.active.length,
+              "direct",
+              frame.timeStamp,
+              streamTrusted
+            )
+          };
+        }
+        if (frame.phase === "up" || frame.phase === "cancel") {
+          if (frame.active.length >= 2) {
+            geom.update(frame.active);
+            return { state: phase === "active" ? "unchanged" : "possible" };
+          }
+          const wasActive = phase === "active";
+          if (frame.phase === "up" && wasActive) {
+            const payload = makePayload(
+              lastRot,
+              0,
+              lastFocalX,
+              lastFocalY,
+              frame.active.length,
+              "direct",
+              frame.timeStamp,
+              streamTrusted && isDirectFrameTrusted(frame)
+            );
+            reset();
+            return { state: "ended", payload };
+          }
+          reset();
+          if (frame.phase === "cancel") return { state: wasActive ? "cancelled" : "failed" };
+          return { state: frame.active.length > 0 ? "idle" : "failed" };
+        }
+        return holdState();
+      },
+      onCancel() {
+        reset();
+      },
+      reset
+    };
+  }
+
   // tests/demos/shared.ts
   function clamp(v, min, max) {
     return v < min ? min : v > max ? max : v;
@@ -5271,6 +5720,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
       );
       report({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
     };
+    const resetView = () => {
+      yaw = 20;
+      pitch = -15;
+      roll = 0;
+      tx = 0;
+      ty = 0;
+      zoom = 1;
+      log("reset view");
+      render();
+    };
     stage.addEventListener("contextmenu", (ev) => {
       if (!ev.defaultPrevented) {
         ctxMenuCount++;
@@ -5287,12 +5746,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
       plugins: standardPlugins({
         surfacePolicy: { suppressMiddleClickAutoscroll: true, suppressRightDragContextMenu: true, suppressSideButtonNavigation: true }
       }),
-      // `simultaneous`: the button filters already make these mutually exclusive in practice, and
-      // pinch must coexist with any of them, so no priority ordering is needed.
+      // `simultaneous`: desktop button pans and touch multi-finger controls coexist without interfering.
       gestures: simultaneous(
         pan({
           id: "orbit",
           buttons: [0],
+          // Cap at 1 pointer so a 2-finger touch gesture (pan/pinch/twist) doesn't also orbit.
+          maxPointers: 1,
           // Orbit is also the target for trackpad two-finger scroll (wheel) and pointer-lock deltas.
           acceptWheel: true,
           acceptDelta: true,
@@ -5310,6 +5770,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           acceptWheel: false,
           acceptDelta: false,
           onChange: (p) => {
+            if (p.deviceKind !== "mouse") return;
             tx += p.deltaX;
             ty += p.deltaY;
             render();
@@ -5321,7 +5782,28 @@ a { color: var(--accent); text-underline-offset: 3px; }
           acceptWheel: false,
           acceptDelta: false,
           onChange: (p) => {
+            if (p.deviceKind !== "mouse") return;
             roll += p.deltaX * 0.5;
+            render();
+          }
+        }),
+        // Touch alternative to middle-drag: drag with two fingers to pan/truck the view.
+        pan({
+          id: "truck-touch",
+          pointers: 2,
+          acceptWheel: false,
+          acceptDelta: false,
+          onChange: (p) => {
+            tx += p.deltaX;
+            ty += p.deltaY;
+            render();
+          }
+        }),
+        // Touch alternative to right-drag: twist with two fingers to roll the camera.
+        rotate({
+          id: "roll-touch",
+          onChange: (p) => {
+            roll += p.deltaRotationRad * 180 / Math.PI;
             render();
           }
         }),
@@ -5331,6 +5813,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
             zoom = clamp(zoom * p.deltaScale, 0.3, 4);
             render();
           }
+        }),
+        // Quick double-tap anywhere resets the camera to the default angle and zoom.
+        tap({
+          id: "reset-dtap",
+          taps: 2,
+          onRecognize: resetView
         })
       ),
       // `onFrame` observes raw Input Frames: here, hover frames from `hoverSensor()`.
@@ -5343,22 +5831,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const cubeProj = planarHomographyProjector(cube);
     const cubeHandle = attachSurface(cube, {
       projector: cubeProj,
-      gestures: pan({ id: "cube-face", buttons: [0], onStart: () => log("cube face hit via homography") })
+      gestures: tap({
+        id: "cube-face",
+        onRecognize: (p) => log(`cube face hit via homography (${Math.round(p.x)}, ${Math.round(p.y)})`)
+      })
     });
     const lockBtn = el("button", { id: "btn-lock" }, "Pointer Lock Fly");
     const resetBtn = el("button", { id: "btn-reset" }, "Reset View");
     lockBtn.addEventListener("click", () => {
       void requestSmartPointerLock(stage).catch(() => log("pointerLock rejected"));
     });
-    resetBtn.addEventListener("click", () => {
-      yaw = 20;
-      pitch = -15;
-      roll = 0;
-      tx = 0;
-      ty = 0;
-      zoom = 1;
-      render();
-    });
+    resetBtn.addEventListener("click", resetView);
     controls.append(lockBtn, resetBtn);
     render();
     return () => {

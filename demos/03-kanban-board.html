@@ -103,13 +103,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .deck-stage { display: grid; place-items: center; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; }
 .deck-card { position: absolute; width: 240px; height: 300px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column; justify-content: space-between; padding: 18px; will-change: transform; }
 .deck-stamp { font-weight: 800; font-size: 1.1rem; letter-spacing: 0.08em; padding: 4px 10px; border: 2px solid currentColor; border-radius: 6px; width: fit-content; opacity: 0; }
-.kanban-board { display: flex; gap: 12px; padding: 12px; height: 380px; overflow: hidden; }
-.kanban-col { flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; }
+.kanban-board { position: relative; height: 380px; overflow: hidden; }
+.kanban-track { display: flex; gap: 12px; padding: 12px; height: 100%; width: max-content; will-change: transform; }
+.kanban-col { flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; touch-action: pan-y; }
 .kanban-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; will-change: transform; }
 .kanban-handle { font-size: 0.72rem; color: var(--muted); cursor: grab; display: inline-block; padding: 2px 6px; background: var(--surface-subtle); border-radius: 4px; width: fit-content; }
 .kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 5; position: relative; }
 .ink-wrap { position: relative; width: 100%; height: 380px; background: var(--surface); overflow: hidden; }
-.ink-canvas { width: 100%; height: 100%; display: block; transform-origin: 0 0; }
+.ink-canvas { width: 100%; height: 100%; display: block; }
 .ink-cursor { position: absolute; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
 .shell-stage { position: relative; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; overflow: hidden; }
 .shell-drawer { position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 220px; background: #202327; color: #fff; padding: 16px; transform: translateX(-220px); will-change: transform; z-index: 4; }
@@ -118,13 +119,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .shell-sheet-grip::after { content: ''; width: 42px; height: 4px; border-radius: 999px; background: var(--border-strong); }
 .shell-sheet-list { flex: 1; overflow-y: auto; padding: 0 14px 14px; }
 .inbox-frame { position: relative; height: 380px; overflow: hidden; background: var(--surface-subtle); }
-.inbox-wrap { height: 100%; overflow-y: auto; position: relative; }
+.inbox-wrap { height: 100%; overflow-y: auto; position: relative; overscroll-behavior-y: contain; }
 .inbox-list { will-change: transform; background: var(--surface); }
-.ptr-spinner { position: absolute; top: 0; left: 50%; margin-left: -18px; width: 36px; height: 36px; border-radius: 50%; opacity: 0; pointer-events: none; z-index: 0; background: conic-gradient(var(--accent) var(--ptr-progress, 0deg), var(--border) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
-.ptr-spinner[data-armed="true"] { background: var(--accent); }
-.ptr-spinner[data-loading="true"] { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
-@keyframes ptr-spin { to { rotate: 360deg; } }
-@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"] { animation-duration: 2.4s; } }
+.ptr-spinner { position: absolute; top: 0; left: 50%; margin-left: -18px; width: 36px; height: 36px; opacity: 0; pointer-events: none; z-index: 0; }
+.ptr-spinner::after { content: ''; display: block; width: 100%; height: 100%; border-radius: 50%; background: conic-gradient(var(--accent) var(--ptr-progress, 0deg), var(--border) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
+.ptr-spinner[data-armed="true"]::after { background: var(--accent); }
+.ptr-spinner[data-loading="true"]::after { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
+@keyframes ptr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } }
 .inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--accent-soft); }
 .inbox-row { position: relative; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); }
@@ -142,14 +144,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .timeline-bar { height: 86px; background: #202327; color: #e5e7eb; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 16px; }
 .timeline-track { position: relative; height: 36px; width: 100%; background: #2d3138; border-radius: 6px; overflow: hidden; }
 .timeline-playhead { position: absolute; top: 0; bottom: 0; width: 3px; background: var(--accent); left: 50%; }
-.mixer-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 14px; height: 320px; background: #16181b; color: #f8fafc; }
+.mixer-grid { display: grid; grid-template-columns: repeat(6, minmax(84px, 1fr)); gap: 10px; padding: 14px; height: 320px; overflow-x: auto; overscroll-behavior-x: contain; background: #16181b; color: #f8fafc; }
 .fader-col { display: flex; flex-direction: column; align-items: center; gap: 8px; background: #202327; border-radius: 8px; padding: 10px 6px; }
 .fader-track { position: relative; width: 32px; flex: 1; background: #16181b; border-radius: 999px; }
 .fader-thumb { position: absolute; left: 2px; right: 2px; height: 24px; border-radius: 6px; background: var(--accent); top: 50%; transform: translateY(-50%); }
 .dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; font-size: 0.72rem; }
 .mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #16181b; color: #9ba1ab; border-top: 1px solid #202327; }
 .dial-pan { color: #9ba1ab; font-size: 0.68rem; }
-.inbox-wrap { overscroll-behavior-y: contain; }
 </style>
 </head>
 <body>
@@ -3907,6 +3908,798 @@ a { color: var(--accent); text-underline-offset: 3px; }
     });
   }
 
+  // packages/physics/src/decay.ts
+  var IOS_DECEL_NORMAL = 0.998;
+  var IOS_DECEL_FAST = 0.99;
+  var DECEL_RATE = Math.log(0.78) / Math.log(0.9);
+  var INFLEXION = 0.35;
+  var rateK = (d) => -1e3 * Math.log(Math.min(1 - 1e-6, Math.max(1e-6, d)));
+  function projectDecay(position, velocity, decelRate = IOS_DECEL_NORMAL) {
+    return position + velocity / rateK(decelRate);
+  }
+  function sampleDecay(position, velocity, timeMs, decelRate = IOS_DECEL_NORMAL) {
+    if (timeMs <= 0) return { value: position, velocity };
+    const k = rateK(decelRate);
+    const e = Math.exp(-k * timeMs * 1e-3);
+    return { value: position + velocity / k * (1 - e), velocity: velocity * e };
+  }
+  function decayHitBoundary(position, velocity, boundary, decelRate = IOS_DECEL_NORMAL) {
+    const delta = boundary - position;
+    if (delta === 0) return { hit: true, timeMs: 0, velocity };
+    if (velocity !== 0 && delta * velocity > 0) {
+      const k = rateK(decelRate);
+      const rem = 1 - k * delta / velocity;
+      if (rem > 0) return { hit: true, timeMs: -Math.log(rem) / k * 1e3, velocity: velocity * rem };
+    }
+    return { hit: false };
+  }
+  function projectAndroidSpline(velocity, friction = 0.015, ppi = 96) {
+    if (velocity === 0 || friction <= 0 || ppi <= 0) return { distance: 0, durationMs: 0 };
+    const fPhys = Math.max(1e-6, friction * ppi * (9.80665 * 39.37 * 0.84));
+    const l = Math.log(INFLEXION * Math.abs(velocity) / fPhys);
+    const dm1 = DECEL_RATE - 1;
+    return {
+      distance: Math.sign(velocity) * fPhys * Math.exp(DECEL_RATE / dm1 * l),
+      durationMs: 1e3 * Math.exp(l / dm1)
+    };
+  }
+
+  // packages/physics/src/rubber-band.ts
+  function rubberBand(offset, dimension, constant = 0.55) {
+    if (offset === 0 || dimension <= 0 || constant <= 0) return 0;
+    return Math.sign(offset) * (dimension / (1 + dimension / (constant * Math.abs(offset))));
+  }
+  function rubberBandInverse(band, dimension, constant = 0.55) {
+    if (band === 0 || dimension <= 0 || constant <= 0) return 0;
+    const a = Math.min(Math.abs(band), dimension * (1 - 1e-6));
+    return Math.sign(band) * (a / (constant * (1 - a / dimension)));
+  }
+
+  // packages/physics/src/shared.ts
+  var TAU = 2 * Math.PI;
+
+  // packages/physics/src/spring.ts
+  var freezePreset = (bounce) => /* @__PURE__ */ Object.freeze({ durationMs: 500, bounce });
+  var SPRING_SMOOTH = /* @__PURE__ */ freezePreset(0);
+  var SPRING_SNAPPY = /* @__PURE__ */ freezePreset(0.15);
+  var SPRING_BOUNCY = /* @__PURE__ */ freezePreset(0.3);
+  var Spring = class {
+    #w0;
+    #zeta;
+    #from;
+    #to;
+    #v0;
+    #eps;
+    #veps;
+    #reduced;
+    constructor(options) {
+      const durMs = Math.max(0.1, options.durationMs ?? 500);
+      const bounce = Math.min(0.99, Math.max(-0.99, options.bounce ?? 0));
+      this.#w0 = TAU / (durMs * 1e-3);
+      this.#zeta = bounce >= 0 ? 1 - bounce : 1 / (1 + bounce);
+      this.#from = options.from;
+      this.#to = options.to;
+      this.#v0 = options.velocity ?? 0;
+      this.#eps = options.precision !== void 0 && options.precision >= 0 ? options.precision : 0.01;
+      this.#veps = options.velocityPrecision !== void 0 && options.velocityPrecision >= 0 ? options.velocityPrecision : 0.1;
+      this.#reduced = options.reducedMotion ?? false;
+    }
+    /** Current target value of the spring. */
+    get to() {
+      return this.#to;
+    }
+    /** Evaluates position and velocity (units/sec) at elapsed `timeMs >= 0`. */
+    evaluate(timeMs) {
+      const to = this.#to;
+      let y = 0;
+      let v = 0;
+      if (!this.#reduced) {
+        const y0 = this.#from - to;
+        const v0 = this.#v0;
+        if (timeMs <= 0) {
+          y = y0;
+          v = v0;
+        } else {
+          const t = timeMs * 1e-3;
+          const w0 = this.#w0;
+          const z = this.#zeta;
+          if (z < 1 - 1e-6) {
+            const e = Math.exp(-z * w0 * t);
+            if (e !== 0) {
+              const wd = w0 * Math.sqrt(1 - z * z);
+              const b = (v0 + z * w0 * y0) / wd;
+              const c = Math.cos(wd * t);
+              const s = Math.sin(wd * t);
+              y = e * (y0 * c + b * s);
+              v = e * ((b * wd - y0 * z * w0) * c - (y0 * wd + b * z * w0) * s);
+            }
+          } else if (z <= 1 + 1e-6) {
+            const e = Math.exp(-w0 * t);
+            if (e !== 0) {
+              const b = v0 + w0 * y0;
+              y = e * (y0 + b * t);
+              v = e * (b - w0 * (y0 + b * t));
+            }
+          } else {
+            const g = w0 * Math.sqrt(z * z - 1);
+            const r1 = -w0 * z + g;
+            const r2 = -w0 * z - g;
+            const e1 = Math.exp(r1 * t);
+            const e2 = Math.exp(r2 * t);
+            if (e1 !== 0 || e2 !== 0) {
+              const c1 = (v0 - r2 * y0) / (2 * g);
+              const c2 = (r1 * y0 - v0) / (2 * g);
+              y = c1 * e1 + c2 * e2;
+              v = c1 * r1 * e1 + c2 * r2 * e2;
+            }
+          }
+        }
+      }
+      if (Math.abs(y) <= this.#eps && Math.abs(v) <= this.#veps) {
+        return { value: to, velocity: 0, done: true };
+      }
+      return { value: to + y, velocity: v, done: false };
+    }
+    /**
+     * Smoothly retargets the spring at `atTimeMs`, resetting the local time origin to `0 ms`
+     * while preserving C1 position and velocity continuity (or overriding velocity if given).
+     */
+    retarget(nextTo, atTimeMs, velocity) {
+      const cur = this.evaluate(atTimeMs);
+      this.#from = cur.value;
+      this.#v0 = velocity ?? cur.velocity;
+      this.#to = nextTo;
+    }
+  };
+
+  // packages/physics/src/motion-controller.ts
+  var MOTION_CONTROLLER_TAG = Symbol("gestures.motionController");
+  var EXPLICIT_REDUCED_MOTION_TAG = Symbol("gestures.explicitReducedMotion");
+  var DEFAULT_RUBBER_DIM = 80;
+  var MAX_FLING_VEL = 3600;
+  var MIN_DECAY_LAUNCH_VEL = 60;
+  var DECAY_STOP_VEL = 12;
+  var MIN_SCALE_FLOOR = 0.05;
+  var AXES = ["scale", "rotationRad", "x", "y"];
+  function createDefaultTicker() {
+    const host = globalThis;
+    const now = () => host.performance?.now() ?? Date.now();
+    if (typeof host.requestAnimationFrame === "function" && typeof host.cancelAnimationFrame === "function") {
+      const raf = host.requestAnimationFrame.bind(host);
+      const caf = host.cancelAnimationFrame.bind(host);
+      return { now, requestFrame: raf, cancelFrame: caf };
+    }
+    let seq2 = 1;
+    const timers = /* @__PURE__ */ new Map();
+    return {
+      now,
+      requestFrame(cb) {
+        const id = seq2++;
+        if (typeof host.setTimeout === "function") {
+          timers.set(
+            id,
+            host.setTimeout(() => {
+              timers.delete(id);
+              cb(now());
+            }, 16)
+          );
+        }
+        return id;
+      },
+      cancelFrame(id) {
+        const handle = timers.get(id);
+        if (handle !== void 0) {
+          timers.delete(id);
+          host.clearTimeout?.(handle);
+        }
+      }
+    };
+  }
+  function resolveSpring(opt) {
+    if (!opt || opt === "snappy") return SPRING_SNAPPY;
+    if (opt === "smooth") return SPRING_SMOOTH;
+    if (opt === "bouncy") return SPRING_BOUNCY;
+    return opt;
+  }
+  function resolveDecay(opt) {
+    if (opt === false) return { mode: "none", rate: IOS_DECEL_NORMAL };
+    if (opt === "android") return { mode: "android", rate: IOS_DECEL_NORMAL };
+    if (opt === "fast") return { mode: "ios", rate: IOS_DECEL_FAST };
+    if (typeof opt === "object" && opt !== null) return { mode: "ios", rate: opt.rate };
+    return { mode: "ios", rate: IOS_DECEL_NORMAL };
+  }
+  function resolveRubberDim(opt, axis, bounds) {
+    if (opt === false) return 0;
+    if (typeof opt === "number") return opt > 0 ? opt : 0;
+    if (axis === "scale" && bounds) return Math.max(0.25, (bounds[1] - bounds[0]) * 0.4);
+    if (axis === "rotationRad") return Math.PI / 3;
+    return DEFAULT_RUBBER_DIM;
+  }
+  function clampToBounds(value, bounds) {
+    if (!bounds) return value;
+    return value < bounds[0] ? bounds[0] : value > bounds[1] ? bounds[1] : value;
+  }
+  function applyBound(raw, bounds, rubberDim, minFloor) {
+    if (!bounds) {
+      const floored = minFloor !== void 0 && raw < minFloor ? minFloor : raw;
+      return { value: floored, overscroll: 0 };
+    }
+    const [min, max] = bounds;
+    if (raw > max) {
+      const over = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
+      return { value: max + over, overscroll: over };
+    }
+    if (raw < min) {
+      const over = rubberDim > 0 ? rubberBand(raw - min, rubberDim) : 0;
+      const damped = min + over;
+      const value = minFloor !== void 0 && damped < minFloor ? minFloor : damped;
+      return { value, overscroll: value - min };
+    }
+    return { value: raw, overscroll: 0 };
+  }
+  function invertBound(value, bounds, rubberDim, minFloor) {
+    if (!bounds || rubberDim <= 0) return value;
+    const [min, max] = bounds;
+    let raw = value;
+    if (value > max) raw = max + rubberBandInverse(value - max, rubberDim);
+    else if (value < min) raw = min + rubberBandInverse(value - min, rubberDim);
+    return minFloor !== void 0 && raw < minFloor ? minFloor : raw;
+  }
+  function resolveSnap(snap, projected, current, velocity) {
+    if (typeof snap === "function") return snap(projected, current, velocity);
+    if (snap.length === 0) return projected;
+    let best = snap[0];
+    let bestDist = Math.abs(best - projected);
+    for (let i = 1; i < snap.length; i++) {
+      const candidate = snap[i];
+      const d = Math.abs(candidate - projected);
+      if (d < bestDist) {
+        best = candidate;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+  function isMotionController(v) {
+    return typeof v === "object" && v !== null && MOTION_CONTROLLER_TAG in v;
+  }
+  function createMotion(options = {}) {
+    let opts = { ...options };
+    let ticker = opts.ticker ?? createDefaultTicker();
+    const raw = {
+      x: opts.initial?.x ?? 0,
+      y: opts.initial?.y ?? 0,
+      scale: opts.initial?.scale ?? 1,
+      rotationRad: opts.initial?.rotationRad ?? 0
+    };
+    const pos = { ...raw };
+    const vel = { x: 0, y: 0, scale: 0, rotationRad: 0 };
+    const over = { x: 0, y: 0, scale: 0 };
+    const anims = { x: null, y: null, scale: null, rotationRad: null };
+    let phase = "idle";
+    let frameId = null;
+    let disposed = false;
+    const snapshot = () => ({
+      x: pos.x,
+      y: pos.y,
+      scale: pos.scale,
+      rotationRad: pos.rotationRad,
+      vx: vel.x,
+      vy: vel.y,
+      overscrollX: over.x,
+      overscrollY: over.y,
+      overscrollScale: over.scale,
+      phase
+    });
+    const emitUpdate = () => {
+      opts.onUpdate?.(snapshot());
+    };
+    const zeroVelocity = () => {
+      for (const axis of AXES) vel[axis] = 0;
+    };
+    const setAxisRest = (axis, value) => {
+      pos[axis] = value;
+      raw[axis] = value;
+      vel[axis] = 0;
+      anims[axis] = null;
+    };
+    const resolveBounds = (pose = pos) => typeof opts.bounds === "function" ? opts.bounds(pose) : opts.bounds;
+    const startSpring = (axis, from, to, velocity, now) => {
+      const sp = resolveSpring(opts.spring);
+      const fine = axis === "scale" || axis === "rotationRad";
+      anims[axis] = {
+        kind: "spring",
+        spring: new Spring({
+          ...sp,
+          from,
+          to,
+          velocity,
+          reducedMotion: Boolean(opts.reducedMotion),
+          precision: sp.precision ?? (fine ? 1e-3 : 0.1),
+          velocityPrecision: sp.velocityPrecision ?? (fine ? 0.01 : 0.5)
+        }),
+        startMs: now
+      };
+    };
+    const settleAxisTo = (axis, target, velocity, now) => {
+      if (opts.reducedMotion) {
+        setAxisRest(axis, target);
+      } else {
+        startSpring(axis, pos[axis], target, velocity, now);
+      }
+    };
+    const axisFloor = (axis) => axis === "scale" ? MIN_SCALE_FLOOR : void 0;
+    const axisOverscroll = (value, bounds) => !bounds ? 0 : value > bounds[1] ? value - bounds[1] : value < bounds[0] ? value - bounds[0] : 0;
+    const syncOverscroll = () => {
+      const b = resolveBounds();
+      over.x = axisOverscroll(pos.x, b?.x);
+      over.y = axisOverscroll(pos.y, b?.y);
+      over.scale = axisOverscroll(pos.scale, b?.scale);
+    };
+    const clearAnims = () => {
+      if (frameId !== null) {
+        ticker.cancelFrame(frameId);
+        frameId = null;
+      }
+      for (const axis of AXES) anims[axis] = null;
+    };
+    const computeAnimPhase = () => {
+      let hasSpring = false;
+      for (const axis of AXES) {
+        const a = anims[axis];
+        if (a?.kind === "decay") return "decaying";
+        if (a?.kind === "spring") hasSpring = true;
+      }
+      return hasSpring ? "settling" : "idle";
+    };
+    const tick = (now) => {
+      frameId = null;
+      if (disposed) return;
+      let anyActive = false;
+      for (const axis of AXES) {
+        const anim = anims[axis];
+        if (!anim) continue;
+        const elapsedMs = Math.max(0, now - anim.startMs);
+        if (anim.kind === "decay") {
+          if (anim.hitBoundary !== void 0 && anim.hitTimeMs !== void 0 && elapsedMs >= anim.hitTimeMs) {
+            pos[axis] = raw[axis] = anim.hitBoundary;
+            if (anim.bounceOnBoundary && anim.hitVelocity !== void 0) {
+              const impactV = anim.hitVelocity * 0.45;
+              vel[axis] = impactV;
+              startSpring(axis, anim.hitBoundary, anim.hitBoundary, impactV, now);
+              anyActive = true;
+            } else {
+              setAxisRest(axis, anim.hitBoundary);
+            }
+            continue;
+          }
+          const sample = sampleDecay(anim.startPos, anim.velocity, elapsedMs, anim.rate);
+          pos[axis] = raw[axis] = sample.value;
+          vel[axis] = sample.velocity;
+          if (Math.abs(sample.velocity) < DECAY_STOP_VEL) {
+            vel[axis] = 0;
+            anims[axis] = null;
+          } else {
+            anyActive = true;
+          }
+        } else {
+          const sample = anim.spring.evaluate(elapsedMs);
+          if (sample.done) {
+            setAxisRest(axis, anim.spring.to);
+          } else {
+            pos[axis] = raw[axis] = axis === "scale" ? Math.max(MIN_SCALE_FLOOR, sample.value) : sample.value;
+            vel[axis] = sample.velocity;
+            anyActive = true;
+          }
+        }
+      }
+      syncOverscroll();
+      phase = anyActive ? computeAnimPhase() : "idle";
+      emitUpdate();
+      if (anyActive) {
+        frameId = ticker.requestFrame(tick);
+      } else {
+        opts.onSettle?.(snapshot());
+      }
+    };
+    const ensureRunning = () => {
+      const nextPhase = computeAnimPhase();
+      if (nextPhase === "idle") {
+        phase = "idle";
+        zeroVelocity();
+        syncOverscroll();
+        emitUpdate();
+        opts.onSettle?.(snapshot());
+        return;
+      }
+      phase = nextPhase;
+      if (frameId === null) frameId = ticker.requestFrame(tick);
+    };
+    const planAxisRelease = (axis, rawVelocity, now, resolvedBounds) => {
+      const bounds = resolvedBounds?.[axis];
+      const snap = opts.snap?.[axis];
+      const current = pos[axis];
+      const v = Math.max(-MAX_FLING_VEL, Math.min(MAX_FLING_VEL, rawVelocity));
+      const isSpatial = axis === "x" || axis === "y";
+      const decay = isSpatial ? resolveDecay(opts.decay) : { mode: "none", rate: IOS_DECEL_NORMAL };
+      const project = () => decay.mode === "ios" ? projectDecay(current, v, decay.rate) : decay.mode === "android" ? current + projectAndroidSpline(v).distance : current;
+      if (bounds && (current < bounds[0] || current > bounds[1])) {
+        const clampedEdge = clampToBounds(current, bounds);
+        const target = snap ? clampToBounds(resolveSnap(snap, clampedEdge, current, v), bounds) : clampedEdge;
+        settleAxisTo(axis, target, v * 0.35, now);
+        return;
+      }
+      if (snap) {
+        const target = clampToBounds(resolveSnap(snap, project(), current, v), bounds);
+        if (Math.abs(target - current) < 1e-4 && Math.abs(v) < 1) {
+          setAxisRest(axis, target);
+          return;
+        }
+        settleAxisTo(axis, target, v, now);
+        return;
+      }
+      if (!isSpatial || decay.mode === "none" || Math.abs(v) < MIN_DECAY_LAUNCH_VEL) {
+        vel[axis] = 0;
+        anims[axis] = null;
+        return;
+      }
+      if (decay.mode === "android") {
+        settleAxisTo(axis, clampToBounds(project(), bounds), v, now);
+        return;
+      }
+      if (opts.reducedMotion) {
+        setAxisRest(axis, clampToBounds(project(), bounds));
+        return;
+      }
+      let hitInfo;
+      if (bounds) {
+        const boundary = v >= 0 ? bounds[1] : bounds[0];
+        const hit = decayHitBoundary(current, v, boundary, decay.rate);
+        if (hit.hit) {
+          hitInfo = { hitBoundary: boundary, hitTimeMs: hit.timeMs, hitVelocity: hit.velocity };
+        }
+      }
+      anims[axis] = {
+        kind: "decay",
+        startPos: current,
+        velocity: v,
+        rate: decay.rate,
+        startMs: now,
+        ...hitInfo,
+        bounceOnBoundary: opts.bounceOnBoundary !== false
+      };
+    };
+    const syncRawFromPos = () => {
+      const b = resolveBounds();
+      for (const axis of AXES) {
+        const bounds = b?.[axis];
+        raw[axis] = invertBound(pos[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
+      }
+    };
+    const clampTarget = (axis, value, resolvedBounds) => clampToBounds(axis === "scale" ? Math.max(MIN_SCALE_FLOOR, value) : value, resolvedBounds?.[axis]);
+    const targetBoundsFor = (target) => {
+      const base = resolveBounds();
+      if (typeof opts.bounds !== "function") return base;
+      const nextScale = target.scale !== void 0 ? clampTarget("scale", target.scale, base) : pos.scale;
+      return opts.bounds({
+        x: target.x ?? pos.x,
+        y: target.y ?? pos.y,
+        scale: nextScale,
+        rotationRad: target.rotationRad ?? pos.rotationRad
+      });
+    };
+    const controller = {
+      [MOTION_CONTROLLER_TAG]: true,
+      get [EXPLICIT_REDUCED_MOTION_TAG]() {
+        return opts.reducedMotion !== void 0;
+      },
+      get state() {
+        return snapshot();
+      },
+      grab() {
+        if (disposed) return;
+        clearAnims();
+        syncRawFromPos();
+        zeroVelocity();
+        phase = "dragging";
+      },
+      move(delta) {
+        if (disposed) return;
+        if (frameId !== null) {
+          clearAnims();
+          syncRawFromPos();
+        }
+        phase = "dragging";
+        if (delta.deltaX) raw.x += delta.deltaX;
+        if (delta.deltaY) raw.y += delta.deltaY;
+        if (delta.deltaScale !== void 0 && delta.deltaScale > 0 && delta.deltaScale !== 1) {
+          raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * delta.deltaScale);
+        }
+        if (delta.deltaRotationRad) raw.rotationRad += delta.deltaRotationRad;
+        for (const axis of ["scale", "rotationRad", "x", "y"]) {
+          const bounds = resolveBounds()?.[axis];
+          const res = applyBound(raw[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
+          pos[axis] = res.value;
+          if (axis !== "rotationRad") over[axis] = res.overscroll;
+        }
+        emitUpdate();
+      },
+      release(velocity = {}) {
+        if (disposed) return;
+        clearAnims();
+        const now = ticker.now();
+        const curBounds = resolveBounds();
+        const spatialBounds = targetBoundsFor({ scale: pos.scale });
+        planAxisRelease("scale", 0, now, curBounds);
+        planAxisRelease("rotationRad", 0, now, curBounds);
+        planAxisRelease("x", velocity.vx ?? 0, now, spatialBounds);
+        planAxisRelease("y", velocity.vy ?? 0, now, spatialBounds);
+        ensureRunning();
+      },
+      fling(velocity) {
+        if (disposed) return;
+        controller.release(velocity);
+      },
+      animateTo(target, velocity = {}) {
+        if (disposed) return;
+        clearAnims();
+        const now = ticker.now();
+        const b = targetBoundsFor(target);
+        for (const axis of AXES) {
+          const rawTarget = target[axis];
+          const axisBounds = b?.[axis];
+          const clamped = rawTarget !== void 0 ? clampTarget(axis, rawTarget, b) : axisBounds && (pos[axis] < axisBounds[0] || pos[axis] > axisBounds[1]) ? clampTarget(axis, pos[axis], b) : void 0;
+          if (clamped === void 0) continue;
+          const initialV = axis === "x" ? velocity.vx ?? vel.x : axis === "y" ? velocity.vy ?? vel.y : vel[axis];
+          settleAxisTo(axis, clamped, initialV, now);
+        }
+        ensureRunning();
+      },
+      zoomTo(scale, focal, origin) {
+        if (disposed) return;
+        const s = clampTarget("scale", scale, resolveBounds());
+        if (!focal) return controller.animateTo({ scale: s });
+        const ratio = s / Math.max(MIN_SCALE_FLOOR, pos.scale);
+        const fx = focal.x - (origin?.x ?? 0);
+        const fy = focal.y - (origin?.y ?? 0);
+        controller.animateTo({ x: (pos.x - fx) * ratio + fx, y: (pos.y - fy) * ratio + fy, scale: s });
+      },
+      jumpTo(target) {
+        if (disposed) return;
+        clearAnims();
+        const b = targetBoundsFor(target);
+        for (const axis of AXES) {
+          const next = target[axis];
+          const axisBounds = b?.[axis];
+          if (next !== void 0) setAxisRest(axis, clampTarget(axis, next, b));
+          else if (axisBounds && (pos[axis] < axisBounds[0] || pos[axis] > axisBounds[1])) setAxisRest(axis, clampTarget(axis, pos[axis], b));
+        }
+        syncOverscroll();
+        phase = "idle";
+        emitUpdate();
+      },
+      updateOptions(next) {
+        if (next.ticker && next.ticker !== ticker) {
+          if (frameId !== null) {
+            ticker.cancelFrame(frameId);
+            ticker = next.ticker;
+            frameId = ticker.requestFrame(tick);
+          } else {
+            ticker = next.ticker;
+          }
+        }
+        opts = { ...opts, ...next };
+        if (!disposed && "bounds" in next && phase === "idle") {
+          syncOverscroll();
+          let needsSettle = false;
+          const now = ticker.now();
+          const b = resolveBounds();
+          for (const axis of AXES) {
+            const bounds = b?.[axis];
+            if (bounds && (pos[axis] < bounds[0] || pos[axis] > bounds[1])) {
+              settleAxisTo(axis, clampTarget(axis, pos[axis], b), 0, now);
+              needsSettle = true;
+            }
+          }
+          if (needsSettle) ensureRunning();
+        }
+      },
+      stop() {
+        clearAnims();
+        zeroVelocity();
+        phase = "idle";
+      },
+      dispose() {
+        disposed = true;
+        clearAnims();
+        opts = {};
+        phase = "idle";
+      }
+    };
+    return controller;
+  }
+
+  // packages/physics/src/with-physics.ts
+  var PHYSICS_CONFIG_TAG = Symbol("gestures.physicsConfig");
+  var AUTO_GET_STATE_TAG = Symbol("gestures.autoMotionGetState");
+  function isCombinatorNode(node) {
+    return "combinator" in node && Array.isArray(node.children);
+  }
+  function wrapPhysicsLeaf(inner, shared, physicsOptions) {
+    const leafToken = {};
+    const isQuickScale = inner.kind.endsWith("quick-scale");
+    const isTransform = inner.kind === "transform";
+    const motionGetState = Object.assign(() => shared.motion.state, { [AUTO_GET_STATE_TAG]: true });
+    const ensureTransformStateSync = (cfg) => {
+      if (!isTransform) return;
+      const gs = cfg?.["getState"];
+      if (gs === void 0 || typeof gs === "function" && AUTO_GET_STATE_TAG in gs) {
+        inner.updateOptions?.({ ...cfg ?? {}, getState: motionGetState });
+      }
+    };
+    ensureTransformStateSync(inner.config);
+    let leafState = "idle";
+    let expectIdleReset = false;
+    let optsSnapshot = physicsOptions;
+    let lastInnerH;
+    let cachedHandlers;
+    const applyPayload = (payload) => {
+      if (!payload) return;
+      const hasSpatial = "deltaX" in payload || "deltaY" in payload || "deltaScale" in payload || "deltaRotationRad" in payload;
+      if (!hasSpatial) return;
+      const deltaX = !isQuickScale && typeof payload["deltaX"] === "number" ? payload["deltaX"] : 0;
+      const deltaY = !isQuickScale && typeof payload["deltaY"] === "number" ? payload["deltaY"] : 0;
+      const deltaScale = typeof payload["deltaScale"] === "number" ? payload["deltaScale"] : 1;
+      const deltaRotationRad = typeof payload["deltaRotationRad"] === "number" ? payload["deltaRotationRad"] : 0;
+      if (typeof payload["vx"] === "number") shared.lastVx = payload["vx"];
+      if (typeof payload["vy"] === "number") shared.lastVy = payload["vy"];
+      if (deltaX !== 0 || deltaY !== 0 || deltaScale !== 1 || deltaRotationRad !== 0) {
+        shared.motion.move({ deltaX, deltaY, deltaScale, deltaRotationRad });
+      }
+    };
+    const onSync = (rawPayload, state) => {
+      const payload = rawPayload && typeof rawPayload === "object" ? rawPayload : void 0;
+      if (state === "began") {
+        const firstActive = shared.activeLeaves.size === 0;
+        shared.activeLeaves.add(leafToken);
+        if (firstActive) {
+          shared.lastVx = 0;
+          shared.lastVy = 0;
+          shared.motion.grab();
+        }
+        applyPayload(payload);
+      } else if (state === "changed") {
+        applyPayload(payload);
+      } else if (state === "ended" && shared.activeLeaves.delete(leafToken)) {
+        applyPayload(payload);
+        if (shared.activeLeaves.size === 0) {
+          shared.motion.release({ vx: shared.lastVx, vy: shared.lastVy });
+        }
+      }
+      lastInnerH?.onSync?.(rawPayload, state);
+    };
+    const onCancelHandler = (cancelPayload) => {
+      const wasLive = shared.activeLeaves.delete(leafToken);
+      if (cancelPayload?.reason === "disposed") {
+        shared.motion.stop();
+      } else if (wasLive && shared.activeLeaves.size === 0) {
+        shared.motion.release({ vx: 0, vy: 0 });
+      }
+      lastInnerH?.onCancel?.(cancelPayload);
+    };
+    const trackLifecycle = (rawRes, ctx) => {
+      const res = rawRes;
+      if (!res || typeof res !== "object") return rawRes;
+      const metricRm = ctx?.metrics?.reducedMotion;
+      if (!shared.hasExplicitReducedMotion && metricRm !== void 0 && metricRm !== shared.lastSyncedReducedMotion) {
+        shared.lastSyncedReducedMotion = metricRm;
+        shared.motion.updateOptions({ reducedMotion: metricRm });
+      }
+      const st = res.state;
+      const wasPossible = leafState === "possible";
+      if (st !== "unchanged") leafState = st;
+      if (st === "possible" || st === "began" || st === "changed") {
+        expectIdleReset = false;
+      } else if (st === "ended" || st === "cancelled" || (st === "failed" || st === "idle") && wasPossible) {
+        expectIdleReset = true;
+      }
+      return rawRes;
+    };
+    const wrapped = {
+      ...inner,
+      kind: `physics:${inner.kind}`,
+      get policy() {
+        return inner.policy;
+      },
+      get handlers() {
+        const innerH = inner.handlers;
+        if (!cachedHandlers || innerH !== lastInnerH) {
+          lastInnerH = innerH;
+          cachedHandlers = { ...innerH, onSync, onCancel: onCancelHandler };
+        }
+        return cachedHandlers;
+      },
+      get config() {
+        return {
+          ...inner.config && "enabled" in inner.config ? { enabled: inner.config["enabled"] } : {},
+          [PHYSICS_CONFIG_TAG]: true,
+          innerConfig: inner.config,
+          physicsOptions: optsSnapshot
+        };
+      },
+      updateOptions(next) {
+        const wrappedNext = next;
+        if (wrappedNext && PHYSICS_CONFIG_TAG in wrappedNext) {
+          if (wrappedNext.physicsOptions) {
+            optsSnapshot = wrappedNext.physicsOptions;
+            shared.hasExplicitReducedMotion = wrappedNext.physicsOptions.reducedMotion !== void 0;
+            shared.motion.updateOptions(wrappedNext.physicsOptions);
+          }
+          if (wrappedNext.innerConfig !== void 0) {
+            inner.updateOptions?.(wrappedNext.innerConfig);
+            ensureTransformStateSync(wrappedNext.innerConfig);
+          }
+        } else {
+          inner.updateOptions?.(next);
+          ensureTransformStateSync(next);
+        }
+      },
+      onFrame(frame, ctx) {
+        return trackLifecycle(inner.onFrame(frame, ctx), ctx);
+      },
+      ...inner.onTimer ? {
+        onTimer(timerId, now, ctx) {
+          return trackLifecycle(inner.onTimer?.(timerId, now, ctx), ctx);
+        }
+      } : {},
+      onCancel(reason, ctx) {
+        leafState = "idle";
+        inner.onCancel(reason, ctx);
+        if (reason === "disposed") {
+          expectIdleReset = false;
+          shared.activeLeaves.delete(leafToken);
+          shared.motion.stop();
+        } else {
+          expectIdleReset = true;
+        }
+      },
+      reset() {
+        leafState = "idle";
+        inner.reset();
+        if (expectIdleReset) {
+          expectIdleReset = false;
+          return;
+        }
+        shared.activeLeaves.delete(leafToken);
+        shared.motion.stop();
+      }
+    };
+    return wrapped;
+  }
+  function wrapPhysicsNode(node, shared, physicsOptions) {
+    if (isCombinatorNode(node)) {
+      return {
+        ...node,
+        children: node.children.map((child) => wrapPhysicsNode(child, shared, physicsOptions))
+      };
+    }
+    return wrapPhysicsLeaf(node, shared, physicsOptions);
+  }
+  function withPhysics(node, optionsOrMotion = {}) {
+    const external = isMotionController(optionsOrMotion);
+    const motion = external ? optionsOrMotion : createMotion(optionsOrMotion);
+    const physicsOptions = external ? void 0 : optionsOrMotion;
+    const shared = {
+      motion,
+      activeLeaves: /* @__PURE__ */ new Set(),
+      hasExplicitReducedMotion: external ? Boolean(motion[EXPLICIT_REDUCED_MOTION_TAG]) : optionsOrMotion.reducedMotion !== void 0,
+      lastSyncedReducedMotion: false,
+      lastVx: 0,
+      lastVy: 0
+    };
+    return wrapPhysicsNode(node, shared, physicsOptions);
+  }
+
   // packages/recognizers/src/shared.ts
   var seq = 0;
   function makeRecognizerId(kind, explicit) {
@@ -4780,17 +5573,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // tests/demos/03-kanban-board.ts
-  var BOARD_MIN_X = -200;
-  var COLUMN_WIDTH_PX = 220;
+  var COLUMN_WIDTH_PX = 252;
   function mount(root) {
     const board = el("div", { className: "kanban-board", id: "kanban-board" });
+    const track = el("div", { className: "kanban-track", id: "kanban-track" });
+    board.append(track);
     root.append(board);
     const cols = ["Todo", "Doing", "Done"].map((name, ci) => {
       const col = el("section", { className: "kanban-col", id: `col-${ci}`, "data-col": String(ci) }, el("strong", {}, name));
-      board.append(col);
+      track.append(col);
       return col;
     });
     const handles = [];
+    let minBoardX = -200;
     let boardScrollX = 0;
     let moves = 0;
     const updateState = () => {
@@ -4798,26 +5593,43 @@ a { color: var(--accent); text-underline-offset: 3px; }
       setStatus(`Board x=${Math.round(boardScrollX)} \xB7 moves=${moves}`);
       report({ boardScrollX, moves, layout });
     };
+    const measureBoard = () => {
+      minBoardX = Math.min(0, board.clientWidth - track.scrollWidth);
+    };
+    measureBoard();
+    const resizeObserver = new ResizeObserver(() => measureBoard());
+    resizeObserver.observe(board);
+    const boardMotion = createMotion({
+      bounds: () => ({ x: [minBoardX, 0] }),
+      decay: "ios",
+      rubberBand: 45,
+      onUpdate: (s) => {
+        boardScrollX = s.x;
+        track.style.transform = `translate3d(${s.x.toFixed(1)}px, 0, 0)`;
+        updateState();
+      },
+      onSettle: (s) => {
+        boardScrollX = s.x;
+        updateState();
+      }
+    });
     handles.push(
       attachSurface(board, {
         // Vertical touch scrolling stays with the browser compositor; only horizontal drags reach JS.
         touchActionMode: "pan-y",
-        gestures: pan({
-          axis: "x",
-          // Report how much of each delta the board can actually use. At a limit nothing is consumed, so
-          // pan yields the remainder to an ancestor Surface via the Coordinator (and wheel input passes
-          // through to native scroll) rather than swallowing it.
-          canConsume: (dx) => {
-            const next = clamp(boardScrollX + dx, BOARD_MIN_X, 0);
-            return { consumedX: next - boardScrollX, consumedY: 0 };
-          },
-          // p.deltaX is the per-frame (already consumed) delta; accumulate it into our own scroll offset.
-          onChange: (p) => {
-            boardScrollX = clamp(boardScrollX + p.deltaX, BOARD_MIN_X, 0);
-            board.style.transform = `translate3d(${boardScrollX}px, 0, 0)`;
-            updateState();
-          }
-        })
+        gestures: withPhysics(
+          pan({
+            axis: "x",
+            // Report how much of each delta the board can actually use. At a limit nothing is consumed, so
+            // pan yields the remainder to an ancestor Surface via the Coordinator (and wheel input passes
+            // through to native scroll) rather than swallowing it.
+            canConsume: (dx) => {
+              const next = clamp(boardScrollX + dx, minBoardX, 0);
+              return { consumedX: next - boardScrollX, consumedY: 0 };
+            }
+          }),
+          boardMotion
+        )
       })
     );
     const makeCard = (id, title, colIdx) => {
@@ -4894,6 +5706,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     makeCard("card-4", "Polish docs", 2);
     updateState();
     return () => {
+      resizeObserver.disconnect();
+      boardMotion.dispose();
       for (const h of handles) h.dispose();
     };
   }
