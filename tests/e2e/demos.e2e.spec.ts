@@ -144,8 +144,10 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.waitForTimeout(180);
+    await expect(page.locator('#col-0')).toHaveAttribute('data-has-drag', 'true');
     await page.mouse.move(box.x + box.width / 2 + 250, box.y + box.height / 2, { steps: 8 });
     await page.mouse.up();
+    await expect(page.locator('#col-0')).not.toHaveAttribute('data-has-drag', 'true');
 
     const s = await getDemoState<{ moves: number; layout: string[][] }>(page);
     expect(s.moves).toBe(1);
@@ -229,22 +231,22 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const cx = Math.round(box.x + box.width / 2);
     const cy = Math.round(box.y + box.height / 2);
     for (let round = 0; round < 2; round++) {
-      // Fingers land a beat apart, like a real hand (the first contact briefly looks like ink).
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 40, y: cy, id: 1 }] });
+      // Fingers land a beat apart with realistic Android thumb/finger contact width (60x60px CSS).
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 40, y: cy, id: 1, radiusX: 30, radiusY: 30 }] });
       await page.waitForTimeout(60);
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
         touchPoints: [
-          { x: cx - 40, y: cy, id: 1 },
-          { x: cx + 40, y: cy, id: 2 },
+          { x: cx - 40, y: cy, id: 1, radiusX: 30, radiusY: 30 },
+          { x: cx + 40, y: cy, id: 2, radiusX: 28, radiusY: 28 },
         ],
       });
       for (let i = 1; i <= 8; i++) {
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchMove',
           touchPoints: [
-            { x: cx - 40 - i * 8, y: cy, id: 1 },
-            { x: cx + 40 + i * 8, y: cy, id: 2 },
+            { x: cx - 40 - i * 8, y: cy, id: 1, radiusX: 30, radiusY: 30 },
+            { x: cx + 40 + i * 8, y: cy, id: 2, radiusX: 28, radiusY: 28 },
           ],
         });
       }
@@ -307,6 +309,20 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
 
     const s1 = await getDemoState<{ archived: number[] }>(page);
     expect(s1.archived).toContain(0);
+    await expect(page.locator('#row-0')).toHaveCount(0);
+
+    // Swipe row 2 right partially to reveal Delete, then click Delete to remove it
+    const row2 = page.locator('#row-2');
+    const b2 = await boxOf(row2);
+    await page.mouse.move(b2.x + 40, b2.y + b2.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b2.x + 130, b2.y + b2.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(450);
+    await page.click('#row-delete-2');
+    await expect(page.locator('#row-2')).toHaveCount(0);
+    const sDel = await getDemoState<{ deleted: number[] }>(page);
+    expect(sDel.deleted).toContain(2);
 
     // Hold row 1 to enter selectMode
     const row1 = page.locator('#row-1');

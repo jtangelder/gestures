@@ -285,6 +285,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         const c = frame.active[0];
         if (!c || (penOnly && c.deviceKind === 'touch')) return;
         if (frame.phase === 'down') {
+          const diam = Math.max(c.width, c.height);
+          if (c.deviceKind === 'touch' && diam > 90) {
+            log(`palm ignored (${Math.round(c.width)}×${Math.round(c.height)}px)`);
+            return;
+          }
           drawing = true;
           activeStroke = [];
           filter.reset();

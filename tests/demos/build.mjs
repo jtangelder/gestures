@@ -81,8 +81,8 @@ export const DEMOS = [
     subtitle: 'Swipe actions, pull-to-refresh and multi-select in one list.',
     about: 'An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.',
     gestures: [
-      { name: 'Swipe a row left', how: 'reveal its actions; swipe all the way to archive it' },
-      { name: 'Swipe a row right', how: 'reveal a quick action; opening another row closes the first' },
+      { name: 'Swipe a row left', how: 'reveal Archive; tap it or swipe all the way to archive and remove the message' },
+      { name: 'Swipe a row right', how: 'reveal Delete; tap it or swipe all the way to delete and remove the message' },
       { name: 'Pull down at the top of the list', how: 'refresh, like in Twitter or Instagram: release past the ring to load new messages' },
       { name: 'Press and hold a row', how: 'start multi-select; then tap rows to add or remove them' },
       { name: 'Scroll', how: 'drag up or down to move through the list' },

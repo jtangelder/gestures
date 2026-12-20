@@ -33,6 +33,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   let selectMode = false;
   const selected = new Set<number>();
   const archived = new Set<number>();
+  const deleted = new Set<number>();
   let refreshes = 0;
   let nextId = 0;
   let refreshing = false;
@@ -41,8 +42,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   const REFRESH_MS = 1200; // simulated network latency
 
   const sync = () => {
-    setStatus(`selected=${selected.size} · archived=${archived.size} · refreshes=${refreshes} · selectMode=${selectMode}`);
-    report({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
+    setStatus(`selected=${selected.size} · archived=${archived.size} · deleted=${deleted.size} · refreshes=${refreshes} · selectMode=${selectMode}`);
+    report({ selected: [...selected], archived: [...archived], deleted: [...deleted], refreshes, selectMode, openRowIdx });
   };
 
   // --- Gestures: outer pull-to-refresh ---
@@ -198,17 +199,36 @@ export function mount(root: HTMLElement): DemoCleanup {
   function addRow(i: number, title: string, time: string, prepend = false) {
     // --- DOM setup: row ---
     const rowWrap = el('div', { className: 'inbox-row-wrap', id: `row-wrap-${i}` });
+    const deleteBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-delete', id: `row-delete-${i}` }, 'Delete');
+    const archiveBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-archive', id: `row-archive-${i}` }, 'Archive');
+    const actions = el('div', { className: 'inbox-actions' }, deleteBtn, archiveBtn);
     const row = el('div', { className: 'inbox-row', id: `row-${i}`, tabindex: 0 }, el('span', {}, title), el('small', {}, time));
-    rowWrap.append(row);
+    rowWrap.append(actions, row);
     if (prepend) list.prepend(rowWrap);
     else list.append(rowWrap);
 
+    let removed = false;
+    const removeRow = (action: 'archive' | 'delete') => {
+      if (removed) return;
+      removed = true;
+      (action === 'archive' ? archived : deleted).add(i);
+      selected.delete(i);
+      if (openRowIdx === i) openRowIdx = null;
+      rowWrap.remove();
+      rowHandle.dispose();
+      rowMotion.dispose();
+      log(`${action === 'archive' ? 'archived' : 'deleted'} row #${i}`);
+      sync();
+    };
+    archiveBtn.addEventListener('click', () => removeRow('archive'));
+    deleteBtn.addEventListener('click', () => removeRow('delete'));
+
     // --- Gestures: row swipe ---
-    // Snap detents: -160 archive, -80 reveal left actions, 0 closed, 80 reveal right action.
+    // Snap detents: -160 full-swipe archive, -80 reveal Archive, 0 closed, +80 reveal Delete, +160 full-swipe delete.
     // `decay: false` lets snap pick the nearest detent from the release position, not a fling projection.
     const rowMotion = createMotion({
-      bounds: { x: [-160, 80] },
-      snap: { x: [-160, -80, 0, 80] },
+      bounds: { x: [-160, 160] },
+      snap: { x: [-160, -80, 0, 80, 160] },
       decay: false,
       rubberBand: 45,
       onUpdate: (s) => {
@@ -217,11 +237,9 @@ export function mount(root: HTMLElement): DemoCleanup {
       // Commit side effects only once the spring has settled on a detent.
       onSettle: (s) => {
         if (s.x <= -150) {
-          archived.add(i);
-          rowWrap.style.display = 'none';
-          if (openRowIdx === i) openRowIdx = null;
-          log(`archived row #${i}`);
-          sync();
+          removeRow('archive');
+        } else if (s.x >= 150) {
+          removeRow('delete');
         } else if (Math.abs(s.x) > 10) {
           openRowIdx = i;
           sync();

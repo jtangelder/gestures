@@ -103,6 +103,16 @@ export function mount(root: HTMLElement): DemoCleanup {
 
     let dx = 0;
     let dy = 0;
+    let panning = false;
+    const setDragging = (active: boolean) => {
+      if (active) {
+        card.dataset['dragging'] = 'true';
+        card.parentElement?.setAttribute('data-has-drag', 'true');
+      } else {
+        delete card.dataset['dragging'];
+        card.parentElement?.removeAttribute('data-has-drag');
+      }
+    };
     const h = attachSurface(card, {
       // While idle, sequence() keeps native scrolling unlocked; once the drag is live an element-scoped
       // touchmove guard stops the page from scrolling under the card.
@@ -120,22 +130,30 @@ export function mount(root: HTMLElement): DemoCleanup {
         hold({
           delayMs: 120, // shorter than the 400 ms default: a quick "press to pick up" for a drag handle
           onStart: () => {
-            card.dataset['dragging'] = 'true';
+            setDragging(true);
             log(`hold -> grabbed ${id}`);
           },
+          onEnd: () => {
+            if (!panning) setDragging(false);
+          },
           onCancel: () => {
-            delete card.dataset['dragging'];
+            if (!panning) setDragging(false);
           },
         }),
         pan({
           axis: 'both', // cards move freely in 2D while lifted
+          onStart: () => {
+            panning = true;
+            setDragging(true);
+          },
           onChange: (p) => {
             dx += p.deltaX;
             dy += p.deltaY;
             card.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
           },
           onEnd: () => {
-            delete card.dataset['dragging'];
+            panning = false;
+            setDragging(false);
             const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? '0');
             const colDelta = Math.round(dx / COLUMN_WIDTH_PX);
             const targetCol = clamp(currentCol + colDelta, 0, cols.length - 1);
@@ -154,7 +172,8 @@ export function mount(root: HTMLElement): DemoCleanup {
           },
           // e.g. preempted by the Coordinator or pointercancel: snap back without moving the card.
           onCancel: () => {
-            delete card.dataset['dragging'];
+            panning = false;
+            setDragging(false);
             dx = 0;
             dy = 0;
             card.style.transform = '';
