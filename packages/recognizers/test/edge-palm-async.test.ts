@@ -225,9 +225,9 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
       ),
     });
 
-    const f1 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(1), pointerId: 1, deviceKind: 'touch', width: 12, height: 12 });
-    const f2 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(2), pointerId: 2, isPrimary: false, deviceKind: 'touch', width: 12, height: 12 });
-    const palm = (t: number) => c(300, 300, t, { epoch: asContactEpoch(3), pointerId: 3, isPrimary: false, deviceKind: 'touch', width: 64, height: 64 });
+    const f1 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(1), pointerId: 1, deviceKind: 'touch', width: 60, height: 60 });
+    const f2 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(2), pointerId: 2, isPrimary: false, deviceKind: 'touch', width: 52, height: 52 });
+    const palm = (t: number) => c(300, 300, t, { epoch: asContactEpoch(3), pointerId: 3, isPrimary: false, deviceKind: 'touch', width: 100, height: 100 });
 
     session.dispatch(makeDirectFrame('down', 0, [f1(100, 0), f2(200, 0)], [f1(100, 0), f2(200, 0)]));
     session.dispatch(makeDirectFrame('move', 16, [f1(80, 16), f2(220, 16)], [f1(80, 16), f2(220, 16)]));

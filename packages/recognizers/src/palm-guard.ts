@@ -28,10 +28,10 @@ export interface WithPalmGuardOptions extends PalmGuardOptions {
   readonly touchDeferralMs?: number;
 }
 
-/** Rejects palm touches during active stylus use (+cooldown), pen-only mode, and >45px contact area with epoch latching. */
+/** Rejects palm touches during active stylus use (+cooldown), pen-only mode, and >90px contact area with epoch latching. */
 export class PalmGuard {
   #cooldown = 300;
-  #maxDiam = 45;
+  #maxDiam = 90;
   #penOnly = false;
   #allowMultiTouch = false;
   #lastPenTime = -Infinity;
@@ -45,7 +45,7 @@ export class PalmGuard {
 
   updateOptions(options: PalmGuardOptions = {}): void {
     this.#cooldown = options.penCooldownMs ?? 300;
-    this.#maxDiam = options.maxTouchDiameterPx ?? 45;
+    this.#maxDiam = options.maxTouchDiameterPx ?? 90;
     this.#penOnly = Boolean(options.penOnly);
     this.#allowMultiTouch = Boolean(options.allowMultiTouchDuringCooldown);
   }
