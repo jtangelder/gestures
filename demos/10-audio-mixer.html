@@ -263,62 +263,87 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var exclusive = makeCombinator("exclusive");
   var sequence = makeCombinator("sequence");
   var race = makeCombinator("race");
+  function isCombinatorNode(node) {
+    return "combinator" in node && Array.isArray(node.children);
+  }
   function compileGestureTree(root) {
     const leaves = [];
-    const seen = /* @__PURE__ */ new Set();
+    const activeAncestors = /* @__PURE__ */ new Set();
+    const seenRecognizers = /* @__PURE__ */ new Set();
+    const seenIds = /* @__PURE__ */ new Set();
+    const hasSequenceSuccessor = /* @__PURE__ */ new Set();
     const simultaneousWith = [];
     const blockedBy = [];
     const sequencePredecessors = [];
     const visit = (node) => {
-      if (!("combinator" in node)) {
-        if (seen.has(node) || seen.has(node.id)) {
+      if (!isCombinatorNode(node)) {
+        if (seenRecognizers.has(node) || seenIds.has(node.id)) {
           throw new DuplicateRecognizerError(`Duplicate: ${node.id}`);
         }
-        seen.add(node).add(node.id);
+        seenRecognizers.add(node);
+        seenIds.add(node.id);
         simultaneousWith.push(/* @__PURE__ */ new Set());
         blockedBy.push(/* @__PURE__ */ new Set());
         sequencePredecessors.push(/* @__PURE__ */ new Set());
         return [leaves.push(node) - 1];
       }
-      if (seen.has(node)) throw new GestureGraphCycleError("Cycle");
-      seen.add(node);
+      if (activeAncestors.has(node)) {
+        throw new GestureGraphCycleError("Cycle");
+      }
+      activeAncestors.add(node);
       const childGroups = node.children.map(visit);
-      const combinator = node.combinator;
-      if (combinator === "sequence") {
-        let prevExits;
+      activeAncestors.delete(node);
+      if (node.combinator === "sequence") {
+        let previousExitLeaves;
         for (const group of childGroups) {
-          if (prevExits) {
+          if (previousExitLeaves) {
             for (const leafIndex of group) {
-              const preds = sequencePredecessors[leafIndex];
-              if (!preds.size) {
-                for (const p of prevExits) {
-                  preds.add(p);
-                  seen.add(p);
+              const predecessors = sequencePredecessors[leafIndex];
+              if (predecessors.size === 0) {
+                for (const predecessorIndex of previousExitLeaves) {
+                  predecessors.add(predecessorIndex);
+                  hasSequenceSuccessor.add(predecessorIndex);
                 }
               }
             }
           }
-          if (group.length) prevExits = group.filter((i) => !seen.has(i));
+          if (group.length > 0) {
+            previousExitLeaves = group.filter((leafIndex) => !hasSequenceSuccessor.has(leafIndex));
+          }
         }
-      } else if (combinator !== "race") {
-        const isSim = combinator === "simultaneous";
-        const target = isSim ? simultaneousWith : blockedBy;
-        childGroups.forEach((groupA, indexA) => {
-          for (let indexB = indexA + 1; indexB < childGroups.length; indexB++) {
-            for (const leftIdx of groupA) {
-              for (const rightIdx of childGroups[indexB]) {
-                if (isSim) simultaneousWith[leftIdx].add(rightIdx);
-                target[rightIdx].add(leftIdx);
+      } else if (node.combinator === "simultaneous") {
+        for (let i = 0; i < childGroups.length; i++) {
+          const leftGroup = childGroups[i];
+          for (let j = i + 1; j < childGroups.length; j++) {
+            const rightGroup = childGroups[j];
+            for (const leftIndex of leftGroup) {
+              for (const rightIndex of rightGroup) {
+                simultaneousWith[leftIndex].add(rightIndex);
+                simultaneousWith[rightIndex].add(leftIndex);
               }
             }
           }
-        });
+        }
+      } else if (node.combinator === "exclusive") {
+        for (let i = 0; i < childGroups.length; i++) {
+          const higherPriorityGroup = childGroups[i];
+          for (let j = i + 1; j < childGroups.length; j++) {
+            const lowerPriorityGroup = childGroups[j];
+            for (const blockerIndex of higherPriorityGroup) {
+              for (const blockedIndex of lowerPriorityGroup) {
+                blockedBy[blockedIndex].add(blockerIndex);
+              }
+            }
+          }
+        }
       }
-      seen.delete(node);
       return childGroups.flat();
     };
-    if (Array.isArray(root)) root.forEach(visit);
-    else visit(root);
+    if (Array.isArray(root)) {
+      for (const node of root) visit(node);
+    } else {
+      visit(root);
+    }
     return { leaves, simultaneousWith, blockedBy, sequencePredecessors };
   }
 
@@ -373,6 +398,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/core/src/session.ts
+  var CALLBACK_KEYS = [
+    "deferChange",
+    "projectLogical",
+    "onEmit",
+    "onYieldBoundary",
+    "onRequestCapture",
+    "onPolicyChange"
+  ];
   var isLive = (state) => state === "began" || state === "changed";
   var isWinning = (state) => isLive(state) || state === "ended";
   var isPossible = (state) => state === "possible";
@@ -381,25 +414,59 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var isDone = (state) => state === "ended" || isTerminal(state);
   var hasEnded = (queue) => Boolean(queue?.some((ev) => ev[0] === "ended"));
   var allTrusted = (list) => list.every((c) => c.isTrusted);
-  var sameAdj = (a, b) => a.every((set, i) => {
+  var sameAdjacency = (a, b) => a.every((set, i) => {
     const other = b[i];
     return set.size === other.size && [...set].every((v) => other.has(v));
   });
   var sessionSurfaceSeq = 0;
   var GestureSession = class {
+    surfaceId;
+    // Configuration & runtime services
+    #clock;
+    #ownsClock;
+    #invokeHandlers;
+    #callbacks = {};
+    #metrics;
+    #mergedPolicy = {};
+    // Compiled gesture graph (parallel arrays indexed by recognizer slot)
+    #leaves = [];
+    #simultaneousWith = [];
+    #blockedBy = [];
+    #sequencePredecessors = [];
+    #contexts = [];
+    #leafMinContacts = [];
+    // Per-slot runtime state
+    #states = [];
+    #unlocked = [];
+    #untrusted = [];
+    #deferredQueues = [];
+    #deferredEpoch = [];
+    #activeTimers = /* @__PURE__ */ new Map();
+    // Stroke & lifecycle bookkeeping
+    #activeContacts = [];
+    #dispatchDepth = 0;
+    #disposed = false;
+    #pendingDispose = false;
+    #semanticDispatch = false;
+    #frameCommitted = false;
+    /** Incremented whenever the recognizer list is replaced or the session stops/disposes to invalidate stale callbacks. */
+    #generation = 0;
+    /** Monotonic stroke counter so historical deferred flushes cancel only older deferred rivals, not a new live gesture. */
+    #strokeEpoch = 0;
+    #lastTime = 0;
+    #clockOffset = 0;
+    #lastTrusted = true;
+    /** Preserves an unlocked sequence successor across the idle gap after a discrete predecessor ends (e.g. tap -> pan). */
+    #pendingStepUnlock = false;
+    #hasUnlockedSuccessor = false;
     constructor(options) {
-      let callbacks = {};
-      const setCallbacks = (src) => {
-        Object.assign(callbacks, src);
-        callbacks.gestures = void 0;
-      };
-      setCallbacks(options);
-      const ownsClock = !options.clock;
-      const clock = options.clock ?? createRuntimeClock();
-      const surfaceId = options.surfaceId ?? ++sessionSurfaceSeq;
-      sessionSurfaceSeq = Math.max(sessionSurfaceSeq, surfaceId);
-      const invokeHandlers = options.invokeHandlers ?? true;
-      let metrics = {
+      this.#applyCallbacks(options);
+      this.#ownsClock = !options.clock;
+      this.#clock = options.clock ?? createRuntimeClock();
+      this.surfaceId = options.surfaceId ?? ++sessionSurfaceSeq;
+      sessionSurfaceSeq = Math.max(sessionSurfaceSeq, this.surfaceId);
+      this.#invokeHandlers = options.invokeHandlers ?? true;
+      this.#metrics = {
         width: 0,
         height: 0,
         visualScale: 1,
@@ -409,421 +476,502 @@ a { color: var(--accent); text-underline-offset: 3px; }
         direction: "ltr",
         ...options.metrics
       };
-      let mergedPolicy;
-      let leaves;
-      let simultaneousWith;
-      let blockedBy;
-      let seqPreds;
-      let contexts;
-      let states;
-      let unlocked;
-      let untrusted;
-      let leafMinContacts = [];
-      let deferredQueues;
-      const deferredEpoch = [];
-      const activeTimers = /* @__PURE__ */ new Map();
-      let activeContacts = [];
-      let dispatchDepth = 0;
-      let disposed = false;
-      let pendingDispose = false;
-      let semanticDispatch = false;
-      let frameCommitted = false;
-      let gen = 0;
-      let strokeEpoch = 0;
-      let lastTime = 0;
-      let clockOffset = 0;
-      let lastTrusted = true;
-      let pendingStepUnlock = false;
-      let hasUnlockedSuccessor = false;
-      const isStopped = () => disposed || pendingDispose;
-      const hasLive = () => states.some(isLive);
-      const currentTime = () => lastTime = Math.max(lastTime, clock.now() + clockOffset);
-      const minContactsOf = (slot) => leafMinContacts[slot] ?? 1;
-      const hasSeqAnc = (node, target) => {
-        for (const pred of seqPreds[node]) {
-          if (pred === target || hasSeqAnc(pred, target)) return true;
+      this.#bindPlan(compileGestureTree(options.gestures));
+    }
+    get policy() {
+      return this.#mergedPolicy;
+    }
+    get isDisposed() {
+      return this.#isStopped();
+    }
+    get isActive() {
+      return this.#hasLive();
+    }
+    getRecognizer(id) {
+      return this.#leaves.find((leaf) => leaf.id === id);
+    }
+    updateMetrics(patch) {
+      this.#metrics = { ...this.#metrics, ...patch };
+    }
+    updateOptions(patch) {
+      if (this.#isStopped()) return;
+      this.#applyCallbacks(patch);
+      if (!patch.gestures) return;
+      const nextPlan = compileGestureTree(patch.gestures);
+      const preserve = this.#isSameTopology(nextPlan);
+      if (preserve) {
+        for (let slot = 0; slot < this.#leaves.length; slot++) {
+          const existing = this.#leaves[slot];
+          const incoming = nextPlan.leaves[slot];
+          if (existing !== incoming) {
+            existing.updateOptions?.(incoming.config);
+          }
+          if (!this.#isSlotEnabled(slot) && isPendingOrLive(this.#states[slot])) {
+            this.#cancelSlot(slot, "reconfigured");
+            if (this.#isStopped()) return;
+            this.#states[slot] = "idle";
+            this.#flushDeferred();
+          }
         }
-        return false;
-      };
-      const isCompeting = (a, b) => a !== b && !simultaneousWith[a].has(b) && !hasSeqAnc(a, b) && !hasSeqAnc(b, a);
-      const hasBlocker = (slot, predicate) => {
-        for (const blockerSlot of blockedBy[slot]) {
-          if (predicate(states[blockerSlot])) return true;
-        }
-        return false;
-      };
-      const isSlotEnabled = (slot) => leaves[slot]?.config?.["enabled"] !== false;
-      const canRunSlot = (slot, allowDone) => isSlotEnabled(slot) && unlocked[slot] && (allowDone || !isDone(states[slot])) && !hasBlocker(slot, isWinning);
-      const cancelTimer = (timerId) => {
-        activeTimers.delete(timerId);
-        clock.cancel(timerId);
-      };
-      const clearTimers = (ownerSlot) => {
-        activeTimers.forEach((slot, timerId) => {
-          if (ownerSlot === void 0 || slot === ownerSlot) cancelTimer(timerId);
+      } else {
+        this.#stopAll("reconfigured");
+      }
+      if (!this.#isStopped()) {
+        this.#bindPlan(nextPlan, preserve);
+      }
+    }
+    shouldInterceptWheel(frame) {
+      if (this.#isStopped()) return "passthrough";
+      const allowDone = frame.phase === "start" && !this.#hasLive();
+      const wantsIntercept = this.#leaves.some(
+        (recognizer, slot) => this.#canRunSlot(slot, allowDone) && recognizer.shouldInterceptWheel?.(frame, this.#contexts[slot]) === "intercept"
+      );
+      return wantsIntercept ? "intercept" : "passthrough";
+    }
+    dispatch(frame) {
+      if (this.#isStopped()) return false;
+      const isDirect = frame.kind === "direct";
+      const isSemantic = frame.kind === "semantic";
+      const phase = "phase" in frame ? frame.phase : "";
+      const isEndPhase = phase === "up" || phase === "end" || phase === "cancel";
+      if (frame.timeStamp >= this.#lastTime) {
+        this.#lastTime = frame.timeStamp;
+        this.#clockOffset = frame.timeStamp - this.#clock.now();
+      }
+      const frameTrusted = frame.isTrusted && (!isDirect || allTrusted(frame.active) && allTrusted(frame.changed));
+      this.#lastTrusted = frameTrusted;
+      if (isSemantic && frame.action === "cancel") {
+        this.#stopAll("platform-cancel");
+        return true;
+      }
+      if (isDirect && phase !== "hover") {
+        this.#activeContacts = frame.active;
+      }
+      const contactCount = isDirect ? frame.active.length : 1;
+      const freshDirect = isDirect && phase === "down" && contactCount === frame.changed.length;
+      if (freshDirect || phase === "start" && this.#activeContacts.length === 0) {
+        this.#strokeEpoch++;
+      }
+      const resetAllDone = !this.#hasLive() && (!phase || freshDirect || phase === "start");
+      if (resetAllDone || isDirect && phase === "down") {
+        this.#resetEligibleDoneSlots(resetAllDone, contactCount);
+      }
+      const generation = this.#generation;
+      const unlockedBefore = this.#unlocked.slice();
+      const prevStates = isSemantic ? this.#states.slice() : null;
+      const frameCancelReason = isDirect ? frame.cancelReason : void 0;
+      const prevSemantic = this.#semanticDispatch;
+      const prevCommitted = this.#frameCommitted;
+      this.#semanticDispatch = isSemantic;
+      this.#frameCommitted = false;
+      try {
+        this.#runReentrantSafe(() => {
+          for (let slot = 0; slot < this.#leaves.length; slot++) {
+            const currentState = this.#states[slot];
+            if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(this.#deferredQueues[slot]) || !isLive(currentState) && this.#isPeerBlocked(slot, contactCount, isWinning)) {
+              continue;
+            }
+            if (!frameTrusted) this.#untrusted[slot] = true;
+            const recognizer = this.#leaves[slot];
+            this.#applyResult(
+              slot,
+              recognizer.onFrame(frame, this.#contexts[slot]),
+              frame.timeStamp,
+              !this.#untrusted[slot],
+              frameCancelReason
+            );
+          }
+          if (this.#generation !== generation) return;
+          prevStates?.forEach((prev, slot) => {
+            if (!isLive(prev) && isLive(this.#states[slot])) {
+              this.#states[slot] = prev;
+            }
+          });
+          if ((isSemantic || isEndPhase) && this.#activeContacts.length === 0) {
+            this.#maybeResetIdle();
+          }
         });
-      };
-      const syncPolicy = (notify) => {
-        const nextMin = [];
-        mergedPolicy = mergePolicies(
-          leaves.map((leaf, i) => {
-            if (!isSlotEnabled(i)) return {};
-            const p = leaf.policy;
-            nextMin[i] = p.minContacts ?? 1;
-            return unlocked[i] ? p : seqPreds[i].size ? { deferTouch: true } : {};
-          })
-        );
-        leafMinContacts = nextMin;
-        if (notify && !isStopped()) callbacks.onPolicyChange?.(mergedPolicy);
-      };
-      const makeContext = (slot) => ({
-        surfaceId,
+        return this.#frameCommitted;
+      } finally {
+        this.#semanticDispatch = prevSemantic;
+        this.#frameCommitted = prevCommitted;
+      }
+    }
+    cancelAll(reason) {
+      this.#stopAll(reason);
+    }
+    dispose() {
+      if (this.#dispatchDepth === 0) {
+        this.#stopAll("disposed", true);
+      } else if (!this.#disposed) {
+        this.#pendingDispose = true;
+        this.#generation++;
+      }
+    }
+    // --- Configuration & lifecycle helpers ---
+    #applyCallbacks(patch) {
+      const target = this.#callbacks;
+      const source = patch;
+      for (const key of CALLBACK_KEYS) {
+        if (key in patch) target[key] = source[key];
+      }
+    }
+    #isStopped() {
+      return this.#disposed || this.#pendingDispose;
+    }
+    #hasLive() {
+      return this.#states.some(isLive);
+    }
+    #currentTime() {
+      this.#lastTime = Math.max(this.#lastTime, this.#clock.now() + this.#clockOffset);
+      return this.#lastTime;
+    }
+    #runReentrantSafe(work) {
+      this.#dispatchDepth++;
+      try {
+        work();
+      } finally {
+        if (--this.#dispatchDepth === 0 && this.#pendingDispose && !this.#disposed) {
+          this.#stopAll("disposed", true);
+        }
+      }
+    }
+    #stopAll(reason, finalizeDispose) {
+      if (this.#disposed || !finalizeDispose && this.#pendingDispose) return;
+      this.#generation++;
+      if (finalizeDispose) this.#disposed = true;
+      for (let slot = 0; slot < this.#leaves.length; slot++) {
+        if (isPendingOrLive(this.#states[slot])) {
+          this.#cancelSlot(slot, reason);
+        }
+        if (finalizeDispose) {
+          this.#leaves[slot].reset();
+        }
+      }
+      this.#clearTimers();
+      this.#activeContacts = [];
+      if (finalizeDispose) {
+        this.#states = [];
+        this.#callbacks = {};
+        if (this.#ownsClock) this.#clock.dispose();
+      } else {
+        this.#resetAllSlots();
+      }
+    }
+    #maybeResetIdle() {
+      if (this.#activeTimers.size === 0 && !this.#hasLive()) {
+        this.#resetAllSlots(true);
+      }
+    }
+    // --- Graph, slot eligibility & policy helpers ---
+    #minContactsOf(slot) {
+      return this.#leafMinContacts[slot] ?? 1;
+    }
+    #isSlotEnabled(slot) {
+      return this.#leaves[slot]?.config?.["enabled"] !== false;
+    }
+    #hasSequenceAncestor(node, target) {
+      for (const pred of this.#sequencePredecessors[node]) {
+        if (pred === target || this.#hasSequenceAncestor(pred, target)) return true;
+      }
+      return false;
+    }
+    #isCompeting(a, b) {
+      return a !== b && !this.#simultaneousWith[a].has(b) && !this.#hasSequenceAncestor(a, b) && !this.#hasSequenceAncestor(b, a);
+    }
+    #hasBlocker(slot, predicate) {
+      for (const blockerSlot of this.#blockedBy[slot]) {
+        if (predicate(this.#states[blockerSlot])) return true;
+      }
+      return false;
+    }
+    #canRunSlot(slot, allowDone) {
+      return this.#isSlotEnabled(slot) && Boolean(this.#unlocked[slot]) && (Boolean(allowDone) || !isDone(this.#states[slot])) && !this.#hasBlocker(slot, isWinning);
+    }
+    #isPeerBlocked(slot, contactCount, matchPeer) {
+      const minContacts = this.#minContactsOf(slot);
+      return this.#states.some(
+        (peerState, peerSlot) => matchPeer(peerState) && this.#isCompeting(slot, peerSlot) && (minContacts < 2 || contactCount < minContacts || this.#minContactsOf(peerSlot) >= minContacts || this.#blockedBy[slot].has(peerSlot))
+      );
+    }
+    #isSameTopology(nextPlan) {
+      return nextPlan.leaves.length === this.#leaves.length && sameAdjacency(this.#simultaneousWith, nextPlan.simultaneousWith) && sameAdjacency(this.#blockedBy, nextPlan.blockedBy) && sameAdjacency(this.#sequencePredecessors, nextPlan.sequencePredecessors) && this.#leaves.every((existing, i) => {
+        const incoming = nextPlan.leaves[i];
+        const matchesIdentity = existing.id === incoming.id || !existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind;
+        const supportsInPlaceUpdate = existing === incoming || Boolean(existing.updateOptions && incoming.config);
+        return matchesIdentity && supportsInPlaceUpdate;
+      });
+    }
+    #cancelTimer(timerId) {
+      this.#activeTimers.delete(timerId);
+      this.#clock.cancel(timerId);
+    }
+    #clearTimers(ownerSlot) {
+      this.#activeTimers.forEach((slot, timerId) => {
+        if (ownerSlot === void 0 || slot === ownerSlot) {
+          this.#cancelTimer(timerId);
+        }
+      });
+    }
+    #syncPolicy(notify) {
+      const nextMinContacts = [];
+      this.#mergedPolicy = mergePolicies(
+        this.#leaves.map((leaf, slot) => {
+          if (!this.#isSlotEnabled(slot)) return {};
+          const policy = leaf.policy;
+          nextMinContacts[slot] = policy.minContacts ?? 1;
+          if (this.#unlocked[slot]) return policy;
+          return this.#sequencePredecessors[slot].size > 0 ? { deferTouch: true } : {};
+        })
+      );
+      this.#leafMinContacts = nextMinContacts;
+      if (notify && !this.#isStopped()) {
+        this.#callbacks.onPolicyChange?.(this.#mergedPolicy);
+      }
+    }
+    #makeContext(slot) {
+      const getMetrics = () => this.#metrics;
+      return {
+        surfaceId: this.surfaceId,
         get metrics() {
-          return metrics;
+          return getMetrics();
         },
-        scheduleTimer(delayMs) {
-          const g = gen;
-          const timerId = clock.schedule(delayMs, () => {
-            activeTimers.delete(timerId);
-            const onTimer = leaves[slot]?.onTimer;
-            if (isStopped() || gen !== g || !onTimer || !canRunSlot(slot)) return;
-            runReentrantSafe(() => {
-              const now = currentTime();
-              const res = onTimer(timerId, now, contexts[slot]);
-              if (gen === g) applyResult(slot, res, now, !untrusted[slot]);
-              if (gen === g && !activeContacts.length) maybeResetIdle();
+        scheduleTimer: (delayMs) => {
+          const generation = this.#generation;
+          const timerId = this.#clock.schedule(delayMs, () => {
+            this.#activeTimers.delete(timerId);
+            const onTimer = this.#leaves[slot]?.onTimer;
+            if (this.#isStopped() || this.#generation !== generation || !onTimer || !this.#canRunSlot(slot)) return;
+            this.#runReentrantSafe(() => {
+              const now = this.#currentTime();
+              const result = onTimer(timerId, now, this.#contexts[slot]);
+              if (this.#generation === generation) {
+                this.#applyResult(slot, result, now, !this.#untrusted[slot]);
+              }
+              if (this.#generation === generation && this.#activeContacts.length === 0) {
+                this.#maybeResetIdle();
+              }
             });
           });
-          activeTimers.set(timerId, slot);
+          this.#activeTimers.set(timerId, slot);
           return timerId;
         },
-        cancelTimer,
-        yieldBoundary: (dx, dy) => callbacks.onYieldBoundary?.(dx, dy, lastTime, lastTrusted) ?? false,
-        requestCapture: (epoch) => callbacks.onRequestCapture?.(epoch),
-        projectLogical: (dx, dy) => (callbacks.projectLogical ?? projectLogicalAxes)(dx, dy, metrics.writingMode, metrics.direction),
-        emit(payload, isTrusted = true) {
-          if (!isStopped()) runReentrantSafe(() => commit(slot, "ended", payload, currentTime(), isTrusted));
+        cancelTimer: (timerId) => this.#cancelTimer(timerId),
+        yieldBoundary: (dx, dy) => this.#callbacks.onYieldBoundary?.(dx, dy, this.#lastTime, this.#lastTrusted) ?? false,
+        requestCapture: (epoch) => this.#callbacks.onRequestCapture?.(epoch),
+        projectLogical: (dx, dy) => (this.#callbacks.projectLogical ?? projectLogicalAxes)(
+          dx,
+          dy,
+          this.#metrics.writingMode,
+          this.#metrics.direction
+        ),
+        emit: (payload, isTrusted = true) => {
+          if (!this.#isStopped()) {
+            this.#runReentrantSafe(() => this.#commit(slot, "ended", payload, this.#currentTime(), isTrusted));
+          }
         },
-        syncPolicy: () => syncPolicy(true)
+        syncPolicy: () => this.#syncPolicy(true)
+      };
+    }
+    #resetAllSlots(resetRecognizers) {
+      this.#states = this.#leaves.map((recognizer) => {
+        if (resetRecognizers) recognizer.reset();
+        return "idle";
       });
-      const resetAllSlots = (resetRecognizers) => {
-        states = leaves.map((r) => {
-          if (resetRecognizers) r.reset();
-          return "idle";
-        });
-        untrusted = [];
-        if (!resetRecognizers || !pendingStepUnlock) {
-          unlocked = seqPreds.map((preds) => !preds.size);
-          if (hasUnlockedSuccessor) {
-            hasUnlockedSuccessor = false;
-            syncPolicy(true);
-          }
+      this.#untrusted = [];
+      if (!resetRecognizers || !this.#pendingStepUnlock) {
+        this.#unlocked = this.#sequencePredecessors.map((preds) => preds.size === 0);
+        if (this.#hasUnlockedSuccessor) {
+          this.#hasUnlockedSuccessor = false;
+          this.#syncPolicy(true);
         }
-        pendingStepUnlock = false;
-        deferredQueues = [];
-      };
-      const bindPlan = (plan, preserveLeaves) => {
-        ({ simultaneousWith, blockedBy, sequencePredecessors: seqPreds } = plan);
-        if (!preserveLeaves) {
-          gen++;
-          leaves = plan.leaves;
-          contexts = leaves.map((_, slot) => makeContext(slot));
-          hasUnlockedSuccessor = false;
-          resetAllSlots();
+      }
+      this.#pendingStepUnlock = false;
+      this.#deferredQueues = [];
+    }
+    #resetEligibleDoneSlots(resetAllDone, contactCount) {
+      for (let slot = 0; slot < this.#leaves.length; slot++) {
+        if (!isDone(this.#states[slot])) continue;
+        const minContacts = this.#minContactsOf(slot);
+        const canReenterMultiTouch = this.#unlocked[slot] && minContacts > 1 && contactCount >= minContacts && !this.#isPeerBlocked(slot, contactCount, isLive);
+        if (resetAllDone || canReenterMultiTouch) {
+          this.#leaves[slot].reset();
+          this.#states[slot] = "idle";
+          this.#untrusted[slot] = false;
         }
-        syncPolicy();
-      };
-      const stopAll = (reason, finalizeDispose) => {
-        if (disposed || !finalizeDispose && pendingDispose) return;
-        gen++;
-        if (finalizeDispose) disposed = true;
-        leaves.forEach((recognizer, slot) => {
-          if (isPendingOrLive(states[slot])) cancelSlot(slot, reason);
-          if (finalizeDispose) recognizer.reset();
-        });
-        clearTimers();
-        activeContacts = [];
-        if (finalizeDispose) {
-          states = [];
-          callbacks = {};
-          if (ownsClock) clock.dispose();
-        } else {
-          resetAllSlots();
+      }
+    }
+    #bindPlan(plan, preserveLeaves) {
+      this.#simultaneousWith = plan.simultaneousWith;
+      this.#blockedBy = plan.blockedBy;
+      this.#sequencePredecessors = plan.sequencePredecessors;
+      if (!preserveLeaves) {
+        this.#generation++;
+        this.#leaves = plan.leaves;
+        this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
+        this.#hasUnlockedSuccessor = false;
+        this.#resetAllSlots();
+      }
+      this.#syncPolicy();
+    }
+    // --- Arbitration, deferred queues & commit pipeline ---
+    #unlockSuccessors(slot, timeStamp, isDiscreteEnd) {
+      const generation = this.#generation;
+      let changed = false;
+      for (let successorSlot = 0; successorSlot < this.#leaves.length; successorSlot++) {
+        if (this.#generation !== generation || !this.#sequencePredecessors[successorSlot].has(slot) || this.#unlocked[successorSlot]) {
+          continue;
         }
-      };
-      const runReentrantSafe = (work) => {
-        dispatchDepth++;
-        try {
-          work();
-        } finally {
-          if (--dispatchDepth === 0 && pendingDispose && !disposed) stopAll("disposed", true);
+        this.#unlocked[successorSlot] = true;
+        changed = true;
+        this.#hasUnlockedSuccessor = true;
+        if (isDiscreteEnd && this.#activeContacts.length === 0) {
+          this.#pendingStepUnlock = true;
+          this.#unlocked[slot] = false;
         }
-      };
-      const maybeResetIdle = () => {
-        if (!activeTimers.size && !hasLive()) resetAllSlots(true);
-      };
-      const unlockSuccessors = (slot, timeStamp, isDiscreteEnd) => {
-        const g = gen;
-        let changed = false;
-        leaves.forEach((recognizer, s) => {
-          if (gen !== g || !seqPreds[s].has(slot) || unlocked[s]) return;
-          unlocked[s] = changed = hasUnlockedSuccessor = true;
-          if (isDiscreteEnd && !activeContacts.length) {
-            pendingStepUnlock = true;
-            unlocked[slot] = false;
-          }
-          recognizer.onActivate?.({ activeContacts, timeStamp }, contexts[s]);
-        });
-        if (changed && gen === g) syncPolicy(true);
-      };
-      const commit = (slot, state, payload, timeStamp, isTrusted) => {
-        const g = gen;
-        const stillCurrent = () => gen === g && states[slot] === state;
-        frameCommitted = true;
-        states[slot] = state;
-        if (state === "ended") clearTimers(slot);
-        const recognizer = leaves[slot];
-        callbacks.onEmit?.({
-          recognizerId: recognizer.id,
-          kind: recognizer.kind,
-          state,
-          payload,
-          timeStamp,
-          isTrusted
-        });
-        const handlers = invokeHandlers && stillCurrent() ? recognizer.handlers : void 0;
-        if (handlers) {
-          if (state !== "cancelled") handlers.onSync?.(payload, state);
-          if (stillCurrent()) {
-            if (isLive(state)) {
-              if (state === "began") handlers.onStart?.(payload);
-              const onChange = handlers.onChange;
-              if (stillCurrent() && onChange && (state === "began" || semanticDispatch || !callbacks.deferChange?.(recognizer.id, payload, onChange))) {
-                onChange(payload);
-              }
-            } else if (state === "ended") {
-              handlers.onEnd?.(payload);
-              if (gen === g) handlers.onRecognize?.(payload);
-            } else {
-              handlers.onCancel?.(payload);
+        const recognizer = this.#leaves[successorSlot];
+        recognizer.onActivate?.(
+          { activeContacts: this.#activeContacts, timeStamp },
+          this.#contexts[successorSlot]
+        );
+      }
+      if (changed && this.#generation === generation) {
+        this.#syncPolicy(true);
+      }
+    }
+    #commit(slot, state, payload, timeStamp, isTrusted) {
+      const generation = this.#generation;
+      const stillCurrent = () => this.#generation === generation && this.#states[slot] === state;
+      this.#frameCommitted = true;
+      this.#states[slot] = state;
+      if (state === "ended") this.#clearTimers(slot);
+      const recognizer = this.#leaves[slot];
+      this.#callbacks.onEmit?.({
+        recognizerId: recognizer.id,
+        kind: recognizer.kind,
+        state,
+        payload,
+        timeStamp,
+        isTrusted
+      });
+      const handlers = this.#invokeHandlers && stillCurrent() ? recognizer.handlers : void 0;
+      if (handlers) {
+        if (state !== "cancelled") handlers.onSync?.(payload, state);
+        if (stillCurrent()) {
+          if (isLive(state)) {
+            if (state === "began") handlers.onStart?.(payload);
+            const onChange = handlers.onChange;
+            if (stillCurrent() && onChange && (state === "began" || this.#semanticDispatch || !this.#callbacks.deferChange?.(recognizer.id, payload, onChange))) {
+              onChange(payload);
             }
-          }
-        }
-        if (gen === g && (state === "began" || state === "ended")) {
-          unlockSuccessors(slot, timeStamp, state === "ended");
-        }
-      };
-      const cancelSlot = (slot, reason) => {
-        const previousState = states[slot];
-        states[slot] = "cancelled";
-        deferredQueues[slot] = void 0;
-        clearTimers(slot);
-        leaves[slot].onCancel(reason, contexts[slot]);
-        if (isLive(previousState)) commit(slot, "cancelled", { reason }, currentTime(), !untrusted[slot]);
-      };
-      const claimWinner = (winnerSlot, historical) => {
-        const g = gen;
-        const winnerMin = minContactsOf(winnerSlot);
-        leaves.forEach((_, peerSlot) => {
-          if (gen !== g || !isCompeting(winnerSlot, peerSlot)) return;
-          const peerState = states[peerSlot];
-          if (historical ? deferredQueues[peerSlot] && deferredEpoch[peerSlot] < strokeEpoch : isPendingOrLive(peerState) || deferredQueues[peerSlot]) {
-            cancelSlot(peerSlot, winnerMin >= 2 && minContactsOf(peerSlot) === 1 ? "escalated" : "arbitration-denied");
-          }
-        });
-      };
-      const flushDeferred = () => {
-        const g = gen;
-        deferredQueues.forEach((queue, slot) => {
-          if (gen !== g || !queue || hasBlocker(slot, isPossible)) return;
-          deferredQueues[slot] = void 0;
-          if (hasBlocker(slot, isWinning)) {
-            cancelSlot(slot, "arbitration-denied");
+          } else if (state === "ended") {
+            handlers.onEnd?.(payload);
+            if (this.#generation === generation) handlers.onRecognize?.(payload);
           } else {
-            const historicalEnd = deferredEpoch[slot] < strokeEpoch && hasEnded(queue);
-            claimWinner(slot, historicalEnd);
-            for (const ev of queue) {
-              if (gen !== g) return;
-              commit(slot, ...ev);
-              if (ev[0] === "ended" && gen === g) {
-                leaves[slot].reset();
-                if (historicalEnd) states[slot] = "idle";
-              }
+            handlers.onCancel?.(payload);
+          }
+        }
+      }
+      if (this.#generation === generation && (state === "began" || state === "ended")) {
+        this.#unlockSuccessors(slot, timeStamp, state === "ended");
+      }
+    }
+    #cancelSlot(slot, reason) {
+      const previousState = this.#states[slot];
+      this.#states[slot] = "cancelled";
+      this.#deferredQueues[slot] = void 0;
+      this.#clearTimers(slot);
+      this.#leaves[slot].onCancel(reason, this.#contexts[slot]);
+      if (isLive(previousState)) {
+        this.#commit(slot, "cancelled", { reason }, this.#currentTime(), !this.#untrusted[slot]);
+      }
+    }
+    #claimWinner(winnerSlot, historical) {
+      const generation = this.#generation;
+      const winnerMinContacts = this.#minContactsOf(winnerSlot);
+      for (let peerSlot = 0; peerSlot < this.#leaves.length; peerSlot++) {
+        if (this.#generation !== generation) return;
+        if (!this.#isCompeting(winnerSlot, peerSlot)) continue;
+        const peerState = this.#states[peerSlot];
+        const shouldCancel = historical ? Boolean(this.#deferredQueues[peerSlot]) && this.#deferredEpoch[peerSlot] < this.#strokeEpoch : isPendingOrLive(peerState) || Boolean(this.#deferredQueues[peerSlot]);
+        if (shouldCancel) {
+          const reason = winnerMinContacts >= 2 && this.#minContactsOf(peerSlot) === 1 ? "escalated" : "arbitration-denied";
+          this.#cancelSlot(peerSlot, reason);
+        }
+      }
+    }
+    #flushDeferred() {
+      const generation = this.#generation;
+      for (let slot = 0; slot < this.#deferredQueues.length; slot++) {
+        if (this.#generation !== generation) return;
+        const queue = this.#deferredQueues[slot];
+        if (!queue || this.#hasBlocker(slot, isPossible)) continue;
+        this.#deferredQueues[slot] = void 0;
+        if (this.#hasBlocker(slot, isWinning)) {
+          this.#cancelSlot(slot, "arbitration-denied");
+        } else {
+          const historicalEnd = this.#deferredEpoch[slot] < this.#strokeEpoch && hasEnded(queue);
+          this.#claimWinner(slot, historicalEnd);
+          for (const event of queue) {
+            if (this.#generation !== generation) return;
+            this.#commit(slot, ...event);
+            if (event[0] === "ended" && this.#generation === generation) {
+              this.#leaves[slot].reset();
+              if (historicalEnd) this.#states[slot] = "idle";
             }
           }
-        });
-      };
-      const applyResult = (slot, result, timeStamp, isTrusted, frameCancelReason) => {
-        const nextState = result.state;
-        if (nextState === "unchanged") return;
-        const g = gen;
-        const prevState = states[slot];
-        if (isWinning(nextState)) {
-          const payload = result.payload;
-          if (hasBlocker(slot, isWinning)) {
-            cancelSlot(slot, "arbitration-denied");
-            return;
-          }
-          const queued = deferredQueues[slot];
-          const ev = [nextState, payload, timeStamp, isTrusted];
-          if (queued) queued.push(ev);
-          if (!isLive(prevState) && hasBlocker(slot, isPossible)) {
-            states[slot] = "possible";
-            if (!queued && nextState !== "changed") {
-              deferredQueues[slot] = [ev];
-              deferredEpoch[slot] = strokeEpoch;
-            }
-            return;
-          }
-          deferredQueues[slot] = void 0;
-          if (!isLive(prevState) && (queued || nextState !== "changed")) claimWinner(slot);
-          for (const item of queued ?? [ev]) {
-            if (gen !== g) return;
-            commit(slot, ...item);
+        }
+      }
+    }
+    #applyResult(slot, result, timeStamp, isTrusted, frameCancelReason) {
+      const nextState = result.state;
+      if (nextState === "unchanged") return;
+      const generation = this.#generation;
+      const prevState = this.#states[slot];
+      if (isWinning(nextState)) {
+        const payload = result.payload;
+        if (this.#hasBlocker(slot, isWinning)) {
+          this.#cancelSlot(slot, "arbitration-denied");
+          return;
+        }
+        const queued = this.#deferredQueues[slot];
+        const event = [nextState, payload, timeStamp, isTrusted];
+        if (queued) queued.push(event);
+        if (!isLive(prevState) && this.#hasBlocker(slot, isPossible)) {
+          this.#states[slot] = "possible";
+          if (!queued && nextState !== "changed") {
+            this.#deferredQueues[slot] = [event];
+            this.#deferredEpoch[slot] = this.#strokeEpoch;
           }
           return;
         }
-        states[slot] = nextState;
-        if (isTerminal(nextState)) {
-          deferredQueues[slot] = void 0;
-          clearTimers(slot);
-          if (nextState === "cancelled" && isLive(prevState)) {
-            commit(
-              slot,
-              "cancelled",
-              { reason: result.cancelReason ?? frameCancelReason ?? "platform-cancel" },
-              timeStamp,
-              isTrusted
-            );
-          }
-          if (gen === g) flushDeferred();
+        this.#deferredQueues[slot] = void 0;
+        if (!isLive(prevState) && (queued || nextState !== "changed")) {
+          this.#claimWinner(slot);
         }
-      };
-      const isSameTopology = (nextPlan) => nextPlan.leaves.length === leaves.length && sameAdj(simultaneousWith, nextPlan.simultaneousWith) && sameAdj(blockedBy, nextPlan.blockedBy) && sameAdj(seqPreds, nextPlan.sequencePredecessors) && leaves.every((existing, i) => {
-        const incoming = nextPlan.leaves[i];
-        return (existing.id === incoming.id || !existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind) && (existing === incoming || Boolean(existing.updateOptions && incoming.config));
-      });
-      bindPlan(compileGestureTree(options.gestures));
-      return Object.setPrototypeOf(
-        {
-          surfaceId,
-          get policy() {
-            return mergedPolicy;
-          },
-          get isDisposed() {
-            return isStopped();
-          },
-          get isActive() {
-            return hasLive();
-          },
-          getRecognizer: (id) => leaves.find((leaf) => leaf.id === id),
-          updateMetrics(patch) {
-            metrics = { ...metrics, ...patch };
-          },
-          updateOptions(patch) {
-            if (isStopped()) return;
-            setCallbacks(patch);
-            if (!patch.gestures) return;
-            const nextPlan = compileGestureTree(patch.gestures);
-            const preserve = isSameTopology(nextPlan);
-            if (preserve) {
-              leaves.forEach((existing, i) => {
-                const incoming = nextPlan.leaves[i];
-                if (existing !== incoming) existing.updateOptions?.(incoming.config);
-                if (!isSlotEnabled(i) && isPendingOrLive(states[i])) {
-                  cancelSlot(i, "reconfigured");
-                  states[i] = "idle";
-                  flushDeferred();
-                }
-              });
-            } else {
-              stopAll("reconfigured");
-            }
-            bindPlan(nextPlan, preserve);
-          },
-          shouldInterceptWheel: (frame) => !isStopped() && leaves.some(
-            (r, slot) => canRunSlot(slot, frame.phase === "start" && !hasLive()) && r.shouldInterceptWheel?.(frame, contexts[slot]) === "intercept"
-          ) ? "intercept" : "passthrough",
-          dispatch(frame) {
-            if (isStopped()) return false;
-            const isDirect = frame.kind === "direct";
-            const isSemantic = frame.kind === "semantic";
-            const phase = "phase" in frame ? frame.phase : "";
-            const isEndPhase = phase === "up" || phase === "end" || phase === "cancel";
-            if (frame.timeStamp >= lastTime) clockOffset = (lastTime = frame.timeStamp) - clock.now();
-            const frameTrusted = lastTrusted = frame.isTrusted && (!isDirect || allTrusted(frame.active) && allTrusted(frame.changed));
-            if (isSemantic && frame.action === "cancel") {
-              stopAll("platform-cancel");
-              return true;
-            }
-            if (isDirect && phase !== "hover") activeContacts = frame.active;
-            const contactCount = isDirect ? frame.active.length : 1;
-            const freshDirect = isDirect && phase === "down" && contactCount === frame.changed.length;
-            if (freshDirect || phase === "start" && !activeContacts.length) strokeEpoch++;
-            const isPeerBlocked = (slot, matchPeer) => {
-              const minContacts = minContactsOf(slot);
-              return states.some(
-                (peerState, peerSlot) => matchPeer(peerState) && isCompeting(slot, peerSlot) && (minContacts < 2 || contactCount < minContacts || minContactsOf(peerSlot) >= minContacts || blockedBy[slot].has(peerSlot))
-              );
-            };
-            const resetAllDone = !hasLive() && (!phase || freshDirect || phase === "start");
-            if (resetAllDone || isDirect && phase === "down") {
-              leaves.forEach((r, slot) => {
-                const minContacts = minContactsOf(slot);
-                if (isDone(states[slot]) && (resetAllDone || unlocked[slot] && minContacts > 1 && contactCount >= minContacts && !isPeerBlocked(slot, isLive))) {
-                  r.reset();
-                  states[slot] = "idle";
-                  untrusted[slot] = false;
-                }
-              });
-            }
-            const g = gen;
-            const unlockedBefore = unlocked.slice();
-            const prevStates = isSemantic ? states.slice() : null;
-            const frameCancelReason = isDirect ? frame.cancelReason : void 0;
-            const prevSemantic = semanticDispatch;
-            const prevCommitted = frameCommitted;
-            semanticDispatch = isSemantic;
-            frameCommitted = false;
-            try {
-              runReentrantSafe(() => {
-                leaves.forEach((recognizer, slot) => {
-                  const currentState = states[slot];
-                  if (gen !== g || !isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(deferredQueues[slot]) || !isLive(currentState) && isPeerBlocked(slot, isWinning)) {
-                    return;
-                  }
-                  if (!frameTrusted) untrusted[slot] = true;
-                  applyResult(
-                    slot,
-                    recognizer.onFrame(frame, contexts[slot]),
-                    frame.timeStamp,
-                    !untrusted[slot],
-                    frameCancelReason
-                  );
-                });
-                if (gen !== g) return;
-                prevStates?.forEach((prev, slot) => {
-                  if (!isLive(prev) && isLive(states[slot])) states[slot] = prev;
-                });
-                if ((isSemantic || isEndPhase) && !activeContacts.length) maybeResetIdle();
-              });
-              return frameCommitted;
-            } finally {
-              semanticDispatch = prevSemantic;
-              frameCommitted = prevCommitted;
-            }
-          },
-          cancelAll: (reason) => stopAll(reason),
-          dispose() {
-            if (!dispatchDepth) stopAll("disposed", true);
-            else if (!disposed) {
-              pendingDispose = true;
-              gen++;
-            }
-          }
-        },
-        new.target.prototype
-      );
+        for (const item of queued ?? [event]) {
+          if (this.#generation !== generation) return;
+          this.#commit(slot, ...item);
+        }
+        return;
+      }
+      this.#states[slot] = nextState;
+      if (isTerminal(nextState)) {
+        this.#deferredQueues[slot] = void 0;
+        this.#clearTimers(slot);
+        if (nextState === "cancelled" && isLive(prevState)) {
+          this.#commit(
+            slot,
+            "cancelled",
+            { reason: result.cancelReason ?? frameCancelReason ?? "platform-cancel" },
+            timeStamp,
+            isTrusted
+          );
+        }
+        if (this.#generation === generation) {
+          this.#flushDeferred();
+        }
+      }
     }
   };
 
@@ -1975,6 +2123,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
     const notifySensors = () => elState.sync?.forEach((fn) => fn());
     const syncTouch = () => {
+      if (disposed) return;
       syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== "manual");
       notifySensors();
     };
@@ -1994,12 +2143,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
       userOnFrame?.(frame);
       return session.dispatch(frame);
     };
+    const baseEmit = (snapshot) => {
+      userOnEmit?.(snapshot);
+    };
     const baseUpdate = (patch) => {
       if (disposed) return;
       if ("onEmit" in patch) userOnEmit = patch.onEmit;
       if ("onFrame" in patch) userOnFrame = patch.onFrame;
       if ("projector" in patch) setProjector(patch.projector);
       if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
+      if (disposed) return;
       if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
       syncTouch();
     };
@@ -2014,13 +2167,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
       },
       claimTouchActionOwnership() {
         touchActionOwnedByPlugin = true;
-      }
+      },
+      dispatch: baseDispatch,
+      emit: baseEmit,
+      update: baseUpdate
     };
     const bindRealm = () => {
       bindingController = new AbortController();
       touchActionOwnedByPlugin = false;
       ctx.dispatch = baseDispatch;
-      ctx.emit = (snapshot) => userOnEmit?.(snapshot);
+      ctx.emit = baseEmit;
       ctx.update = baseUpdate;
       setProjector(activeProjector);
       plugins.forEach((plugin) => plugin(ctx));
@@ -2033,6 +2189,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
       sessions.add(session);
       bindRealm();
       options.signal?.addEventListener("abort", dispose, { once: true });
+    }
+    function update(patch) {
+      if (disposed) return;
+      ctx.update(patch);
     }
     function trigger(action, sourceEvent) {
       if (disposed) return false;
@@ -2066,6 +2226,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       notifySensors();
       setProjector();
       session.dispose();
+      ctx.dispatch = baseDispatch;
+      ctx.emit = baseEmit;
+      ctx.update = baseUpdate;
     }
     return {
       element: target,
@@ -2073,7 +2236,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       get isDisposed() {
         return disposed;
       },
-      update: (patch) => ctx.update(patch),
+      update,
       trigger,
       adopt,
       dispose
@@ -3284,7 +3447,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const nextUpdate = ctx.update;
       ctx.update = (patch) => {
         nextUpdate(patch);
-        if ("projector" in patch) syncBoundsOrigin();
+        if (!ctx.signal.aborted && "projector" in patch) syncBoundsOrigin();
       };
       let resizeObserver = null;
       const RO = win?.ResizeObserver ?? globalThis.ResizeObserver;
