@@ -4,10 +4,10 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>01 · Photo Lightbox &amp; Cropper</title>
-<style>/* Visual language shared with the homepage (site/styles.css): red splash, white reading column,
-   hairline borders, flat 5/10px radii, a sky-mist dotted stage and a mono brand. */
+<style>/* Visual language shared with the homepage (site/styles.css): red splash, crisp reading column,
+   hairline borders, flat 5/10px radii, sky-mist dotted stage, mono brand, and system dark mode. */
 :root {
-  color-scheme: light;
+  color-scheme: light dark;
   --splash: #e63b34;
   --splash-ink: #ffffff;
   --splash-muted: rgba(255, 255, 255, 0.9);
@@ -23,6 +23,11 @@
   --accent: #e63b34;
   --accent-soft: #fdecea;
   --ok: #15803d;
+  --warn: #b45309;
+  --note-bg: #fef3c7;
+  --note-border: #f59e0b;
+  --note-text: #1a1b1e;
+  --note-edit-bg: rgba(255, 255, 255, 0.85);
   --radius-sm: 5px;
   --radius-md: 10px;
   --wide: 780px;
@@ -30,6 +35,27 @@
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
   accent-color: var(--accent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131416;
+    --surface: #1b1d20;
+    --surface-subtle: #181a1d;
+    --stage: #1b2328;
+    --stage-dot: rgba(255, 255, 255, 0.11);
+    --text: #eceef2;
+    --muted: #9ba1ab;
+    --border: #2a2d33;
+    --border-strong: #3f444d;
+    --accent: #ff6b63;
+    --accent-soft: rgba(255, 107, 99, 0.16);
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --note-bg: #3b3216;
+    --note-border: #a16207;
+    --note-text: #fef3c7;
+    --note-edit-bg: rgba(27, 29, 32, 0.8);
+  }
 }
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -108,6 +134,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .kanban-col { position: relative; z-index: 0; flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; touch-action: pan-y; }
 .kanban-col[data-has-drag="true"] { z-index: 10; overflow: visible; }
 .kanban-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; will-change: transform; }
+.kanban-card input { background: var(--surface-subtle); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 6px; font: inherit; }
 .kanban-handle { font-size: 0.72rem; color: var(--muted); cursor: grab; display: inline-block; padding: 2px 6px; background: var(--surface-subtle); border-radius: 4px; width: fit-content; }
 .kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 20; position: relative; }
 .ink-wrap { position: relative; width: 100%; height: 380px; background: var(--surface); overflow: hidden; }
@@ -129,7 +156,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } }
 .inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }
-.inbox-actions { position: absolute; inset: 0; display: flex; justify-content: space-between; background: linear-gradient(to right, var(--accent) 50%, #15803d 50%); }
+.inbox-actions { position: absolute; inset: 1px; display: flex; justify-content: space-between; background: linear-gradient(to right, #dc2626 50%, #15803d 50%); }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); }
@@ -137,11 +164,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
 .wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(var(--stage-dot) 1px, transparent 1px) 0 0 / 22px 22px var(--stage); overflow: hidden; }
 .wb-world { position: absolute; inset: 0; transform-origin: 0 0; }
-.wb-node { position: absolute; width: 150px; min-height: 92px; padding: 10px; border-radius: 10px; background: #fef3c7; border: 1px solid #f59e0b; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); user-select: none; cursor: grab; }
-.wb-node[data-selected="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 12px rgba(0, 0, 0, 0.1); }
-.wb-node[data-editing="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 16px rgba(0, 0, 0, 0.12); cursor: text; user-select: text; }
+.wb-node { position: absolute; width: 150px; min-height: 92px; padding: 10px; border-radius: 10px; background: var(--note-bg); color: var(--note-text); border: 1px solid var(--note-border); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14); user-select: none; cursor: grab; }
+.wb-node[data-selected="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 12px rgba(0, 0, 0, 0.18); }
+.wb-node[data-editing="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 16px rgba(0, 0, 0, 0.22); cursor: text; user-select: text; }
 .wb-node-text { margin-top: 4px; padding: 2px 4px; border-radius: 4px; outline: none; }
-.wb-node[data-editing="true"] .wb-node-text { background: rgba(255, 255, 255, 0.85); }
+.wb-node[data-editing="true"] .wb-node-text { background: var(--note-edit-bg); }
 .video-wrap { display: flex; flex-direction: column; height: 380px; }
 .video-screen { flex: 1; background: #16181b; color: #fff; display: grid; place-items: center; position: relative; }
 .timeline-bar { height: 86px; background: #202327; color: #e5e7eb; position: relative; overflow: hidden; display: flex; align-items: center; padding: 0 16px; }
