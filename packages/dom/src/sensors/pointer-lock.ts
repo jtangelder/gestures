@@ -49,7 +49,7 @@ export function pointerLockSensor(): Sensor<Element> {
       let lockedAt = -Infinity;
       let seenFirstMove = false;
       let emittedFirstMove = false;
-      let sessionTrusted = true;
+      let sessionTrusted: boolean | null = null;
 
       const disarmLockListeners = () => {
         lockAc?.abort();
@@ -68,11 +68,11 @@ export function pointerLockSensor(): Sensor<Element> {
           timeStamp,
           deltaX: 0,
           deltaY: 0,
-          isTrusted: sessionTrusted && (ev ? ev.isTrusted : true),
+          isTrusted: (sessionTrusted ?? true) && (ev ? ev.isTrusted : true),
           modifiers: 0,
           nativeEvent: ev,
         };
-        sessionTrusted = true;
+        sessionTrusted = null;
         sink(frame);
       };
 
@@ -90,6 +90,7 @@ export function pointerLockSensor(): Sensor<Element> {
               terminateLock('end', ev.timeStamp, ev);
               return;
             }
+            if (sessionTrusted === true && !ev.isTrusted) return;
             const dx = ev.movementX ?? 0;
             const dy = ev.movementY ?? 0;
             // drop non-finite deltas and initial (0, 0) lock-entry pings before seenFirstMove
@@ -103,7 +104,7 @@ export function pointerLockSensor(): Sensor<Element> {
             }
             const phase: 'start' | 'move' = emittedFirstMove ? 'move' : 'start';
             emittedFirstMove = true;
-            sessionTrusted = sessionTrusted && ev.isTrusted;
+            sessionTrusted = (sessionTrusted ?? ev.isTrusted) && ev.isTrusted;
             const frame: IndirectDeltaFrame = {
               kind: 'indirect',
               modality: 'delta',

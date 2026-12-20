@@ -100,11 +100,10 @@ export function coordinatorPlugin(): AttachPlugin {
       if ((snapshot.state === 'began' || snapshot.state === 'ended') && currentEpoch !== null) {
         const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
         const outcome = coordinator.claim(currentEpoch, surfaceId, { minContacts });
-        if (outcome === 'denied') {
+        if (outcome === 'denied' || outcome === 'waiting-barrier') {
           ctx.session.cancelAll('arbitration-denied');
           return;
         }
-        if (outcome === 'waiting-barrier') return;
       }
       nextEmit(snapshot);
     };

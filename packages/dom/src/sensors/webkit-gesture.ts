@@ -1,5 +1,13 @@
 import type { AbortSignalLike, IndirectPinchFrame, InputFrame, Sensor } from '@gestures/core';
-import { bindPageVisibilityCancel, claimedIndirect, getDocumentTouchCount, getElementState, readModifiers } from '../sensor-state.js';
+import {
+  acquireKeyModifiers,
+  bindPageVisibilityCancel,
+  claimedIndirect,
+  docNow,
+  getDocumentTouchCount,
+  getElementState,
+  readModifiers,
+} from '../sensor-state.js';
 
 interface SafariGestureEvent extends UIEvent {
   readonly scale: number;
@@ -16,8 +24,9 @@ const DEG_TO_RAD = Math.PI / 180;
 const WEBKIT_GESTURE_EVENTS = ['gesturestart', 'gesturechange', 'gestureend'] as const;
 
 /**
- * Safari macOS/iPadOS trackpad GestureEvent sensor with feature check (`'GestureEvent' in win`),
- * document-wide touchscreen exclusion, blur cleanup, and paired wheel double-zoom suppression.
+ * Safari macOS/iPadOS trackpad GestureEvent sensor with lazy `{ passive: false }` binding (avoids
+ * iOS `W47` sync touch IPC on non-pinch surfaces), document-wide touchscreen exclusion, key-tracked
+ * modifiers, blur cleanup, and paired wheel double-zoom suppression.
  */
 export function webkitGestureSensor(): Sensor<Element> {
   return {
@@ -30,8 +39,8 @@ export function webkitGestureSensor(): Sensor<Element> {
       if (!win || !('GestureEvent' in win)) return;
 
       const elState = getElementState(target);
-      const controller = new AbortController();
-      let activeCleanup: AbortController | null = null;
+      let listenerAc: AbortController | null = null;
+      let keyMods: ReturnType<typeof acquireKeyModifiers> | null = null;
       let active = false;
       let prevScale = 1;
       let prevRotationDeg = 0;
@@ -39,47 +48,48 @@ export function webkitGestureSensor(): Sensor<Element> {
       let lastY = 0;
       let sessionTrusted = true;
 
-      const wantsSafariGesture = (): boolean => {
-        if (!elState.sessions?.size) return true;
-        for (const s of elState.sessions) {
-          if (s.policy.requireSafariGesture && !s.policy.preservePinchZoom) return true;
-        }
-        return false;
-      };
+      const wantsSafariGesture = (): boolean =>
+        !elState.sessions?.size ||
+        [...elState.sessions].some((s) => !!(s.policy.requireSafariGesture && !s.policy.preservePinchZoom));
 
       const hasActiveTouch = (): boolean => (elState.activeTouchCount ?? 0) > 0 || getDocumentTouchCount(doc) > 0;
 
-      const disarmCleanup = () => {
-        activeCleanup?.abort();
-        activeCleanup = null;
-      };
-
-      const cancelActive = (timeStamp: number) => {
-        if (!active) return;
-        active = false;
-        elState.safariGestureActive = false;
-        elState.lastSafariGestureEndTime = timeStamp;
-        disarmCleanup();
+      const emitPinch = (
+        phase: IndirectPinchFrame['phase'],
+        timeStamp: number,
+        deltaScale: number,
+        scale: number,
+        deltaRotationRad: number,
+        modifiers: number,
+        nativeEvent?: Event,
+      ) =>
         sink({
           kind: 'indirect',
           modality: 'pinch',
-          phase: 'cancel',
+          phase,
           timeStamp,
           x: lastX,
           y: lastY,
-          deltaScale: 1,
-          scale: prevScale,
-          deltaRotationRad: 0,
+          deltaScale,
+          scale,
+          deltaRotationRad,
           isDiscrete: false,
           isTrusted: sessionTrusted,
-          modifiers: 0,
+          modifiers,
+          ...(nativeEvent ? { nativeEvent } : {}),
         });
+
+      const endActive = (timeStamp: number) => {
+        active = false;
+        elState.safariGestureActive = false;
+        elState.lastSafariGestureEndTime = timeStamp;
       };
 
-      const armCleanup = () => {
-        disarmCleanup();
-        activeCleanup = new AbortController();
-        bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), activeCleanup.signal);
+      const cancelActive = (timeStamp: number) => {
+        if (active) {
+          endActive(timeStamp);
+          emitPinch('cancel', timeStamp, 1, prevScale, 0, 0);
+        }
       };
 
       const onGesture = (raw: Event) => {
@@ -90,17 +100,17 @@ export function webkitGestureSensor(): Sensor<Element> {
 
         if (isStart) {
           if (hasActiveTouch() || !wantsSafariGesture()) return;
+          elState.projector?.sync?.();
         } else {
-          if (!active) return;
+          if (!active || (sessionTrusted && !event.isTrusted)) return;
           if (!isEnd && hasActiveTouch()) {
             cancelActive(event.timeStamp);
             return;
           }
         }
 
-        const clientX = event.clientX ?? 0;
-        const clientY = event.clientY ?? 0;
-        // Reject out-of-content-rect starts before claiming/preventing native GestureEvent
+        const clientX = event.clientX || 0;
+        const clientY = event.clientY || 0;
         const projected = elState.projector?.projectPoint(clientX, clientY, !isStart);
         if (isStart && projected === null) return;
 
@@ -113,55 +123,65 @@ export function webkitGestureSensor(): Sensor<Element> {
           prevScale = 1;
           prevRotationDeg = 0;
           sessionTrusted = event.isTrusted;
-          armCleanup();
         } else {
           sessionTrusted = sessionTrusted && event.isTrusted;
-          if (isEnd) {
-            active = false;
-            elState.safariGestureActive = false;
-            elState.lastSafariGestureEndTime = event.timeStamp;
-            disarmCleanup();
-          }
+          if (isEnd) endActive(event.timeStamp);
         }
 
-        const scale = typeof event.scale === 'number' && event.scale > 0 ? event.scale : 1;
-        const rotationDeg = typeof event.rotation === 'number' && Number.isFinite(event.rotation) ? event.rotation : 0;
+        const scale = event.scale > 0 ? event.scale : 1;
+        const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : 0;
         const deltaScale = isStart ? 1 : prevScale > 0 ? scale / prevScale : 1;
         const deltaRotationRad = isStart ? 0 : (rotationDeg - prevRotationDeg) * DEG_TO_RAD;
         prevScale = scale;
         prevRotationDeg = rotationDeg;
 
-        lastX = projected ? projected.x : projected === null ? lastX : clientX;
-        lastY = projected ? projected.y : projected === null ? lastY : clientY;
+        if (projected) ({ x: lastX, y: lastY } = projected);
+        else if (!elState.projector) {
+          lastX = clientX;
+          lastY = clientY;
+        }
 
-        const frame: IndirectPinchFrame = {
-          kind: 'indirect',
-          modality: 'pinch',
-          phase: isStart ? 'start' : isEnd ? 'end' : 'move',
-          timeStamp: event.timeStamp,
-          x: lastX,
-          y: lastY,
+        emitPinch(
+          isStart ? 'start' : isEnd ? 'end' : 'move',
+          event.timeStamp,
           deltaScale,
           scale,
           deltaRotationRad,
-          isDiscrete: false,
-          isTrusted: sessionTrusted,
-          modifiers: readModifiers(event),
-          nativeEvent: event,
-        };
-        sink(frame);
+          readModifiers(event) | (keyMods?.[0]() ?? 0),
+          event,
+        );
       };
 
-      const opts: AddEventListenerOptions = { passive: false, signal: controller.signal };
-      for (const eventType of WEBKIT_GESTURE_EVENTS) {
-        target.addEventListener(eventType, onGesture, opts);
-      }
+      const unbind = () => {
+        listenerAc?.abort();
+        listenerAc = null;
+        keyMods?.[1]();
+        keyMods = null;
+      };
+
+      const syncBinding = () => {
+        if (signal.aborted) return;
+        const want = wantsSafariGesture();
+        if (want && !listenerAc) {
+          listenerAc = new AbortController();
+          keyMods = acquireKeyModifiers(doc);
+          const opts: AddEventListenerOptions = { passive: false, signal: listenerAc.signal };
+          WEBKIT_GESTURE_EVENTS.forEach((t) => target.addEventListener(t, onGesture, opts));
+          bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), listenerAc.signal);
+        } else if (!want && listenerAc) {
+          cancelActive(docNow(doc));
+          unbind();
+        }
+      };
+
+      (elState.sync ??= new Set()).add(syncBinding);
+      syncBinding();
 
       signal.addEventListener(
         'abort',
         () => {
-          disarmCleanup();
-          controller.abort();
+          elState.sync?.delete(syncBinding);
+          unbind();
           if (active) elState.safariGestureActive = false;
           active = false;
         },

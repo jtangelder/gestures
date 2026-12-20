@@ -485,6 +485,14 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(bridge.update(trusted, '#000', 0)).toBe(true);
     expect(updateTrail).toHaveBeenCalledWith(trusted, { color: '#000', diameter: 1 });
 
+    // CB-13: Transient updateInkTrailStartPoint throw returns false for that frame WITHOUT permanently killing bridge.isActive
+    updateTrail.mockImplementationOnce(() => {
+      throw new Error('InvalidStateError');
+    });
+    expect(bridge.update(trusted, 'invalid-var', 2)).toBe(false);
+    expect(bridge.isActive).toBe(true);
+    expect(bridge.update(trusted, '#000', 2)).toBe(true);
+
     bridge.dispose();
     expect(bridge.isActive).toBe(false);
 

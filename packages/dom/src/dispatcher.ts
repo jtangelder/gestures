@@ -39,10 +39,7 @@ const flatDepth = (el: Element | null | undefined): number => {
 function sortListeners(entries: Map<DispatcherListener, Element | undefined>): DispatcherListener[] {
   return entries.size <= 1
     ? [...entries.keys()]
-    : [...entries]
-        .map(([fn, el]) => [fn, flatDepth(el)] as const)
-        .sort((a, b) => b[1] - a[1])
-        .map(([fn]) => fn);
+    : [...entries].sort((a, b) => flatDepth(b[1]) - flatDepth(a[1])).map(([fn]) => fn);
 }
 
 function createDocumentDispatcher(doc: Document): DocumentDispatcher {
@@ -52,7 +49,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
   let armedController: AbortController | null = null;
 
   const broadcastCancel = (reason: CancelReason, timeStamp: number) => {
-    ordered.forEach((listener) => listener(null, reason, timeStamp));
+    ordered.forEach((fn) => fn(null, reason, timeStamp));
   };
 
   return {
@@ -65,7 +62,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         guards.delete(guard);
       };
     },
-    isBlocked: (event, target) => [...guards].some((guard) => guard(event, target)),
+    isBlocked: (event, target) => [...guards].some((g) => g(event, target)),
     broadcastCancel,
     setActive(listener, active, target) {
       if (active) activeListeners.set(listener, target);
@@ -74,24 +71,19 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
 
       if (activeListeners.size > 0 && !armedController) {
         const signal = (armedController = new AbortController()).signal;
-        const listen = (type: string, handler: EventListener, capture = false) => {
+        const listen = (type: string, handler: EventListener, capture = false) =>
           doc.addEventListener(type, handler, { passive: true, capture, signal });
-        };
 
         const onDocumentPointer = (event: Event) => {
           ordered.forEach((sub) => sub(event as PointerEvent));
         };
-        // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
-        DOC_POINTER_EVENTS.forEach((eventType) => listen(eventType, onDocumentPointer, true));
-
-        // w3c/pointerevents#408: Cancel active contacts if an unprevented native contextmenu opens
-        listen('contextmenu', (event) => {
-          if (!event.defaultPrevented) broadcastCancel('platform-cancel', event.timeStamp);
+        DOC_POINTER_EVENTS.forEach((t) => listen(t, onDocumentPointer, true));
+        listen('contextmenu', (ev) => {
+          if (!ev.defaultPrevented) broadcastCancel('platform-cancel', ev.timeStamp);
         });
-        // Entering or exiting pointer lock invalidates in-flight direct contacts
-        listen('pointerlockchange', (event) => broadcastCancel('environment-change', event.timeStamp));
-        bindPageVisibilityCancel(doc, (event) => broadcastCancel('window-blur', event.timeStamp), signal);
-      } else if (activeListeners.size === 0 && armedController) {
+        listen('pointerlockchange', (ev) => broadcastCancel('environment-change', ev.timeStamp));
+        bindPageVisibilityCancel(doc, (ev) => broadcastCancel('window-blur', ev.timeStamp), signal);
+      } else if (!activeListeners.size && armedController) {
         armedController.abort();
         armedController = null;
       }

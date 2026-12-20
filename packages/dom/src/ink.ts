@@ -26,12 +26,11 @@ export function createDelegatedInkBridge(
   options: DelegatedInkBridgeOptions = {},
 ): DelegatedInkBridge {
   let presenter: DelegatedInkTrailPresenterLike | null = null;
-  let disabled = false;
   let disposed = false;
 
   return {
     get isActive() {
-      return presenter !== null && !disabled && !disposed;
+      return presenter !== null && !disposed;
     },
     async attach(): Promise<boolean> {
       if (disposed) return false;
@@ -44,7 +43,6 @@ export function createDelegatedInkBridge(
         // Prevent async resurrection if dispose() ran while requestPresenter() was in flight
         if (disposed) return false;
         presenter = next;
-        disabled = false;
         return true;
       } catch {
         presenter = null;
@@ -52,8 +50,7 @@ export function createDelegatedInkBridge(
       }
     },
     update(event: PointerEvent, color: string, diameterPx: number): boolean {
-      if (!presenter || disabled || disposed) return false;
-      if (!event.isTrusted) return false;
+      if (!presenter || disposed || !event.isTrusted) return false;
       if (presentationArea && !presentationArea.isConnected) return false;
       // Chromium throws RangeError if diameter <= 0 or non-finite
       const diameter = Number.isFinite(diameterPx) ? Math.max(1, diameterPx) : 1;
@@ -61,14 +58,13 @@ export function createDelegatedInkBridge(
         presenter.updateInkTrailStartPoint(event, { color, diameter });
         return true;
       } catch {
-        disabled = true;
+        // Transient InvalidStateError or CSS color parse error affects only this frame
         return false;
       }
     },
     dispose(): void {
       disposed = true;
       presenter = null;
-      disabled = true;
     },
   };
 }

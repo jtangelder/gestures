@@ -5,6 +5,7 @@ import type {
   GestureSession,
   IndirectPinchFrame,
   IndirectScrollFrame,
+  TextDirection,
   WritingMode,
 } from '@gestures/core';
 
@@ -42,15 +43,17 @@ export interface ElementSensorState {
   lastPointerUpTime?: number;
   selectionYielded?: boolean;
   captureCallbacks?: Set<(epoch: ContactEpoch) => void>;
+  sync?: Set<() => void>;
   sessions?: Set<GestureSession>;
   shouldInterceptWheel?: ((frame: IndirectScrollFrame | IndirectPinchFrame) => 'intercept' | 'passthrough') | null;
-  autoTouchHolders?: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>;
-  savedTouchAction?: readonly [value: string, priority: string] | null;
+  _h?: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>;
+  _s?: readonly [value: string, priority: string] | null;
 }
 
 const ELEMENT_STATES = /* @__PURE__ */ new WeakMap<Element, ElementSensorState>();
 const DOC_TOUCH_COUNTS = /* @__PURE__ */ new WeakMap<Document, number>();
 const DOC_TOUCH_TIMES = /* @__PURE__ */ new WeakMap<Document, number>();
+const KEY_MOD_TRACKERS = /* @__PURE__ */ new WeakMap<Document, [mask: number, refs: number, ac: AbortController]>();
 
 /** Events already claimed by a descendant indirect sensor so ancestors do not double-consume them. */
 export const claimedIndirect = /* @__PURE__ */ new WeakSet<Event>();
@@ -98,6 +101,43 @@ export function bindPageVisibilityCancel(doc: Document, onCancel: (ev: Event) =>
     },
     opts,
   );
+}
+
+/** Ref-counted per-Document 4-modifier key tracker for Safari GestureEvent and iPadOS WheelEvent (W50). */
+export function acquireKeyModifiers(doc: Document): readonly [mask: () => number, release: () => void] {
+  let tracker = KEY_MOD_TRACKERS.get(doc);
+  if (!tracker) {
+    const ac = new AbortController();
+    const t: [number, number, AbortController] = [0, 0, ac];
+    const win = doc.defaultView;
+    const onKey = (ev: Event) => {
+      const k = (ev as KeyboardEvent).key;
+      const bit = k === 'Shift' ? SHIFT_BIT : k === 'Control' ? CTRL_BIT : k === 'Alt' ? ALT_BIT : k === 'Meta' ? META_BIT : 0;
+      if (bit) t[0] = ev.type === 'keydown' ? t[0] | bit : t[0] & ~bit;
+    };
+    const opts: AddEventListenerOptions = { capture: true, passive: true, signal: ac.signal };
+    win?.addEventListener?.('keydown', onKey, opts);
+    win?.addEventListener?.('keyup', onKey, opts);
+    bindPageVisibilityCancel(
+      doc,
+      () => {
+        t[0] = 0;
+      },
+      ac.signal,
+    );
+    KEY_MOD_TRACKERS.set(doc, (tracker = t));
+  }
+  tracker[1]++;
+  let released = false;
+  return [
+    () => tracker[0],
+    () => {
+      if (!released && (released = true) && --tracker[1] <= 0) {
+        tracker[2].abort();
+        KEY_MOD_TRACKERS.delete(doc);
+      }
+    },
+  ];
 }
 
 /** Tracks document-wide active touch count so Safari GestureEvent rejects touches anywhere in the subtree. */
@@ -157,17 +197,13 @@ export function isAssistiveClick(
  * `contenteditable="false"` islands, `plaintext-only`, and `inherit`.
  */
 export function isEditableElement(target: EventTarget | null | undefined): boolean {
-  let cur = resolveElement(target);
-  while (cur) {
+  for (let cur = resolveElement(target); cur; cur = flatParent(cur)) {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test(cur.tagName)) return true;
     const attr = cur.getAttribute?.('contenteditable');
     if (attr != null) {
       if (/^false$/i.test(attr)) return false;
       if (/^(|true|plaintext-only)$/i.test(attr)) return true;
-    } else if ((cur as HTMLElement).isContentEditable) {
-      return true;
-    }
-    cur = flatParent(cur);
+    } else if ((cur as HTMLElement).isContentEditable) return true;
   }
   return false;
 }
@@ -190,4 +226,15 @@ export function normalizeWritingMode(raw: string | null | undefined): WritingMod
   if (/^(horizontal-tb|vertical-rl|vertical-lr|sideways-rl|sideways-lr)$/.test(mode)) return mode as WritingMode;
   if (mode === 'tb' || mode === 'tb-rl') return 'vertical-rl';
   return 'horizontal-tb';
+}
+
+/** Resolves effective text direction ('ltr' | 'rtl') across flat DOM / Shadow DOM [dir] attributes and computed CSS. */
+export function readTextDirection(el: Element): TextDirection {
+  const computed = el.ownerDocument?.defaultView?.getComputedStyle?.(el).direction;
+  if (computed === 'rtl') return 'rtl';
+  for (let cur: Element | null = el; cur; cur = flatParent(cur)) {
+    const d = cur.getAttribute?.('dir')?.toLowerCase();
+    if (d === 'rtl' || d === 'ltr') return d;
+  }
+  return 'ltr';
 }

@@ -3,10 +3,10 @@ import { projectLogicalAxes } from '@gestures/core/geometry';
 import type { AttachPlugin } from '../attach.js';
 import { observeDevicePixelRatio } from '../motion.js';
 import { tagPlugin } from '../plugin-util.js';
-import { getElementState, normalizeWritingMode } from '../sensor-state.js';
+import { getElementState, normalizeWritingMode, readTextDirection } from '../sensor-state.js';
 
 /**
- * Tracks ResizeObserver bounds, visualViewport.scale, initial writing-mode/direction,
+ * Tracks ResizeObserver bounds, visualViewport.scale, writing-mode/direction,
  * DPR transitions, `<video>` intrinsic resizes, and cold-boundary projector
  * syncing with zero pointermove, wheel, or scroll-tick reflows.
  */
@@ -16,12 +16,10 @@ export function viewportMetricsPlugin(): AttachPlugin {
     const win = doc.defaultView;
     const elState = getElementState(ctx.target);
     let writingMode: WritingMode = 'horizontal-tb';
-    let direction: TextDirection = 'ltr';
     if (win && typeof win.getComputedStyle === 'function') {
-      const computed = win.getComputedStyle(ctx.target);
-      writingMode = normalizeWritingMode(computed.writingMode);
-      direction = computed.direction === 'rtl' ? 'rtl' : 'ltr';
+      writingMode = normalizeWritingMode(win.getComputedStyle(ctx.target).writingMode);
     }
+    const direction: TextDirection = readTextDirection(ctx.target);
     const usesViewportCoords = () => !elState.projector || elState.projector.id === 'viewport';
     const syncBoundsOrigin = () => {
       if (usesViewportCoords()) {

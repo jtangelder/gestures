@@ -53,7 +53,7 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
     el.remove();
   });
 
-  it('T02: purges ONLY stale primary contact of same pointerType on new primary down (preserves finger-walking)', () => {
+  it('T02 & CB-10: preserves non-primary finger-walking and purges all leaked touches of same deviceKind on fresh primary down', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -62,15 +62,18 @@ describe('DocumentDispatcher & BrowserPointerSensor (Task 11: T01–T09, T12, T3
       if (f.kind === 'direct') frames.push(f);
     }, ac.signal);
 
-    // Finger 1 (primary) down, Finger 2 (non-primary) down
+    // Real finger-walk: Finger 1 (primary) down, Finger 2 (non-primary) down, Finger 1 lifts cleanly, Finger 3 (non-primary) joins #2
     el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 1, isPrimary: true, clientX: 10, clientY: 10 }));
     el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 2, isPrimary: false, clientX: 50, clientY: 10 }));
-    expect(frames.at(-1)?.active).toHaveLength(2);
+    document.dispatchEvent(makePointerEvent('pointerup', { pointerId: 1, isPrimary: true, clientX: 10, clientY: 10, buttons: 0 }));
+    el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 3, isPrimary: false, clientX: 90, clientY: 10 }));
+    expect(frames.at(-1)?.active.map((c) => c.pointerId).sort()).toEqual([2, 3]);
 
-    // Finger 1 leaks (no pointerup!), Finger 3 lands as new primary -> purges ONLY leaked primary #1, preserves #2!
-    el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 3, isPrimary: true, clientX: 90, clientY: 10 }));
-    const activeIds = frames.at(-1)?.active.map((c) => c.pointerId).sort();
-    expect(activeIds).toEqual([2, 3]);
+    // Both non-primary #2 and #3 leak without pointerup; pen contact #10 is active; fresh touch #4 (isPrimary: true) lands
+    // -> must reap BOTH leaked touches (#2 and #3) while keeping active pen #10 untouched!
+    el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 10, pointerType: 'pen', isPrimary: true, clientX: 30, clientY: 30 }));
+    el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 70, clientY: 10 }));
+    expect(frames.at(-1)?.active.map((c) => `${c.deviceKind}:${c.pointerId}`).sort()).toEqual(['pen:10', 'touch:4']);
 
     ac.abort();
     el.remove();

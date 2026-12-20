@@ -78,9 +78,15 @@ export function forceTouchSensor(): Sensor<Element> {
         releaseAc = new AbortController();
         const sig = releaseAc.signal;
         if (win && typeof win.addEventListener === 'function') {
-          win.addEventListener('pointerup', (ev) => finish('end', ev), { passive: true, signal: sig });
-          win.addEventListener('mouseup', (ev) => finish('end', ev), { passive: true, signal: sig });
-          win.addEventListener('pointercancel', (ev) => finish('cancel', ev), { passive: true, signal: sig });
+          const onEnd = (ev: Event) => {
+            if (!sessionTrusted || ev.isTrusted) finish('end', ev);
+          };
+          const onCancel = (ev: Event) => {
+            if (!sessionTrusted || ev.isTrusted) finish('cancel', ev);
+          };
+          win.addEventListener('pointerup', onEnd, { passive: true, signal: sig });
+          win.addEventListener('mouseup', onEnd, { passive: true, signal: sig });
+          win.addEventListener('pointercancel', onCancel, { passive: true, signal: sig });
         }
         bindPageVisibilityCancel(doc, (ev) => finish('cancel', ev), sig);
       };
@@ -89,6 +95,7 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcewillbegin',
         (ev) => {
           const me = ev as WebKitForceEvent;
+          if (!active) elState.projector?.sync?.();
           if (
             typeof me.clientX === 'number' &&
             typeof me.clientY === 'number' &&
@@ -105,10 +112,14 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcechanged',
         (raw) => {
           const ev = raw as WebKitForceEvent;
+          if (active && sessionTrusted && !ev.isTrusted) return;
           // Ignore bogus zero-force spikes while primary button remains pressed
           if ((ev.webkitForce ?? 0) === 0 && (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
           const phase = active ? 'move' : 'start';
-          if (!active) sessionTrusted = ev.isTrusted;
+          if (!active) {
+            elState.projector?.sync?.();
+            sessionTrusted = ev.isTrusted;
+          }
           if (!emit(phase, ev)) return;
           if (!active) {
             active = true;
@@ -122,7 +133,11 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcedown',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          if (!active) sessionTrusted = ev.isTrusted;
+          if (active && sessionTrusted && !ev.isTrusted) return;
+          if (!active) {
+            elState.projector?.sync?.();
+            sessionTrusted = ev.isTrusted;
+          }
           if (!emit(active ? 'move' : 'start', ev)) return;
           if (!active) {
             active = true;
@@ -136,6 +151,7 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforceup',
         (raw) => {
           const ev = raw as WebKitForceEvent;
+          if (active && sessionTrusted && !ev.isTrusted) return;
           const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
           // Ignore bogus webkitForce === 0 spike on MouseForceUp while primary button stays held!
           if ((ev.webkitForce ?? 0) === 0 && primaryHeld) return;

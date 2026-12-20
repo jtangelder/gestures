@@ -5,6 +5,7 @@ import {
   getElementState,
   isAssistiveClick,
   isEditableElement,
+  readTextDirection,
   resolveElement,
 } from '../sensor-state.js';
 
@@ -249,10 +250,10 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
 
             const isSlider = target.getAttribute('role') === 'slider';
             const isVerticalSlider = isSlider && target.getAttribute('aria-orientation') === 'vertical';
-            const dirAttr =
-              target.getAttribute('dir') ??
-              (typeof target.closest === 'function' ? target.closest('[dir]')?.getAttribute('dir') : null);
-            const rtlSign = isSlider && !isVerticalSlider && dirAttr?.toLowerCase() === 'rtl' ? -1 : 1;
+            const isHorizSlider = isSlider && !isVerticalSlider;
+            // In RTL horizontal sliders, max is on the physical left (-X): semantic increase (ArrowUp / PageUp) moves -X,
+            // while physical ArrowLeft (-X = increase) and ArrowRight (+X = decrease) keep physical screen sign so projectLogicalAxes projects them once.
+            const increaseSign = isHorizSlider && readTextDirection(target) === 'rtl' ? -1 : 1;
 
             const pageStep = stepPx * shiftMult;
             const step = ev.shiftKey ? pageStep : stepPx;
@@ -261,27 +262,31 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
 
             switch (ev.key) {
               case 'ArrowLeft':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: -step * rtlSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = (isSlider && !isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanX));
+                frame = { kind: 'semantic', action: 'nudge', deltaX: -step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = isHorizSlider || sessionClaims((p) => Boolean(p.claimPanX));
                 break;
               case 'ArrowRight':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: step * rtlSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = (isSlider && !isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanX));
+                frame = { kind: 'semantic', action: 'nudge', deltaX: step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = isHorizSlider || sessionClaims((p) => Boolean(p.claimPanX));
                 break;
               case 'ArrowUp':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = (isSlider && isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanY));
+                frame = isHorizSlider
+                  ? { kind: 'semantic', action: 'nudge', deltaX: step * increaseSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
+                  : { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanY));
                 break;
               case 'ArrowDown':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = (isSlider && isVerticalSlider) || sessionClaims((p) => Boolean(p.claimPanY));
+                frame = isHorizSlider
+                  ? { kind: 'semantic', action: 'nudge', deltaX: -step * increaseSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
+                  : { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanY));
                 break;
               case 'PageUp':
                 if (isSlider) {
                   frame = {
                     kind: 'semantic',
                     action: 'nudge',
-                    deltaX: isVerticalSlider ? 0 : pageStep,
+                    deltaX: isVerticalSlider ? 0 : pageStep * increaseSign,
                     deltaY: isVerticalSlider ? -pageStep : 0,
                     timeStamp: ev.timeStamp,
                     isTrusted: ev.isTrusted,
@@ -293,7 +298,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
                   frame = {
                     kind: 'semantic',
                     action: 'nudge',
-                    deltaX: isVerticalSlider ? 0 : -pageStep,
+                    deltaX: isVerticalSlider ? 0 : -pageStep * increaseSign,
                     deltaY: isVerticalSlider ? pageStep : 0,
                     timeStamp: ev.timeStamp,
                     isTrusted: ev.isTrusted,

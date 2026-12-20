@@ -72,6 +72,7 @@ export class DocumentCoordinator {
     if (!rec.states.has(id)) rec.states.set(id, 'observing');
   }
 
+  /** Low-level capture barrier blocking competing claims on `epoch` until `releaseBarrier` (cancels blocked `coordinatorPlugin` surfaces). */
   registerBarrier(epoch: ContactEpoch, id: SurfaceId): void {
     const rec = this.#ensureEpoch(epoch);
     rec.barriers.add(id);

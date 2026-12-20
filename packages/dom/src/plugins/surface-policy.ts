@@ -26,7 +26,10 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       touchActionMode: activeMode,
     });
     ctx.session.updateOptions({
-      onPolicyChange: (policy) => lease.update(policy, { touchActionMode: activeMode }),
+      onPolicyChange: (policy) => {
+        lease.update(policy, { touchActionMode: activeMode });
+        elState.sync?.forEach((fn) => fn());
+      },
     });
 
     // One-shot post-drag desktop mouse click suppressor (preserves keyboard & AT clicks, auto-disarms next macrotask)
