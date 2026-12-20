@@ -498,4 +498,80 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     expect(el.style.getPropertyValue('touch-action')).toBe('');
     el.remove();
   });
+
+  it('treats handle.update() as a safe no-op on a pre-aborted AbortSignal handle', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const ac = new AbortController();
+    ac.abort();
+
+    const handle = attach(el, {
+      gestures: [pan({ axis: 'x' })],
+      signal: ac.signal,
+    });
+
+    expect(() => handle.update({ gestures: [pan({ axis: 'both' })], touchActionMode: 'none' })).not.toThrow();
+    expect(handle.trigger({ action: 'tap' })).toBe(false);
+    expect(() => handle.adopt()).not.toThrow();
+    expect(() => handle.dispose()).not.toThrow();
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+    el.remove();
+  });
+
+  it('does not run plugin update wrappers when handle.update() is called after dispose()', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    let pluginUpdates = 0;
+    const spyPlugin: AttachPlugin = (ctx) => {
+      const nextUpdate = ctx.update;
+      ctx.update = (patch) => {
+        pluginUpdates++;
+        nextUpdate(patch);
+      };
+    };
+
+    const handle = attachSurface(el, {
+      plugins: [spyPlugin],
+      gestures: [pan({ axis: 'x' })],
+    });
+
+    const rectSpy = vi.spyOn(el, 'getBoundingClientRect');
+    handle.dispose();
+    rectSpy.mockClear();
+
+    handle.update({ gestures: [pan({ axis: 'both' })], projector: undefined, touchActionMode: 'none' });
+    expect(pluginUpdates).toBe(0);
+    expect(rectSpy).not.toHaveBeenCalled();
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+    el.remove();
+  });
+
+  it('does not re-apply touch-action or run trailing plugin work if handle.update() triggers re-entrant dispose()', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const handle = attach(el, {
+      gestures: [
+        pan({
+          axis: 'x',
+          slopPx: 5,
+          onCancel: () => handle.dispose(),
+        }),
+      ],
+    });
+
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    // Start an active drag so a topology-changing update cancels the active pan and triggers handle.dispose()
+    el.dispatchEvent(pe('pointerdown', 10, 10, 0));
+    document.dispatchEvent(pe('pointermove', 30, 10, 16));
+    expect(handle.session.isActive).toBe(true);
+
+    handle.update({ gestures: [pan({ axis: 'both' }), tap()] });
+    expect(handle.isDisposed).toBe(true);
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+    el.remove();
+  });
 });
+

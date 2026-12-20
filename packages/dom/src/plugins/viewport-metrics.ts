@@ -107,7 +107,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
     const nextUpdate = ctx.update;
     ctx.update = (patch) => {
       nextUpdate(patch);
-      if ('projector' in patch) syncBoundsOrigin();
+      if (!ctx.signal.aborted && 'projector' in patch) syncBoundsOrigin();
     };
 
     let resizeObserver: ResizeObserver | null = null;

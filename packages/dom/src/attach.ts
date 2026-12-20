@@ -154,6 +154,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   const notifySensors = () => elState.sync?.forEach((fn) => fn());
 
   const syncTouch = () => {
+    if (disposed) return;
     syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');
     notifySensors();
   };
@@ -177,18 +178,23 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     return session.dispatch(frame);
   };
 
+  const baseEmit = (snapshot: GestureSnapshot): void => {
+    userOnEmit?.(snapshot);
+  };
+
   const baseUpdate = (patch: UpdateAttachOptions) => {
     if (disposed) return;
     if ('onEmit' in patch) userOnEmit = patch.onEmit;
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
     if ('projector' in patch) setProjector(patch.projector);
     if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
+    if (disposed) return;
     if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     syncTouch();
   };
 
   // Middleware pipeline object: plugins wrap dispatch / emit / update cleanly in place
-  const ctx = {
+  const ctx: AttachPluginContext = {
     target,
     session,
     get signal() {
@@ -200,13 +206,16 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     claimTouchActionOwnership() {
       touchActionOwnedByPlugin = true;
     },
-  } as AttachPluginContext;
+    dispatch: baseDispatch,
+    emit: baseEmit,
+    update: baseUpdate,
+  };
 
   const bindRealm = () => {
     bindingController = new AbortController();
     touchActionOwnedByPlugin = false;
     ctx.dispatch = baseDispatch;
-    ctx.emit = (snapshot) => userOnEmit?.(snapshot);
+    ctx.emit = baseEmit;
     ctx.update = baseUpdate;
     setProjector(activeProjector);
 
@@ -227,6 +236,11 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
     bindRealm();
     options.signal?.addEventListener('abort', dispose, { once: true });
+  }
+
+  function update(patch: UpdateAttachOptions): void {
+    if (disposed) return;
+    ctx.update(patch);
   }
 
   function trigger(
@@ -268,6 +282,9 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     notifySensors();
     setProjector();
     session.dispose();
+    ctx.dispatch = baseDispatch;
+    ctx.emit = baseEmit;
+    ctx.update = baseUpdate;
   }
 
   return {
@@ -276,7 +293,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     get isDisposed() {
       return disposed;
     },
-    update: (patch) => ctx.update(patch),
+    update,
     trigger,
     adopt,
     dispose,
