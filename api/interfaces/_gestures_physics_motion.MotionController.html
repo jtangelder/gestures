@@ -13,7 +13,7 @@
 <h1>Interface MotionController</h1></div>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">MotionController</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#explicit_reduced_motion_tag">&quot;[EXPLICIT_REDUCED_MOTION_TAG]&quot;</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#motion_controller_tag">&quot;[MOTION_CONTROLLER_TAG]&quot;</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">true</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#state">state</a><span class="tsd-signature-symbol">:</span> <a href="_gestures_physics_motion.MotionState.html" class="tsd-signature-type tsd-kind-interface">MotionState</a><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#animateto-1">animateTo</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">target</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="_gestures_physics_motion.MotionPose.html" class="tsd-signature-type tsd-kind-interface">MotionPose</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">velocity</span><span class="tsd-signature-symbol">?:</span> <a href="_gestures_physics_motion.MotionVelocity.html" class="tsd-signature-type tsd-kind-interface">MotionVelocity</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#dispose-1">dispose</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#fling-1">fling</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">velocity</span><span class="tsd-signature-symbol">:</span> <a href="_gestures_physics_motion.MotionVelocity.html" class="tsd-signature-type tsd-kind-interface">MotionVelocity</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#grab-1">grab</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#jumpto-1">jumpTo</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">target</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="_gestures_physics_motion.MotionPose.html" class="tsd-signature-type tsd-kind-interface">MotionPose</a><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#move-1">move</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">delta</span><span class="tsd-signature-symbol">:</span> <a href="_gestures_physics_motion.MotionDelta.html" class="tsd-signature-type tsd-kind-interface">MotionDelta</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#release-1">release</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">velocity</span><span class="tsd-signature-symbol">?:</span> <a href="_gestures_physics_motion.MotionVelocity.html" class="tsd-signature-type tsd-kind-interface">MotionVelocity</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#stop-1">stop</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#updateoptions-1">updateOptions</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">options</span><span class="tsd-signature-symbol">:</span> <a href="_gestures_physics_motion.MotionOptions.html" class="tsd-signature-type tsd-kind-interface">MotionOptions</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#zoomto-1">zoomTo</a><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">scale</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">focal</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">x</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">y</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">origin</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">x</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">y</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span> <span class="tsd-signature-symbol">}</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L111">packages/physics/src/motion-controller.ts:111</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L111">packages/physics/src/motion-controller.ts:111</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -45,17 +45,17 @@
 <h3 class="tsd-anchor-link" id="explicit_reduced_motion_tag"><code class="tsd-tag">Optional</code> <code class="tsd-tag">Readonly</code><span>[<wbr/>EXPLICIT_<wbr/>REDUCED_<wbr/>MOTION_<wbr/>TAG]</span><a href="#explicit_reduced_motion_tag" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">&quot;[EXPLICIT_REDUCED_MOTION_TAG]&quot;</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L113">packages/physics/src/motion-controller.ts:113</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L113">packages/physics/src/motion-controller.ts:113</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="motion_controller_tag"><code class="tsd-tag">Readonly</code><span>[<wbr/>MOTION_<wbr/>CONTROLLER_<wbr/>TAG]</span><a href="#motion_controller_tag" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">&quot;[MOTION_CONTROLLER_TAG]&quot;</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">true</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L112">packages/physics/src/motion-controller.ts:112</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L112">packages/physics/src/motion-controller.ts:112</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="state"><code class="tsd-tag">Readonly</code><span>state</span><a href="#state" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">state</span><span class="tsd-signature-symbol">:</span> <a href="_gestures_physics_motion.MotionState.html" class="tsd-signature-type tsd-kind-interface">MotionState</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L114">packages/physics/src/motion-controller.ts:114</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L114">packages/physics/src/motion-controller.ts:114</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -72,7 +72,7 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">velocity</span>: <a href="_gestures_physics_motion.MotionVelocity.html" class="tsd-signature-type tsd-kind-interface">MotionVelocity</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L119">packages/physics/src/motion-controller.ts:119</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L119">packages/physics/src/motion-controller.ts:119</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="dispose"><span>dispose</span><a href="#dispose" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -81,7 +81,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L129">packages/physics/src/motion-controller.ts:129</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L129">packages/physics/src/motion-controller.ts:129</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="fling"><span>fling</span><a href="#fling" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -94,7 +94,7 @@
 <li><span><span class="tsd-kind-parameter">velocity</span>: <a href="_gestures_physics_motion.MotionVelocity.html" class="tsd-signature-type tsd-kind-interface">MotionVelocity</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L118">packages/physics/src/motion-controller.ts:118</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L118">packages/physics/src/motion-controller.ts:118</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="grab"><span>grab</span><a href="#grab" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -103,7 +103,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L115">packages/physics/src/motion-controller.ts:115</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L115">packages/physics/src/motion-controller.ts:115</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="jumpto"><span>jump<wbr/>To</span><a href="#jumpto" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -116,7 +116,7 @@
 <li><span><span class="tsd-kind-parameter">target</span>: <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="_gestures_physics_motion.MotionPose.html" class="tsd-signature-type tsd-kind-interface">MotionPose</a><span class="tsd-signature-symbol">&gt;</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L126">packages/physics/src/motion-controller.ts:126</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L126">packages/physics/src/motion-controller.ts:126</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="move"><span>move</span><a href="#move" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -129,7 +129,7 @@
 <li><span><span class="tsd-kind-parameter">delta</span>: <a href="_gestures_physics_motion.MotionDelta.html" class="tsd-signature-type tsd-kind-interface">MotionDelta</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L116">packages/physics/src/motion-controller.ts:116</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L116">packages/physics/src/motion-controller.ts:116</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="release"><span>release</span><a href="#release" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -142,7 +142,7 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">velocity</span>: <a href="_gestures_physics_motion.MotionVelocity.html" class="tsd-signature-type tsd-kind-interface">MotionVelocity</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L117">packages/physics/src/motion-controller.ts:117</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L117">packages/physics/src/motion-controller.ts:117</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="stop"><span>stop</span><a href="#stop" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -151,7 +151,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L128">packages/physics/src/motion-controller.ts:128</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L128">packages/physics/src/motion-controller.ts:128</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="updateoptions"><span>update<wbr/>Options</span><a href="#updateoptions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -164,7 +164,7 @@
 <li><span><span class="tsd-kind-parameter">options</span>: <a href="_gestures_physics_motion.MotionOptions.html" class="tsd-signature-type tsd-kind-interface">MotionOptions</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L127">packages/physics/src/motion-controller.ts:127</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L127">packages/physics/src/motion-controller.ts:127</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="zoomto"><span>zoom<wbr/>To</span><a href="#zoomto" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -181,7 +181,7 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">origin</span>: <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">x</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">;</span> <span class="tsd-kind-property">y</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span> <span class="tsd-signature-symbol">}</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/321bc6f13431729fd15cc0d5462b325e1830f92c/packages/physics/src/motion-controller.ts#L121">packages/physics/src/motion-controller.ts:121</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/73f0bc0a15f8712095e1ac71287d9fb2d3cee967/packages/physics/src/motion-controller.ts#L121">packages/physics/src/motion-controller.ts:121</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
