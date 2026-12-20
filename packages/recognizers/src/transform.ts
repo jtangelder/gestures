@@ -11,9 +11,12 @@ import type {
   RecognizerContext,
   RecognizerResult,
   SurfacePolicyRequirements,
+  VelocityEstimate,
+  VelocityStrategy,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
+import { defaultSlop, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
 
 export interface TransformState {
   readonly x: number;
@@ -30,6 +33,9 @@ export interface TransformPayload extends TransformState {
   readonly deltaY: number;
   readonly deltaScale: number;
   readonly deltaRotationRad: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly speed: number;
   readonly focalX: number;
   readonly focalY: number;
   readonly pointers: number;
@@ -60,6 +66,10 @@ export interface TransformOptions {
   readonly allowRotate?: boolean;
   readonly allowSinglePointerPan?: boolean;
   readonly minSpanPx?: number;
+  /** Direct-pointer activation slop in CSS px (default: per-device 4 mouse / 6 pen / 10 touch). */
+  readonly slopPx?: number;
+  readonly scaleSlop?: number;
+  readonly velocityStrategy?: VelocityStrategy;
   /** Allowed mouse button indices for single-pointer pan (default: [0] primary only). */
   readonly buttons?: readonly number[];
   /** Allow macOS Ctrl + Left-Drag to pan (default: false). */
@@ -76,6 +86,8 @@ export interface TransformOptions {
 }
 
 const RAD_TO_DEG = 180 / Math.PI;
+const DEG_TO_RAD = Math.PI / 180;
+const ZERO_VEL: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
 const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
 
 /** Unified 2D affine pan+pinch+rotate camera manipulator with pre-clamped focal math (zero zoom-limit drift). */
@@ -83,6 +95,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   const { id, explicitId } = makeRecognizerId('transform', options.id);
   let cfg: TransformOptions = { ...options };
   const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
+  const makeVel = (strategy?: VelocityStrategy) =>
+    new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
+  let vel = makeVel(cfg.velocityStrategy);
 
   let camX = finiteOr(cfg.initial?.x, 0);
   let camY = finiteOr(cfg.initial?.y, 0);
@@ -91,6 +106,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
 
   let activeMode: 'none' | 'direct' | 'indirect' = 'none';
   let geomSeeded = false;
+  let slopBypassed = false;
+  let startSpan = 0;
+  let indX = 0;
+  let indY = 0;
+  let lastWheelTime = 0;
   let lastFX = 0;
   let lastFY = 0;
   let originX = 0;
@@ -158,8 +178,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
 
   const resetGesture = () => {
     geom.reset();
+    vel.reset();
     activeMode = 'none';
     geomSeeded = false;
+    slopBypassed = false;
+    startSpan = indX = indY = lastWheelTime = 0;
     lastModifiers = 0;
     streamTrusted = true;
   };
@@ -177,6 +200,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     modality: TransformPayload['modality'],
     timeStamp: number,
     isTrusted: boolean,
+    v: VelocityEstimate = ZERO_VEL,
     boundary?: 'min' | 'max',
   ): TransformPayload => ({
     x: camX,
@@ -188,6 +212,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     deltaY: dy,
     deltaScale: dScale,
     deltaRotationRad: dRot,
+    vx: v.vx,
+    vy: v.vy,
+    speed: v.speed,
     focalX: fx,
     focalY: fy,
     pointers,
@@ -223,7 +250,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...(next as TransformOptions) };
+      const nextCfg: TransformOptions = { ...(next as TransformOptions) };
+      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
+      cfg = nextCfg;
       geom.setMinSpanPx(cfg.minSpanPx ?? 16);
     },
     shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {
@@ -236,10 +265,14 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     },
     onActivate(seed: ActivationSeed) {
       resetGesture();
+      slopBypassed = true;
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
       if (seed.activeContacts.length >= minPtrs) {
-        geom.update(seed.activeContacts);
+        const snap = geom.update(seed.activeContacts);
         geomSeeded = true;
+        startSpan = snap.span;
+        deviceKind = seed.activeContacts[0]?.deviceKind ?? 'touch';
+        vel.addSample(seed.timeStamp, snap.totalX, snap.totalY);
         streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
       }
     },
@@ -249,8 +282,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (cfg.acceptSemantic === false) return holdState();
         if (activeMode === 'none') syncExternalState();
         resolveOrigin(ctx);
-        const cx = ctx.metrics.width * 0.5;
-        const cy = ctx.metrics.height * 0.5;
+        const cx = (ctx.metrics.originX ?? 0) + ctx.metrics.width * 0.5;
+        const cy = (ctx.metrics.originY ?? 0) + ctx.metrics.height * 0.5;
         const defaultFX = typeof cfg.origin === 'object' && cfg.origin !== null ? originX : cx;
         const defaultFY = typeof cfg.origin === 'object' && cfg.origin !== null ? originY : cy;
         if (frame.action === 'nudge') {
@@ -258,7 +291,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           camY += frame.deltaY;
           return {
             state: 'changed',
-            payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, defaultFX, defaultFY, 0, 'semantic', frame.timeStamp, frame.isTrusted, frame.boundary),
+            payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, defaultFX, defaultFY, 0, 'semantic', frame.timeStamp, frame.isTrusted, ZERO_VEL, frame.boundary),
           };
         }
         if (frame.action === 'zoom') {
@@ -284,9 +317,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             resetGesture();
             return { state: 'cancelled' };
           }
+          vel.endSample(frame.timeStamp);
+          const v = vel.compute(frame.timeStamp);
           const fx = 'x' in frame ? frame.x : 0;
           const fy = 'y' in frame ? frame.y : 0;
-          const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted);
+          const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
           resetGesture();
           return { state: 'ended', payload };
         }
@@ -311,13 +346,20 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (frame.modality === 'scroll' && wheelAllowed) {
           if (frame.isMomentum && !cfg.acceptMomentum) {
             if (activeMode === 'indirect') {
-              const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted);
+              vel.endSample(frame.timeStamp);
+              const v = vel.compute(frame.timeStamp);
+              const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
               resetGesture();
               return { state: 'ended', payload };
             }
             return { state: 'idle' };
           }
           if (first && frame.deltaX === 0 && frame.deltaY === 0) return { state: 'idle' };
+          if (first || frame.timeStamp - lastWheelTime > 160) {
+            vel.reset();
+            indX = indY = 0;
+          }
+          lastWheelTime = frame.timeStamp;
           if (first) syncExternalState();
           streamTrusted = streamTrusted && frame.isTrusted;
           activeMode = 'indirect';
@@ -325,9 +367,12 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           const dy = -frame.deltaY;
           camX += dx;
           camY += dy;
+          indX += dx;
+          indY += dy;
+          vel.addSample(frame.timeStamp, indX, indY);
           return {
             state: first ? 'began' : 'changed',
-            payload: makePayload(dx, dy, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
+            payload: makePayload(dx, dy, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted, vel.compute(frame.timeStamp)),
           };
         }
         return holdState();
@@ -341,11 +386,18 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
           return { state: activeMode === 'direct' ? 'unchanged' : 'failed' };
         }
+        if (activeMode === 'none' && frame.active.length === frame.changed.length) resetGesture();
         if (frame.active.length >= minPtrs) {
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           deviceKind = frame.active[0]?.deviceKind ?? 'touch';
-          geom.update(frame.active);
-          geomSeeded = true;
+          const snap = geom.update(frame.active);
+          if (!geomSeeded) {
+            geomSeeded = true;
+            startSpan = snap.span;
+            vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
+          } else if (frame.active.length >= 2 && startSpan === 0) {
+            startSpan = snap.span;
+          }
         }
         return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
       }
@@ -354,26 +406,53 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (frame.active.length < minPtrs) return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
+        const p0 = frame.active[0];
+        feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
         if (!geomSeeded) {
           geomSeeded = true;
+          startSpan = snap.span;
           return { state: 'possible' };
         }
+        const minSpan = cfg.minSpanPx ?? 16;
+        if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
+
         const first = activeMode === 'none';
-        if (first) syncExternalState();
-        // Derive previous focal from MultiTouchGeometry's rebase-safe delta so contact join/lift/chord never jumps centroid
-        const pFX = snap.centroidX - snap.deltaX;
-        const pFY = snap.centroidY - snap.deltaY;
+        if (first) {
+          if (cfg.slopPx !== 0 && !slopBypassed) {
+            const vis = Math.max(1, ctx.metrics.visualScale);
+            const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
+            const panReady = Math.hypot(snap.totalX, snap.totalY) >= panSlop;
+            let multiReady = false;
+            if (frame.active.length >= 2) {
+              const pinchSlop = (cfg.slopPx ?? 8) / vis;
+              const sSlop = cfg.scaleSlop ?? 0.05;
+              const pinchReady = Math.abs(snap.span - startSpan) >= pinchSlop && Math.abs(snap.rmsScale - 1) >= sSlop;
+              const radius = Math.max(snap.span * 0.5, 1);
+              const rotLimit = Math.min(45 * DEG_TO_RAD, Math.max(6 * DEG_TO_RAD, 12 / vis / radius));
+              const rotReady = cfg.allowRotate !== false && Math.abs(snap.rotationRad) >= rotLimit;
+              multiReady = pinchReady || rotReady;
+            }
+            if (!panReady && !multiReady) return { state: 'possible' };
+          }
+          syncExternalState();
+        }
+        // Derive previous focal from MultiTouchGeometry's rebase-safe total/delta so contact join/lift/chord never jumps centroid
+        const pFX = first ? snap.centroidX - snap.totalX : snap.centroidX - snap.deltaX;
+        const pFY = first ? snap.centroidY - snap.totalY : snap.centroidY - snap.deltaY;
+        const dScale = first ? snap.rmsScale : snap.deltaRmsScale;
+        const dRot = first ? snap.rotationRad : snap.deltaRotationRad;
         resolveOrigin(ctx);
-        const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, snap.deltaRmsScale, snap.deltaRotationRad, originX, originY);
+        const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, dScale, dRot, originX, originY);
         lastFX = snap.centroidX;
         lastFY = snap.centroidY;
         activeMode = 'direct';
         if (first) {
           for (const c of frame.active) ctx.requestCapture(c.epoch);
         }
+        const v = vel.compute(frame.timeStamp, deviceKind === 'mouse');
         return {
           state: first ? 'began' : 'changed',
-          payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, snap.centroidX, snap.centroidY, frame.active.length, 'direct', frame.timeStamp, streamTrusted),
+          payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, snap.centroidX, snap.centroidY, frame.active.length, 'direct', frame.timeStamp, streamTrusted, v),
         };
       }
 
@@ -386,6 +465,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         }
         const wasActive = activeMode === 'direct';
         if (frame.phase === 'up' && wasActive) {
+          const isMouse = deviceKind === 'mouse';
+          vel.endSample(frame.timeStamp, isMouse);
+          const v = vel.compute(frame.timeStamp, isMouse);
           const payload = makePayload(
             0,
             0,
@@ -397,6 +479,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             'direct',
             frame.timeStamp,
             streamTrusted && isDirectFrameTrusted(frame),
+            v,
           );
           resetGesture();
           return { state: 'ended', payload };

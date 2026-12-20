@@ -138,8 +138,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
             payload: makePayload(
               lastRot,
               dRot,
-              frame.x ?? ctx.metrics.width * 0.5,
-              frame.y ?? ctx.metrics.height * 0.5,
+              frame.x ?? (ctx.metrics.originX ?? 0) + ctx.metrics.width * 0.5,
+              frame.y ?? (ctx.metrics.originY ?? 0) + ctx.metrics.height * 0.5,
               0,
               'semantic',
               frame.timeStamp,

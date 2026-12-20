@@ -1,6 +1,5 @@
 import type {
   DeviceKind,
-  DirectContact,
   GestureEmitState,
   InputFrame,
   ModifierMask,
@@ -81,16 +80,13 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       if (durTimer !== undefined) ctx.cancelTimer(durTimer);
       if (itiTimer !== undefined) ctx.cancelTimer(itiTimer);
     }
-    durTimer = undefined;
-    itiTimer = undefined;
+    durTimer = itiTimer = undefined;
   };
 
   const reset = (ctx?: RecognizerContext) => {
     clearTimers(ctx);
-    tapCount = 0;
-    downActive = false;
-    pendingInterCheck = false;
-    downTime = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
+    tapCount = downTime = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
+    downActive = pendingInterCheck = false;
     lastUpTime = -Infinity;
     streamTrusted = true;
     downByEpoch.clear();
@@ -101,9 +97,6 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     return { state: 'failed' };
   };
 
-  const exceedsSlop = (contacts: readonly DirectContact[], slop: number): boolean =>
-    exceedsOriginLimit(downByEpoch, contacts, slop);
-
   const idleOrPossible = (): RecognizerResult<TapPayload> => ({ state: tapCount > 0 || downActive ? 'possible' : 'idle' });
 
   return {
@@ -112,11 +105,10 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     kind: 'tap',
     get policy() {
       const ptrs = cfg.pointers ?? 1;
-      const taps = cfg.taps ?? 1;
       return {
         minContacts: ptrs,
         claimPinchZoom: ptrs > 1,
-        suppressDoubleTapZoom: taps > 1,
+        suppressDoubleTapZoom: (cfg.taps ?? 1) > 1,
       };
     },
     get handlers() {
@@ -168,15 +160,14 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const pos = centroidOf(frame.active);
         const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
-        const tooFarFromLastTap = () => Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop;
+        const tooFar = () => Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop;
         if (!downActive) {
           if (tapCount > 0) {
             if (first.deviceKind !== deviceKind) return fail(ctx);
             const iti = frame.timeStamp - lastUpTime;
-            const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
-            if (iti < minIti || iti > maxIti) return fail(ctx);
+            if (iti < (cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0)) || iti > maxIti) return fail(ctx);
             if (targetPtrs === 1 || frame.active.length === targetPtrs) {
-              if (tooFarFromLastTap()) return fail(ctx);
+              if (tooFar()) return fail(ctx);
             } else {
               pendingInterCheck = true;
             }
@@ -193,7 +184,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
           maxPtrs = Math.max(maxPtrs, frame.active.length);
           if (pendingInterCheck && frame.active.length === targetPtrs) {
             pendingInterCheck = false;
-            if (tooFarFromLastTap()) return fail(ctx);
+            if (tooFar()) return fail(ctx);
           }
         }
         lastX = pos.x;
@@ -206,21 +197,17 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         if (!downActive) return idleOrPossible();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (frame.timeStamp - downTime > maxDur) return fail(ctx);
-        const pos = centroidOf(frame.active);
         if (frame.active.length === maxPtrs) {
-          lastX = pos.x;
-          lastY = pos.y;
+          ({ x: lastX, y: lastY } = centroidOf(frame.active));
         }
-        const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
-        if (exceedsSlop(frame.active, slop)) return fail(ctx);
+        if (exceedsOriginLimit(downByEpoch, frame.active, defaultSlop(deviceKind, scale, cfg.slopPx))) return fail(ctx);
         return { state: 'possible' };
       }
 
       if (frame.phase === 'up') {
         if (!downActive) return idleOrPossible();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
-        if (exceedsSlop(frame.changed, slop)) return fail(ctx);
+        if (exceedsOriginLimit(downByEpoch, frame.changed, defaultSlop(deviceKind, scale, cfg.slopPx))) return fail(ctx);
         if (targetPtrs === 1) {
           const lifted = frame.changed[0];
           if (lifted) {

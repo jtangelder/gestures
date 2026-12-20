@@ -1022,13 +1022,18 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
               epochCounter,
             });
 
-            // Sticky-Finger Invariant: exact local point (localU, localV) stays pinned under final focal point!
+            // Sticky-Finger Invariant: sub-slop 1F touch jitter leaves camera untouched; activated strokes pin (localU, localV) under final focal point!
+            const subSlopPan =
+              stroke.kind === 'pan1f' &&
+              Math.hypot(stroke.endFocalX - stroke.startFocalX, stroke.endFocalY - stroke.startFocalY) < 10;
+            const targetFX = subSlopPan ? stroke.startFocalX : stroke.endFocalX;
+            const targetFY = subSlopPan ? stroke.startFocalY : stroke.endFocalY;
             const c1 = Math.cos(liveState.rotationRad);
             const s1 = Math.sin(liveState.rotationRad);
             const pinnedX = ox + liveState.x + (localU * c1 - localV * s1) * liveState.scale;
             const pinnedY = oy + liveState.y + (localU * s1 + localV * c1) * liveState.scale;
-            expect(Math.abs(pinnedX - stroke.endFocalX)).toBeLessThan(1e-3);
-            expect(Math.abs(pinnedY - stroke.endFocalY)).toBeLessThan(1e-3);
+            expect(Math.abs(pinnedX - targetFX)).toBeLessThan(1e-3);
+            expect(Math.abs(pinnedY - targetFY)).toBeLessThan(1e-3);
 
             // Centered pinch/rotate from rest MUST produce zero translation drift
             if (stroke.kind === 'centered_pinch_rotate') {

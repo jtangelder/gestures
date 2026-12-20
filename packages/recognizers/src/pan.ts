@@ -95,8 +95,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
   let velocity = makeVel(cfg.velocityStrategy);
 
-  let singleEpoch = -1;
-  let multiEpochs: number[] | null = null;
+  let epochs: number[] = [];
   let anchorX = 0;
   let anchorY = 0;
   let baseX = 0;
@@ -112,6 +111,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   let catchUpMax = 0;
   let lockRawX = 0;
   let lockRawY = 0;
+  let railAlong = 0;
+  let lastDirX = 0;
+  let lastDirY = 0;
   let railOffsetX = 0;
   let railOffsetY = 0;
   let prevTargetX = 0;
@@ -124,23 +126,10 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
 
-  const sameContacts = (contacts: readonly DirectContact[]): boolean => {
-    const n = contacts.length;
-    if (n === 1) return multiEpochs === null && singleEpoch === (contacts[0] as DirectContact).epoch;
-    const epochs = multiEpochs;
-    return epochs !== null && epochs.length === n && contacts.every((c) => epochs.includes(c.epoch));
-  };
-
   const updateCentroid = (contacts: readonly DirectContact[]) => {
     const center = centroidOf(contacts);
-    if (!sameContacts(contacts)) {
-      if (contacts.length === 1) {
-        singleEpoch = (contacts[0] as DirectContact).epoch;
-        multiEpochs = null;
-      } else {
-        singleEpoch = -1;
-        multiEpochs = contacts.map((c) => c.epoch);
-      }
+    if (contacts.length !== epochs.length || !contacts.every((c) => epochs.includes(c.epoch))) {
+      epochs = contacts.map((c) => c.epoch);
       baseX = rawX;
       baseY = rawY;
       anchorX = center.x;
@@ -154,8 +143,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
 
   const reset = () => {
     velocity.reset();
-    singleEpoch = -1;
-    multiEpochs = null;
+    epochs = [];
     phase = 'idle';
     lockedAxis = null;
     activeModality = null;
@@ -171,6 +159,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       catchUpMax =
       lockRawX =
       lockRawY =
+      railAlong =
+      lastDirX =
+      lastDirY =
       railOffsetX =
       railOffsetY =
       prevTargetX =
@@ -206,33 +197,38 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     boundary?: 'min' | 'max',
   ): RecognizerResult<PanPayload> => {
     const physical = Boolean(cfg.physical);
-    const [vx, vy] = projectAxis(vel.vx, vel.vy);
+    let [vx, vy] = projectAxis(vel.vx, vel.vy);
+    if (modality === 'direct' && ((lockedAxis === 'x' && vx * lastDirX < 0) || (lockedAxis === 'y' && vy * lastDirY < 0))) {
+      vx = vy = 0;
+    }
     const { writingMode, direction, reducedMotion } = ctx.metrics;
-    const payload: PanPayload = {
-      x,
-      y,
-      deltaX,
-      deltaY,
-      totalX,
-      totalY,
-      vx,
-      vy,
-      speed: Math.hypot(vx, vy),
-      lockedAxis,
-      logical: physical
-        ? { inlineHandle: deltaX, blockHandle: deltaY, inlineAdvance: -deltaX, blockAdvance: -deltaY, writingMode, direction }
-        : ctx.projectLogical(deltaX, deltaY),
-      physical,
-      reducedMotion,
-      pointers,
-      modality,
-      deviceKind: modality === 'direct' ? deviceKind : modality,
-      modifiers: frame.kind === 'semantic' || frame.kind === 'custom' ? 0 : frame.modifiers,
-      timeStamp: frame.timeStamp,
-      isTrusted,
+    return {
+      state,
+      payload: {
+        x,
+        y,
+        deltaX,
+        deltaY,
+        totalX,
+        totalY,
+        vx,
+        vy,
+        speed: Math.hypot(vx, vy),
+        lockedAxis,
+        logical: physical
+          ? { inlineHandle: deltaX, blockHandle: deltaY, inlineAdvance: -deltaX, blockAdvance: -deltaY, writingMode, direction }
+          : ctx.projectLogical(deltaX, deltaY),
+        physical,
+        reducedMotion,
+        pointers,
+        modality,
+        deviceKind: modality === 'direct' ? deviceKind : modality,
+        modifiers: 'modifiers' in frame ? frame.modifiers : 0,
+        ...(boundary !== undefined ? { boundary } : {}),
+        timeStamp: frame.timeStamp,
+        isTrusted,
+      },
     };
-    if (boundary !== undefined) (payload as { boundary?: 'min' | 'max' }).boundary = boundary;
-    return { state, payload };
   };
 
   const tryConsumeOrYield = (ctx: RecognizerContext, dx: number, dy: number): [number, number] | null => {
@@ -367,7 +363,13 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     if (frame.phase === 'move' || frame.phase === 'chord') {
       if (phase === 'idle' || frame.active.length < minPtrs) return holdState();
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const prevRX = rawX;
+      const prevRY = rawY;
       const center = updateCentroid(frame.active);
+      const dRawX = rawX - prevRX;
+      const dRawY = rawY - prevRY;
+      if (Math.abs(dRawX) >= 0.5) lastDirX = dRawX;
+      if (Math.abs(dRawY) >= 0.5) lastDirY = dRawY;
       feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
 
       const dist = Math.hypot(rawX, rawY);
@@ -386,6 +388,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
           lockedAxis = absX >= absY ? 'x' : 'y';
           lockRawX = rawX;
           lockRawY = rawY;
+          railAlong = 0;
         } else {
           lockedAxis = axis;
         }
@@ -400,16 +403,15 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         const primary = frame.active[0];
         if (primary) ctx.requestCapture(primary.epoch);
       } else if (axis === 'lock' && lockedAxis !== 'both' && cfg.breakoutDistancePx !== undefined) {
-        const dLockX = rawX - lockRawX;
-        const dLockY = rawY - lockRawY;
-        const orthogonal = lockedAxis === 'x' ? Math.abs(dLockY) : Math.abs(dLockX);
-        const along = lockedAxis === 'x' ? Math.abs(dLockX) : Math.abs(dLockY);
-        if (orthogonal >= cfg.breakoutDistancePx && orthogonal > along * TAN_BREAKOUT_ANGLE) {
-          if (lockedAxis === 'x') {
-            railOffsetY = lockRawY + Math.sign(dLockY) * cfg.breakoutDistancePx;
-          } else {
-            railOffsetX = lockRawX + Math.sign(dLockX) * cfg.breakoutDistancePx;
-          }
+        const isX = lockedAxis === 'x';
+        const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
+        railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
+        const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
+        const orthogonal = Math.abs(dLock);
+        if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
+          const off = Math.sign(dLock) * cfg.breakoutDistancePx;
+          if (isX) railOffsetY = lockRawY + off;
+          else railOffsetX = lockRawX + off;
           lockedAxis = 'both';
         }
       }

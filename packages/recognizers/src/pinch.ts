@@ -150,8 +150,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
             payload: makePayload(
               lastScale,
               factor,
-              frame.x ?? ctx.metrics.width * 0.5,
-              frame.y ?? ctx.metrics.height * 0.5,
+              frame.x ?? (ctx.metrics.originX ?? 0) + ctx.metrics.width * 0.5,
+              frame.y ?? (ctx.metrics.originY ?? 0) + ctx.metrics.height * 0.5,
               0,
               0,
               'semantic',
@@ -263,9 +263,11 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
         }
         const first = phase === 'possible';
         if (first) {
+          const minSpan = cfg.minSpanPx ?? 16;
+          if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
           const slop = (cfg.slopPx ?? 8) / Math.max(1, ctx.metrics.visualScale);
           const sSlop = cfg.scaleSlop ?? 0.05;
-          if (Math.abs(snap.span - startSpan) < slop && Math.abs(snap.rmsScale - 1) < sSlop) {
+          if (Math.abs(snap.span - startSpan) < slop || Math.abs(snap.rmsScale - 1) < sSlop) {
             return { state: 'possible' };
           }
           phase = 'active';

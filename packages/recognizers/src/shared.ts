@@ -10,18 +10,15 @@ import type { VelocityEngine } from '@gestures/core/velocity';
 let seq = 0;
 
 export function makeRecognizerId(kind: string, explicit?: string): { readonly id: RecognizerId; readonly explicitId: boolean } {
-  return explicit !== undefined
-    ? { id: asRecognizerId(explicit), explicitId: true }
-    : { id: asRecognizerId(`${kind}#${++seq}`), explicitId: false };
+  return { id: asRecognizerId(explicit ?? `${kind}#${++seq}`), explicitId: explicit !== undefined };
 }
 
 export function centroidOf(contacts: readonly DirectContact[]): { readonly x: number; readonly y: number } {
   const n = contacts.length;
-  if (n === 0) return { x: 0, y: 0 };
+  if (!n) return { x: 0, y: 0 };
   let x = 0;
   let y = 0;
-  for (let i = 0; i < n; i++) {
-    const c = contacts[i] as DirectContact;
+  for (const c of contacts) {
     x += c.x;
     y += c.y;
   }
@@ -71,18 +68,17 @@ export function feedVelocity(
     vel.reset();
     return;
   }
-  if (frame.active.length === 1 && frame.coalesced.length > 0) {
+  const coal = frame.coalesced;
+  const len = coal.length;
+  if (frame.active.length === 1 && len > 0) {
     let lastT = -Infinity;
-    const len = frame.coalesced.length;
     for (let i = 0; i < len; i++) {
-      const s = frame.coalesced[i];
-      if (!s) continue;
-      if (i === len - 1 || s.timeStamp - lastT >= 4) {
+      const s = coal[i];
+      if (s && (i === len - 1 || s.timeStamp - lastT >= 4)) {
         vel.addSample(s.timeStamp, s.x + offsetX, s.y + offsetY);
         lastT = s.timeStamp;
       }
     }
-    if (frame.timeStamp > lastT) vel.addSample(frame.timeStamp, x, y);
   } else {
     vel.addSample(frame.timeStamp, x, y);
   }

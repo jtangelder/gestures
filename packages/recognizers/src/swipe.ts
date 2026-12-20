@@ -72,6 +72,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   let frozen = false;
   let moved = false;
   let startTime = 0;
+  let freezeTime = 0;
   let startX = 0;
   let startY = 0;
   let lastX = 0;
@@ -84,7 +85,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     tracking = false;
     frozen = false;
     moved = false;
-    startTime = startX = startY = lastX = lastY = pathDist = 0;
+    startTime = freezeTime = startX = startY = lastX = lastY = pathDist = 0;
     streamTrusted = true;
     vel.reset();
   };
@@ -95,6 +96,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     frozen = false;
     moved = false;
     startTime = timeStamp;
+    freezeTime = 0;
     startX = lastX = pos.x;
     startY = lastY = pos.y;
     pathDist = 0;
@@ -185,8 +187,9 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
             lastY = up.y;
             if (!moved) vel.addSample(frame.timeStamp, up.x, up.y);
           }
-        } else {
+        } else if (!frozen) {
           frozen = true;
+          freezeTime = frame.timeStamp;
         }
         if (frame.active.length > 0) return { state: 'possible' };
 
@@ -197,8 +200,9 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
         const travelled = pathDist;
         const trusted = streamTrusted;
         const kind = deviceKind;
-        vel.endSample(frame.timeStamp, kind === 'mouse');
-        const v = vel.compute(frame.timeStamp, kind === 'mouse');
+        const evalTime = frozen ? freezeTime : frame.timeStamp;
+        vel.endSample(evalTime, kind === 'mouse');
+        const v = vel.compute(evalTime, kind === 'mouse');
         reset();
 
         const minDist = cfg.minDistancePx ?? 30;
@@ -216,9 +220,12 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
           const primaryDisp = horiz ? dx : dy;
           const perpDisp = horiz ? dy : dx;
           const primaryVel = horiz ? v.vx : v.vy;
+          const perpVel = horiz ? v.vy : v.vx;
 
           if (Math.abs(perpDisp) > Math.abs(primaryDisp) * tanMax) return { state: 'failed' };
-          if (primaryVel * primaryDisp <= 0 || Math.abs(primaryVel) < minVel) return { state: 'failed' };
+          if (primaryVel * primaryDisp <= 0 || Math.abs(primaryVel) < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) {
+            return { state: 'failed' };
+          }
           direction = horiz ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
         } else {
           const horiz = Math.abs(v.vx) >= Math.abs(v.vy);
