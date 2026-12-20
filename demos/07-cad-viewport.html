@@ -148,7 +148,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="../index.html">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>07 · 3D Turntable / CAD Viewport</h1>
+      <p class="demo-sub">Mouse-button camera controls for a 3D viewport.</p>
+      <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/07-cad-viewport.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender.</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures"><li><strong>Left-drag</strong> — orbit the model</li><li><strong>Middle-drag</strong> — pan the view</li><li><strong>Right-drag</strong> — roll the camera; a plain right-click still opens the context menu</li><li><strong>Scroll or trackpad pinch</strong> — zoom in and out</li><li><strong>Pointer Lock Fly button</strong> — capture the mouse for unlimited movement; press Esc to release</li><li><strong>Reset View button</strong> — return to the starting camera</li></ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>"use strict";
 (() => {
   // packages/core/src/types.ts
@@ -5170,93 +5204,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle, intro) {
-    container.replaceChildren();
-    const state = {};
-    window.__demoState = state;
-    const statusEl = el("div", { className: "demo-status", id: "demo-status" }, "Ready");
-    const controls = el("div", { className: "demo-controls", id: "demo-controls" });
-    const stage = el("div", { className: "demo-stage", id: "demo-stage" });
-    const logEl = el("pre", { className: "demo-log", id: "demo-log" }, "");
-    const logLines = [];
-    const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
-    const REPO = "https://github.com/jtangelder/gestures";
-    const sourceLink = demoId ? el(
-      "a",
-      {
-        className: "demo-source",
-        id: "demo-source",
-        href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
-        target: "_blank",
-        rel: "noopener noreferrer"
-      },
-      "View source on GitHub ",
-      el("span", { "aria-hidden": "true" }, "\u2197")
-    ) : null;
-    const splash = el(
-      "header",
-      { className: "demo-splash" },
-      el(
-        "div",
-        { className: "demo-wide demo-topbar" },
-        el("a", { className: "demo-brand", href: "index.html" }, "@gestures"),
-        el(
-          "nav",
-          { className: "demo-nav", "aria-label": "Primary" },
-          el("a", { className: "demo-back", href: "index.html" }, "All demos"),
-          el("a", { href: REPO, target: "_blank", rel: "noopener noreferrer" }, "GitHub \u2197")
-        )
-      ),
-      el(
-        "div",
-        { className: "demo-wide demo-hero" },
-        el("h1", {}, title),
-        el("p", { className: "demo-sub" }, subtitle),
-        ...sourceLink ? [sourceLink] : []
-      )
-    );
-    const introEl = intro ? el(
-      "section",
-      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
-      el("p", { className: "demo-about" }, intro.about),
-      el("h2", {}, "Gestures to try"),
-      el(
-        "ul",
-        { className: "demo-gestures" },
-        ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how))
-      )
-    ) : null;
-    const statusRow = el("div", { className: "demo-statusbar" }, el("span", { className: "demo-dot", "aria-hidden": "true" }), statusEl);
-    const showcase = el("section", { className: "demo-showcase" }, controls, statusRow, stage);
-    const logBox = el("details", { className: "demo-logbox" }, el("summary", {}, "Event log"), logEl);
-    container.append(splash, el("main", { className: "demo-wide demo-main" }, ...introEl ? [introEl] : [], showcase, logBox));
-    return {
-      root: container,
-      stage,
-      controls,
-      statusEl,
-      logEl,
-      setStatus(text) {
-        statusEl.textContent = text;
-        state["status"] = text;
-      },
-      log(msg) {
-        logLines.unshift(msg);
-        if (logLines.length > 30) logLines.length = 30;
-        logEl.textContent = logLines.join("\n");
-        const history = state["log"] ?? [];
-        history.push(msg);
-        state["log"] = history;
-      },
-      setState(patch) {
-        Object.assign(state, patch);
-      }
-    };
+  var logLines = [];
+  function demoState() {
+    const win = window;
+    return win.__demoState ??= {};
+  }
+  function setStatus(text) {
+    const statusEl = document.getElementById("demo-status");
+    if (statusEl) statusEl.textContent = text;
+    demoState()["status"] = text;
+  }
+  function log(msg) {
+    logLines.unshift(msg);
+    if (logLines.length > 30) logLines.length = 30;
+    const logEl = document.getElementById("demo-log");
+    if (logEl) logEl.textContent = logLines.join("\n");
+    const state = demoState();
+    const history = state["log"] ?? [];
+    history.push(msg);
+    state["log"] = history;
+  }
+  function report(patch) {
+    Object.assign(demoState(), patch);
   }
   function autoMount(mountFn) {
     const boot = () => {
-      const root = document.getElementById("demo-root");
-      if (root) mountFn(root);
+      const stage = document.getElementById("demo-stage");
+      const controls = document.getElementById("demo-controls");
+      if (!stage || !controls) return;
+      logLines.length = 0;
+      window.__demoState = {};
+      stage.replaceChildren();
+      controls.replaceChildren();
+      mountFn(stage, controls);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -5266,22 +5246,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // tests/demos/07-cad-viewport.ts
-  function mount(root) {
-    const shell = mountDemoShell(root, "07 \xB7 3D Turntable / CAD Viewport", "Mouse-button camera controls for a 3D viewport.", {
-      about: "A desktop-style 3D viewport where each mouse button controls the camera differently, like in CAD or Blender.",
-      gestures: [
-        { name: "Left-drag", how: "orbit the model" },
-        { name: "Middle-drag", how: "pan the view" },
-        { name: "Right-drag", how: "roll the camera; a plain right-click still opens the context menu" },
-        { name: "Scroll or trackpad pinch", how: "zoom in and out" },
-        { name: "Pointer Lock Fly button", how: "capture the mouse for unlimited movement; press Esc to release" },
-        { name: "Reset View button", how: "return to the starting camera" }
-      ]
-    });
+  function mount(root, controls) {
     const stage = el("div", { className: "cad-stage", id: "cad-stage", tabindex: 0, "aria-label": "3D viewport" });
     const cube = el("div", { className: "cad-cube", id: "cad-cube" }, "CAD Mesh");
     stage.append(cube);
-    shell.stage.append(stage);
+    root.append(stage);
     let yaw = 20;
     let pitch = -15;
     let roll = 0;
@@ -5292,16 +5261,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let hoverMoves = 0;
     const render = () => {
       cube.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${zoom.toFixed(3)}) rotateX(${pitch.toFixed(1)}deg) rotateY(${yaw.toFixed(1)}deg) rotateZ(${roll.toFixed(1)}deg)`;
-      shell.setStatus(
+      setStatus(
         `yaw=${Math.round(yaw)}\xB0 pitch=${Math.round(pitch)}\xB0 roll=${Math.round(roll)}\xB0 pan=(${Math.round(tx)},${Math.round(ty)}) zoom=${zoom.toFixed(2)}\xD7`
       );
-      shell.setState({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
+      report({ yaw, pitch, roll, tx, ty, zoom, ctxMenuCount, hoverMoves });
     };
     stage.addEventListener("contextmenu", (ev) => {
       if (!ev.defaultPrevented) {
         ctxMenuCount++;
         ev.preventDefault();
-        shell.log(`contextmenu preserved #${ctxMenuCount}`);
+        log(`contextmenu preserved #${ctxMenuCount}`);
         render();
       }
     });
@@ -5369,12 +5338,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const cubeProj = planarHomographyProjector(cube);
     const cubeHandle = attachSurface(cube, {
       projector: cubeProj,
-      gestures: pan({ id: "cube-face", buttons: [0], onStart: () => shell.log("cube face hit via homography") })
+      gestures: pan({ id: "cube-face", buttons: [0], onStart: () => log("cube face hit via homography") })
     });
     const lockBtn = el("button", { id: "btn-lock" }, "Pointer Lock Fly");
     const resetBtn = el("button", { id: "btn-reset" }, "Reset View");
     lockBtn.addEventListener("click", () => {
-      void requestSmartPointerLock(stage).catch(() => shell.log("pointerLock rejected"));
+      void requestSmartPointerLock(stage).catch(() => log("pointerLock rejected"));
     });
     resetBtn.addEventListener("click", () => {
       yaw = 20;
@@ -5385,7 +5354,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       zoom = 1;
       render();
     });
-    shell.controls.append(lockBtn, resetBtn);
+    controls.append(lockBtn, resetBtn);
     render();
     return () => {
       cubeHandle.dispose();

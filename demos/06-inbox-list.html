@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>06 · Inbox Swipe-to-Action & PTR</title>
+<title>06 · Inbox List (Swipe-to-Action, Pull-to-Refresh &amp; Multi-Select)</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, white reading column,
    hairline borders, flat 5/10px radii, a sky-mist dotted stage and a mono brand. */
 :root {
@@ -148,7 +148,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="../index.html">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>06 · Inbox List (Swipe-to-Action, Pull-to-Refresh &amp; Multi-Select)</h1>
+      <p class="demo-sub">Swipe actions, pull-to-refresh and multi-select in one list.</p>
+      <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/06-inbox-list.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures"><li><strong>Swipe a row left</strong> — reveal its actions; swipe all the way to archive it</li><li><strong>Swipe a row right</strong> — reveal a quick action; opening another row closes the first</li><li><strong>Pull down at the top of the list</strong> — refresh, like in Twitter or Instagram: release past the ring to load new messages</li><li><strong>Press and hold a row</strong> — start multi-select; then tap rows to add or remove them</li><li><strong>Scroll</strong> — drag up or down to move through the list</li></ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>"use strict";
 (() => {
   // packages/core/src/types.ts
@@ -5695,93 +5729,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle, intro) {
-    container.replaceChildren();
-    const state = {};
-    window.__demoState = state;
-    const statusEl = el("div", { className: "demo-status", id: "demo-status" }, "Ready");
-    const controls = el("div", { className: "demo-controls", id: "demo-controls" });
-    const stage = el("div", { className: "demo-stage", id: "demo-stage" });
-    const logEl = el("pre", { className: "demo-log", id: "demo-log" }, "");
-    const logLines = [];
-    const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
-    const REPO = "https://github.com/jtangelder/gestures";
-    const sourceLink = demoId ? el(
-      "a",
-      {
-        className: "demo-source",
-        id: "demo-source",
-        href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
-        target: "_blank",
-        rel: "noopener noreferrer"
-      },
-      "View source on GitHub ",
-      el("span", { "aria-hidden": "true" }, "\u2197")
-    ) : null;
-    const splash = el(
-      "header",
-      { className: "demo-splash" },
-      el(
-        "div",
-        { className: "demo-wide demo-topbar" },
-        el("a", { className: "demo-brand", href: "index.html" }, "@gestures"),
-        el(
-          "nav",
-          { className: "demo-nav", "aria-label": "Primary" },
-          el("a", { className: "demo-back", href: "index.html" }, "All demos"),
-          el("a", { href: REPO, target: "_blank", rel: "noopener noreferrer" }, "GitHub \u2197")
-        )
-      ),
-      el(
-        "div",
-        { className: "demo-wide demo-hero" },
-        el("h1", {}, title),
-        el("p", { className: "demo-sub" }, subtitle),
-        ...sourceLink ? [sourceLink] : []
-      )
-    );
-    const introEl = intro ? el(
-      "section",
-      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
-      el("p", { className: "demo-about" }, intro.about),
-      el("h2", {}, "Gestures to try"),
-      el(
-        "ul",
-        { className: "demo-gestures" },
-        ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how))
-      )
-    ) : null;
-    const statusRow = el("div", { className: "demo-statusbar" }, el("span", { className: "demo-dot", "aria-hidden": "true" }), statusEl);
-    const showcase = el("section", { className: "demo-showcase" }, controls, statusRow, stage);
-    const logBox = el("details", { className: "demo-logbox" }, el("summary", {}, "Event log"), logEl);
-    container.append(splash, el("main", { className: "demo-wide demo-main" }, ...introEl ? [introEl] : [], showcase, logBox));
-    return {
-      root: container,
-      stage,
-      controls,
-      statusEl,
-      logEl,
-      setStatus(text) {
-        statusEl.textContent = text;
-        state["status"] = text;
-      },
-      log(msg) {
-        logLines.unshift(msg);
-        if (logLines.length > 30) logLines.length = 30;
-        logEl.textContent = logLines.join("\n");
-        const history = state["log"] ?? [];
-        history.push(msg);
-        state["log"] = history;
-      },
-      setState(patch) {
-        Object.assign(state, patch);
-      }
-    };
+  var logLines = [];
+  function demoState() {
+    const win = window;
+    return win.__demoState ??= {};
+  }
+  function setStatus(text) {
+    const statusEl = document.getElementById("demo-status");
+    if (statusEl) statusEl.textContent = text;
+    demoState()["status"] = text;
+  }
+  function log(msg) {
+    logLines.unshift(msg);
+    if (logLines.length > 30) logLines.length = 30;
+    const logEl = document.getElementById("demo-log");
+    if (logEl) logEl.textContent = logLines.join("\n");
+    const state = demoState();
+    const history = state["log"] ?? [];
+    history.push(msg);
+    state["log"] = history;
+  }
+  function report(patch) {
+    Object.assign(demoState(), patch);
   }
   function autoMount(mountFn) {
     const boot = () => {
-      const root = document.getElementById("demo-root");
-      if (root) mountFn(root);
+      const stage = document.getElementById("demo-stage");
+      const controls = document.getElementById("demo-controls");
+      if (!stage || !controls) return;
+      logLines.length = 0;
+      window.__demoState = {};
+      stage.replaceChildren();
+      controls.replaceChildren();
+      mountFn(stage, controls);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -5792,28 +5772,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // tests/demos/06-inbox-list.ts
   function mount(root) {
-    const shell = mountDemoShell(
-      root,
-      "06 \xB7 Inbox List (Swipe-to-Action, Pull-to-Refresh & Multi-Select)",
-      "Swipe actions, pull-to-refresh and multi-select in one list.",
-      {
-        about: "An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.",
-        gestures: [
-          { name: "Swipe a row left", how: "reveal its actions; swipe all the way to archive it" },
-          { name: "Swipe a row right", how: "reveal a quick action; opening another row closes the first" },
-          { name: "Pull down at the top of the list", how: "refresh, like in Twitter or Instagram: release past the ring to load new messages" },
-          { name: "Press and hold a row", how: "start multi-select; then tap rows to add or remove them" },
-          { name: "Scroll", how: "drag up or down to move through the list" }
-        ]
-      }
-    );
     const frame = el("div", { className: "inbox-frame", id: "inbox-frame" });
     const spinner = el("div", { className: "ptr-spinner", id: "inbox-ptr", "aria-hidden": "true" });
     const wrap = el("div", { className: "inbox-wrap", id: "inbox-wrap" });
     const list = el("div", { className: "inbox-list", id: "inbox-list" });
     wrap.append(list);
     frame.append(spinner, wrap);
-    shell.stage.append(frame);
+    root.append(frame);
     const handles = [];
     const motions = [];
     let openRowIdx = null;
@@ -5827,8 +5792,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const PTR_HOLD = 56;
     const REFRESH_MS = 1200;
     const sync = () => {
-      shell.setStatus(`selected=${selected.size} \xB7 archived=${archived.size} \xB7 refreshes=${refreshes} \xB7 selectMode=${selectMode}`);
-      shell.setState({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
+      setStatus(`selected=${selected.size} \xB7 archived=${archived.size} \xB7 refreshes=${refreshes} \xB7 selectMode=${selectMode}`);
+      report({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
     };
     const setPull = (y) => {
       list.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`;
@@ -5851,7 +5816,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const startRefresh = () => {
       refreshing = true;
       refreshes++;
-      shell.log(`pull-to-refresh #${refreshes}`);
+      log(`pull-to-refresh #${refreshes}`);
       list.style.transition = "transform 0.25s ease-out";
       spinner.style.transition = "transform 0.25s ease-out, opacity 0.25s";
       setPull(PTR_HOLD);
@@ -5967,7 +5932,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             archived.add(i);
             rowWrap.style.display = "none";
             if (openRowIdx === i) openRowIdx = null;
-            shell.log(`archived row #${i}`);
+            log(`archived row #${i}`);
             sync();
           } else if (Math.abs(s.x) > 10) {
             openRowIdx = i;
@@ -6010,7 +5975,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
                 selectMode = true;
                 selected.add(i);
                 row.dataset["selected"] = "true";
-                shell.log(`hold -> selectMode on row #${i}`);
+                log(`hold -> selectMode on row #${i}`);
                 sync();
               }
             }),
@@ -6026,7 +5991,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
                     row.dataset["selected"] = "true";
                   }
                 } else {
-                  shell.log(`open row #${i}`);
+                  log(`open row #${i}`);
                 }
                 sync();
               }

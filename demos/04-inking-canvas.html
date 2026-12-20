@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>04 · Stylus Inking Canvas</title>
+<title>04 · Stylus Drawing &amp; Inking Canvas</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, white reading column,
    hairline borders, flat 5/10px radii, a sky-mist dotted stage and a mono brand. */
 :root {
@@ -148,7 +148,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="../index.html">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>04 · Stylus Drawing &amp; Inking Canvas</h1>
+      <p class="demo-sub">Draw with a pen while two fingers move the canvas.</p>
+      <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/04-inking-canvas.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers.</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures"><li><strong>Draw with a pen, mouse or finger</strong> — one contact draws a smooth, pressure-sensitive stroke</li><li><strong>Two fingers: pinch, twist and move</strong> — zoom, rotate and pan the canvas instead of drawing</li><li><strong>Double-tap with two fingers</strong> — undo the last stroke</li><li><strong>Double-tap with three fingers</strong> — redo it</li><li><strong>Hover a pen or mouse</strong> — shows a cursor preview before you touch down</li><li><strong>Pen-Only Mode button</strong> — ignore finger and palm touches so you can rest your hand on the screen</li></ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>"use strict";
 (() => {
   // packages/core/src/types.ts
@@ -5173,93 +5207,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle, intro) {
-    container.replaceChildren();
-    const state = {};
-    window.__demoState = state;
-    const statusEl = el("div", { className: "demo-status", id: "demo-status" }, "Ready");
-    const controls = el("div", { className: "demo-controls", id: "demo-controls" });
-    const stage = el("div", { className: "demo-stage", id: "demo-stage" });
-    const logEl = el("pre", { className: "demo-log", id: "demo-log" }, "");
-    const logLines = [];
-    const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
-    const REPO = "https://github.com/jtangelder/gestures";
-    const sourceLink = demoId ? el(
-      "a",
-      {
-        className: "demo-source",
-        id: "demo-source",
-        href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
-        target: "_blank",
-        rel: "noopener noreferrer"
-      },
-      "View source on GitHub ",
-      el("span", { "aria-hidden": "true" }, "\u2197")
-    ) : null;
-    const splash = el(
-      "header",
-      { className: "demo-splash" },
-      el(
-        "div",
-        { className: "demo-wide demo-topbar" },
-        el("a", { className: "demo-brand", href: "index.html" }, "@gestures"),
-        el(
-          "nav",
-          { className: "demo-nav", "aria-label": "Primary" },
-          el("a", { className: "demo-back", href: "index.html" }, "All demos"),
-          el("a", { href: REPO, target: "_blank", rel: "noopener noreferrer" }, "GitHub \u2197")
-        )
-      ),
-      el(
-        "div",
-        { className: "demo-wide demo-hero" },
-        el("h1", {}, title),
-        el("p", { className: "demo-sub" }, subtitle),
-        ...sourceLink ? [sourceLink] : []
-      )
-    );
-    const introEl = intro ? el(
-      "section",
-      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
-      el("p", { className: "demo-about" }, intro.about),
-      el("h2", {}, "Gestures to try"),
-      el(
-        "ul",
-        { className: "demo-gestures" },
-        ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how))
-      )
-    ) : null;
-    const statusRow = el("div", { className: "demo-statusbar" }, el("span", { className: "demo-dot", "aria-hidden": "true" }), statusEl);
-    const showcase = el("section", { className: "demo-showcase" }, controls, statusRow, stage);
-    const logBox = el("details", { className: "demo-logbox" }, el("summary", {}, "Event log"), logEl);
-    container.append(splash, el("main", { className: "demo-wide demo-main" }, ...introEl ? [introEl] : [], showcase, logBox));
-    return {
-      root: container,
-      stage,
-      controls,
-      statusEl,
-      logEl,
-      setStatus(text) {
-        statusEl.textContent = text;
-        state["status"] = text;
-      },
-      log(msg) {
-        logLines.unshift(msg);
-        if (logLines.length > 30) logLines.length = 30;
-        logEl.textContent = logLines.join("\n");
-        const history = state["log"] ?? [];
-        history.push(msg);
-        state["log"] = history;
-      },
-      setState(patch) {
-        Object.assign(state, patch);
-      }
-    };
+  var logLines = [];
+  function demoState() {
+    const win = window;
+    return win.__demoState ??= {};
+  }
+  function setStatus(text) {
+    const statusEl = document.getElementById("demo-status");
+    if (statusEl) statusEl.textContent = text;
+    demoState()["status"] = text;
+  }
+  function log(msg) {
+    logLines.unshift(msg);
+    if (logLines.length > 30) logLines.length = 30;
+    const logEl = document.getElementById("demo-log");
+    if (logEl) logEl.textContent = logLines.join("\n");
+    const state = demoState();
+    const history = state["log"] ?? [];
+    history.push(msg);
+    state["log"] = history;
+  }
+  function report(patch) {
+    Object.assign(demoState(), patch);
   }
   function autoMount(mountFn) {
     const boot = () => {
-      const root = document.getElementById("demo-root");
-      if (root) mountFn(root);
+      const stage = document.getElementById("demo-stage");
+      const controls = document.getElementById("demo-controls");
+      if (!stage || !controls) return;
+      logLines.length = 0;
+      window.__demoState = {};
+      stage.replaceChildren();
+      controls.replaceChildren();
+      mountFn(stage, controls);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -5269,23 +5249,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // tests/demos/04-inking-canvas.ts
-  function mount(root) {
-    const shell = mountDemoShell(root, "04 \xB7 Stylus Drawing & Inking Canvas", "Draw with a pen while two fingers move the canvas.", {
-      about: "A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers.",
-      gestures: [
-        { name: "Draw with a pen, mouse or finger", how: "one contact draws a smooth, pressure-sensitive stroke" },
-        { name: "Two fingers: pinch, twist and move", how: "zoom, rotate and pan the canvas instead of drawing" },
-        { name: "Double-tap with two fingers", how: "undo the last stroke" },
-        { name: "Double-tap with three fingers", how: "redo it" },
-        { name: "Hover a pen or mouse", how: "shows a cursor preview before you touch down" },
-        { name: "Pen-Only Mode button", how: "ignore finger and palm touches so you can rest your hand on the screen" }
-      ]
-    });
+  function mount(root, controls) {
     const wrap = el("div", { className: "ink-wrap", id: "ink-wrap" });
     const canvas = el("canvas", { className: "ink-canvas", id: "ink-canvas" });
     const cursor = el("div", { className: "ink-cursor", id: "ink-cursor" });
     wrap.append(canvas, cursor);
-    shell.stage.append(wrap);
+    root.append(wrap);
     const ctx2d = canvas.getContext("2d");
     const inkBridge = createDelegatedInkBridge(canvas);
     void inkBridge.attach();
@@ -5351,8 +5320,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return { x: (dx * cos - dy * sin) / cam.scale, y: (dx * sin + dy * cos) / cam.scale };
     };
     const sync = () => {
-      shell.setStatus(`strokes=${strokes} \xB7 undo=${undoCount} \xB7 redo=${redoCount} \xB7 shapes=${shapeCount} \xB7 scale=${cam.scale.toFixed(2)}\xD7`);
-      shell.setState({
+      setStatus(`strokes=${strokes} \xB7 undo=${undoCount} \xB7 redo=${redoCount} \xB7 shapes=${shapeCount} \xB7 scale=${cam.scale.toFixed(2)}\xD7`);
+      report({
         penOnly,
         strokes,
         undoCount,
@@ -5384,7 +5353,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       },
       onRecognize: () => {
         shapeCount++;
-        shell.log("asyncRecognizer -> closed loop");
+        log("asyncRecognizer -> closed loop");
         sync();
       }
     });
@@ -5416,7 +5385,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               undone.push(popped);
               redraw();
             }
-            shell.log("2F double-tap -> Undo");
+            log("2F double-tap -> Undo");
             sync();
           }
         }),
@@ -5430,7 +5399,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               history.push(restored);
               redraw();
             }
-            shell.log("3F double-tap -> Redo");
+            log("3F double-tap -> Redo");
             sync();
           }
         }),
@@ -5509,7 +5478,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       handle.update({ gestures: buildGestures() });
       sync();
     });
-    shell.controls.append(penOnlyBtn);
+    controls.append(penOnlyBtn);
     sync();
     return () => {
       resizeObserver.disconnect();

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>01 · Photo Lightbox & Cropper</title>
+<title>01 · Photo Lightbox &amp; Cropper</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, white reading column,
    hairline borders, flat 5/10px radii, a sky-mist dotted stage and a mono brand. */
 :root {
@@ -148,7 +148,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="../index.html">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>01 · Photo Lightbox &amp; Cropper</h1>
+      <p class="demo-sub">Zoom, pan and swipe through photos with natural momentum.</p>
+      <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/01-photo-lightbox.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos.</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures"><li><strong>Pinch or Ctrl/⌘ + scroll</strong> — zoom in and out (two fingers on touch, the wheel or a trackpad pinch on desktop)</li><li><strong>Drag</strong> — pan around a zoomed-in photo; it glides to a stop and bounces softly at the edges</li><li><strong>Double-tap</strong> — zoom into the spot you tapped; double-tap again to zoom back out</li><li><strong>Tap, then drag up or down</strong> — one-finger zoom, like in Maps</li><li><strong>Single tap</strong> — show or hide the photo caption and controls</li><li><strong>Quick horizontal swipe</strong> — jump to the next photo (when not zoomed in)</li></ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>"use strict";
 (() => {
   // packages/core/src/types.ts
@@ -6067,93 +6101,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle, intro) {
-    container.replaceChildren();
-    const state = {};
-    window.__demoState = state;
-    const statusEl = el("div", { className: "demo-status", id: "demo-status" }, "Ready");
-    const controls = el("div", { className: "demo-controls", id: "demo-controls" });
-    const stage = el("div", { className: "demo-stage", id: "demo-stage" });
-    const logEl = el("pre", { className: "demo-log", id: "demo-log" }, "");
-    const logLines = [];
-    const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
-    const REPO = "https://github.com/jtangelder/gestures";
-    const sourceLink = demoId ? el(
-      "a",
-      {
-        className: "demo-source",
-        id: "demo-source",
-        href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
-        target: "_blank",
-        rel: "noopener noreferrer"
-      },
-      "View source on GitHub ",
-      el("span", { "aria-hidden": "true" }, "\u2197")
-    ) : null;
-    const splash = el(
-      "header",
-      { className: "demo-splash" },
-      el(
-        "div",
-        { className: "demo-wide demo-topbar" },
-        el("a", { className: "demo-brand", href: "index.html" }, "@gestures"),
-        el(
-          "nav",
-          { className: "demo-nav", "aria-label": "Primary" },
-          el("a", { className: "demo-back", href: "index.html" }, "All demos"),
-          el("a", { href: REPO, target: "_blank", rel: "noopener noreferrer" }, "GitHub \u2197")
-        )
-      ),
-      el(
-        "div",
-        { className: "demo-wide demo-hero" },
-        el("h1", {}, title),
-        el("p", { className: "demo-sub" }, subtitle),
-        ...sourceLink ? [sourceLink] : []
-      )
-    );
-    const introEl = intro ? el(
-      "section",
-      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
-      el("p", { className: "demo-about" }, intro.about),
-      el("h2", {}, "Gestures to try"),
-      el(
-        "ul",
-        { className: "demo-gestures" },
-        ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how))
-      )
-    ) : null;
-    const statusRow = el("div", { className: "demo-statusbar" }, el("span", { className: "demo-dot", "aria-hidden": "true" }), statusEl);
-    const showcase = el("section", { className: "demo-showcase" }, controls, statusRow, stage);
-    const logBox = el("details", { className: "demo-logbox" }, el("summary", {}, "Event log"), logEl);
-    container.append(splash, el("main", { className: "demo-wide demo-main" }, ...introEl ? [introEl] : [], showcase, logBox));
-    return {
-      root: container,
-      stage,
-      controls,
-      statusEl,
-      logEl,
-      setStatus(text) {
-        statusEl.textContent = text;
-        state["status"] = text;
-      },
-      log(msg) {
-        logLines.unshift(msg);
-        if (logLines.length > 30) logLines.length = 30;
-        logEl.textContent = logLines.join("\n");
-        const history = state["log"] ?? [];
-        history.push(msg);
-        state["log"] = history;
-      },
-      setState(patch) {
-        Object.assign(state, patch);
-      }
-    };
+  var logLines = [];
+  function demoState() {
+    const win = window;
+    return win.__demoState ??= {};
+  }
+  function setStatus(text) {
+    const statusEl = document.getElementById("demo-status");
+    if (statusEl) statusEl.textContent = text;
+    demoState()["status"] = text;
+  }
+  function log(msg) {
+    logLines.unshift(msg);
+    if (logLines.length > 30) logLines.length = 30;
+    const logEl = document.getElementById("demo-log");
+    if (logEl) logEl.textContent = logLines.join("\n");
+    const state = demoState();
+    const history = state["log"] ?? [];
+    history.push(msg);
+    state["log"] = history;
+  }
+  function report(patch) {
+    Object.assign(demoState(), patch);
   }
   function autoMount(mountFn) {
     const boot = () => {
-      const root = document.getElementById("demo-root");
-      if (root) mountFn(root);
+      const stage = document.getElementById("demo-stage");
+      const controls = document.getElementById("demo-controls");
+      if (!stage || !controls) return;
+      logLines.length = 0;
+      window.__demoState = {};
+      stage.replaceChildren();
+      controls.replaceChildren();
+      mountFn(stage, controls);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -6168,29 +6148,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
     { title: "Desert Dunes", bg: "linear-gradient(135deg,#f59e0b,#ef4444 60%,#7c2d12)" },
     { title: "Pine Forest", bg: "linear-gradient(135deg,#10b981,#0f766e 60%,#1e3a8a)" }
   ];
-  function mount(root) {
-    const shell = mountDemoShell(root, "01 \xB7 Photo Lightbox & Cropper", "Zoom, pan and swipe through photos with natural momentum.", {
-      about: "Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos.",
-      gestures: [
-        { name: "Pinch or Ctrl/\u2318 + scroll", how: "zoom in and out (two fingers on touch, the wheel or a trackpad pinch on desktop)" },
-        { name: "Drag", how: "pan around a zoomed-in photo; it glides to a stop and bounces softly at the edges" },
-        { name: "Double-tap", how: "zoom into the spot you tapped; double-tap again to zoom back out" },
-        { name: "Tap, then drag up or down", how: "one-finger zoom, like in Maps" },
-        { name: "Single tap", how: "show or hide the photo caption and controls" },
-        { name: "Quick horizontal swipe", how: "jump to the next photo (when not zoomed in)" }
-      ]
-    });
+  function mount(root, controls) {
     let photoIdx = 0;
     let chromeVisible = true;
     let dismissed = false;
     const viewport = el("div", { className: "lightbox-viewport", id: "lightbox-viewport", tabindex: 0, "aria-label": "Photo viewer" });
     const photo = el("div", { className: "lightbox-photo", id: "lightbox-photo" }, PHOTOS[0]?.title ?? "");
     viewport.append(photo);
-    shell.stage.append(viewport);
+    root.append(viewport);
     const render = (s) => {
       photo.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) scale(${s.scale.toFixed(3)}) rotate(${(s.rotationRad * 180 / Math.PI).toFixed(1)}deg)`;
-      shell.setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} \xB7 ${s.scale.toFixed(2)}\xD7 \xB7 (${Math.round(s.x)}, ${Math.round(s.y)}) \xB7 ${s.phase}`);
-      shell.setState({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
+      setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} \xB7 ${s.scale.toFixed(2)}\xD7 \xB7 (${Math.round(s.x)}, ${Math.round(s.y)}) \xB7 ${s.phase}`);
+      report({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
     };
     const boundsForScale = (s) => {
       const maxX = Math.max(0, (320 * s - 320) * 0.5);
@@ -6216,7 +6185,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       photo.style.background = item.bg;
       dismissed = false;
       motion.jumpTo({ x: 0, y: 0, scale: 1, rotationRad: 0 });
-      shell.log(`photo -> ${item.title}`);
+      log(`photo -> ${item.title}`);
     };
     const projector = elementProjector(viewport);
     const handle = attachSurface(viewport, {
@@ -6231,7 +6200,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             // allowRotate: false — a photo viewer should not tilt.
             transform({ minScale: 0.7, maxScale: 4.5, allowRotate: false }),
             // One-handed zoom: tap, then drag vertically on the second touch.
-            quickScale({ onStart: () => shell.log("quickScale:start") })
+            quickScale({ onStart: () => log("quickScale:start") })
           ),
           motion
         ),
@@ -6244,14 +6213,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
               const targetScale = motion.state.scale > 1.3 ? 1 : 2.5;
               const pivot = { x: viewport.clientWidth / 2, y: viewport.clientHeight / 2 };
               motion.zoomTo(targetScale, { x: p.x, y: p.y }, pivot);
-              shell.log(`double-tap -> ${targetScale}x`);
+              log(`double-tap -> ${targetScale}x`);
             }
           }),
           tap({
             taps: 1,
             onRecognize: () => {
               chromeVisible = !chromeVisible;
-              shell.log(`single-tap -> chrome=${chromeVisible}`);
+              log(`single-tap -> chrome=${chromeVisible}`);
               render(motion.state);
             }
           })
@@ -6265,7 +6234,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             else if (p.direction === "right") setPhoto(photoIdx - 1);
             else if (p.direction === "down") {
               dismissed = true;
-              shell.log("swipe-down -> dismiss");
+              log("swipe-down -> dismiss");
               render(motion.state);
             }
           }
@@ -6276,7 +6245,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const nextBtn = el("button", { id: "btn-next" }, "Next photo");
     resetBtn.addEventListener("click", () => setPhoto(0));
     nextBtn.addEventListener("click", () => setPhoto(photoIdx + 1));
-    shell.controls.append(resetBtn, nextBtn);
+    controls.append(resetBtn, nextBtn);
     render(motion.state);
     return () => {
       handle.dispose();

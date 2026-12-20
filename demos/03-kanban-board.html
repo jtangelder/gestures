@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>03 · Kanban Board</title>
+<title>03 · Kanban Board (Scrollable Columns + Nested Reorder)</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, white reading column,
    hairline borders, flat 5/10px radii, a sky-mist dotted stage and a mono brand. */
 :root {
@@ -148,7 +148,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="../index.html">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>03 · Kanban Board (Scrollable Columns + Nested Reorder)</h1>
+      <p class="demo-sub">Drag cards between scrolling columns without fighting the scroll.</p>
+      <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/03-kanban-board.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">A kanban board where cards can be dragged between columns without breaking scrolling.</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures"><li><strong>Swipe sideways</strong> — scroll the board horizontally</li><li><strong>Scroll up or down</strong> — scroll a column normally</li><li><strong>Press and hold a card, then drag</strong> — pick it up and move it to another column; the short hold is what separates dragging from scrolling</li><li><strong>Edit a card title</strong> — type in a card's text field; text selection and the caret still work</li></ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>"use strict";
 (() => {
   // packages/core/src/types.ts
@@ -4699,93 +4733,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle, intro) {
-    container.replaceChildren();
-    const state = {};
-    window.__demoState = state;
-    const statusEl = el("div", { className: "demo-status", id: "demo-status" }, "Ready");
-    const controls = el("div", { className: "demo-controls", id: "demo-controls" });
-    const stage = el("div", { className: "demo-stage", id: "demo-stage" });
-    const logEl = el("pre", { className: "demo-log", id: "demo-log" }, "");
-    const logLines = [];
-    const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
-    const REPO = "https://github.com/jtangelder/gestures";
-    const sourceLink = demoId ? el(
-      "a",
-      {
-        className: "demo-source",
-        id: "demo-source",
-        href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
-        target: "_blank",
-        rel: "noopener noreferrer"
-      },
-      "View source on GitHub ",
-      el("span", { "aria-hidden": "true" }, "\u2197")
-    ) : null;
-    const splash = el(
-      "header",
-      { className: "demo-splash" },
-      el(
-        "div",
-        { className: "demo-wide demo-topbar" },
-        el("a", { className: "demo-brand", href: "index.html" }, "@gestures"),
-        el(
-          "nav",
-          { className: "demo-nav", "aria-label": "Primary" },
-          el("a", { className: "demo-back", href: "index.html" }, "All demos"),
-          el("a", { href: REPO, target: "_blank", rel: "noopener noreferrer" }, "GitHub \u2197")
-        )
-      ),
-      el(
-        "div",
-        { className: "demo-wide demo-hero" },
-        el("h1", {}, title),
-        el("p", { className: "demo-sub" }, subtitle),
-        ...sourceLink ? [sourceLink] : []
-      )
-    );
-    const introEl = intro ? el(
-      "section",
-      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
-      el("p", { className: "demo-about" }, intro.about),
-      el("h2", {}, "Gestures to try"),
-      el(
-        "ul",
-        { className: "demo-gestures" },
-        ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how))
-      )
-    ) : null;
-    const statusRow = el("div", { className: "demo-statusbar" }, el("span", { className: "demo-dot", "aria-hidden": "true" }), statusEl);
-    const showcase = el("section", { className: "demo-showcase" }, controls, statusRow, stage);
-    const logBox = el("details", { className: "demo-logbox" }, el("summary", {}, "Event log"), logEl);
-    container.append(splash, el("main", { className: "demo-wide demo-main" }, ...introEl ? [introEl] : [], showcase, logBox));
-    return {
-      root: container,
-      stage,
-      controls,
-      statusEl,
-      logEl,
-      setStatus(text) {
-        statusEl.textContent = text;
-        state["status"] = text;
-      },
-      log(msg) {
-        logLines.unshift(msg);
-        if (logLines.length > 30) logLines.length = 30;
-        logEl.textContent = logLines.join("\n");
-        const history = state["log"] ?? [];
-        history.push(msg);
-        state["log"] = history;
-      },
-      setState(patch) {
-        Object.assign(state, patch);
-      }
-    };
+  var logLines = [];
+  function demoState() {
+    const win = window;
+    return win.__demoState ??= {};
+  }
+  function setStatus(text) {
+    const statusEl = document.getElementById("demo-status");
+    if (statusEl) statusEl.textContent = text;
+    demoState()["status"] = text;
+  }
+  function log(msg) {
+    logLines.unshift(msg);
+    if (logLines.length > 30) logLines.length = 30;
+    const logEl = document.getElementById("demo-log");
+    if (logEl) logEl.textContent = logLines.join("\n");
+    const state = demoState();
+    const history = state["log"] ?? [];
+    history.push(msg);
+    state["log"] = history;
+  }
+  function report(patch) {
+    Object.assign(demoState(), patch);
   }
   function autoMount(mountFn) {
     const boot = () => {
-      const root = document.getElementById("demo-root");
-      if (root) mountFn(root);
+      const stage = document.getElementById("demo-stage");
+      const controls = document.getElementById("demo-controls");
+      if (!stage || !controls) return;
+      logLines.length = 0;
+      window.__demoState = {};
+      stage.replaceChildren();
+      controls.replaceChildren();
+      mountFn(stage, controls);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -4798,22 +4778,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var BOARD_MIN_X = -200;
   var COLUMN_WIDTH_PX = 220;
   function mount(root) {
-    const shell = mountDemoShell(
-      root,
-      "03 \xB7 Kanban Board (Scrollable Columns + Nested Reorder)",
-      "Drag cards between scrolling columns without fighting the scroll.",
-      {
-        about: "A kanban board where cards can be dragged between columns without breaking scrolling.",
-        gestures: [
-          { name: "Swipe sideways", how: "scroll the board horizontally" },
-          { name: "Scroll up or down", how: "scroll a column normally" },
-          { name: "Press and hold a card, then drag", how: "pick it up and move it to another column; the short hold is what separates dragging from scrolling" },
-          { name: "Edit a card title", how: "type in a card's text field; text selection and the caret still work" }
-        ]
-      }
-    );
     const board = el("div", { className: "kanban-board", id: "kanban-board" });
-    shell.stage.append(board);
+    root.append(board);
     const cols = ["Todo", "Doing", "Done"].map((name, ci) => {
       const col = el("section", { className: "kanban-col", id: `col-${ci}`, "data-col": String(ci) }, el("strong", {}, name));
       board.append(col);
@@ -4824,8 +4790,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let moves = 0;
     const updateState = () => {
       const layout = cols.map((col) => [...col.querySelectorAll(".kanban-card")].map((n) => n.id));
-      shell.setStatus(`Board x=${Math.round(boardScrollX)} \xB7 moves=${moves}`);
-      shell.setState({ boardScrollX, moves, layout });
+      setStatus(`Board x=${Math.round(boardScrollX)} \xB7 moves=${moves}`);
+      report({ boardScrollX, moves, layout });
     };
     handles.push(
       attachSurface(board, {
@@ -4875,7 +4841,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             // shorter than the 400 ms default: a quick "press to pick up" for a drag handle
             onStart: () => {
               card.dataset["dragging"] = "true";
-              shell.log(`hold -> grabbed ${id}`);
+              log(`hold -> grabbed ${id}`);
             },
             onCancel: () => {
               delete card.dataset["dragging"];
@@ -4901,7 +4867,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
                 cols[targetCol]?.appendChild(card);
                 h.adopt();
                 moves++;
-                shell.log(`moved ${id} -> col ${targetCol}`);
+                log(`moved ${id} -> col ${targetCol}`);
               }
               updateState();
             },

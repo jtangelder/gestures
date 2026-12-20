@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>08 · Infinite Whiteboard & Nodes</title>
+<title>08 · Infinite Whiteboard &amp; Node Graph</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, white reading column,
    hairline borders, flat 5/10px radii, a sky-mist dotted stage and a mono brand. */
 :root {
@@ -148,7 +148,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="../index.html">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>08 · Infinite Whiteboard &amp; Node Graph</h1>
+      <p class="demo-sub">An infinite canvas with movable, editable notes.</p>
+      <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/08-whiteboard-nodes.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once.</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures"><li><strong>Drag the background</strong> — pan the whiteboard (Hand tool, or Select tool with two fingers)</li><li><strong>Pinch or Ctrl/⌘ + scroll</strong> — zoom the whole board</li><li><strong>Twist with two fingers</strong> — rotate a note, or the board when you start on the background</li><li><strong>Drag a note</strong> — move it; adding a second finger takes over and moves the whole board instead</li><li><strong>Double-tap a note</strong> — edit its text; tap outside or press Esc to finish</li><li><strong>Tool button</strong> — switch between Select and Hand</li></ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>"use strict";
 (() => {
   // packages/core/src/types.ts
@@ -5470,93 +5504,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle, intro) {
-    container.replaceChildren();
-    const state = {};
-    window.__demoState = state;
-    const statusEl = el("div", { className: "demo-status", id: "demo-status" }, "Ready");
-    const controls = el("div", { className: "demo-controls", id: "demo-controls" });
-    const stage = el("div", { className: "demo-stage", id: "demo-stage" });
-    const logEl = el("pre", { className: "demo-log", id: "demo-log" }, "");
-    const logLines = [];
-    const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
-    const REPO = "https://github.com/jtangelder/gestures";
-    const sourceLink = demoId ? el(
-      "a",
-      {
-        className: "demo-source",
-        id: "demo-source",
-        href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
-        target: "_blank",
-        rel: "noopener noreferrer"
-      },
-      "View source on GitHub ",
-      el("span", { "aria-hidden": "true" }, "\u2197")
-    ) : null;
-    const splash = el(
-      "header",
-      { className: "demo-splash" },
-      el(
-        "div",
-        { className: "demo-wide demo-topbar" },
-        el("a", { className: "demo-brand", href: "index.html" }, "@gestures"),
-        el(
-          "nav",
-          { className: "demo-nav", "aria-label": "Primary" },
-          el("a", { className: "demo-back", href: "index.html" }, "All demos"),
-          el("a", { href: REPO, target: "_blank", rel: "noopener noreferrer" }, "GitHub \u2197")
-        )
-      ),
-      el(
-        "div",
-        { className: "demo-wide demo-hero" },
-        el("h1", {}, title),
-        el("p", { className: "demo-sub" }, subtitle),
-        ...sourceLink ? [sourceLink] : []
-      )
-    );
-    const introEl = intro ? el(
-      "section",
-      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
-      el("p", { className: "demo-about" }, intro.about),
-      el("h2", {}, "Gestures to try"),
-      el(
-        "ul",
-        { className: "demo-gestures" },
-        ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how))
-      )
-    ) : null;
-    const statusRow = el("div", { className: "demo-statusbar" }, el("span", { className: "demo-dot", "aria-hidden": "true" }), statusEl);
-    const showcase = el("section", { className: "demo-showcase" }, controls, statusRow, stage);
-    const logBox = el("details", { className: "demo-logbox" }, el("summary", {}, "Event log"), logEl);
-    container.append(splash, el("main", { className: "demo-wide demo-main" }, ...introEl ? [introEl] : [], showcase, logBox));
-    return {
-      root: container,
-      stage,
-      controls,
-      statusEl,
-      logEl,
-      setStatus(text) {
-        statusEl.textContent = text;
-        state["status"] = text;
-      },
-      log(msg) {
-        logLines.unshift(msg);
-        if (logLines.length > 30) logLines.length = 30;
-        logEl.textContent = logLines.join("\n");
-        const history = state["log"] ?? [];
-        history.push(msg);
-        state["log"] = history;
-      },
-      setState(patch) {
-        Object.assign(state, patch);
-      }
-    };
+  var logLines = [];
+  function demoState() {
+    const win = window;
+    return win.__demoState ??= {};
+  }
+  function setStatus(text) {
+    const statusEl = document.getElementById("demo-status");
+    if (statusEl) statusEl.textContent = text;
+    demoState()["status"] = text;
+  }
+  function log(msg) {
+    logLines.unshift(msg);
+    if (logLines.length > 30) logLines.length = 30;
+    const logEl = document.getElementById("demo-log");
+    if (logEl) logEl.textContent = logLines.join("\n");
+    const state = demoState();
+    const history = state["log"] ?? [];
+    history.push(msg);
+    state["log"] = history;
+  }
+  function report(patch) {
+    Object.assign(demoState(), patch);
   }
   function autoMount(mountFn) {
     const boot = () => {
-      const root = document.getElementById("demo-root");
-      if (root) mountFn(root);
+      const stage = document.getElementById("demo-stage");
+      const controls = document.getElementById("demo-controls");
+      if (!stage || !controls) return;
+      logLines.length = 0;
+      window.__demoState = {};
+      stage.replaceChildren();
+      controls.replaceChildren();
+      mountFn(stage, controls);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -5566,22 +5546,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // tests/demos/08-whiteboard-nodes.ts
-  function mount(root) {
-    const shell = mountDemoShell(root, "08 \xB7 Infinite Whiteboard & Node Graph", "An infinite canvas with movable, editable notes.", {
-      about: "An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once.",
-      gestures: [
-        { name: "Drag the background", how: "pan the whiteboard (Hand tool, or Select tool with two fingers)" },
-        { name: "Pinch or Ctrl/\u2318 + scroll", how: "zoom the whole board" },
-        { name: "Twist with two fingers", how: "rotate a note, or the board when you start on the background" },
-        { name: "Drag a note", how: "move it; adding a second finger takes over and moves the whole board instead" },
-        { name: "Double-tap a note", how: "edit its text; tap outside or press Esc to finish" },
-        { name: "Tool button", how: "switch between Select and Hand" }
-      ]
-    });
+  function mount(root, controls) {
     const viewport = el("div", { className: "wb-viewport", id: "wb-viewport", tabindex: 0 });
     const world = el("div", { className: "wb-world", id: "wb-world" });
     viewport.append(world);
-    shell.stage.append(viewport);
+    root.append(viewport);
     let tool = "select";
     let cam = { x: 0, y: 0, scale: 1 };
     const notes = [
@@ -5592,8 +5561,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const exitEditors = [];
     const sync = () => {
       world.style.transform = `translate3d(${cam.x.toFixed(1)}px, ${cam.y.toFixed(1)}px, 0) scale(${cam.scale.toFixed(3)})`;
-      shell.setStatus(`tool=${tool} \xB7 cam=(${Math.round(cam.x)},${Math.round(cam.y)}) ${cam.scale.toFixed(2)}\xD7`);
-      shell.setState({ tool, cam: { ...cam }, notes: notes.map((n) => ({ ...n })) });
+      setStatus(`tool=${tool} \xB7 cam=(${Math.round(cam.x)},${Math.round(cam.y)}) ${cam.scale.toFixed(2)}\xD7`);
+      report({ tool, cam: { ...cam }, notes: notes.map((n) => ({ ...n })) });
     };
     const buildCanvasGestures = () => transform({
       allowSinglePointerPan: tool === "hand",
@@ -5642,7 +5611,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           window.getSelection()?.removeAllRanges();
         }
         nodeHandle.update({ gestures: buildNodeGestures() });
-        shell.log(`${note.id} editing=${note.editing}`);
+        log(`${note.id} editing=${note.editing}`);
         sync();
       };
       const buildNodeGestures = () => {
@@ -5683,7 +5652,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               id: `${note.id}-tap`,
               taps: 1,
               onRecognize: () => {
-                shell.log(`selected ${note.id}`);
+                log(`selected ${note.id}`);
               }
             })
           )
@@ -5720,7 +5689,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       for (const u of nodeUpdaters) u();
       sync();
     });
-    shell.controls.append(toolBtn);
+    controls.append(toolBtn);
     sync();
     return () => {
       viewport.removeEventListener("pointerdown", onViewportPointerDown, { capture: true });

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>09 · Video Timeline Scrubber</title>
+<title>09 · Video Timeline Scrubber &amp; Media Player</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, white reading column,
    hairline borders, flat 5/10px radii, a sky-mist dotted stage and a mono brand. */
 :root {
@@ -148,7 +148,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
-<div id="demo-root"></div>
+<div id="demo-root">
+  <header class="demo-splash">
+    <div class="demo-wide demo-topbar">
+      <a class="demo-brand" href="../index.html">@gestures</a>
+      <nav class="demo-nav" aria-label="Primary">
+        <a class="demo-back" href="index.html">All demos</a>
+        <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+      </nav>
+    </div>
+    <div class="demo-wide demo-hero">
+      <h1>09 · Video Timeline Scrubber &amp; Media Player</h1>
+      <p class="demo-sub">Scrub a timeline, double-tap to seek, hold for 2× speed.</p>
+      <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/09-video-timeline.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main class="demo-wide demo-main">
+    <section class="demo-intro" id="demo-intro" aria-label="About this demo">
+      <p class="demo-about">A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube.</p>
+      <h2>Gestures to try</h2>
+      <ul class="demo-gestures"><li><strong>Drag the timeline</strong> — scrub through the video; flick it and it keeps gliding</li><li><strong>Pinch the timeline</strong> — zoom the time scale in and out</li><li><strong>← / → on the focused timeline</strong> — step back and forward with the keyboard</li><li><strong>Double-tap the left or right half of the screen</strong> — skip 10 seconds back or forward</li><li><strong>Tap the screen</strong> — play or pause</li><li><strong>Press and hold the screen</strong> — play at 2× speed while you hold</li></ul>
+    </section>
+    <section class="demo-showcase">
+      <div class="demo-controls" id="demo-controls"></div>
+      <div class="demo-statusbar">
+        <span class="demo-dot" aria-hidden="true"></span>
+        <div class="demo-status" id="demo-status">Ready</div>
+      </div>
+      <div class="demo-stage" id="demo-stage"></div>
+    </section>
+    <details class="demo-logbox">
+      <summary>Event log</summary>
+      <pre class="demo-log" id="demo-log"></pre>
+    </details>
+  </main>
+</div>
 <script>"use strict";
 (() => {
   // packages/core/src/types.ts
@@ -6250,93 +6284,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return node;
   }
-  function mountDemoShell(container, title, subtitle, intro) {
-    container.replaceChildren();
-    const state = {};
-    window.__demoState = state;
-    const statusEl = el("div", { className: "demo-status", id: "demo-status" }, "Ready");
-    const controls = el("div", { className: "demo-controls", id: "demo-controls" });
-    const stage = el("div", { className: "demo-stage", id: "demo-stage" });
-    const logEl = el("pre", { className: "demo-log", id: "demo-log" }, "");
-    const logLines = [];
-    const demoId = /\/(\d\d-[^/]+)\.html$/.exec(location.pathname)?.[1];
-    const REPO = "https://github.com/jtangelder/gestures";
-    const sourceLink = demoId ? el(
-      "a",
-      {
-        className: "demo-source",
-        id: "demo-source",
-        href: `${REPO}/blob/main/tests/demos/${demoId}.ts`,
-        target: "_blank",
-        rel: "noopener noreferrer"
-      },
-      "View source on GitHub ",
-      el("span", { "aria-hidden": "true" }, "\u2197")
-    ) : null;
-    const splash = el(
-      "header",
-      { className: "demo-splash" },
-      el(
-        "div",
-        { className: "demo-wide demo-topbar" },
-        el("a", { className: "demo-brand", href: "index.html" }, "@gestures"),
-        el(
-          "nav",
-          { className: "demo-nav", "aria-label": "Primary" },
-          el("a", { className: "demo-back", href: "index.html" }, "All demos"),
-          el("a", { href: REPO, target: "_blank", rel: "noopener noreferrer" }, "GitHub \u2197")
-        )
-      ),
-      el(
-        "div",
-        { className: "demo-wide demo-hero" },
-        el("h1", {}, title),
-        el("p", { className: "demo-sub" }, subtitle),
-        ...sourceLink ? [sourceLink] : []
-      )
-    );
-    const introEl = intro ? el(
-      "section",
-      { className: "demo-intro", id: "demo-intro", "aria-label": "About this demo" },
-      el("p", { className: "demo-about" }, intro.about),
-      el("h2", {}, "Gestures to try"),
-      el(
-        "ul",
-        { className: "demo-gestures" },
-        ...intro.gestures.map((g) => el("li", {}, el("strong", {}, g.name), " \u2014 ", g.how))
-      )
-    ) : null;
-    const statusRow = el("div", { className: "demo-statusbar" }, el("span", { className: "demo-dot", "aria-hidden": "true" }), statusEl);
-    const showcase = el("section", { className: "demo-showcase" }, controls, statusRow, stage);
-    const logBox = el("details", { className: "demo-logbox" }, el("summary", {}, "Event log"), logEl);
-    container.append(splash, el("main", { className: "demo-wide demo-main" }, ...introEl ? [introEl] : [], showcase, logBox));
-    return {
-      root: container,
-      stage,
-      controls,
-      statusEl,
-      logEl,
-      setStatus(text) {
-        statusEl.textContent = text;
-        state["status"] = text;
-      },
-      log(msg) {
-        logLines.unshift(msg);
-        if (logLines.length > 30) logLines.length = 30;
-        logEl.textContent = logLines.join("\n");
-        const history = state["log"] ?? [];
-        history.push(msg);
-        state["log"] = history;
-      },
-      setState(patch) {
-        Object.assign(state, patch);
-      }
-    };
+  var logLines = [];
+  function demoState() {
+    const win = window;
+    return win.__demoState ??= {};
+  }
+  function setStatus(text) {
+    const statusEl = document.getElementById("demo-status");
+    if (statusEl) statusEl.textContent = text;
+    demoState()["status"] = text;
+  }
+  function log(msg) {
+    logLines.unshift(msg);
+    if (logLines.length > 30) logLines.length = 30;
+    const logEl = document.getElementById("demo-log");
+    if (logEl) logEl.textContent = logLines.join("\n");
+    const state = demoState();
+    const history = state["log"] ?? [];
+    history.push(msg);
+    state["log"] = history;
+  }
+  function report(patch) {
+    Object.assign(demoState(), patch);
   }
   function autoMount(mountFn) {
     const boot = () => {
-      const root = document.getElementById("demo-root");
-      if (root) mountFn(root);
+      const stage = document.getElementById("demo-stage");
+      const controls = document.getElementById("demo-controls");
+      if (!stage || !controls) return;
+      logLines.length = 0;
+      window.__demoState = {};
+      stage.replaceChildren();
+      controls.replaceChildren();
+      mountFn(stage, controls);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -6348,17 +6328,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
   // tests/demos/09-video-timeline.ts
   var VIDEO_W = 640;
   function mount(root) {
-    const shell = mountDemoShell(root, "09 \xB7 Video Timeline Scrubber & Media Player", "Scrub a timeline, double-tap to seek, hold for 2\xD7 speed.", {
-      about: "A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube.",
-      gestures: [
-        { name: "Drag the timeline", how: "scrub through the video; flick it and it keeps gliding" },
-        { name: "Pinch the timeline", how: "zoom the time scale in and out" },
-        { name: "\u2190 / \u2192 on the focused timeline", how: "step back and forward with the keyboard" },
-        { name: "Double-tap the left or right half of the screen", how: "skip 10 seconds back or forward" },
-        { name: "Tap the screen", how: "play or pause" },
-        { name: "Press and hold the screen", how: "play at 2\xD7 speed while you hold" }
-      ]
-    });
     const wrap = el("div", { className: "video-wrap", id: "video-wrap" });
     const screen = el("div", { className: "video-screen", id: "video-screen", tabindex: 0, "aria-label": "Video player" }, "00:00 / 02:00");
     const bar = el("div", { className: "timeline-bar", id: "timeline-bar" });
@@ -6376,7 +6345,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     track.append(playhead);
     bar.append(track);
     wrap.append(screen, bar);
-    shell.stage.append(wrap);
+    root.append(wrap);
     const DURATION_S = 120;
     let playing = false;
     let speed = 1;
@@ -6397,15 +6366,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
         playhead.style.left = `${pct.toFixed(2)}%`;
         track.setAttribute("aria-valuenow", String(Math.round(curSec)));
         screen.textContent = `${playing ? "\u25B6" : "\u23F8"} ${fmt(curSec)} / ${fmt(DURATION_S)} \xB7 ${speed}\xD7`;
-        shell.setStatus(`t=${curSec.toFixed(1)}s \xB7 ${playing ? "playing" : "paused"} \xB7 ${speed}\xD7 \xB7 zoom=${pxPerSec.toFixed(1)}px/s`);
-        shell.setState({ curSec, playing, speed, pxPerSec });
+        setStatus(`t=${curSec.toFixed(1)}s \xB7 ${playing ? "playing" : "paused"} \xB7 ${speed}\xD7 \xB7 zoom=${pxPerSec.toFixed(1)}px/s`);
+        report({ curSec, playing, speed, pxPerSec });
       }
     });
     const seekBy = (deltaSec) => {
       const curSec = timelineMotion.state.x / pxPerSec;
       const nextSec = clamp(curSec + deltaSec, 0, DURATION_S);
       timelineMotion.jumpTo({ x: nextSec * pxPerSec });
-      shell.log(`seek ${deltaSec > 0 ? "+" : ""}${deltaSec}s -> ${nextSec.toFixed(1)}s`);
+      log(`seek ${deltaSec > 0 ? "+" : ""}${deltaSec}s -> ${nextSec.toFixed(1)}s`);
     };
     const screenHandle = attachSurface(screen, {
       // Maps pointer coordinates into 640×360 video space. `fill` because this mock screen stretches the "video"
@@ -6429,7 +6398,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             taps: 1,
             onRecognize: () => {
               playing = !playing;
-              shell.log(playing ? "play" : "pause");
+              log(playing ? "play" : "pause");
               timelineMotion.jumpTo({ x: timelineMotion.state.x });
             }
           })
@@ -6439,12 +6408,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
           delayMs: 180,
           onStart: () => {
             speed = 2;
-            shell.log("hold -> 2x speed");
+            log("hold -> 2x speed");
             timelineMotion.jumpTo({ x: timelineMotion.state.x });
           },
           onEnd: () => {
             speed = 1;
-            shell.log("release -> 1x speed");
+            log("release -> 1x speed");
             timelineMotion.jumpTo({ x: timelineMotion.state.x });
           },
           onCancel: () => {
