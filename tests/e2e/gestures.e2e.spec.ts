@@ -246,52 +246,107 @@ test('T46: popover drag-out light-dismiss & cross-iframe pointer capture continu
   expect(res.panMaxX).toBeGreaterThan(200);
 });
 
-test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and zero forced style/layout in LoAF', async ({ page }) => {
-  await page.setContent(`<div id="surface" style="width:600px;height:400px;"></div>`);
+test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and zero forced style/layout in LoAF across dirty-DOM moves, mid-drag scroll, and pointerup', async ({ page }) => {
+  await page.setContent(`<div id="surface" style="width:600px;height:400px;will-change:transform;"></div>`);
   await page.addScriptTag({ content: bundleJs });
 
   const metrics = await page.evaluate(async () => {
     const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
     const el = document.getElementById('surface') as HTMLElement;
 
+    const loafSupported =
+      typeof PerformanceObserver === 'function' &&
+      (PerformanceObserver.supportedEntryTypes ?? []).includes('long-animation-frame');
+    let loafEntries = 0;
     let maxForcedLayout = 0;
-    try {
-      const obs = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries() as (PerformanceEntry & { scripts?: { forcedStyleAndLayoutDuration?: number }[] })[]) {
-          for (const sc of entry.scripts ?? []) {
-            if ((sc.forcedStyleAndLayoutDuration ?? 0) > maxForcedLayout) {
-              maxForcedLayout = sc.forcedStyleAndLayoutDuration ?? 0;
-            }
+    let gestureWindowEnd = Infinity;
+    type LoafEntry = PerformanceEntry & {
+      forcedStyleAndLayoutDuration?: number;
+      scripts?: { forcedStyleAndLayoutDuration?: number }[];
+    };
+    const recordLoaf = (entries: readonly PerformanceEntry[]) => {
+      for (const raw of entries) {
+        const entry = raw as LoafEntry;
+        // Only measure animation frames overlapping the active gesture (exclude post-gesture deferred idle rAFs)
+        if (entry.startTime > gestureWindowEnd) continue;
+        loafEntries++;
+        if ((entry.forcedStyleAndLayoutDuration ?? 0) > maxForcedLayout) {
+          maxForcedLayout = entry.forcedStyleAndLayoutDuration ?? 0;
+        }
+        for (const sc of entry.scripts ?? []) {
+          if ((sc.forcedStyleAndLayoutDuration ?? 0) > maxForcedLayout) {
+            maxForcedLayout = sc.forcedStyleAndLayoutDuration ?? 0;
           }
         }
-      });
-      obs.observe({ type: 'long-animation-frame', buffered: true });
-    } catch {
-      // Older engines without LoAF
-    }
+      }
+    };
+    let obs: PerformanceObserver | null = null;
 
+    // Arm style/layout-forcing getter spies (getBoundingClientRect, getComputedStyle, offsetWidth, offsetHeight, isContentEditable)
+    let layoutReadCalls = 0;
+    const origRect = Element.prototype.getBoundingClientRect;
+    const origStyle = window.getComputedStyle;
+    const origOffsetW = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth');
+    const origOffsetH = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    const origEditable = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'isContentEditable');
+    const armLayoutSpies = () => {
+      Element.prototype.getBoundingClientRect = function (...args) {
+        layoutReadCalls++;
+        return origRect.apply(this, args);
+      };
+      window.getComputedStyle = function (...args: Parameters<typeof origStyle>) {
+        layoutReadCalls++;
+        return origStyle.apply(this, args);
+      };
+      const getW = origOffsetW?.get;
+      if (getW) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+          configurable: true,
+          get() {
+            layoutReadCalls++;
+            return getW.call(this);
+          },
+        });
+      }
+      const getH = origOffsetH?.get;
+      if (getH) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+          configurable: true,
+          get() {
+            layoutReadCalls++;
+            return getH.call(this);
+          },
+        });
+      }
+      const getEditable = origEditable?.get;
+      if (getEditable) {
+        Object.defineProperty(HTMLElement.prototype, 'isContentEditable', {
+          configurable: true,
+          get() {
+            layoutReadCalls++;
+            return getEditable.call(this);
+          },
+        });
+      }
+    };
+    const restoreLayoutSpies = () => {
+      Element.prototype.getBoundingClientRect = origRect;
+      window.getComputedStyle = origStyle;
+      if (origOffsetW) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', origOffsetW);
+      if (origOffsetH) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetH);
+      if (origEditable) Object.defineProperty(HTMLElement.prototype, 'isContentEditable', origEditable);
+    };
+
+    // 1. Pure 1,000-move hot-path throughput benchmark (< 0.2 ms/move) with spies armed from pointerdown through pointerup
     let moveCount = 0;
-    const handle = g['dom']?.['attach']?.(el, {
+    const benchHandle = g['dom']?.['attach']?.(el, {
       sensors: [g['dom']?.['pointerSensor']?.()],
       plugins: g['dom']?.['standardPlugins']?.(),
       gestures: [g['recognizers']?.['pan']?.({ axis: 'both', slopPx: 4, onChange: () => { moveCount++; } })],
     }) as { dispose(): void };
 
+    armLayoutSpies();
     el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1 }));
-
-    // Spy on layout-forcing getters during all 1,000 pointermove events -> MUST be strictly 0!
-    let layoutReadCalls = 0;
-    const origRect = Element.prototype.getBoundingClientRect;
-    const origStyle = window.getComputedStyle;
-    Element.prototype.getBoundingClientRect = function (...args) {
-      layoutReadCalls++;
-      return origRect.apply(this, args);
-    };
-    window.getComputedStyle = function (...args: Parameters<typeof origStyle>) {
-      layoutReadCalls++;
-      return origStyle.apply(this, args);
-    };
-
     const t0 = performance.now();
     for (let i = 1; i <= 1000; i++) {
       document.dispatchEvent(
@@ -307,20 +362,86 @@ test('T42: 1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and
       );
     }
     const elapsed = performance.now() - t0;
-    Element.prototype.getBoundingClientRect = origRect;
-    window.getComputedStyle = origStyle;
-
     document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 500, clientY: 250, buttons: 0 }));
+    restoreLayoutSpies();
+    benchHandle.dispose();
 
+    // 2. Dirty-DOM + mid-drag scroll + pointerup inside a >=60ms animation frame so LoAF deterministically records the gesture frame
+    let dirtyMoves = 0;
+    const loafHandle = g['dom']?.['attach']?.(el, {
+      sensors: [g['dom']?.['pointerSensor']?.()],
+      plugins: g['dom']?.['standardPlugins']?.(),
+      gestures: [
+        g['recognizers']?.['pan']?.({
+          axis: 'both',
+          slopPx: 4,
+          onChange: (payload: unknown) => {
+            const p = payload as { totalX: number; totalY: number };
+            dirtyMoves++;
+            // Mutate inline style so any accidental layout getter triggers a real forced style & layout recalc in LoAF
+            el.style.transform = `translate3d(${p.totalX}px, ${p.totalY}px, 0)`;
+          },
+        }),
+      ],
+    }) as { dispose(): void };
+
+    // Let mount-time inline style writes paint once before arming LoAF so buffered page-load/mount frames don't pollute gesture LoAF
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    handle.dispose();
-    return { moveCount, msPerMove: elapsed / 1000, maxForcedLayout, layoutReadCalls };
+    if (loafSupported) {
+      obs = new PerformanceObserver((list) => recordLoaf(list.getEntries()));
+      obs.observe({ type: 'long-animation-frame' });
+    }
+
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        armLayoutSpies();
+        el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1 }));
+        const frameStart = performance.now();
+        for (let step = 1; step <= 20; step++) {
+          if (step === 10) {
+            // Exercise viewportMetricsPlugin's mid-gesture scroll dirty flag prior to pointerup (CB-03)
+            document.dispatchEvent(new Event('scroll'));
+          }
+          document.dispatchEvent(
+            new PointerEvent('pointermove', {
+              bubbles: true,
+              pointerId: 2,
+              pointerType: 'touch',
+              isPrimary: true,
+              clientX: step * 10,
+              clientY: step * 5,
+              buttons: 1,
+            }),
+          );
+        }
+        // Hold the animation frame > 50ms LoAF threshold while styles are dirty, then dispatch pointerup with spies STILL armed
+        while (performance.now() - frameStart < 62) {
+          // intentional CPU spin to emit a genuine PerformanceLongAnimationFrameTiming entry
+        }
+        document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 200, clientY: 100, buttons: 0 }));
+        gestureWindowEnd = performance.now();
+        restoreLayoutSpies();
+        resolve();
+      });
+    });
+
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 30))));
+    if (obs) {
+      recordLoaf(obs.takeRecords());
+      obs.disconnect();
+    }
+    loafHandle.dispose();
+    return { moveCount, dirtyMoves, msPerMove: elapsed / 1000, loafSupported, loafEntries, maxForcedLayout, layoutReadCalls };
   });
 
   expect(metrics.moveCount).toBeGreaterThan(950);
+  expect(metrics.dirtyMoves).toBeGreaterThan(15);
   expect(metrics.msPerMove).toBeLessThan(0.2);
-  expect(metrics.maxForcedLayout).toBe(0);
   expect(metrics.layoutReadCalls).toBe(0);
+  if (metrics.loafSupported) {
+    expect(metrics.loafEntries).toBeGreaterThan(0);
+  }
+  expect(metrics.maxForcedLayout).toBe(0);
 });
 
 test('touchActionMode: pan-y preserves native 1F vertical page scroll while recognizing 2F pinch, Hold->Pan, and QuickScale', async ({

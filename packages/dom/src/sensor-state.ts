@@ -209,8 +209,11 @@ export function isAssistiveClick(
 
 /**
  * Cross-realm editable check walking the flat tree from Text/Element targets and honoring
- * `contenteditable="false"` islands, `plaintext-only`, and `inherit`.
- * Used to keep `touch-action` unrestricted on inputs so Chromium Android (API 34+) stylus handwriting (`kInternalNotWritable`) stays enabled.
+ * `contenteditable="false"` islands, `plaintext-only`, and inherited `contenteditable` ancestors.
+ * Deliberately avoids reading `HTMLElement.prototype.isContentEditable`: in Blink C++ (`HTMLElement::isContentEditableForBinding`),
+ * reading `.isContentEditable` calls `Document::UpdateStyleAndLayoutTreeForNode` (to resolve `-webkit-user-modify`),
+ * forcing synchronous style recalculation inside `pointermove`/`pointerup` (W66).
+ * Also keeps `touch-action` unrestricted on inputs so Chromium Android (API 34+) stylus handwriting (`kInternalNotWritable`) stays enabled.
  */
 export function isEditableElement(target: EventTarget | null | undefined): boolean {
   for (let cur = resolveElement(target); cur; cur = flatParent(cur)) {
@@ -219,7 +222,7 @@ export function isEditableElement(target: EventTarget | null | undefined): boole
     if (attr != null) {
       if (/^false$/i.test(attr)) return false;
       if (/^(|true|plaintext-only)$/i.test(attr)) return true;
-    } else if ((cur as HTMLElement).isContentEditable) return true;
+    }
   }
   return false;
 }

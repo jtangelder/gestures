@@ -692,10 +692,23 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(afterGlyphDrag.panStarts).toBe(1);
     expect(afterGlyphDrag.selectedText.length).toBeGreaterThan(2);
 
-    // 3. T71: Dragging within the 44px selection handle zone around an active selection also yields!
-    await page.mouse.move(tx + 20, ty + 20);
+    // 3. T71 / CB-06: Touch within the 44px selection-handle zone around an active selection yields, and mouse inside the selected rect yields!
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: Math.round(tx + 20), y: Math.round(ty + 20), id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: Math.round(tx + 140), y: Math.round(ty + 20), id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    await page.mouse.move(tx + 20, ty);
     await page.mouse.down();
-    await page.mouse.move(tx + 140, ty + 20, { steps: 6 });
+    await page.mouse.move(tx + 140, ty, { steps: 6 });
     await page.mouse.up();
     expect(await page.evaluate(() => (window as unknown as { __panStarts: number }).__panStarts)).toBe(1);
 

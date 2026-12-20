@@ -162,12 +162,12 @@ export function viewportMetricsPlugin(): AttachPlugin {
       { signal: ctx.signal },
     );
 
-    // Re-sync cached projector & origin ONLY on cold stroke start (before contact #1); ignore 2nd-finger pointerdown
-    // so multi-touch gestures do not spuriously arm `pendingSync` mid-gesture.
+    // Re-sync cached projector & origin ONLY on cold stroke start when an earlier scroll/resize marked metrics dirty
+    // (`pendingSync === true`) before the deferred rAF flush ran; clean pointerdowns incur zero style/layout reads (W66).
     ctx.target.addEventListener(
       'pointerdown',
       () => {
-        if (!isStrokeBusy()) syncNow();
+        if (!isStrokeBusy() && pendingSync) syncNow();
       },
       { capture: true, passive: true, signal: ctx.signal },
     );
