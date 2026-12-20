@@ -33,13 +33,68 @@ function readEffectiveZoom(el: Element): number {
   return zoom;
 }
 
-function parseOrigin(raw: string | undefined): [number, number, number] {
+const RAD_TO_DEG = 180 / Math.PI;
+const GRAD_TO_DEG = 0.9;
+const TURN_TO_DEG = 360;
+
+function parseLengthOrPct(token: string | undefined, refPx: number): number {
+  if (!token) return 0;
+  if (token === 'left' || token === 'top') return 0;
+  if (token === 'center') return 0.5 * refPx;
+  if (token === 'right' || token === 'bottom') return refPx;
+  if (token.endsWith('%')) return ((Number.parseFloat(token) || 0) / 100) * refPx;
+  return Number.parseFloat(token) || 0;
+}
+
+function parseAngleDeg(token: string): number {
+  const lower = token.toLowerCase();
+  const value = Number.parseFloat(lower) || 0;
+  if (lower.endsWith('rad')) return value * RAD_TO_DEG;
+  if (lower.endsWith('grad')) return value * GRAD_TO_DEG;
+  if (lower.endsWith('turn')) return value * TURN_TO_DEG;
+  return value;
+}
+
+function parseScaleValue(token: string): number {
+  const value = token.endsWith('%') ? Number.parseFloat(token) / 100 : Number.parseFloat(token);
+  return Number.isFinite(value) ? value : 1;
+}
+
+function parseOrigin(raw: string | undefined, boxW: number, boxH: number): [number, number, number] {
   if (!raw) return [0, 0, 0];
   const parts = raw.trim().split(/\s+/);
-  const ox = Number.parseFloat(parts[0] ?? '0') || 0;
-  const oy = Number.parseFloat(parts[1] ?? '0') || 0;
+  const ox = parseLengthOrPct(parts[0], boxW);
+  const oy = parts[1] !== undefined ? parseLengthOrPct(parts[1], boxH) : 0.5 * boxH;
   const oz = Number.parseFloat(parts[2] ?? '0') || 0;
   return [ox, oy, oz];
+}
+
+function applyIndividualRotate(mat: DOMMatrix, rawRotate: string): void {
+  const tokens = rawRotate.trim().split(/\s+/);
+  if (tokens.length === 1) {
+    mat.rotateAxisAngleSelf(0, 0, 1, parseAngleDeg(tokens[0] as string));
+    return;
+  }
+  if (tokens.length === 2) {
+    const firstLower = (tokens[0] as string).toLowerCase();
+    const secondLower = (tokens[1] as string).toLowerCase();
+    const isFirstAxis = firstLower === 'x' || firstLower === 'y' || firstLower === 'z';
+    const axis = isFirstAxis ? firstLower : secondLower;
+    const angleToken = isFirstAxis ? (tokens[1] as string) : (tokens[0] as string);
+    mat.rotateAxisAngleSelf(
+      axis === 'x' ? 1 : 0,
+      axis === 'y' ? 1 : 0,
+      axis === 'z' ? 1 : 0,
+      parseAngleDeg(angleToken),
+    );
+    return;
+  }
+  if (tokens.length >= 4) {
+    const ax = Number.parseFloat(tokens[0] as string) || 0;
+    const ay = Number.parseFloat(tokens[1] as string) || 0;
+    const az = Number.parseFloat(tokens[2] as string) || 0;
+    mat.rotateAxisAngleSelf(ax, ay, az, parseAngleDeg(tokens[3] as string));
+  }
 }
 
 function readElementMatrix(el: Element, zoom: number): readonly number[] {
@@ -72,18 +127,49 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
       perspective?: string;
       perspectiveOrigin?: string;
     };
+    const nodeW = (node as HTMLElement).offsetWidth || 0;
+    const nodeH = (node as HTMLElement).offsetHeight || 0;
 
-    const parts: string[] = [];
-    if (cs.translate && cs.translate !== 'none') parts.push(`translate(${cs.translate.trim().replace(/\s+/g, ',')})`);
-    if (cs.rotate && cs.rotate !== 'none') parts.push(`rotate(${cs.rotate.trim()})`);
-    if (cs.scale && cs.scale !== 'none') parts.push(`scale(${cs.scale.trim().replace(/\s+/g, ',')})`);
-    if (cs.transform && cs.transform !== 'none') parts.push(cs.transform);
+    // Never pass CSS Transforms Level 2 individual properties (`translate`, `rotate`, `scale`) as raw strings to
+    // `new DOMMatrix(...)`: real browsers throw `SyntaxError` on 3D forms like `translate: 10px 20px 30px`,
+    // `rotate: y 45deg`, or `scale: 2 1.5 0.5` because `DOMMatrix` only parses CSS `transform` functions (W80).
+    const hasTranslate = Boolean(cs.translate && cs.translate !== 'none');
+    const hasRotate = Boolean(cs.rotate && cs.rotate !== 'none');
+    const hasScale = Boolean(cs.scale && cs.scale !== 'none');
+    const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
 
-    if (parts.length > 0) {
-      const [ox, oy, oz] = parseOrigin(cs.transformOrigin);
+    if (hasTranslate || hasRotate || hasScale || hasTransform) {
+      const localTransform = new DOMMat();
+      if (hasTranslate && cs.translate) {
+        const parts = cs.translate.trim().split(/\s+/);
+        localTransform.translateSelf(
+          parseLengthOrPct(parts[0], nodeW),
+          parts[1] !== undefined ? parseLengthOrPct(parts[1], nodeH) : 0,
+          Number.parseFloat(parts[2] ?? '0') || 0,
+        );
+      }
+      if (hasRotate && cs.rotate) {
+        applyIndividualRotate(localTransform, cs.rotate);
+      }
+      if (hasScale && cs.scale) {
+        const parts = cs.scale.trim().split(/\s+/);
+        const sx = parseScaleValue(parts[0] as string);
+        const sy = parts[1] !== undefined ? parseScaleValue(parts[1]) : sx;
+        const sz = parts[2] !== undefined ? parseScaleValue(parts[2]) : 1;
+        localTransform.scaleSelf(sx, sy, sz);
+      }
+      if (hasTransform && cs.transform) {
+        try {
+          localTransform.multiplySelf(new DOMMat(cs.transform));
+        } catch {
+          // Ignore unparseable non-matrix computed transform strings in mock DOM environments
+        }
+      }
+
+      const [ox, oy, oz] = parseOrigin(cs.transformOrigin, nodeW, nodeH);
       const local = new DOMMat()
         .translate(ox, oy, oz)
-        .multiply(new DOMMat(parts.join(' ')))
+        .multiply(localTransform)
         .translate(-ox, -oy, -oz);
       acc = acc.multiply(local);
     }
@@ -97,7 +183,7 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
       if (cs.perspective && cs.perspective !== 'none') {
         const p = Number.parseFloat(cs.perspective);
         if (Number.isFinite(p) && p > 0) {
-          const [px, py] = parseOrigin(cs.perspectiveOrigin);
+          const [px, py] = parseOrigin(cs.perspectiveOrigin, nodeW, nodeH);
           const pMat = new DOMMat();
           pMat.m34 = -1 / p;
           acc = acc.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
@@ -106,11 +192,14 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
     }
   }
 
-  // Anchor the transformed local box's screen-space bounding box to getBoundingClientRect() (zero zoom double-scaling)
+  // Anchor the transformed local box's screen-space bounding box to getBoundingClientRect() (zero zoom double-scaling).
+  // Under 3D perspective (`m14 != 0` or `m24 != 0`), a post-projection screen translation `(dx, dy)` MUST pre-multiply
+  // `T(dx, dy, 0) * acc` so `(x/w + dx, y/w + dy) = ((x + dx*w)/w, (y + dy*w)/w)` — shifting only `m41`/`m42`
+  // divides `(dx, dy)` by perspective depth `w(u, v)` and warps off-origin points by 100+ px (W81).
   const localW = (el as HTMLElement).offsetWidth || (rect ? rect.width / zoom : 0);
   const localH = (el as HTMLElement).offsetHeight || (rect ? rect.height / zoom : 0);
-  let tx = rLeft;
-  let ty = rTop;
+  let shiftX = rLeft;
+  let shiftY = rTop;
   if (rect && (localW > 0 || localH > 0)) {
     const corners: readonly (readonly [number, number])[] = [
       [0, 0],
@@ -130,16 +219,19 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
       }
     }
     if (Number.isFinite(minX) && Number.isFinite(minY)) {
-      tx = acc.m41 + (rLeft - minX);
-      ty = acc.m42 + (rTop - minY);
+      shiftX = rLeft - minX;
+      shiftY = rTop - minY;
     }
+  } else {
+    shiftX = rLeft - acc.m41;
+    shiftY = rTop - acc.m42;
   }
 
   return [
-    acc.m11, acc.m12, acc.m13, acc.m14,
-    acc.m21, acc.m22, acc.m23, acc.m24,
-    acc.m31, acc.m32, acc.m33, acc.m34,
-    tx, ty, acc.m43, acc.m44,
+    acc.m11 + shiftX * acc.m14, acc.m12 + shiftY * acc.m14, acc.m13, acc.m14,
+    acc.m21 + shiftX * acc.m24, acc.m22 + shiftY * acc.m24, acc.m23, acc.m24,
+    acc.m31 + shiftX * acc.m34, acc.m32 + shiftY * acc.m34, acc.m33, acc.m34,
+    acc.m41 + shiftX * acc.m44, acc.m42 + shiftY * acc.m44, acc.m43, acc.m44,
   ];
 }
 

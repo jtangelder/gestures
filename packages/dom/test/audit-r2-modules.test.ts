@@ -23,7 +23,8 @@ import {
   isPointInOrNearActiveSelection,
 } from '../src/helpers.js';
 import { applySurfacePolicy } from '../src/policy.js';
-import { computeContentRect, contentRectProjector } from '../src/projectors.js';
+import { computeContentRect, contentRectProjector, planarHomographyProjector } from '../src/projectors.js';
+import { getCaretPoint } from '../src/selection.js';
 import { getElementState } from '../src/sensor-state.js';
 import { createViewportKeyboardStabilizer } from '../src/viewport-stabilizer.js';
 
@@ -113,10 +114,15 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.dispatchEvent(penCtx);
     expect(penCtx.defaultPrevented).toBe(true);
 
-    // WM08 / T66: Double-click selection suppressed on non-editable gesture surface
-    const dblDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 });
-    el.dispatchEvent(dblDown);
-    expect(dblDown.defaultPrevented).toBe(true);
+    // CB-06 / WM08: 'while-active' allows idle double-click word selection, but blocks double-click while active
+    const idleDblDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 });
+    el.dispatchEvent(idleDblDown);
+    expect(idleDblDown.defaultPrevented).toBe(false);
+    lease.setActive(true);
+    const activeDblDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, detail: 2 });
+    el.dispatchEvent(activeDblDown);
+    expect(activeDblDown.defaultPrevented).toBe(true);
+    lease.setActive(false);
 
     // W97 / T63: Middle-click autoscroll suppressed
     const midDown = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 1 });
@@ -139,22 +145,31 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('surfacePolicyPlugin: W96 post-drag click suppression with setTimeout(0) disarm & keyboard click preservation, plus emit lease sync', async () => {
+  it('surfacePolicyPlugin: W96 post-drag click suppression (incl. off-target ancestor <a href>) with setTimeout(0) disarm & keyboard click preservation, plus W92 macOS early right-click drag contextmenu', async () => {
     vi.useFakeTimers();
+    const link = document.createElement('a');
+    link.href = '#nav';
     const el = document.createElement('div');
     const childBtn = document.createElement('button');
+    const outsideSibling = document.createElement('span');
     el.appendChild(childBtn);
-    document.body.appendChild(el);
+    link.append(el, outsideSibling);
+    document.body.appendChild(link);
 
     const clicks: string[] = [];
     childBtn.addEventListener('click', (ev) => {
       if (!ev.defaultPrevented) clicks.push(`detail:${ev.detail}`);
     });
+    const linkClicks: number[] = [];
+    link.addEventListener('click', (ev) => {
+      if (!ev.defaultPrevented) linkClicks.push(ev.detail);
+    });
 
+    const rightPans: number[] = [];
     const handle = attach(el, {
       sensors: [pointerSensor()],
-      plugins: [surfacePolicyPlugin()],
-      gestures: [pan({ axis: 'both', slopPx: 4 }), hold({ delayMs: 50 })],
+      plugins: [surfacePolicyPlugin({ suppressRightDragContextMenu: true })],
+      gestures: [pan({ axis: 'both', slopPx: 4, buttons: [0, 2], onChange: (p) => rightPans.push(p.totalX) }), hold({ delayMs: 50 })],
     });
 
     // 1. Desktop mouse drag -> post-drag physical click (detail: 1) MUST be suppressed (W96 / T62)
@@ -167,10 +182,19 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(postDragClick.defaultPrevented).toBe(true);
     expect(clicks).toEqual([]);
 
-    // 2. Subsequent drag whose pointerup happens off-target (no physical click): keyboard click (detail: 0) is NEVER swallowed, and macrotask disarms
-    childBtn.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 100 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 116 }));
-    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, button: 0, buttons: 0, timeStamp: 132 }));
+    // 2. CB-07 / W96: Drag starting inside `el` and releasing outside `el` on `outsideSibling` synthesizes click on common ancestor `link` -> MUST be suppressed!
+    childBtn.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 60 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 0, buttons: 1, timeStamp: 76 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 0, button: 0, buttons: 0, timeStamp: 92 }));
+    const ancestorClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+    link.dispatchEvent(ancestorClick);
+    expect(ancestorClick.defaultPrevented).toBe(true);
+    expect(linkClicks).toEqual([]);
+
+    // 3. Keyboard click (detail: 0) is NEVER swallowed, and macrotask disarms
+    childBtn.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 100 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 116 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, button: 0, buttons: 0, timeStamp: 132 }));
 
     const kbClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 });
     childBtn.dispatchEvent(kbClick);
@@ -184,28 +208,49 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(laterClick.defaultPrevented).toBe(false);
     expect(clicks).toEqual(['detail:0', 'detail:1']);
 
+    // 4. CB-07 / W92: macOS/Linux fires `contextmenu` synchronously on `pointerdown(button: 2)` BEFORE slop is crossed;
+    // preventing it while right button is pressed avoids DocumentDispatcher's unprevented-contextmenu cancel!
+    rightPans.length = 0;
+    el.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 2, buttons: 2, timeStamp: 200 }));
+    const macEarlyCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+    Object.defineProperty(macEarlyCtx, 'pointerType', { value: 'mouse' });
+    el.dispatchEvent(macEarlyCtx);
+    expect(macEarlyCtx.defaultPrevented).toBe(true);
+    document.dispatchEvent(pe('pointermove', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 2, timeStamp: 216 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, button: 2, buttons: 0, timeStamp: 232 }));
+    expect(rightPans.length).toBeGreaterThan(0);
+
     handle.dispose();
-    el.remove();
+    link.remove();
     vi.useRealTimers();
   });
 
-  it('viewportMetricsPlugin defers projector.invalidate() while active (W113) and inputGuardsPlugin yields editable descendants & detached IME targets (W108/W119)', () => {
+  it('viewportMetricsPlugin defers projector.invalidate() while active without synchronous pointerup reflow (CB-03), maps vertical writing-mode ResizeObserver axes, and inputGuardsPlugin scopes IME blocking to composing target (CB-09)', () => {
     const el = document.createElement('div');
     const input = document.createElement('input');
+    const sendBtn = document.createElement('button');
     el.appendChild(input);
-    document.body.appendChild(el);
+    document.body.append(el, sendBtn);
 
     const invalidate = vi.fn();
+    const syncSpy = vi.fn();
     const panStarts = vi.fn();
+    const sendTaps = vi.fn();
     const handle = attach(el, {
       projector: {
         projectPoint: (x, y) => ({ x, y }),
         projectDelta: (x1, y1, x2, y2) => ({ dx: x2 - x1, dy: y2 - y1 }),
         invalidate,
+        sync: syncSpy,
       },
       sensors: [pointerSensor()],
       plugins: [viewportMetricsPlugin(), inputGuardsPlugin()],
       gestures: pan({ axis: 'both', slopPx: 4, onStart: panStarts }),
+    });
+    const sendHandle = attach(sendBtn, {
+      sensors: [pointerSensor()],
+      plugins: [inputGuardsPlugin()],
+      gestures: tap({ onRecognize: sendTaps }),
     });
 
     // W108: Pointerdown starting inside nested <input> yields cleanly (never starts parent pan)
@@ -214,23 +259,38 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 0, timeStamp: 30 }));
     expect(panStarts).not.toHaveBeenCalled();
 
+    // CB-09: Active IME composition in `input` blocks `input` gestures, but DOES NOT block external `sendBtn` tap!
+    input.dispatchEvent(new Event('compositionstart', { bubbles: true, composed: true }));
+    sendBtn.dispatchEvent(pe('pointerdown', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 1, timeStamp: 40 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 0, timeStamp: 55 }));
+    expect(sendTaps).toHaveBeenCalledTimes(1);
+    input.dispatchEvent(new Event('compositionend', { bubbles: true, composed: true }));
+
     // Detached IME target auto-resets composing so surface never permanently deadlocks
     const tempInput = document.createElement('input');
     document.body.appendChild(tempInput);
     tempInput.dispatchEvent(new Event('compositionstart', { bubbles: true }));
     tempInput.remove();
-    el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 100 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 1, timeStamp: 116 }));
+    el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 200 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 1, timeStamp: 216 }));
     expect(panStarts).toHaveBeenCalledTimes(1);
 
-    // W113: window resize while drag is active defers projector.invalidate() until drag finishes / scrollend
+    // CB-03 / W113: window resize/scroll while drag is active defers projector.invalidate() until pointerup,
+    // AND pointerup MUST NOT synchronously invoke projector.sync() / getBoundingClientRect() forced reflow!
     invalidate.mockClear();
+    syncSpy.mockClear();
+    const rectSpy = vi.spyOn(el, 'getBoundingClientRect');
     window.dispatchEvent(new Event('resize'));
     expect(invalidate).not.toHaveBeenCalled();
-    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 0, timeStamp: 132 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 0, timeStamp: 232 }));
     expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(syncSpy).not.toHaveBeenCalled();
+    expect(rectSpy).not.toHaveBeenCalled();
+    rectSpy.mockRestore();
 
+    sendHandle.dispose();
     handle.dispose();
+    sendBtn.remove();
     el.remove();
   });
 
@@ -266,7 +326,7 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('selection.ts: selectionArbiterPlugin yields on active selection / selectionchange and respects handleSelector (W108/W110/T71)', () => {
+  it('selection.ts: selectionArbiterPlugin prioritizes handleSelector over nearby selection, uses 2px mouse vs 44px touch handle zone, & yields on Shift+Click (CB-06)', () => {
     const el = document.createElement('div');
     const handleEl = document.createElement('div');
     handleEl.className = 'drag-handle';
@@ -297,17 +357,29 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
       gestures: pan({ axis: 'both', slopPx: 4, onStart: () => starts.push('pan') }),
     });
 
-    // Pointer inside active selection yields completely
-    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 60, buttons: 1, timeStamp: 10 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 160, clientY: 60, buttons: 1, timeStamp: 26 }));
-    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 160, clientY: 60, buttons: 0, timeStamp: 42 }));
+    // 1. Touch inside 44px handle zone (x=20 near left=50) yields completely
+    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 60, buttons: 1, timeStamp: 10 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 80, clientY: 60, buttons: 1, timeStamp: 26 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 80, clientY: 60, buttons: 0, timeStamp: 42 }));
     expect(starts).toEqual([]);
 
-    // Pointer on explicit .drag-handle outside selection proceeds normally
-    handleEl.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 300, clientY: 300, buttons: 1, timeStamp: 60 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 350, clientY: 300, buttons: 1, timeStamp: 76 }));
-    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 350, clientY: 300, buttons: 0, timeStamp: 92 }));
+    // 2. CB-06: Desktop mouse 30px outside selection (x=20 vs left=50) does NOT hit 44px touch handle halo -> gesture proceeds!
+    el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 60, buttons: 1, timeStamp: 50 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 1, timeStamp: 66 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 0, timeStamp: 82 }));
     expect(starts).toEqual(['pan']);
+
+    // 3. CB-06: Desktop Shift+Click yields for native range extension
+    el.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 60, buttons: 1, shiftKey: true, timeStamp: 90 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 1, shiftKey: true, timeStamp: 106 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 0, shiftKey: true, timeStamp: 122 }));
+    expect(starts).toEqual(['pan']);
+
+    // 4. CB-06: Explicit `.drag-handle` works EVEN when touching inside/near active selection (x=100, y=60)!
+    handleEl.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 60, buttons: 1, timeStamp: 130 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 60, buttons: 1, timeStamp: 146 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 60, buttons: 0, timeStamp: 162 }));
+    expect(starts).toEqual(['pan', 'pan']);
 
     handle.dispose();
     vi.restoreAllMocks();
@@ -315,16 +387,15 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     el.remove();
   });
 
-  it('viewport-stabilizer.ts: compensates mid-gesture visualViewport shift with suppressVelocity, removes signal listener on dispose, & provides focus/dismiss helpers', () => {
+  it('viewport-stabilizer.ts (CB-01): initializes pre-shifted offsets, compensates mid-gesture shift with correct sign, handles pinch-zoom scale & rotation, and preserves Tier-1 VirtualKeyboard', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
-    // Mock pinch-zoom-safe visualViewport
     const vv = Object.assign(new EventTarget(), {
       width: 390,
       height: 844,
-      offsetLeft: 0,
-      offsetTop: 0,
+      offsetLeft: 12,
+      offsetTop: 40,
       scale: 1,
     });
     const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
@@ -337,6 +408,10 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
       onChange: (st) => snapshots.push(st.keyboardHeight),
       signal: ac.signal,
     });
+    // Initializes existing offsets synchronously without spurious constructor onChange
+    expect(stab.state.offsetX).toBe(12);
+    expect(stab.state.offsetY).toBe(40);
+    expect(snapshots).toEqual([]);
 
     // Keyboard opens -> height shrinks by 300px while scale === 1
     vv.height = 544;
@@ -346,16 +421,32 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(stab.state.keyboardHeight).toBe(300);
     expect(snapshots.at(-1)).toBe(300);
 
-    // Pinch-zoom (scale > 1.01) MUST NOT falsely report keyboard open
+    // Pinch-zoom (vv.height = 422, scale = 2 -> effective height 844) clears keyboard open while updating offsets!
     vv.height = 422;
     vv.scale = 2;
+    vv.offsetTop = 130;
     vv.dispatchEvent(new Event('resize'));
-    expect(stab.state.keyboardHeight).toBe(300); // unchanged during pinch zoom!
+    expect(stab.state.keyboardHeight).toBe(0);
+    expect(stab.state.isKeyboardOpen).toBe(false);
+    expect(stab.state.offsetY).toBe(130);
+
+    // Rotating portrait (390x844) -> landscape (844x390) resets baselineHeight so 390px height is NOT mistaken for a 454px keyboard
+    vv.scale = 1;
+    vv.width = 844;
+    vv.height = 390;
+    vv.offsetTop = 0;
+    vv.dispatchEvent(new Event('resize'));
+    expect(stab.state.isKeyboardOpen).toBe(false);
+    expect(stab.state.keyboardHeight).toBe(0);
+
     stab.dispose();
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
 
-    // Plugin shifts coordinates & sets suppressVelocity when viewport shifts mid-drag
+    // Plugin shifts coordinates by `baseOffset - next.offset` when `offsetTop` shifts +80 mid-drag:
+    // stationary finger at visualY=200 reports `clientY = visualY + offsetTop = 280` -> stabilized back to `200`!
+    vv.width = 390;
     vv.height = 844;
+    vv.offsetLeft = 0;
     vv.offsetTop = 0;
     vv.scale = 1;
     const frames: DirectContactFrame[] = [];
@@ -369,10 +460,9 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     });
 
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 200, buttons: 1, timeStamp: 10 }));
-    // Mid-drag viewport jump (offsetTop shifts +80)
     vv.offsetTop = 80;
     vv.dispatchEvent(new Event('scroll'));
-    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 120, buttons: 1, timeStamp: 26 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 280, buttons: 1, timeStamp: 26 }));
     const shifted = frames.at(-1);
     expect(shifted?.suppressVelocity).toBe(true);
     expect(shifted?.changed[0]?.y).toBeCloseTo(200, 1);
@@ -512,5 +602,206 @@ describe('Slice R2-3: Policy, Plugins, and Opt-In Modules (Ch. 32-39)', () => {
     expect(await pending).toBe(false);
     expect(raceBridge.isActive).toBe(false);
     canvas.remove();
+  });
+
+  it('CB-01 Tier-1 VirtualKeyboard preservation, CB-03 vertical writing-mode ResizeObserver, CB-04 WebKit post-mount touch-action rAF flush, & CB-06 getCaretPoint non-finite guard', () => {
+    // 1. CB-01: Tier-1 VirtualKeyboard keyboardHeight is NOT overwritten to 0 by subsequent visualViewport scroll
+    const vk = Object.assign(new EventTarget(), {
+      overlaysContent: true,
+      boundingRect: { height: 280 },
+    });
+    const vv = Object.assign(new EventTarget(), {
+      width: 390,
+      height: 844,
+      offsetLeft: 0,
+      offsetTop: 0,
+      scale: 1,
+    });
+    const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const origVK = Object.getOwnPropertyDescriptor(window.navigator, 'virtualKeyboard');
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    Object.defineProperty(window.navigator, 'virtualKeyboard', { value: vk, configurable: true });
+
+    const stab = createViewportKeyboardStabilizer(window);
+    vk.dispatchEvent(new Event('geometrychange'));
+    expect(stab.state.keyboardHeight).toBe(280);
+    expect(stab.state.tier).toBe('virtual-keyboard');
+    vv.offsetTop = 25;
+    vv.dispatchEvent(new Event('scroll'));
+    expect(stab.state.keyboardHeight).toBe(280);
+    expect(stab.state.offsetY).toBe(25);
+    stab.dispose();
+
+    if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
+    else delete (window as { visualViewport?: unknown }).visualViewport;
+    if (origVK) Object.defineProperty(window.navigator, 'virtualKeyboard', origVK);
+    else delete (window.navigator as { virtualKeyboard?: unknown }).virtualKeyboard;
+
+    // 2. CB-03: Vertical writing-mode swaps ResizeObserver borderBoxSize inlineSize (height) and blockSize (width)
+    let roCallback: ResizeObserverCallback | null = null;
+    const origRO = globalThis.ResizeObserver;
+    class MockRO {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    Object.defineProperty(window, 'ResizeObserver', { value: MockRO, configurable: true });
+    const vertEl = document.createElement('div');
+    vertEl.style.writingMode = 'vertical-rl';
+    document.body.appendChild(vertEl);
+
+    const vHandle = attach(vertEl, {
+      sensors: [pointerSensor()],
+      plugins: [viewportMetricsPlugin()],
+      gestures: pan(),
+    });
+    const metricsSpy = vi.spyOn(vHandle.session, 'updateMetrics');
+    expect(roCallback).not.toBeNull();
+    const triggerRo: ResizeObserverCallback = roCallback ?? (() => {});
+    triggerRo(
+      [
+        {
+          target: vertEl,
+          borderBoxSize: [{ inlineSize: 500, blockSize: 120 }],
+          contentBoxSize: [{ inlineSize: 500, blockSize: 120 }],
+          devicePixelContentBoxSize: [],
+          contentRect: { width: 120, height: 500, x: 0, y: 0, top: 0, left: 0, right: 120, bottom: 500, toJSON: () => ({}) },
+        },
+      ],
+      new MockRO(() => {}) as unknown as ResizeObserver,
+    );
+    expect(metricsSpy).toHaveBeenCalledWith({ width: 120, height: 500 });
+    vHandle.dispose();
+    vertEl.remove();
+    Object.defineProperty(window, 'ResizeObserver', { value: origRO, configurable: true });
+
+    // 3. CB-04 / W22: Dynamic post-mount touch-action mutation on WebKit schedules a coalesced rAF flush
+    const origSupports = globalThis.CSS?.supports;
+    const cssObj = (globalThis.CSS ??= {} as typeof CSS);
+    cssObj.supports = ((prop: string, val?: string) => prop === '-webkit-touch-callout' && val === 'none') as typeof CSS.supports;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 777);
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    const pEl = document.createElement('div');
+    document.body.appendChild(pEl);
+    const lease = applySurfacePolicy(pEl, { suppressDoubleTapZoom: true });
+    // Initial mount MUST NOT schedule a spurious rAF
+    expect(rafSpy).not.toHaveBeenCalled();
+    // Post-mount touch-action transition ('manipulation' -> 'none') schedules one coalesced rAF flush
+    lease.update({ claimPinchZoom: true });
+    lease.update({ claimPanX: true });
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    lease.release();
+    expect(cafSpy).toHaveBeenCalledWith(777);
+    pEl.remove();
+    rafSpy.mockRestore();
+    cafSpy.mockRestore();
+    if (origSupports) cssObj.supports = origSupports;
+
+    // 4. CB-06: Non-finite coordinates or throwing caretPositionFromPoint in getCaretPoint return null without throwing
+    const docWithCaret = document as Document & { caretPositionFromPoint?: () => never };
+    const origCaret = docWithCaret.caretPositionFromPoint;
+    docWithCaret.caretPositionFromPoint = () => {
+      throw new TypeError('non-finite');
+    };
+    expect(() => getCaretPoint(document, Number.NaN, Number.POSITIVE_INFINITY)).not.toThrow();
+    expect(getCaretPoint(document, Number.NaN, Number.POSITIVE_INFINITY)).toBeNull();
+    expect(getCaretPoint(document, 10, 20)).toBeNull();
+    if (origCaret) docWithCaret.caretPositionFromPoint = origCaret;
+    else delete docWithCaret.caretPositionFromPoint;
+  });
+
+  it('CB-05 (homography.ts): 3D perspective screen-anchor pre-multiplication T(dx,dy)*acc and CSS Transforms L2 3D individual translate/rotate/scale', () => {
+    const parent = document.createElement('div');
+    const card = document.createElement('div');
+    Object.defineProperty(card, 'offsetWidth', { value: 200, configurable: true });
+    Object.defineProperty(card, 'offsetHeight', { value: 100, configurable: true });
+    parent.appendChild(card);
+    document.body.appendChild(parent);
+
+    // happy-dom strips CSS Transforms Level 2 individual properties (`translate`, `rotate`, `scale`), so stub getComputedStyle
+    const origGetCS = window.getComputedStyle.bind(window);
+    const csSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+      const base = origGetCS(el);
+      if (el === parent) {
+        return Object.assign({}, base, {
+          perspective: '500px',
+          perspectiveOrigin: '100px 50px',
+          transformStyle: 'flat',
+          transform: 'none',
+        }) as CSSStyleDeclaration;
+      }
+      if (el === card) {
+        return Object.assign({}, base, {
+          translate: '10px 20px 30px',
+          rotate: 'y 45deg',
+          scale: '2 1.5 0.5',
+          transformOrigin: '50% 50%',
+          transform: 'none',
+        }) as CSSStyleDeclaration;
+      }
+      return base;
+    });
+
+    // Compute exact expected forward 4x4 matrix around 50% 50% -> (100, 50, 0) anchored at screen (300, 150)
+    const M = new DOMMatrix()
+      .translate(100, 50, 0)
+      .multiply(new DOMMatrix().translate(10, 20, 30).rotateAxisAngle(0, 1, 0, 45).scale(2, 1.5, 0.5))
+      .translate(-100, -50, 0);
+    const P = new DOMMatrix();
+    P.m34 = -1 / 500;
+    const MP = new DOMMatrix().translate(100, 50, 0).multiply(P).translate(-100, -50, 0).multiply(M);
+    const projectRaw = (u: number, v: number) => {
+      const w = MP.m14 * u + MP.m24 * v + MP.m44;
+      return { x: (MP.m11 * u + MP.m21 * v + MP.m41) / w, y: (MP.m12 * u + MP.m22 * v + MP.m42) / w };
+    };
+    const rawTL = projectRaw(0, 0);
+    const rawTR = projectRaw(200, 0);
+    const rawBL = projectRaw(0, 100);
+    const rawBR = projectRaw(200, 100);
+    const rawCorners = [rawTL, rawTR, rawBL, rawBR];
+    const minX = Math.min(...rawCorners.map((c) => c.x));
+    const minY = Math.min(...rawCorners.map((c) => c.y));
+    const maxX = Math.max(...rawCorners.map((c) => c.x));
+    const maxY = Math.max(...rawCorners.map((c) => c.y));
+    const anchorLeft = 300;
+    const anchorTop = 150;
+
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({
+      left: anchorLeft,
+      top: anchorTop,
+      width: maxX - minX,
+      height: maxY - minY,
+      right: anchorLeft + (maxX - minX),
+      bottom: anchorTop + (maxY - minY),
+      x: anchorLeft,
+      y: anchorTop,
+      toJSON: () => ({}),
+    });
+
+    const proj = planarHomographyProjector(card);
+    // Top-left local corner (0, 0) lands on screen at (rawTL.x + (anchorLeft - minX), rawTL.y + (anchorTop - minY))
+    const screenTL = {
+      x: rawTL.x + (anchorLeft - minX),
+      y: rawTL.y + (anchorTop - minY),
+    };
+    const screenBR = {
+      x: rawBR.x + (anchorLeft - minX),
+      y: rawBR.y + (anchorTop - minY),
+    };
+    const invTL = proj.projectPoint(screenTL.x, screenTL.y);
+    const invBR = proj.projectPoint(screenBR.x, screenBR.y);
+    expect(invTL).not.toBeNull();
+    expect(invBR).not.toBeNull();
+    expect(invTL?.x).toBeCloseTo(0, 3);
+    expect(invTL?.y).toBeCloseTo(0, 3);
+    expect(invBR?.x).toBeCloseTo(200, 3);
+    expect(invBR?.y).toBeCloseTo(100, 3);
+
+    csSpy.mockRestore();
+    parent.remove();
   });
 });

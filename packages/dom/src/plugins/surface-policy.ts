@@ -36,6 +36,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     let armedClickSuppress = false;
     let disarmTimer: ReturnType<typeof setTimeout> | null = null;
     let wasActiveNonTouch = false;
+    let inNonTouchStroke = false;
     let wasActive = false;
     let hadSelectionAtDown = false;
 
@@ -53,7 +54,11 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       disarmTimer = setTimeout(disarmClickSuppress, 0);
     };
 
-    target.addEventListener(
+    // Bind on `target.ownerDocument` (capture phase) rather than `target`: per UI Events / Blink
+    // `MouseEventManager::DispatchMouseClickIfNeeded` (W96), when a drag starts inside `target` and releases
+    // outside `target`, the UA synthesizes `click` on their lowest common ancestor (e.g. a wrapping `<a href>`),
+    // which never traverses `target`!
+    target.ownerDocument.addEventListener(
       'click',
       (raw) => {
         if (!armedClickSuppress) return;
@@ -98,22 +103,27 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
       if (frame.kind === 'direct') {
+        const first = frame.changed[0] ?? frame.active[0];
         if (frame.phase === 'down' && frame.active.length === frame.changed.length) {
           const sel = getDocSelection(target.ownerDocument);
           hadSelectionAtDown = Boolean(sel && !sel.isCollapsed);
           wasActiveNonTouch = false;
+          inNonTouchStroke = Boolean(first && first.deviceKind !== 'touch');
         }
         const activeBefore = ctx.session.isActive;
-        const first = frame.changed[0] ?? frame.active[0];
         if (activeBefore && first && first.deviceKind !== 'touch') wasActiveNonTouch = true;
 
         const committed = nextDispatch(frame);
         syncActiveState();
 
-        if (frame.phase === 'up' && frame.active.length === 0 && wasActiveNonTouch && first?.button === 0) {
-          wasActiveNonTouch = false;
-          armClickSuppress();
+        if (frame.phase === 'up' && frame.active.length === 0) {
+          inNonTouchStroke = false;
+          if (wasActiveNonTouch && first?.button === 0) {
+            wasActiveNonTouch = false;
+            armClickSuppress();
+          }
         } else if (frame.phase === 'cancel' && frame.active.length === 0) {
+          inNonTouchStroke = false;
           wasActiveNonTouch = false;
         }
         return committed;
@@ -125,6 +135,11 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
+      // Discrete `swipe()` recognizes on `pointerup` without entering continuous `session.isActive`; suppress the
+      // trailing mouse click after a committed non-touch swipe while leaving discrete `tap()` clicks untouched.
+      if (inNonTouchStroke && snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')) {
+        wasActiveNonTouch = true;
+      }
       nextEmit(snapshot);
       // Also sync here for direct session.dispatch() paths (e.g. coordinator onYieldReceive) that bypass ctx.dispatch
       syncActiveState();

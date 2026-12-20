@@ -28,20 +28,26 @@ interface VirtualKeyboardLike extends EventTarget {
   readonly boundingRect?: { readonly height: number };
 }
 
+const DEFAULT_KEYBOARD_THRESHOLD_PX = 120;
+const ORIENTATION_AXIS_CHANGE_PX = 50;
+const ZOOM_JITTER_EPS_PX = 0.5;
+
 /**
  * Three-tier virtual keyboard & visualViewport stabilizer:
  * - Tier 1: VirtualKeyboard API (`navigator.virtualKeyboard` `geometrychange`)
- * - Tier 2: Pinch-zoom-safe `visualViewport` (`resize` + `scroll`, ignoring `scale > 1.01`)
- * - Tier 3: `window.resize` layout-viewport fallback (`resizes-content`)
+ * - Tier 2: Pinch-zoom-compensated `visualViewport` (`resize` + `scroll`, scaling `height * scale`)
+ * - Tier 3: `window.resize` layout-viewport fallback (`interactive-widget=resizes-content`)
  */
 export function createViewportKeyboardStabilizer(
   win: Window | null | undefined,
   options: ViewportStabilizerOptions = {},
 ): ViewportKeyboardStabilizer {
-  const threshold = options.keyboardThresholdPx ?? 120;
+  const threshold = options.keyboardThresholdPx ?? DEFAULT_KEYBOARD_THRESHOLD_PX;
+  const vv = win?.visualViewport ?? null;
+  // Seed initial visualViewport offsets synchronously without firing a spurious constructor onChange
   let state: ViewportKeyboardState = {
-    offsetX: 0,
-    offsetY: 0,
+    offsetX: vv?.offsetLeft ?? 0,
+    offsetY: vv?.offsetTop ?? 0,
     keyboardHeight: 0,
     isKeyboardOpen: false,
     tier: 'visual-viewport',
@@ -56,8 +62,13 @@ export function createViewportKeyboardStabilizer(
   }
 
   const ac = new AbortController();
-  const vv = win.visualViewport ?? null;
-  let baselineHeight = Math.max(vv?.height ?? 0, typeof win.innerHeight === 'number' ? win.innerHeight : 0);
+  // Under pinch-zoom (`vv.scale > 1`), WebKit `VisualViewport::height()` and Blink `DOMVisualViewport::height()`
+  // divide visual height by `pageScaleFactor` (W112); multiplying by `scale` recovers layout-equivalent visual dimensions.
+  const effectiveVvWidth = (v: VisualViewport): number => v.width * (v.scale > 0 ? v.scale : 1);
+  const effectiveVvHeight = (v: VisualViewport): number => v.height * (v.scale > 0 ? v.scale : 1);
+
+  let baselineWidth = vv ? effectiveVvWidth(vv) : win.innerWidth || 0;
+  let baselineHeight = Math.max(vv ? effectiveVvHeight(vv) : 0, typeof win.innerHeight === 'number' ? win.innerHeight : 0);
 
   const emit = (next: ViewportKeyboardState) => {
     if (
@@ -94,13 +105,33 @@ export function createViewportKeyboardStabilizer(
     );
   }
 
-  // Tier 2: Pinch-zoom-safe visualViewport resize & scroll
+  // Tier 2: Pinch-zoom-compensated visualViewport resize & scroll
   const syncVisualViewport = () => {
     if (!vv) return;
-    // Pinch zoom shrinks visualViewport.height without opening a keyboard -> ignore when scale > 1.01
-    if (vv.scale > 1.01) return;
-    if (vv.height > baselineHeight) baselineHeight = vv.height;
-    const shrink = Math.max(0, baselineHeight - vv.height);
+    const effWidth = effectiveVvWidth(vv);
+    const effHeight = effectiveVvHeight(vv);
+    // Portrait <-> landscape rotation swaps physical axes; iOS Safari often dispatches `visualViewport.resize`
+    // before legacy `orientationchange`, so reset baselineHeight whenever width changes axis (W113).
+    if (Math.abs(effWidth - baselineWidth) > ORIENTATION_AXIS_CHANGE_PX) {
+      baselineWidth = effWidth;
+      baselineHeight = effHeight;
+    } else if (effHeight > baselineHeight) {
+      baselineHeight = effHeight;
+    }
+
+    // When Tier-1 `virtualKeyboard.overlaysContent` owns keyboard geometry, `visualViewport.height` does NOT shrink;
+    // update pan offsets without overwriting Tier-1's authoritative `keyboardHeight` back to 0.
+    if (vk?.overlaysContent && state.tier === 'virtual-keyboard') {
+      emit({
+        ...state,
+        offsetX: vv.offsetLeft,
+        offsetY: vv.offsetTop,
+      });
+      return;
+    }
+
+    const rawShrink = baselineHeight - effHeight;
+    const shrink = rawShrink <= ZOOM_JITTER_EPS_PX ? 0 : rawShrink;
     const open = shrink >= threshold;
     emit({
       offsetX: vv.offsetLeft,
@@ -125,8 +156,14 @@ export function createViewportKeyboardStabilizer(
           syncVisualViewport();
           return;
         }
+        const w = win.innerWidth || 0;
         const h = win.innerHeight || 0;
-        if (h > baselineHeight) baselineHeight = h;
+        if (Math.abs(w - baselineWidth) > ORIENTATION_AXIS_CHANGE_PX) {
+          baselineWidth = w;
+          baselineHeight = h;
+        } else if (h > baselineHeight) {
+          baselineHeight = h;
+        }
         const shrink = Math.max(0, baselineHeight - h);
         const open = shrink >= threshold;
         emit({
@@ -142,7 +179,8 @@ export function createViewportKeyboardStabilizer(
     win.addEventListener(
       'orientationchange',
       () => {
-        baselineHeight = Math.max(vv?.height ?? 0, win.innerHeight || 0);
+        baselineWidth = vv ? effectiveVvWidth(vv) : win.innerWidth || 0;
+        baselineHeight = Math.max(vv ? effectiveVvHeight(vv) : 0, win.innerHeight || 0);
       },
       { passive: true, signal: ac.signal },
     );
@@ -166,7 +204,7 @@ export function createViewportKeyboardStabilizer(
 }
 
 function shiftContacts(contacts: readonly DirectContact[], dx: number, dy: number): DirectContact[] {
-  return contacts.map((c) => ({ ...c, x: c.x + dx, y: c.y + dy }));
+  return contacts.map((contact) => ({ ...contact, x: contact.x + dx, y: contact.y + dy }));
 }
 
 /**
@@ -188,8 +226,11 @@ export function viewportStabilizerPlugin(options: Omit<ViewportStabilizerOptions
       signal: ctx.signal,
       onChange(next) {
         if (tracking) {
-          const nextShiftX = next.offsetX - baseOffsetX;
-          const nextShiftY = next.offsetY - baseOffsetY;
+          // PointerEvent.clientX/Y are layout-viewport coords (`clientY = visualY + vv.offsetTop`, Blink
+          // BrowserControlsOffsetManager / iOS dynamic toolbar W111): when `offsetTop` shifts +80 mid-drag, a
+          // stationary finger jumps +80 in `clientY` and must be shifted by `baseOffset - next.offset` (-80).
+          const nextShiftX = baseOffsetX - next.offsetX;
+          const nextShiftY = baseOffsetY - next.offsetY;
           if (nextShiftX !== activeShiftX || nextShiftY !== activeShiftY) {
             activeShiftX = nextShiftX;
             activeShiftY = nextShiftY;

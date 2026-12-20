@@ -43,6 +43,10 @@ type SelectionWithComposed = Selection & {
   getComposedRanges?: (opts?: { shadowRoots?: readonly ShadowRoot[] }) => readonly StaticRange[];
 };
 
+const TOUCH_HANDLE_ZONE_PX = 44;
+const POINTER_SELECTION_PAD_PX = 2;
+const DEFAULT_GLYPH_PADDING_PX = 2;
+
 function hitRect(rect: { left: number; top: number; right: number; bottom: number }, x: number, y: number, pad: number): boolean {
   return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
 }
@@ -57,15 +61,23 @@ export function getCaretPoint(
   y: number,
   shadowRoots?: readonly ShadowRoot[],
 ): CaretPoint | null {
-  if (!doc) return null;
+  if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return null;
   const d = doc as DocumentWithCaret;
   if (typeof d.caretPositionFromPoint === 'function') {
-    const pos = d.caretPositionFromPoint(x, y, shadowRoots?.length ? { shadowRoots } : undefined);
-    if (pos?.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
+    try {
+      const pos = d.caretPositionFromPoint(x, y, shadowRoots?.length ? { shadowRoots } : undefined);
+      if (pos?.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
+    } catch {
+      // Fall through if browser rejects cross-origin shadowRoots or out-of-range coordinates
+    }
   }
   if (typeof d.caretRangeFromPoint === 'function') {
-    const range = d.caretRangeFromPoint(x, y);
-    if (range?.startContainer) return { node: range.startContainer, offset: range.startOffset };
+    try {
+      const range = d.caretRangeFromPoint(x, y);
+      if (range?.startContainer) return { node: range.startContainer, offset: range.startOffset };
+    } catch {
+      // Ignore non-finite / detached document exceptions
+    }
   }
   return null;
 }
@@ -78,7 +90,7 @@ export function isPointDirectlyOnTextGlyph(
   doc: Document | null | undefined,
   x: number,
   y: number,
-  paddingPx = 2,
+  paddingPx = DEFAULT_GLYPH_PADDING_PX,
   shadowRoots?: readonly ShadowRoot[],
 ): boolean {
   if (!doc) return false;
@@ -111,10 +123,10 @@ export function isPointInOrNearActiveSelection(
   y: number,
   options: SelectionHitOptions = {},
 ): boolean {
-  if (!doc) return false;
+  if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   const sel = getDocSelection(doc) as SelectionWithComposed | null;
   if (!sel || sel.isCollapsed) return false;
-  const pad = options.handleZonePx ?? 44;
+  const pad = options.handleZonePx ?? TOUCH_HANDLE_ZONE_PX;
 
   // Prefer Selection.getComposedRanges() when Shadow DOM roots are supplied
   if (options.shadowRoots?.length && typeof sel.getComposedRanges === 'function' && typeof doc.createRange === 'function') {
@@ -153,12 +165,12 @@ export function isPointInOrNearActiveSelection(
 
 /**
  * Opt-in AttachPlugin arbitrating gestures vs. native text selection, selection handles,
- * editable descendants, and touch long-press `selectionchange`.
+ * editable descendants, desktop Shift+Click range extension, and touch long-press `selectionchange`.
  */
 export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): AttachPlugin {
   const handleSelector = options.handleSelector;
   const allowTouchSwipeOnText = Boolean(options.allowTouchSwipeOnText);
-  const glyphPaddingPx = options.glyphPaddingPx ?? 2;
+  const glyphPaddingPx = options.glyphPaddingPx ?? DEFAULT_GLYPH_PADDING_PX;
 
   return tagPlugin('selection-arbiter', (ctx) => {
     const target = ctx.target;
@@ -177,24 +189,34 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
         const ev = raw as PointerEvent;
         const origin = eventOrigin(ev);
         const originEl = resolveElement(origin);
+        const isTouch = ev.pointerType === 'touch';
 
         // 1. Always yield inside editable descendants
         if (origin && origin !== target && isEditableElement(origin)) {
           setYielded(true);
           return;
         }
-        // 2. Yield when touching/clicking inside or near an active selection (touch handles / text drag)
-        if (isPointInOrNearActiveSelection(doc, ev.clientX, ev.clientY, options)) {
-          setYielded(true);
-          return;
-        }
-        // 3. Explicit drag handles override static text glyph checks
+        // 2. Explicit drag handles take priority even when adjacent text is selected
         if (handleSelector && originEl && typeof originEl.closest === 'function' && originEl.closest(handleSelector)) {
           setYielded(false);
           return;
         }
-        // 4. For mouse/pen (or touch when allowTouchSwipeOnText is false), yield when landing directly on text glyphs
-        const isTouch = ev.pointerType === 'touch';
+        // 3. Yield on desktop Shift+Click so native selection range extension works (W108)
+        if (!isTouch && ev.shiftKey) {
+          setYielded(true);
+          return;
+        }
+        // 4. Yield when touching/clicking inside an active selection: touch uses the 44pt iOS WKContentViewInteraction
+        // selection-handle zone (W109), whereas desktop mouse/pen uses a tight 2px padding around the selected rects.
+        const hitOpts: SelectionHitOptions =
+          options.handleZonePx !== undefined
+            ? options
+            : { ...options, handleZonePx: isTouch ? TOUCH_HANDLE_ZONE_PX : POINTER_SELECTION_PAD_PX };
+        if (isPointInOrNearActiveSelection(doc, ev.clientX, ev.clientY, hitOpts)) {
+          setYielded(true);
+          return;
+        }
+        // 5. For mouse/pen (or touch when allowTouchSwipeOnText is false), yield when landing directly on text glyphs
         if ((!isTouch || !allowTouchSwipeOnText) && isPointDirectlyOnTextGlyph(doc, ev.clientX, ev.clientY, glyphPaddingPx, options.shadowRoots)) {
           setYielded(true);
           return;

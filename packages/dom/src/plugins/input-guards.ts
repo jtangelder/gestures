@@ -47,6 +47,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
 
     let composing = false;
     let composingTarget: Node | null = null;
+    let lastComposingTarget: Node | null = null;
     let lastCompositionEnd = -Infinity;
 
     doc.addEventListener(
@@ -54,6 +55,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       (event) => {
         composing = true;
         composingTarget = eventOrigin(event) as Node | null;
+        lastComposingTarget = composingTarget;
         dispatcher.broadcastCancel('ime-composition', event.timeStamp);
       },
       captureOpts,
@@ -62,6 +64,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       'compositionend',
       (event) => {
         composing = false;
+        lastComposingTarget = (eventOrigin(event) as Node | null) ?? composingTarget;
         composingTarget = null;
         lastCompositionEnd = event.timeStamp;
       },
@@ -71,6 +74,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
     const resetComposing = () => {
       composing = false;
       composingTarget = null;
+      lastComposingTarget = null;
     };
     bindPageVisibilityCancel(doc, resetComposing, controller.signal);
 
@@ -101,21 +105,37 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
     screenOrient?.addEventListener?.('change', onEnvironmentChange, passiveOpts);
 
     const unregisterGuard = dispatcher.registerGuard((event, target) => {
-      // Auto-recover if the composing input unmounted without firing compositionend
+      const originNode = eventOrigin(event) as Node | null;
+      // Auto-recover if the composing input unmounted without firing compositionend (W119)
       if (composing && composingTarget && !composingTarget.isConnected) {
-        composing = false;
-        composingTarget = null;
+        resetComposing();
       }
       const postImeDt = event.timeStamp - lastCompositionEnd;
-      if (composing || (postImeDt >= 0 && postImeDt < IME_POST_GUARD_MS)) return true;
+      if (composing || (postImeDt >= 0 && postImeDt < IME_POST_GUARD_MS)) {
+        // Android Gboard keeps an IME composition session active across every word typed in `<input>`; scope IME
+        // blocking to the composing element (or document-wide synthetic composition events) so external controls
+        // such as a sibling "Send" button remain interactive during composition.
+        const imeNode = composing ? composingTarget : lastComposingTarget;
+        if (imeNode && imeNode !== doc && !imeNode.isConnected) {
+          lastComposingTarget = null;
+        } else {
+          const imeEl = imeNode && imeNode.nodeType === 1 ? (imeNode as Element) : (imeNode?.parentElement ?? null);
+          if (!imeNode || imeNode === doc || (imeEl !== null && (flatContains(imeEl, target) || flatContains(imeEl, originNode)))) {
+            return true;
+          }
+        }
+      }
 
-      const originNode = eventOrigin(event) as Node | null;
       // Yield when pointerdown originates inside a nested editable control inside a non-editable gesture surface
       if (originNode && originNode !== target && !isEditableElement(target) && isEditableElement(originNode)) {
         return true;
       }
 
       try {
+        // Fast-path live HTMLCollection tag lookup to avoid full `querySelectorAll('dialog:modal')` scan when no <dialog> exists
+        if (typeof doc.getElementsByTagName === 'function' && doc.getElementsByTagName('dialog').length === 0) {
+          return false;
+        }
         const modals = doc.querySelectorAll('dialog:modal');
         if (!modals.length) return false;
         // Check the topmost stacked modal dialog across flat DOM / Shadow DOM boundaries

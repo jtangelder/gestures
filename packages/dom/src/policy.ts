@@ -51,9 +51,12 @@ interface PolicyStack {
   readonly saved: Map<string, SavedProp>;
   readonly leases: Set<LeaseEntry>;
   readonly listenersAc: AbortController;
+  mounted: boolean;
+  touchActionRafId: number | null;
   managedTouchAction: boolean;
   rootLockDoc: Document | null;
   suppressRightDragCtx: boolean;
+  rightButtonDown: boolean;
   rightDragged: boolean;
   rightDragTimer: ReturnType<typeof setTimeout> | null;
   touchGuardAc: AbortController | null;
@@ -83,19 +86,29 @@ const ROOT_SELECT_PROPS = ['user-select', '-webkit-user-select'] as const;
 const POLICY_STACKS = /* @__PURE__ */ new WeakMap<StyleableElement, PolicyStack>();
 const ROOT_SELECTION_LOCKS = /* @__PURE__ */ new WeakMap<Document, RootLockState>();
 
-/** Applies a managed CSS property (skipping redundant writes), or restores its exact pre-attach value and !important priority. */
+/** Detects WebKit engines (Safari / iOS WKWebView) via `-webkit-touch-callout`, which Blink and Gecko reject. */
+function isWebKitTouchEngine(win: Window | null | undefined): boolean {
+  const cssObj = (win as (Window & { CSS?: typeof CSS }) | null)?.CSS ?? globalThis.CSS;
+  return Boolean(cssObj?.supports?.('-webkit-touch-callout', 'none'));
+}
+
+/**
+ * Applies a managed CSS property (skipping redundant writes), or restores its exact pre-attach value and !important priority.
+ * Returns `true` when the DOM inline style actually changed.
+ */
 function applyOrRestoreProp(
   style: CSSStyleDeclaration,
   saved: Map<string, SavedProp>,
   prop: string,
   value: string,
-): void {
+): boolean {
   const original = saved.get(prop);
   const nextVal = value || (original?.[0] ?? '');
   const nextPrio = value ? '' : (original?.[1] ?? '');
-  if (style.getPropertyValue(prop) === nextVal && style.getPropertyPriority(prop) === nextPrio) return;
+  if (style.getPropertyValue(prop) === nextVal && style.getPropertyPriority(prop) === nextPrio) return false;
   if (nextVal) style.setProperty(prop, nextVal, nextPrio);
   else style.removeProperty(prop);
+  return true;
 }
 
 /**
@@ -158,8 +171,38 @@ function releaseRootLock(doc: Document, state: RootLockState): void {
 
 /** Binds non-scroll policy listeners once per PolicyStack under a single AbortSignal, gated by live stack flags. */
 function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
-  const opts: AddEventListenerOptions = { signal: stack.listenersAc.signal };
+  const signal = stack.listenersAc.signal;
+  const opts: AddEventListenerOptions = { signal };
   const elState = getElementState(el);
+
+  // macOS (`NSView rightMouseDown:`) and Linux/GTK fire `contextmenu` synchronously on `pointerdown(button: 2)`
+  // BEFORE the pointer moves past slop (`anyActive` is still false), whereas Windows fires `contextmenu` AFTER `pointerup` (W92).
+  // Tracking `rightButtonDown` lets `suppressRightDragContextMenu` prevent macOS/Linux early `contextmenu` (avoiding
+  // DocumentDispatcher's unprevented-contextmenu cancel) while preserving Windows stationary right-click menus!
+  let rightReleaseAc: AbortController | null = null;
+  const clearRightDown = () => {
+    stack.rightButtonDown = false;
+    rightReleaseAc?.abort();
+    rightReleaseAc = null;
+  };
+  el.addEventListener(
+    'pointerdown',
+    (raw) => {
+      const ev = raw as PointerEvent;
+      if (ev.pointerType === 'mouse' && ev.button === 2) {
+        clearRightDown();
+        stack.rightButtonDown = true;
+        const doc = el.ownerDocument;
+        const ac = (rightReleaseAc = new AbortController());
+        const docOpts: AddEventListenerOptions = { capture: true, passive: true, signal: ac.signal };
+        doc.addEventListener('pointerup', clearRightDown, docOpts);
+        doc.addEventListener('pointercancel', clearRightDown, docOpts);
+        bindPageVisibilityCancel(doc, clearRightDown, ac.signal);
+      }
+    },
+    { capture: true, passive: true, signal },
+  );
+  signal.addEventListener('abort', clearRightDown, { once: true });
 
   el.addEventListener(
     'contextmenu',
@@ -167,7 +210,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
       if (!ev.cancelable) return;
       const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
       if (stack.suppressTouchCtx) {
-        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType
+        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType (W104)
         const lastPtr = elState.lastPointerType;
         const isTouchOrPen =
           rawPtr !== undefined
@@ -178,7 +221,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
           return;
         }
       }
-      if (stack.suppressRightDragCtx && stack.rightDragged) {
+      if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged)) {
         stack.rightDragged = false;
         if (stack.rightDragTimer !== null) {
           clearTimeout(stack.rightDragTimer);
@@ -348,6 +391,10 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
 
 function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   // Restore every managed inline property and priority once the final lease releases
+  if (stack.touchActionRafId !== null) {
+    el.ownerDocument?.defaultView?.cancelAnimationFrame?.(stack.touchActionRafId);
+    stack.touchActionRafId = null;
+  }
   if (stack.rightDragTimer !== null) {
     clearTimeout(stack.rightDragTimer);
     stack.rightDragTimer = null;
@@ -376,7 +423,9 @@ function syncPolicyFlags(
 ): void {
   stack.dragMode = dragMode;
   stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
-  stack.suppressDblClick = !editable && selMode !== 'none';
+  // 'while-active' preserves idle double-click word selection on readable cards/lists (WM08 / W108),
+  // whereas 'surface' (sliders/canvases) blocks double-click text selection unconditionally.
+  stack.suppressDblClick = !editable && (selMode === 'surface' || (selMode === 'while-active' && anyActive));
   stack.suppressMiddleClick = !editable && (Boolean(merged.suppressMiddleClickAutoscroll) || optMiddle);
   stack.suppressSideButtons = optSide;
 
@@ -434,12 +483,25 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   const cssMode: Exclude<TouchActionMode, 'manual'> =
     hasAuto || (hasPanY && hasPanX) ? 'auto' : hasPanY ? 'pan-y' : hasPanX ? 'pan-x' : 'auto';
   const managedMerged = managedReqs.length > 0 ? mergePolicies(managedReqs) : null;
+  let taChanged = false;
   if (managedMerged && !editable) {
     stack.managedTouchAction = true;
-    applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
+    taChanged = applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
   } else if (stack.managedTouchAction) {
     stack.managedTouchAction = false;
-    applyOrRestoreProp(style, stack.saved, 'touch-action', '');
+    taChanged = applyOrRestoreProp(style, stack.saved, 'touch-action', '');
+  }
+  // iOS/iPadOS WebKit caches `touch-action` in `RenderLayer::EventRegion` inside the UIProcess compositor and
+  // only flushes `invalidateEventRegion` during `Page::updateRendering()` (W22): schedule a coalesced rAF when
+  // `touch-action` mutates post-mount (e.g. `quickScale` Tap #1 -> Tap #2 or `handle.update()`) so WebKit commits
+  // the new region before the next `touchstart` arrives.
+  if (taChanged && stack.mounted && stack.touchActionRafId === null) {
+    const win = el.ownerDocument?.defaultView;
+    if (win && typeof win.requestAnimationFrame === 'function' && isWebKitTouchEngine(win)) {
+      stack.touchActionRafId = win.requestAnimationFrame(() => {
+        stack.touchActionRafId = null;
+      });
+    }
   }
 
   const elState = getElementState(el);
@@ -511,9 +573,12 @@ export function applySurfacePolicy(
       saved,
       leases: new Set(),
       listenersAc: new AbortController(),
+      mounted: false,
+      touchActionRafId: null,
       managedTouchAction: false,
       rootLockDoc: null,
       suppressRightDragCtx: false,
+      rightButtonDown: false,
       rightDragged: false,
       rightDragTimer: null,
       touchGuardAc: null,
@@ -541,6 +606,7 @@ export function applySurfacePolicy(
   };
   stack.leases.add(entry);
   syncPolicyStack(el, stack);
+  stack.mounted = true;
 
   let released = false;
   const resync = (fromUpdate?: boolean) => {
