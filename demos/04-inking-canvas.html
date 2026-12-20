@@ -855,7 +855,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#cancelSlot(slot, reason);
         }
         if (finalizeDispose) {
-          this.#leaves[slot].reset();
+          const recognizer = this.#leaves[slot];
+          recognizer.reset();
+          recognizer.onDispose?.();
         }
       }
       this.#clearTimers();
@@ -1016,11 +1018,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#blockedBy = plan.blockedBy;
       this.#sequencePredecessors = plan.sequencePredecessors;
       if (!preserveLeaves) {
+        const prevLeaves = this.#leaves;
         this.#generation++;
         this.#leaves = plan.leaves;
         this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
         this.#hasUnlockedSuccessor = false;
         this.#resetAllSlots();
+        if (prevLeaves.length > 0) {
+          const nextSet = new Set(plan.leaves);
+          for (const oldLeaf of prevLeaves) {
+            if (!nextSet.has(oldLeaf)) oldLeaf.onDispose?.();
+          }
+        }
       }
       this.#syncPolicy();
     }
@@ -1611,7 +1620,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const key = contactKey(deviceKind, event);
           const existing = contactsByKey.get(key);
           if (existing && !canReplace(existing)) return;
-          const isChord = Boolean(existing && isMouseOrPen(deviceKind));
+          const buttons = event.buttons;
+          const prevMask = startMaskByKey.get(key);
+          const chordBase = prevMask && buttons & prevMask && buttons !== prevMask ? existing : void 0;
           let victimKey;
           if (!existing && contactsByKey.size >= MAX_ACTIVE_CONTACTS) {
             contactsByKey.forEach((contact2, candidateKey) => {
@@ -1619,31 +1630,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
             });
             if (!victimKey) return;
           }
-          let epoch = existing?.epoch ?? eventEpochs.get(event);
+          let epoch = chordBase?.epoch ?? eventEpochs.get(event);
           if (!epoch) eventEpochs.set(event, epoch = asContactEpoch(++epochSeq));
-          const contact = normalize(event, epoch, isChord ? existing : void 0);
+          const contact = normalize(event, epoch, chordBase);
           if (!contact) return;
           elState.lastPointerType = deviceKind;
           elState.lastMouseButton = deviceKind === "mouse" ? event.button : -1;
           elState.lastPointerDownTime = event.timeStamp;
           if (deviceKind === "touch") recordDocumentTouchTime(doc, event.timeStamp);
-          if (isChord) {
+          if (chordBase) {
             contactsByKey.set(key, contact);
             emit("chord", [contact], event);
             return;
           }
-          if (existing) cancelKey(key, event);
-          if (event.isPrimary) {
-            cancelContacts(
-              "platform-cancel",
-              event.timeStamp,
-              event,
-              (candidate) => candidate.deviceKind === deviceKind && canReplace(candidate)
-            );
-          }
-          if (victimKey) cancelKey(victimKey, event);
+          cancelContacts(
+            "platform-cancel",
+            event.timeStamp,
+            event,
+            (candidate, candidateKey) => candidateKey === key || candidateKey === victimKey || event.isPrimary && candidate.deviceKind === deviceKind && canReplace(candidate)
+          );
           contactsByKey.set(key, contact);
-          if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, event.buttons);
+          if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, buttons);
           syncCounts();
           emit("down", [contact], event);
         };
@@ -2117,6 +2124,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           lastDirectFrame = frame.phase === "hover" ? lastDirectFrame : frame;
           const epoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
           if (frame.phase === "down" && epoch !== null) {
+            if (currentEpoch !== null && currentEpoch !== epoch) {
+              coordinator.leaveEpoch(currentEpoch, surfaceId);
+            }
             currentEpoch = epoch;
             coordinator.observe(epoch, surfaceId);
           } else if (reanchorEpoch !== null && currentEpoch === reanchorEpoch && frame.phase === "move" && frame.active.length > 0) {
@@ -2208,6 +2218,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         composing = false;
         composingTarget = null;
         lastComposingTarget = null;
+        lastCompositionEnd = -Infinity;
       };
       bindPageVisibilityCancel(doc, resetComposing, controller.signal);
       const onEnvironmentChange = (event) => dispatcher.broadcastCancel("environment-change", event.timeStamp);
@@ -2221,12 +2232,24 @@ a { color: var(--accent); text-underline-offset: 3px; }
           { capture: false, passive: true, signal: controller.signal }
         );
       }
+      const openDialogs = [];
       doc.addEventListener("fullscreenchange", onEnvironmentChange, passiveOpts);
       doc.addEventListener(
         "toggle",
         (event) => {
           const el2 = event.target;
-          if (el2 && (el2.tagName === "DIALOG" || el2.hasAttribute?.("popover"))) onEnvironmentChange(event);
+          if (!el2) return;
+          if (el2.tagName === "DIALOG") {
+            const idx = openDialogs.indexOf(el2);
+            if (idx >= 0) openDialogs.splice(idx, 1);
+            const newState = event.newState;
+            if (newState === "open" || newState === void 0 && el2.matches?.(":modal")) {
+              openDialogs.push(el2);
+            }
+            onEnvironmentChange(event);
+          } else if (el2.hasAttribute?.("popover")) {
+            onEnvironmentChange(event);
+          }
         },
         captureOpts
       );
@@ -2242,6 +2265,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const imeNode = composing ? composingTarget : lastComposingTarget;
           if (imeNode && imeNode !== doc && !imeNode.isConnected) {
             lastComposingTarget = null;
+            lastCompositionEnd = -Infinity;
           } else {
             const imeEl = imeNode && imeNode.nodeType === 1 ? imeNode : imeNode?.parentElement ?? null;
             if (!imeNode || imeNode === doc || imeEl !== null && (flatContains(imeEl, target) || flatContains(imeEl, originNode))) {
@@ -2258,7 +2282,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           const modals = doc.querySelectorAll("dialog:modal");
           if (!modals.length) return false;
-          const topModal = modals[modals.length - 1];
+          for (let i = openDialogs.length - 1; i >= 0; i--) {
+            const d = openDialogs[i];
+            if (!d.isConnected || !d.matches?.(":modal")) openDialogs.splice(i, 1);
+          }
+          const topModal = openDialogs[openDialogs.length - 1] ?? modals[modals.length - 1];
           return !flatContains(topModal, target) || originNode !== null && !flatContains(topModal, originNode);
         } catch {
           return false;
@@ -2677,7 +2705,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
       stack.rootLockDoc = null;
     }
     syncTouchScrollGuard(el2, stack, false);
-    for (const prop of stack.saved.keys()) applyOrRestoreProp(el2.style, stack.saved, prop, "");
+    for (const prop of stack.saved.keys()) {
+      if (prop === "touch-action" && !stack.managedTouchAction) continue;
+      applyOrRestoreProp(el2.style, stack.saved, prop, "");
+    }
     stack.listenersAc.abort();
     POLICY_STACKS.delete(el2);
   }
@@ -3209,40 +3240,72 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const target = ctx.target;
       const doc = target.ownerDocument;
       const elState = getElementState(target);
+      const yieldedPointers = /* @__PURE__ */ new Set();
+      let releaseAc = null;
       let yielded = false;
       const setYielded = (value) => {
         yielded = value;
         elState.selectionYielded = value;
       };
+      const disarmRelease = () => {
+        releaseAc?.abort();
+        releaseAc = null;
+      };
+      const clearYielded = () => {
+        yieldedPointers.clear();
+        disarmRelease();
+        setYielded(false);
+      };
+      const trackYieldedPointer = (pointerId) => {
+        yieldedPointers.add(pointerId);
+        setYielded(true);
+        if (!releaseAc) {
+          releaseAc = new AbortController();
+          const onRelease = (raw) => {
+            yieldedPointers.delete(raw.pointerId);
+            if (yieldedPointers.size === 0) clearYielded();
+          };
+          const opts = { passive: true, signal: releaseAc.signal };
+          doc.addEventListener("pointerup", onRelease, opts);
+          doc.addEventListener("pointercancel", onRelease, opts);
+          bindPageVisibilityCancel(doc, clearYielded, releaseAc.signal);
+        }
+      };
       target.addEventListener(
         "pointerdown",
         (raw) => {
           const ev = raw;
+          if (ev.isPrimary && yieldedPointers.size > 0) {
+            clearYielded();
+          } else if (!ev.isPrimary && yielded) {
+            if (yieldedPointers.size > 0) trackYieldedPointer(ev.pointerId);
+            return;
+          }
           const origin = eventOrigin(ev);
           const originEl = resolveElement(origin);
           const isTouch = ev.pointerType === "touch";
           if (origin && origin !== target && isEditableElement(origin)) {
-            setYielded(true);
+            trackYieldedPointer(ev.pointerId);
             return;
           }
           if (handleSelector && originEl && typeof originEl.closest === "function" && originEl.closest(handleSelector)) {
-            setYielded(false);
+            clearYielded();
             return;
           }
           if (!isTouch && ev.shiftKey) {
-            setYielded(true);
+            trackYieldedPointer(ev.pointerId);
             return;
           }
           const hitOpts = options.handleZonePx !== void 0 ? options : { ...options, handleZonePx: isTouch ? TOUCH_HANDLE_ZONE_PX : POINTER_SELECTION_PAD_PX };
           if (isPointInOrNearActiveSelection(doc, ev.clientX, ev.clientY, hitOpts)) {
-            setYielded(true);
+            trackYieldedPointer(ev.pointerId);
             return;
           }
           if ((!isTouch || !allowTouchSwipeOnText) && isPointDirectlyOnTextGlyph(doc, ev.clientX, ev.clientY, glyphPaddingPx, options.shadowRoots)) {
-            setYielded(true);
+            trackYieldedPointer(ev.pointerId);
             return;
           }
-          setYielded(false);
+          clearYielded();
         },
         { capture: true, passive: true, signal: ctx.signal }
       );
@@ -3260,9 +3323,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       );
       const nextDispatch = ctx.dispatch;
       ctx.dispatch = (frame) => {
-        if (yielded && frame.kind === "direct") {
+        if (yielded && frame.kind === "direct" && frame.phase !== "hover") {
           if ((frame.phase === "up" || frame.phase === "cancel") && frame.active.length === 0) {
-            setYielded(false);
+            clearYielded();
           }
           return false;
         }
@@ -3271,7 +3334,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       ctx.signal.addEventListener(
         "abort",
         () => {
-          setYielded(false);
+          clearYielded();
         },
         { once: true }
       );
@@ -3543,12 +3606,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
         let pendingClickTime;
         let lastConsumedUpTime = -Infinity;
         let pendingWasVirtual = false;
-        const isVirtualPtr = (ev) => ev.isTrusted && (ev.pointerType === "" || ev.pointerId === -1 || ev.mozInputSource === 0 || ev.width === 0 && ev.height === 0 || ev.pointerType === "mouse" && ev.width === 1 && ev.height === 1 && ev.pressure === 0 && ev.detail === 0);
+        const isVirtualPtr = (ev, isDown) => ev.isTrusted && (ev.pointerType === "" || ev.pointerId === -1 || ev.mozInputSource === 0 || ev.width === 0 && ev.height === 0 || isDown && ev.pointerType === "mouse" && ev.width === 1 && ev.height === 1 && ev.pressure === 0 && ev.detail === 0);
         target.addEventListener(
           "pointerdown",
           (raw) => {
             pendingClickTime = void 0;
-            pendingWasVirtual = isVirtualPtr(raw);
+            pendingWasVirtual = isVirtualPtr(raw, true);
           },
           { capture: true, passive: true, signal: ac.signal }
         );
@@ -3557,7 +3620,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           (raw) => {
             const ev = raw;
             pendingClickTime = ev.timeStamp;
-            pendingWasVirtual = pendingWasVirtual || isVirtualPtr(ev);
+            pendingWasVirtual = pendingWasVirtual || isVirtualPtr(ev, false);
           },
           { capture: true, passive: true, signal: ac.signal }
         );
@@ -3574,7 +3637,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
           (raw) => {
             const ev = raw;
             const origin = eventOrigin(ev);
-            if (hasNativeActivatableAncestor(origin, target)) return;
+            if (hasNativeActivatableAncestor(origin, target)) {
+              pendingClickTime = void 0;
+              pendingWasVirtual = false;
+              if (elState.lastPointerUpTime !== void 0) lastConsumedUpTime = elState.lastPointerUpTime;
+              return;
+            }
             const isATClick = isAssistiveClick(ev);
             const sharedUp = elState.lastPointerUpTime;
             const upTime = pendingClickTime ?? (sharedUp !== void 0 && sharedUp !== lastConsumedUpTime ? sharedUp : void 0);
@@ -4836,7 +4904,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           return { state: "possible" };
         }
         if (frame.phase === "cancel") {
-          if (downActive && frame.active.length > 0) return { state: "possible" };
+          if (downActive && frame.active.length > 0 && !frame.changed.some((c) => downByEpoch.has(c.epoch))) {
+            return { state: "possible" };
+          }
           return fail(ctx);
         }
         return idleOrPossible();
@@ -5030,6 +5100,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let camScale = cfg.initial?.scale !== void 0 && Number.isFinite(cfg.initial.scale) && cfg.initial.scale > 0 ? cfg.initial.scale : 1;
     let camRot = finiteOr(cfg.initial?.rotationRad, 0);
     let activeMode = "none";
+    let indirectPossible = false;
     let geomSeeded = false;
     let slopBypassed = false;
     let startSpan = 0;
@@ -5091,6 +5162,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       geom.reset();
       vel.reset();
       activeMode = "none";
+      indirectPossible = false;
       geomSeeded = false;
       slopBypassed = false;
       startSpan = indX = indY = lastWheelTime = 0;
@@ -5206,13 +5278,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (frame.kind === "indirect") {
           if (activeMode === "direct") return { state: "unchanged" };
           if (frame.phase === "cancel" || frame.phase === "end") {
-            if (activeMode !== "indirect") return { state: "idle" };
+            if (activeMode !== "indirect") {
+              const wasPossible = indirectPossible;
+              if (wasPossible) resetGesture();
+              return { state: wasPossible ? "failed" : "idle" };
+            }
             if (frame.phase === "cancel") {
               resetGesture();
               return { state: "cancelled" };
             }
-            vel.endSample(frame.timeStamp);
-            const v = vel.compute(frame.timeStamp);
+            const v = frame.modality === "scroll" ? vel.compute(lastWheelTime) : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
             const fx = "x" in frame ? frame.x : 0;
             const fy = "y" in frame ? frame.y : 0;
             const payload = makePayload(0, 0, 1, 0, fx, fy, 0, "indirect", frame.timeStamp, streamTrusted && frame.isTrusted, v);
@@ -5225,9 +5300,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
             const dRot = frame.deltaRotationRad ?? 0;
             streamTrusted = streamTrusted && frame.isTrusted;
             if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
+              indirectPossible = true;
               return { state: "possible" };
             }
             if (first) syncExternalState();
+            indirectPossible = false;
             activeMode = "indirect";
             resolveOrigin(ctx);
             const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
@@ -5240,8 +5317,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (frame.modality === "scroll" && wheelAllowed) {
             if (frame.isMomentum && !cfg.acceptMomentum) {
               if (activeMode === "indirect") {
-                vel.endSample(frame.timeStamp);
-                const v = vel.compute(frame.timeStamp);
+                const v = vel.compute(lastWheelTime);
                 const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, "indirect", frame.timeStamp, streamTrusted && frame.isTrusted, v);
                 resetGesture();
                 return { state: "ended", payload };
@@ -5279,22 +5355,21 @@ a { color: var(--accent); text-underline-offset: 3px; }
             return { state: activeMode === "direct" ? "unchanged" : "failed" };
           }
           if (activeMode === "none" && frame.active.length === frame.changed.length) resetGesture();
-          if (frame.active.length >= minPtrs) {
-            streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-            deviceKind = frame.active[0]?.deviceKind ?? "touch";
-            const snap = geom.update(frame.active);
-            if (!geomSeeded) {
-              geomSeeded = true;
-              startSpan = snap.span;
-              vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
-            } else if (frame.active.length >= 2 && startSpan === 0) {
-              startSpan = snap.span;
-            }
+          if (frame.active.length < minPtrs) return holdState();
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+          deviceKind = frame.active[0]?.deviceKind ?? "touch";
+          const snap = geom.update(frame.active);
+          if (!geomSeeded) {
+            geomSeeded = true;
+            startSpan = snap.span;
+            vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
+          } else if (frame.active.length >= 2 && startSpan === 0) {
+            startSpan = snap.span;
           }
           return { state: activeMode === "direct" ? "unchanged" : "possible" };
         }
         if (frame.phase === "move" || frame.phase === "chord") {
-          if (frame.active.length < minPtrs) return { state: activeMode === "direct" ? "unchanged" : "possible" };
+          if (frame.active.length < minPtrs) return holdState();
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           const snap = geom.update(frame.active);
           const p0 = frame.active[0];
@@ -5504,6 +5579,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let innerState = "idle";
     let deferTimer;
     let buffered = [];
+    const passedEpochs = /* @__PURE__ */ new Set();
     const isLive2 = (s) => s === "began" || s === "changed";
     const track = (res) => {
       if (res.state !== "unchanged") innerState = res.state;
@@ -5611,19 +5687,32 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           const filtered = guard.filterFrame(frame);
           if (!filtered) {
-            if (buffered.length > 0 && (frame.phase === "cancel" || frame.active.length === 0)) {
-              clearDefer(ctx);
-              return { state: "idle" };
-            }
             const validCount = guard.countValidTouches(frame.active);
             const hasSurvivor = frame.active.some((c) => !guard.isPalm(c, frame.timeStamp, validCount));
             if (hasSurvivor) return holdCurrentState();
+            const touchedKnown = frame.changed.some((c) => passedEpochs.has(c.epoch)) || frame.active.some((c) => passedEpochs.has(c.epoch));
+            if (buffered.length > 0 && (touchedKnown || frame.phase === "cancel" || frame.active.length === 0)) {
+              clearDefer(ctx);
+              passedEpochs.clear();
+              return { state: touchedKnown ? "failed" : "idle" };
+            }
             if (isLive2(innerState)) {
               innerState = "idle";
+              passedEpochs.clear();
               inner.onCancel("platform-cancel", ctx);
               return { state: "cancelled", cancelReason: "platform-cancel" };
             }
+            if (innerState === "possible" && touchedKnown) {
+              innerState = "idle";
+              passedEpochs.clear();
+              inner.onCancel("platform-cancel", ctx);
+              return { state: "failed" };
+            }
             return holdCurrentState();
+          }
+          for (const c of filtered.active) passedEpochs.add(c.epoch);
+          if (filtered.phase === "up" || filtered.phase === "cancel") {
+            for (const c of filtered.changed) passedEpochs.delete(c.epoch);
           }
           if (deferralMs > 0) {
             if (buffered.length > 0) {
@@ -5660,16 +5749,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
       },
       onCancel(reason, ctx) {
         clearDefer(ctx);
+        passedEpochs.clear();
         innerState = "idle";
         guard.resetActive();
         inner.onCancel(reason, ctx);
       },
       reset() {
         clearDefer();
+        passedEpochs.clear();
         innerState = "idle";
         guard.resetActive();
         inner.reset();
-      }
+      },
+      ...inner.onDispose ? {
+        onDispose() {
+          clearDefer();
+          passedEpochs.clear();
+          innerState = "idle";
+          guard.resetActive();
+          inner.onDispose?.();
+        }
+      } : {}
     };
     return wrapped;
   }
