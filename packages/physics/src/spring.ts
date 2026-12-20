@@ -33,52 +33,30 @@ export interface SpringSample {
   readonly done: boolean;
 }
 
-/** Closed-form analytical WWDC23 (durationMs, bounce) spring with C1-continuous retargeting. */
-export class Spring {
-  #w0: number;
-  #zeta: number;
-  #from: number;
-  #to: number;
-  #v0: number;
-  #eps: number;
-  #veps: number;
-  #reduced: boolean;
+/** Compiles a closed-form analytical WWDC23 (durationMs, bounce) spring evaluator. */
+export function compileSpring(options: SpringOptions): (timeMs: number) => SpringSample {
+  const durMs = Math.max(0.1, options.durationMs ?? 500);
+  const bounce = Math.min(0.99, Math.max(-0.99, options.bounce ?? 0));
+  const w0 = TAU / (durMs * 0.001);
+  const z = bounce >= 0 ? 1 - bounce : 1 / (1 + bounce);
+  const from = options.from;
+  const to = options.to;
+  const v0 = options.velocity ?? 0;
+  const eps = options.precision !== undefined && options.precision >= 0 ? options.precision : 1e-2;
+  const veps = options.velocityPrecision !== undefined && options.velocityPrecision >= 0 ? options.velocityPrecision : 1e-1;
+  const reduced = options.reducedMotion ?? false;
 
-  constructor(options: SpringOptions) {
-    const durMs = Math.max(0.1, options.durationMs ?? 500);
-    const bounce = Math.min(0.99, Math.max(-0.99, options.bounce ?? 0));
-    this.#w0 = TAU / (durMs * 0.001);
-    this.#zeta = bounce >= 0 ? 1 - bounce : 1 / (1 + bounce);
-    this.#from = options.from;
-    this.#to = options.to;
-    this.#v0 = options.velocity ?? 0;
-    this.#eps = options.precision !== undefined && options.precision >= 0 ? options.precision : 1e-2;
-    this.#veps = options.velocityPrecision !== undefined && options.velocityPrecision >= 0 ? options.velocityPrecision : 1e-1;
-    this.#reduced = options.reducedMotion ?? false;
-  }
-
-  /** Current target value of the spring. */
-  get to(): number {
-    return this.#to;
-  }
-
-  /** Evaluates position and velocity (units/sec) at elapsed `timeMs >= 0`. */
-  evaluate(timeMs: number): SpringSample {
-    const to = this.#to;
+  return (timeMs: number): SpringSample => {
     let y = 0;
     let v = 0;
 
-    if (!this.#reduced) {
-      const y0 = this.#from - to;
-      const v0 = this.#v0;
+    if (!reduced) {
+      const y0 = from - to;
       if (timeMs <= 0) {
         y = y0;
         v = v0;
       } else {
         const t = timeMs * 0.001;
-        const w0 = this.#w0;
-        const z = this.#zeta;
-
         if (z < 1 - 1e-6) {
           const e = Math.exp(-z * w0 * t);
           if (e !== 0) {
@@ -112,10 +90,32 @@ export class Spring {
       }
     }
 
-    if (Math.abs(y) <= this.#eps && Math.abs(v) <= this.#veps) {
-      return { value: to, velocity: 0, done: true };
-    }
-    return { value: to + y, velocity: v, done: false };
+    return Math.abs(y) <= eps && Math.abs(v) <= veps
+      ? { value: to, velocity: 0, done: true }
+      : { value: to + y, velocity: v, done: false };
+  };
+}
+
+/** Closed-form analytical WWDC23 (durationMs, bounce) spring with C1-continuous retargeting. */
+export class Spring {
+  #opts: SpringOptions;
+  #to: number;
+  #eval: (timeMs: number) => SpringSample;
+
+  constructor(options: SpringOptions) {
+    this.#opts = options;
+    this.#to = options.to;
+    this.#eval = compileSpring(options);
+  }
+
+  /** Current target value of the spring. */
+  get to(): number {
+    return this.#to;
+  }
+
+  /** Evaluates position and velocity (units/sec) at elapsed `timeMs >= 0`. */
+  evaluate(timeMs: number): SpringSample {
+    return this.#eval(timeMs);
   }
 
   /**
@@ -123,9 +123,9 @@ export class Spring {
    * while preserving C1 position and velocity continuity (or overriding velocity if given).
    */
   retarget(nextTo: number, atTimeMs: number, velocity?: number): void {
-    const cur = this.evaluate(atTimeMs);
-    this.#from = cur.value;
-    this.#v0 = velocity ?? cur.velocity;
+    const cur = this.#eval(atTimeMs);
     this.#to = nextTo;
+    this.#opts = { ...this.#opts, from: cur.value, to: nextTo, velocity: velocity ?? cur.velocity };
+    this.#eval = compileSpring(this.#opts);
   }
 }

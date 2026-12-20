@@ -10,7 +10,7 @@ import {
 } from '@gestures/core';
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { edge, hold, pan, pinch, quickScale, rotate, tap, transform, withPalmGuard } from '@gestures/recognizers';
-import { SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
+import { projectAndroidSpline, SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
 import {
   createMotion,
   withPhysics,
@@ -1089,5 +1089,143 @@ describe('withPhysics() composition integration', () => {
     expect(motion.state.y).toBeCloseTo(0, 1);
 
     motion.dispose();
+  });
+
+  it('CB-14: runs true monotone Android spline decay with boundary bounce/clamp, non-oscillating wall rebound, and Euclidean diagonal clamping', () => {
+    // 1. CB-14.1: Free Android fling reports phase === 'decaying', decelerates monotonically without overshoot, and lasts ~durationMs
+    const tAndroid = createTestTicker(0);
+    const androidSamples: MotionState[] = [];
+    const expected = projectAndroidSpline(2000);
+    const android = createMotion({
+      bounds: { x: [-5000, 5000] },
+      decay: 'android',
+      ticker: tAndroid,
+      onUpdate: (s) => androidSamples.push(s),
+    });
+    android.fling({ vx: 2000 });
+    expect(android.state.phase).toBe('decaying');
+    const frames = tAndroid.drain(200, 16);
+    expect(frames * 16).toBeGreaterThanOrEqual(expected.durationMs - 16);
+    expect(frames * 16).toBeLessThanOrEqual(expected.durationMs + 32);
+    expect(android.state.x).toBeCloseTo(expected.distance, 1);
+    for (let i = 1; i < androidSamples.length; i++) {
+      const prev = androidSamples[i - 1] as MotionState;
+      const curr = androidSamples[i] as MotionState;
+      expect(curr.x).toBeGreaterThanOrEqual(prev.x - 1e-6);
+      expect(curr.vx).toBeLessThanOrEqual(prev.vx + 1e-6);
+      expect(curr.x).toBeLessThanOrEqual(expected.distance + 1e-6);
+    }
+    android.dispose();
+
+    // Android bounceOnBoundary: false stops cleanly at wall; bounceOnBoundary: true overshoots then settles monotonically
+    const tClamp = createTestTicker(0);
+    let maxClampX = 0;
+    const androidClamp = createMotion({
+      bounds: { x: [-150, 150] },
+      decay: 'android',
+      bounceOnBoundary: false,
+      ticker: tClamp,
+      onUpdate: (s) => {
+        if (s.x > maxClampX) maxClampX = s.x;
+      },
+    });
+    androidClamp.fling({ vx: 2400 });
+    tClamp.drain(200, 16);
+    expect(maxClampX).toBeLessThanOrEqual(150.001);
+    expect(androidClamp.state.x).toBeCloseTo(150, 1);
+    androidClamp.dispose();
+
+    // 2. CB-14.2: Wall impact advances immediately past hitAt on impact tick and never oscillates back inside the bound
+    const tWall = createTestTicker(0);
+    const wallStates: MotionState[] = [];
+    const wallMotion = createMotion({
+      bounds: { x: [0, 100] },
+      decay: 'ios',
+      bounceOnBoundary: true,
+      spring: SPRING_BOUNCY,
+      ticker: tWall,
+      onUpdate: (s) => wallStates.push(s),
+    });
+    wallMotion.fling({ vx: 2600 });
+    tWall.drain(200, 16);
+    const settlingStates = wallStates.filter((s) => s.phase === 'settling');
+    expect(settlingStates.length).toBeGreaterThan(2);
+    // First settling frame (impact tick where now > hitTimeMs) must already advance past 100, and NO settling frame may dip below 100
+    expect((settlingStates[0] as MotionState).x).toBeGreaterThan(100);
+    for (const s of settlingStates) {
+      expect(s.x).toBeGreaterThanOrEqual(100 - 1e-6);
+    }
+    wallMotion.dispose();
+
+    // 3. CB-14.3: Diagonal fling clamps Euclidean speed so 2:1 heading angle is preserved instead of skewing to 1.2:1
+    const tDiag = createTestTicker(0);
+    const diag = createMotion({ decay: 'ios', ticker: tDiag });
+    diag.fling({ vx: 6000, vy: 3000 });
+    tDiag.advance(16);
+    expect(diag.state.vx / diag.state.vy).toBeCloseTo(2, 5);
+    expect(diag.state.x / diag.state.y).toBeCloseTo(2, 5);
+    tDiag.drain(300, 16);
+    expect(diag.state.x / diag.state.y).toBeCloseTo(2, 1);
+    diag.dispose();
+  });
+
+  it('CB-15 & CB-16: settles semantic nudges/snaps/Home-End boundaries out of dragging and flings withPhysics(transform())', () => {
+    const ticker = createTestTicker(0);
+    const updates: MotionState[] = [];
+    let settles = 0;
+    const motion = createMotion({
+      bounds: { x: [0, 100] },
+      snap: { x: [0, 50, 100] },
+      ticker,
+      onUpdate: (s) => updates.push(s),
+      onSettle: () => {
+        settles++;
+      },
+    });
+    const session = new GestureSession({
+      gestures: withPhysics(pan({ axis: 'x' }), motion),
+    });
+
+    // Semantic nudge +24 -> snaps smoothly to 0 or 50 and settles back to phase: 'idle' (never stuck in 'dragging')
+    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 30, deltaY: 0, timeStamp: 10, isTrusted: true });
+    ticker.drain(120, 16);
+    expect(motion.state.phase).toBe('idle');
+    expect(updates.at(-1)?.phase).toBe('idle');
+    expect(motion.state.x).toBeCloseTo(50, 1);
+    expect(settles).toBeGreaterThanOrEqual(1);
+
+    // Semantic nudge past max bound (+90 from 50 -> overscroll) rebounds cleanly to 100 (overscrollX === 0)
+    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 90, deltaY: 0, timeStamp: 200, isTrusted: true });
+    ticker.drain(120, 16);
+    expect(motion.state.phase).toBe('idle');
+    expect(motion.state.x).toBeCloseTo(100, 1);
+    expect(motion.state.overscrollX).toBe(0);
+
+    // Home / End semantic boundary jumps/animates slider directly to min / max bound
+    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, boundary: 'min', timeStamp: 400, isTrusted: true });
+    ticker.drain(120, 16);
+    expect(motion.state.x).toBeCloseTo(0, 1);
+    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, boundary: 'max', timeStamp: 600, isTrusted: true });
+    ticker.drain(120, 16);
+    expect(motion.state.x).toBeCloseTo(100, 1);
+    session.dispose();
+    motion.dispose();
+
+    // CB-16: withPhysics(transform()) launches decay fling after a brisk 1F pan
+    const tCam = createTestTicker(0);
+    const camMotion = createMotion({ decay: 'ios', ticker: tCam });
+    const camSession = new GestureSession({
+      metrics: { width: 400, height: 300 },
+      gestures: withPhysics(transform(), camMotion),
+    });
+    camSession.dispatch(directFrame('down', 0, [makeContact(1, 100, 100, 0)]));
+    camSession.dispatch(directFrame('move', 16, [makeContact(1, 130, 100, 16)]));
+    camSession.dispatch(directFrame('move', 32, [makeContact(1, 170, 100, 32)]));
+    camSession.dispatch(directFrame('up', 40, [], [makeContact(1, 170, 100, 40)]));
+    expect(camMotion.state.phase).toBe('decaying');
+    tCam.drain(300, 16);
+    expect(camMotion.state.x).toBeGreaterThan(150);
+    camSession.dispose();
+    camMotion.dispose();
   });
 });
