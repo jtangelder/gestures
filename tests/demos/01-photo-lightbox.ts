@@ -29,13 +29,25 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let chromeVisible = true;
   let dismissed = false;
 
-  const viewport = el('div', { className: 'lightbox-viewport', id: 'lightbox-viewport', tabindex: 0, 'aria-label': 'Photo viewer' });
+  const viewport = el('div', { className: 'lightbox-viewport', id: 'lightbox-viewport', tabindex: 0, 'aria-label': 'Photo viewer', 'data-chrome': 'true' });
   const photo = el('div', { className: 'lightbox-photo', id: 'lightbox-photo' }, PHOTOS[0]?.title ?? '');
-  viewport.append(photo);
+  const caption = el('div', { className: 'lightbox-chrome', id: 'lightbox-chrome' });
+  viewport.append(photo, caption);
   root.append(viewport);
+
+  const syncChrome = () => {
+    const item = PHOTOS[photoIdx];
+    caption.textContent = dismissed
+      ? `${item?.title ?? ''} · dismissed (tap Next or Reset)`
+      : `${item?.title ?? ''} · ${photoIdx + 1} / ${PHOTOS.length}`;
+    viewport.dataset['chrome'] = String(chromeVisible);
+    viewport.dataset['dismissed'] = String(dismissed);
+    controls.dataset['chromeHidden'] = String(!chromeVisible);
+  };
 
   const render = (s: MotionState) => {
     photo.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0) scale(${s.scale.toFixed(3)}) rotate(${((s.rotationRad * 180) / Math.PI).toFixed(1)}deg)`;
+    syncChrome();
     setStatus(`Photo ${photoIdx + 1}/${PHOTOS.length} · ${s.scale.toFixed(2)}× · (${Math.round(s.x)}, ${Math.round(s.y)}) · ${s.phase}`);
     report({ photoIdx, chromeVisible, dismissed, x: s.x, y: s.y, scale: s.scale, phase: s.phase });
   };

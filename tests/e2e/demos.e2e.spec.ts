@@ -79,6 +79,14 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.waitForTimeout(100);
     const afterSwipe = await getDemoState<{ photoIdx: number }>(page);
     expect(afterSwipe.photoIdx).toBe(1);
+
+    // Single tap toggles the caption overlay and controls bar
+    await page.mouse.click(cx, cy);
+    await expect(vp).toHaveAttribute('data-chrome', 'false', { timeout: 2000 });
+    await expect(page.locator('#demo-controls')).toHaveAttribute('data-chrome-hidden', 'true');
+    await page.mouse.click(cx, cy);
+    await expect(vp).toHaveAttribute('data-chrome', 'true', { timeout: 2000 });
+    await expect(page.locator('#demo-controls')).toHaveAttribute('data-chrome-hidden', 'false');
     expect(errors).toEqual([]);
   });
 

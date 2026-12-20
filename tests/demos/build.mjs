@@ -97,7 +97,8 @@ export const DEMOS = [
       { name: 'Left-drag', how: 'orbit the model' },
       { name: 'Middle-drag', how: 'pan the view' },
       { name: 'Right-drag', how: 'roll the camera; a plain right-click still opens the context menu' },
-      { name: 'Scroll or trackpad pinch', how: 'zoom in and out' },
+      { name: 'Scroll (wheel or two-finger trackpad)', how: 'orbit the model' },
+      { name: 'Ctrl/⌘ + scroll or trackpad pinch', how: 'zoom in and out' },
       { name: 'Pointer Lock Fly button', how: 'capture the mouse for unlimited movement; press Esc to release' },
       { name: 'Reset View button', how: 'return to the starting camera' },
     ],
@@ -110,7 +111,7 @@ export const DEMOS = [
     gestures: [
       { name: 'Drag the background', how: 'pan the whiteboard (Hand tool, or Select tool with two fingers)' },
       { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom the whole board' },
-      { name: 'Twist with two fingers', how: 'rotate a note, or the board when you start on the background' },
+      { name: 'Twist a note with two fingers', how: 'rotate that sticky note' },
       { name: 'Drag a note', how: 'move it; adding a second finger takes over and moves the whole board instead' },
       { name: 'Double-tap a note', how: 'edit its text; tap outside or press Esc to finish' },
       { name: 'Tool button', how: 'switch between Select and Hand' },

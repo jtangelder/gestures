@@ -150,6 +150,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
             id: `${note.id}-tap`,
             taps: 1,
             onRecognize: () => {
+              for (const n of world.querySelectorAll<HTMLElement>('.wb-node')) {
+                n.dataset['selected'] = String(n === nodeEl);
+              }
               log(`selected ${note.id}`);
             },
           }),

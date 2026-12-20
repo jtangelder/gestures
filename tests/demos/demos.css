@@ -89,7 +89,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
 /* Demo-specific layout primitives */
 .lightbox-viewport { position: relative; width: 100%; height: 380px; background: #16181b; overflow: hidden; display: grid; place-items: center; }
-.lightbox-photo { width: 320px; height: 220px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #ec4899); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; will-change: transform; }
+.lightbox-photo { width: 320px; height: 220px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #ec4899); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; will-change: transform; transition: opacity 0.2s; }
+.lightbox-viewport[data-dismissed="true"] .lightbox-photo { opacity: 0.35; }
+.lightbox-chrome { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: rgba(22, 24, 27, 0.78); color: #f8fafc; font-size: 0.86rem; font-weight: 500; pointer-events: none; transition: opacity 0.2s; }
+.lightbox-viewport[data-chrome="false"] .lightbox-chrome { opacity: 0; }
+.demo-controls[data-chrome-hidden="true"] { opacity: 0; visibility: hidden; pointer-events: none; }
 .deck-stage { display: grid; place-items: center; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; }
 .deck-card { position: absolute; width: 240px; height: 300px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column; justify-content: space-between; padding: 18px; will-change: transform; }
 .deck-stamp { font-weight: 800; font-size: 1.1rem; letter-spacing: 0.08em; padding: 4px 10px; border: 2px solid currentColor; border-radius: 6px; width: fit-content; opacity: 0; }
@@ -123,6 +127,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(var(--stage-dot) 1px, transparent 1px) 0 0 / 22px 22px var(--stage); overflow: hidden; }
 .wb-world { position: absolute; inset: 0; transform-origin: 0 0; }
 .wb-node { position: absolute; width: 150px; min-height: 92px; padding: 10px; border-radius: 10px; background: #fef3c7; border: 1px solid #f59e0b; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08); user-select: none; cursor: grab; }
+.wb-node[data-selected="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 4px 12px rgba(0, 0, 0, 0.1); }
 .wb-node[data-editing="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), 0 6px 16px rgba(0, 0, 0, 0.12); cursor: text; user-select: text; }
 .wb-node-text { margin-top: 4px; padding: 2px 4px; border-radius: 4px; outline: none; }
 .wb-node[data-editing="true"] .wb-node-text { background: rgba(255, 255, 255, 0.85); }
