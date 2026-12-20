@@ -1060,4 +1060,34 @@ describe('withPhysics() composition integration', () => {
 
     motion.dispose();
   });
+
+  it('settles omitted spatial axes into dynamic bounds on zoomTo(scale) without focal and evaluates scale before x/y in applyDelta', () => {
+    const ticker = createTestTicker(0);
+    const motion = createMotion({
+      bounds: (s) => ({
+        x: [-200 * Math.max(0, s.scale - 1), 200 * Math.max(0, s.scale - 1)],
+        y: [-100 * Math.max(0, s.scale - 1), 100 * Math.max(0, s.scale - 1)],
+        scale: [1, 4],
+      }),
+      rubberBand: false,
+      ticker,
+    });
+
+    // move() with both deltaScale and deltaX must clamp x against the updated scale on the same frame
+    motion.grab();
+    motion.move({ deltaScale: 2, deltaX: 150, deltaY: 0 });
+    expect(motion.state.scale).toBeCloseTo(2, 3);
+    expect(motion.state.x).toBeCloseTo(150, 1);
+    motion.release();
+    ticker.drain(100, 16);
+
+    // zoomTo(1) without focal must also pull x/y back into scale=1 bounds (0, 0)
+    motion.zoomTo(1);
+    ticker.drain(200, 16);
+    expect(motion.state.scale).toBeCloseTo(1, 2);
+    expect(motion.state.x).toBeCloseTo(0, 1);
+    expect(motion.state.y).toBeCloseTo(0, 1);
+
+    motion.dispose();
+  });
 });

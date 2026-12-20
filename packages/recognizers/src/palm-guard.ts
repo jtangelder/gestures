@@ -37,6 +37,7 @@ export class PalmGuard {
   #lastPenTime = -Infinity;
   #penActive = false;
   #rejectedEpochs = new Set<ContactEpoch>();
+  #softRejectedEpochs = new Set<ContactEpoch>();
 
   constructor(options: PalmGuardOptions = {}) {
     this.updateOptions(options);
@@ -82,16 +83,18 @@ export class PalmGuard {
     if (this.#rejectedEpochs.has(contact.epoch)) return true;
     if (this.#isOversized(contact)) return true;
     if (this.#allowMultiTouch && validTouchCount >= 2 && !this.#penActive) return false;
-    return this.#penOnly || this.#penActive || now - this.#lastPenTime <= this.#cooldown;
+    return this.#softRejectedEpochs.has(contact.epoch) || this.#penOnly || this.#penActive || now - this.#lastPenTime <= this.#cooldown;
   }
 
   #keepNonPalm(contacts: readonly DirectContact[], timeStamp: number, validTouchCount: number): DirectContact[] {
     const kept: DirectContact[] = [];
     for (const c of contacts) {
       if (this.isPalm(c, timeStamp, validTouchCount)) {
-        // Oversized contacts are palms for life. Pen-cooldown / pen-only rejections are only latched when multi-touch
-        // can't rescue them: fingers land one at a time, so the first must stay eligible for a 2nd finger to join it.
-        if (!this.#allowMultiTouch || this.#isOversized(c)) this.#rejectedEpochs.add(c.epoch);
+        // Oversized contacts and touches landing during active pen use are palms for life.
+        // Cooldown / pen-only rejections while the pen is lifted are soft-latched so a single finger can't leak
+        // through once cooldown expires, yet a 2nd finger joining it can still rescue both into multi-touch.
+        if (!this.#allowMultiTouch || this.#isOversized(c) || this.#penActive) this.#rejectedEpochs.add(c.epoch);
+        else this.#softRejectedEpochs.add(c.epoch);
       } else {
         kept.push(c);
       }
@@ -112,7 +115,10 @@ export class PalmGuard {
 
     const dropEndedEpochs = () => {
       if (isEnd) {
-        for (const c of frame.changed) this.#rejectedEpochs.delete(c.epoch);
+        for (const c of frame.changed) {
+          this.#rejectedEpochs.delete(c.epoch);
+          this.#softRejectedEpochs.delete(c.epoch);
+        }
       }
     };
 
@@ -140,12 +146,14 @@ export class PalmGuard {
   resetActive(): void {
     this.#penActive = false;
     this.#rejectedEpochs.clear();
+    this.#softRejectedEpochs.clear();
   }
 
   reset(): void {
     this.#penActive = false;
     this.#lastPenTime = -Infinity;
     this.#rejectedEpochs.clear();
+    this.#softRejectedEpochs.clear();
   }
 }
 

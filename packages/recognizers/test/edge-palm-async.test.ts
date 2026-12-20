@@ -290,6 +290,49 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter (Task 8)', () => {
     session.dispose();
   });
 
+  it('keeps active-pen and single-finger cooldown rejections latched even when allowMultiTouchDuringCooldown is true', () => {
+    const events: string[] = [];
+    const session = new GestureSession({
+      gestures: withPalmGuard(pan({ axis: 'x', slopPx: 4, onStart: () => events.push('pan:start') }), {
+        penCooldownMs: 300,
+        allowMultiTouchDuringCooldown: true,
+      }),
+    });
+    const pen = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(1), pointerId: 1, deviceKind: 'pen' });
+    const rest = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(2), pointerId: 2, isPrimary: false, deviceKind: 'touch', width: 12, height: 12 });
+    const f1 = (x: number, t: number) => c(x, 100, t, { epoch: asContactEpoch(3), pointerId: 3, deviceKind: 'touch', width: 12, height: 12 });
+
+    // 1. Touch landing while pen is actively down must stay rejected even after pen lifts + cooldown expires
+    session.dispatch(makeDirectFrame('down', 0, [pen(10, 0)], [pen(10, 0)]));
+    session.dispatch(makeDirectFrame('down', 10, [pen(10, 10), rest(50, 10)], [rest(50, 10)]));
+    session.dispatch(makeDirectFrame('up', 20, [rest(50, 20)], [pen(10, 20)]));
+    session.dispatch(makeDirectFrame('move', 400, [rest(120, 400)], [rest(120, 400)]));
+    session.dispatch(makeDirectFrame('up', 420, [], [rest(120, 420)]));
+    expect(events).toEqual([]);
+
+    // 2. Single touch landing during cooldown must stay rejected after cooldown expires (no mid-stroke leak)
+    session.dispatch(makeDirectFrame('down', 500, [pen(10, 500)], [pen(10, 500)]));
+    session.dispatch(makeDirectFrame('up', 510, [], [pen(10, 510)]));
+    session.dispatch(makeDirectFrame('down', 600, [f1(100, 600)], [f1(100, 600)]));
+    session.dispatch(makeDirectFrame('move', 900, [f1(180, 900)], [f1(180, 900)]));
+    session.dispatch(makeDirectFrame('up', 920, [], [f1(180, 920)]));
+    expect(events).toEqual([]);
+    session.dispose();
+
+    // Direct PalmGuard filter check: neither resting touch nor cooldown-rejected single touch may leak a move frame later
+    const guard = new PalmGuard({ penCooldownMs: 300, allowMultiTouchDuringCooldown: true });
+    guard.filterFrame(makeDirectFrame('down', 0, [pen(10, 0)], [pen(10, 0)]));
+    expect(guard.filterFrame(makeDirectFrame('down', 10, [pen(10, 10), rest(50, 10)], [rest(50, 10)]))).toBeNull();
+    guard.filterFrame(makeDirectFrame('up', 20, [rest(50, 20)], [pen(10, 20)]));
+    expect(guard.filterFrame(makeDirectFrame('move', 400, [rest(120, 400)], [rest(120, 400)]))).toBeNull();
+    guard.filterFrame(makeDirectFrame('up', 420, [], [rest(120, 420)]));
+
+    guard.filterFrame(makeDirectFrame('down', 500, [pen(10, 500)], [pen(10, 500)]));
+    guard.filterFrame(makeDirectFrame('up', 510, [], [pen(10, 510)]));
+    expect(guard.filterFrame(makeDirectFrame('down', 600, [f1(100, 600)], [f1(100, 600)]))).toBeNull();
+    expect(guard.filterFrame(makeDirectFrame('move', 900, [f1(180, 900)], [f1(180, 900)]))).toBeNull();
+  });
+
   it('withPalmGuard recursively wraps combinator subtrees instead of silently bypassing palm filtering', () => {
     const events: string[] = [];
     const tree = withPalmGuard(

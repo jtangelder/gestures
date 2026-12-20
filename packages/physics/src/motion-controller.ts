@@ -591,7 +591,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       }
       if (delta.deltaRotationRad) raw.rotationRad += delta.deltaRotationRad;
 
-      for (const axis of AXES) {
+      for (const axis of ['scale', 'rotationRad', 'x', 'y'] as const) {
         const bounds = resolveBounds()?.[axis];
         const res = applyBound(raw[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
         pos[axis] = res.value;
@@ -623,8 +623,14 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
       for (const axis of AXES) {
         const rawTarget = target[axis];
-        if (rawTarget === undefined) continue;
-        const clamped = clampTarget(axis, rawTarget, b);
+        const axisBounds = b?.[axis];
+        const clamped =
+          rawTarget !== undefined
+            ? clampTarget(axis, rawTarget, b)
+            : axisBounds && (pos[axis] < axisBounds[0] || pos[axis] > axisBounds[1])
+              ? clampTarget(axis, pos[axis], b)
+              : undefined;
+        if (clamped === undefined) continue;
         const initialV = axis === 'x' ? (velocity.vx ?? vel.x) : axis === 'y' ? (velocity.vy ?? vel.y) : vel[axis];
         settleAxisTo(axis, clamped, initialV, now);
       }
@@ -645,7 +651,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       const b = targetBoundsFor(target);
       for (const axis of AXES) {
         const next = target[axis];
+        const axisBounds = b?.[axis];
         if (next !== undefined) setAxisRest(axis, clampTarget(axis, next, b));
+        else if (axisBounds && (pos[axis] < axisBounds[0] || pos[axis] > axisBounds[1])) setAxisRest(axis, clampTarget(axis, pos[axis], b));
       }
       syncOverscroll();
       phase = 'idle';
