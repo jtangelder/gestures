@@ -105,10 +105,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .deck-stamp { font-weight: 800; font-size: 1.1rem; letter-spacing: 0.08em; padding: 4px 10px; border: 2px solid currentColor; border-radius: 6px; width: fit-content; opacity: 0; }
 .kanban-board { position: relative; height: 380px; overflow: hidden; }
 .kanban-track { display: flex; gap: 12px; padding: 12px; height: 100%; width: max-content; will-change: transform; }
-.kanban-col { flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; touch-action: pan-y; }
+.kanban-col { position: relative; z-index: 0; flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; touch-action: pan-y; }
+.kanban-col[data-has-drag="true"] { z-index: 10; overflow: visible; }
 .kanban-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; will-change: transform; }
 .kanban-handle { font-size: 0.72rem; color: var(--muted); cursor: grab; display: inline-block; padding: 2px 6px; background: var(--surface-subtle); border-radius: 4px; width: fit-content; }
-.kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 5; position: relative; }
+.kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 20; position: relative; }
 .ink-wrap { position: relative; width: 100%; height: 380px; background: var(--surface); overflow: hidden; }
 .ink-canvas { width: 100%; height: 100%; display: block; }
 .ink-cursor { position: absolute; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
@@ -127,8 +128,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .ptr-spinner[data-loading="true"]::after { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } }
-.inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--accent-soft); }
-.inbox-row { position: relative; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
+.inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }
+.inbox-actions { position: absolute; inset: 0; display: flex; justify-content: space-between; background: linear-gradient(to right, var(--accent) 50%, #15803d 50%); }
+.inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
+.inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); }
 .cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #16181b; color: #e5e7eb; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
@@ -4803,7 +4806,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   // packages/recognizers/src/palm-guard.ts
   var PalmGuard = class {
     #cooldown = 300;
-    #maxDiam = 45;
+    #maxDiam = 90;
     #penOnly = false;
     #allowMultiTouch = false;
     #lastPenTime = -Infinity;
@@ -4815,7 +4818,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     updateOptions(options = {}) {
       this.#cooldown = options.penCooldownMs ?? 300;
-      this.#maxDiam = options.maxTouchDiameterPx ?? 45;
+      this.#maxDiam = options.maxTouchDiameterPx ?? 90;
       this.#penOnly = Boolean(options.penOnly);
       this.#allowMultiTouch = Boolean(options.allowMultiTouchDuringCooldown);
     }
@@ -5490,6 +5493,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const c = frame.active[0];
           if (!c || penOnly && c.deviceKind === "touch") return;
           if (frame.phase === "down") {
+            const diam = Math.max(c.width, c.height);
+            if (c.deviceKind === "touch" && diam > 90) {
+              log(`palm ignored (${Math.round(c.width)}\xD7${Math.round(c.height)}px)`);
+              return;
+            }
             drawing = true;
             activeStroke = [];
             filter.reset();

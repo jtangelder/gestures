@@ -105,10 +105,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .deck-stamp { font-weight: 800; font-size: 1.1rem; letter-spacing: 0.08em; padding: 4px 10px; border: 2px solid currentColor; border-radius: 6px; width: fit-content; opacity: 0; }
 .kanban-board { position: relative; height: 380px; overflow: hidden; }
 .kanban-track { display: flex; gap: 12px; padding: 12px; height: 100%; width: max-content; will-change: transform; }
-.kanban-col { flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; touch-action: pan-y; }
+.kanban-col { position: relative; z-index: 0; flex: 0 0 240px; background: var(--surface-subtle); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 100%; touch-action: pan-y; }
+.kanban-col[data-has-drag="true"] { z-index: 10; overflow: visible; }
 .kanban-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; will-change: transform; }
 .kanban-handle { font-size: 0.72rem; color: var(--muted); cursor: grab; display: inline-block; padding: 2px 6px; background: var(--surface-subtle); border-radius: 4px; width: fit-content; }
-.kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 5; position: relative; }
+.kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 20; position: relative; }
 .ink-wrap { position: relative; width: 100%; height: 380px; background: var(--surface); overflow: hidden; }
 .ink-canvas { width: 100%; height: 100%; display: block; }
 .ink-cursor { position: absolute; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
@@ -127,8 +128,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .ptr-spinner[data-loading="true"]::after { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } }
-.inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--accent-soft); }
-.inbox-row { position: relative; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
+.inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }
+.inbox-actions { position: absolute; inset: 0; display: flex; justify-content: space-between; background: linear-gradient(to right, var(--accent) 50%, #15803d 50%); }
+.inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
+.inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); }
 .cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #16181b; color: #e5e7eb; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
@@ -173,7 +176,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     <section class="demo-intro" id="demo-intro" aria-label="About this demo">
       <p class="demo-about">An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.</p>
       <h2>Gestures to try</h2>
-      <ul class="demo-gestures"><li><strong>Swipe a row left</strong> — reveal its actions; swipe all the way to archive it</li><li><strong>Swipe a row right</strong> — reveal a quick action; opening another row closes the first</li><li><strong>Pull down at the top of the list</strong> — refresh, like in Twitter or Instagram: release past the ring to load new messages</li><li><strong>Press and hold a row</strong> — start multi-select; then tap rows to add or remove them</li><li><strong>Scroll</strong> — drag up or down to move through the list</li></ul>
+      <ul class="demo-gestures"><li><strong>Swipe a row left</strong> — reveal Archive; tap it or swipe all the way to archive and remove the message</li><li><strong>Swipe a row right</strong> — reveal Delete; tap it or swipe all the way to delete and remove the message</li><li><strong>Pull down at the top of the list</strong> — refresh, like in Twitter or Instagram: release past the ring to load new messages</li><li><strong>Press and hold a row</strong> — start multi-select; then tap rows to add or remove them</li><li><strong>Scroll</strong> — drag up or down to move through the list</li></ul>
     </section>
     <section class="demo-showcase">
       <div class="demo-controls" id="demo-controls"></div>
@@ -5794,6 +5797,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let selectMode = false;
     const selected = /* @__PURE__ */ new Set();
     const archived = /* @__PURE__ */ new Set();
+    const deleted = /* @__PURE__ */ new Set();
     let refreshes = 0;
     let nextId = 0;
     let refreshing = false;
@@ -5801,8 +5805,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const PTR_HOLD = 56;
     const REFRESH_MS = 1200;
     const sync = () => {
-      setStatus(`selected=${selected.size} \xB7 archived=${archived.size} \xB7 refreshes=${refreshes} \xB7 selectMode=${selectMode}`);
-      report({ selected: [...selected], archived: [...archived], refreshes, selectMode, openRowIdx });
+      setStatus(`selected=${selected.size} \xB7 archived=${archived.size} \xB7 deleted=${deleted.size} \xB7 refreshes=${refreshes} \xB7 selectMode=${selectMode}`);
+      report({ selected: [...selected], archived: [...archived], deleted: [...deleted], refreshes, selectMode, openRowIdx });
     };
     const setPull = (y) => {
       list.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`;
@@ -5923,13 +5927,31 @@ a { color: var(--accent); text-underline-offset: 3px; }
     wrap.addEventListener("scroll", syncMode, { passive: true });
     function addRow(i, title, time, prepend = false) {
       const rowWrap = el("div", { className: "inbox-row-wrap", id: `row-wrap-${i}` });
+      const deleteBtn = el("button", { type: "button", className: "inbox-action inbox-action-delete", id: `row-delete-${i}` }, "Delete");
+      const archiveBtn = el("button", { type: "button", className: "inbox-action inbox-action-archive", id: `row-archive-${i}` }, "Archive");
+      const actions = el("div", { className: "inbox-actions" }, deleteBtn, archiveBtn);
       const row = el("div", { className: "inbox-row", id: `row-${i}`, tabindex: 0 }, el("span", {}, title), el("small", {}, time));
-      rowWrap.append(row);
+      rowWrap.append(actions, row);
       if (prepend) list.prepend(rowWrap);
       else list.append(rowWrap);
+      let removed = false;
+      const removeRow = (action) => {
+        if (removed) return;
+        removed = true;
+        (action === "archive" ? archived : deleted).add(i);
+        selected.delete(i);
+        if (openRowIdx === i) openRowIdx = null;
+        rowWrap.remove();
+        rowHandle.dispose();
+        rowMotion.dispose();
+        log(`${action === "archive" ? "archived" : "deleted"} row #${i}`);
+        sync();
+      };
+      archiveBtn.addEventListener("click", () => removeRow("archive"));
+      deleteBtn.addEventListener("click", () => removeRow("delete"));
       const rowMotion = createMotion({
-        bounds: { x: [-160, 80] },
-        snap: { x: [-160, -80, 0, 80] },
+        bounds: { x: [-160, 160] },
+        snap: { x: [-160, -80, 0, 80, 160] },
         decay: false,
         rubberBand: 45,
         onUpdate: (s) => {
@@ -5938,11 +5960,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         // Commit side effects only once the spring has settled on a detent.
         onSettle: (s) => {
           if (s.x <= -150) {
-            archived.add(i);
-            rowWrap.style.display = "none";
-            if (openRowIdx === i) openRowIdx = null;
-            log(`archived row #${i}`);
-            sync();
+            removeRow("archive");
+          } else if (s.x >= 150) {
+            removeRow("delete");
           } else if (Math.abs(s.x) > 10) {
             openRowIdx = i;
             sync();
