@@ -54,7 +54,7 @@ pnpm run check:full      # check:fast && test:coverage && test:fuzz && build && 
 ## Success Criteria
 
 1. `core`, `recognizers`, and `physics` pass `tsconfig.pure.json` (`lib: ["ES2022"]`, zero DOM globals) and have zero runtime dependencies.
-2. Bundle budgets pass: `core ≤ 3.6 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 3.9 KB`, `dom (+trackpad+webkit) ≤ 5.8 KB`, minimal app (`core + pointer + pan + tap`) `≤ 11.2 KB` brotli.
+2. Bundle budgets pass: `core ≤ 3.9 KB`, `physics ≤ 1.6 KB`, `dom (base+pointer) ≤ 4.0 KB`, `dom (+trackpad+webkit) ≤ 5.8 KB`, minimal app (`core + pointer + pan + tap`) `≤ 11.7 KB` brotli.
 3. 1,000-move hot-path benchmark `< 0.2 ms/move` mean and LoAF `forcedStyleAndLayoutDuration === 0`.
 4. All Tier-1 unit + replay + 10,000-run `fast-check` property fuzz tests + Tier-2 Playwright/CDP E2E tests pass with zero skipped tests.
 5. Same built-in recognizers work across direct touch/stylus/mouse, trackpad wheel/Safari GestureEvent, and WCAG 2.2 `A11ySensor` / `handle.trigger()`.

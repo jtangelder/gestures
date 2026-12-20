@@ -1115,4 +1115,50 @@ describe('Algebra & GestureSession', () => {
     cyclic.children.push(cyclic as unknown as GestureNode);
     expect(() => mapGestureTree(cyclic as unknown as GestureNode, (r) => r)).toThrow(GestureGraphCycleError);
   });
+
+  it('does not re-bind a gesture plan if updateOptions() triggers re-entrant dispose() during cancel', () => {
+    const activeRec = makeStubRecognizer('active', {
+      policy: { claimPanX: true },
+      onFrame: () => ({ state: 'began', payload: 'go' }),
+      onCancel: () => session.dispose(),
+    });
+    const replacementA = makeStubRecognizer('rep-a', { policy: { claimPanY: true } });
+    const replacementB = makeStubRecognizer('rep-b');
+
+    const session = new GestureSession({ gestures: [activeRec] });
+    session.dispatch(makeDownFrame(0));
+    expect(session.isActive).toBe(true);
+
+    session.updateOptions({ gestures: [replacementA, replacementB] });
+    expect(session.isDisposed).toBe(true);
+    expect(session.getRecognizer('rep-a')).toBeUndefined();
+    expect(session.policy.claimPanY).toBeUndefined();
+
+    // Also cover same-topology in-place update disabling an active slot whose onCancel calls dispose()
+    let enabled = true;
+    const toggleable: Recognizer<string> = {
+      ...makeStubRecognizer('toggle', {
+        onFrame: () => ({ state: 'began', payload: 'go' }),
+        onCancel: () => s2.dispose(),
+      }),
+      get config() {
+        return { enabled };
+      },
+      updateOptions(next) {
+        if (typeof next['enabled'] === 'boolean') enabled = next['enabled'];
+      },
+    };
+    const disabledIncoming: Recognizer<string> = {
+      ...makeStubRecognizer('toggle'),
+      config: { enabled: false },
+    };
+    const s2 = new GestureSession({ gestures: [toggleable] });
+    s2.dispatch(makeDownFrame(0));
+    expect(s2.isActive).toBe(true);
+
+    s2.updateOptions({ gestures: [disabledIncoming] });
+    expect(s2.isDisposed).toBe(true);
+  });
 });
+
+
