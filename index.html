@@ -1471,7 +1471,8 @@ a {
                 them deterministically with <code>createManualClock()</code> in unit tests or Web
                 Workers. When a device-specific bug happens in the wild,
                 <code>@gestures/devtools</code> records the browser session as JSONL so you can
-                replay it in Node, backed by continuous real-Chromium fuzz testing.
+                replay it in Node, backed by Playwright E2E across Chromium, Firefox, and WebKit
+                plus continuous Chromium CDP fuzz testing.
               </p>
             </article>
           </div>
