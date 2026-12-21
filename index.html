@@ -1156,51 +1156,6 @@ a {
   font-size: 0.84rem;
 }
 
-/* Honest comparison table */
-.compare-wrap {
-  margin-block-start: 1.1rem;
-  overflow-x: auto;
-  border-block: 1px solid var(--border);
-}
-
-.compare-table {
-  inline-size: 100%;
-  min-inline-size: 32rem;
-  border-collapse: collapse;
-  font-size: 0.89rem;
-}
-
-.compare-table th,
-.compare-table td {
-  padding: 0.65rem 0.75rem;
-  text-align: left;
-  vertical-align: top;
-  border-block-end: 1px solid var(--border);
-}
-
-.compare-table tr:last-child th,
-.compare-table tr:last-child td {
-  border-block-end: 0;
-}
-
-.compare-table thead th {
-  font-size: 0.8rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
-.compare-table tbody th {
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.compare-table td {
-  color: var(--muted);
-}
-
 .section-links {
   display: flex;
   flex-wrap: wrap;
@@ -1626,66 +1581,13 @@ a {
               </p>
               <div class="section-links">
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/debugging-and-replay.md" target="_blank" rel="noopener noreferrer">Record &amp; replay guide →</a>
+                <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/migrating-from-hammer.md" target="_blank" rel="noopener noreferrer">Migrating from Hammer.js →</a>
+                <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/migrating-from-use-gesture.md" target="_blank" rel="noopener noreferrer">Migrating from @use-gesture →</a>
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/deferred-pointer-capture.md" target="_blank" rel="noopener noreferrer">Deferred capture note →</a>
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/tick1-wheel-and-deltamode.md" target="_blank" rel="noopener noreferrer">Tick-1 wheel note →</a>
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/css-zoom-and-3d-homography.md" target="_blank" rel="noopener noreferrer">CSS zoom &amp; homography →</a>
               </div>
             </article>
-          </div>
-        </div>
-      </section>
-
-      <section id="compare" class="chapter">
-        <div class="col">
-          <h2>When to use <code>@gestures</code></h2>
-          <p>
-            Use native CSS when 1D scroll-snapping is enough. Reach for <code>@gestures</code> when
-            multi-touch, trackpads, styluses, nested elements, and accessibility all have to work
-            together cleanly.
-          </p>
-
-          <div class="compare-wrap">
-            <table class="compare-table">
-              <thead>
-                <tr>
-                  <th scope="col">Option</th>
-                  <th scope="col">Best fit</th>
-                  <th scope="col">Trade-off vs. <code>@gestures</code></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">Native CSS</th>
-                  <td>1D carousels &amp; paged lists</td>
-                  <td>No 2D pinch/rotate, <code>hold → drag</code> handoff, or custom physics</td>
-                </tr>
-                <tr>
-                  <th scope="row">Hammer.js</th>
-                  <td>Legacy apps already on Hammer</td>
-                  <td>Unmaintained; no trackpad gestures, palm guard, or WCAG 2.2 parity</td>
-                </tr>
-                <tr>
-                  <th scope="row"><code>@use-gesture</code></th>
-                  <td>Quick React hook bindings</td>
-                  <td>React-centric; weaker arbitration, no JSONL replay — <code>@gestures/react</code> includes compatible hooks</td>
-                </tr>
-                <tr>
-                  <th scope="row"><code>interact.js</code></th>
-                  <td>DOM drag/drop &amp; resize boxes</td>
-                  <td>No Safari <code>GestureEvent</code>, physics, or zero-DOM headless core</td>
-                </tr>
-                <tr>
-                  <th scope="row">Motion</th>
-                  <td>Full React animation suites</td>
-                  <td>Heavier and framework-coupled; best when you already use its layout engine</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="section-links">
-            <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/migrating-from-hammer.md" target="_blank" rel="noopener noreferrer">Migrating from Hammer.js →</a>
-            <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/migrating-from-use-gesture.md" target="_blank" rel="noopener noreferrer">Migrating from @use-gesture →</a>
           </div>
         </div>
       </section>
