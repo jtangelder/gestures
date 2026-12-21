@@ -366,4 +366,17 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     expect(events).toContain('pinch');
     session.dispose();
   });
+
+  it('guards required edge and classify fields when updateOptions is called with partial options', () => {
+    const edgeRec = edge({ edge: 'left', edgeWidthPx: 24 });
+    edgeRec.updateOptions?.({ edgeWidthPx: 40 });
+    expect(edgeRec.config?.['edge']).toBe('left');
+    expect(edgeRec.config?.['edgeWidthPx']).toBe(40);
+
+    const classify = () => 'ok';
+    const asyncRec = asyncRecognizer({ classify, minPoints: 2 });
+    asyncRec.updateOptions?.({ minPoints: 5 });
+    expect(asyncRec.config?.['classify']).toBe(classify);
+    expect(asyncRec.config?.['minPoints']).toBe(5);
+  });
 });

@@ -427,7 +427,7 @@ describe('@gestures/devtools', () => {
     expect(afterLostCap.map((a) => a.code)).toContain('HIGH_DELTA_JUMP');
   });
 
-  it('Round 4: hasAccessibleName scans past decorative <img alt=""> and stale DomTraceRecorder stop() does not abort newer recording', () => {
+  it('hasAccessibleName scans past decorative <img alt=""> and stale DomTraceRecorder stop() does not abort newer recording', () => {
     // C13: decorative <img alt=""> preceding labelled <svg aria-label> must NOT warn MISSING_ACCESSIBLE_NAME
     const btn = document.createElement('div');
     btn.setAttribute('tabindex', '0');

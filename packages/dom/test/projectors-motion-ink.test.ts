@@ -1,0 +1,833 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import { asContactEpoch, type CoordinateProjector, type DirectContact } from '@gestures/core';
+import { normalizeStylusContact } from '@gestures/core/geometry';
+import { pan } from '@gestures/recognizers';
+import { attach, pointerSensor, surfacePolicyPlugin } from '../src/index.js';
+import {
+  createDelegatedInkBridge,
+  observeDevicePixelRatio,
+  onScrollEnd,
+  releaseAnimation,
+  scrubAnimation,
+} from '../src/helpers.js';
+import { computeContentRect, contentRectProjector, planarHomographyProjector } from '../src/projectors.js';
+import { getDocumentTouchCount } from '../src/sensor-state.js';
+import { createViewportKeyboardStabilizer } from '../src/viewport-stabilizer.js';
+import { makePointer, pe } from './dom-test-helpers.js';
+
+describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () => {
+  it('attach.adopt() and pointerSensor cross-realm rebinding cleanly migrate documents and cancel on pointerlockchange', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const invalidate = vi.fn();
+    const projector: CoordinateProjector = {
+      projectPoint: (x, y) => ({ x, y }),
+      projectDelta: (x1, y1, x2, y2) => ({ dx: x2 - x1, dy: y2 - y1 }),
+      invalidate,
+    };
+
+    const events: string[] = [];
+    const handle = attach(el, {
+      projector,
+      sensors: [pointerSensor()],
+      gestures: pan({
+        axis: 'both',
+        slopPx: 0,
+        onStart: () => events.push('start'),
+        onChange: () => events.push('change'),
+        onEnd: () => events.push('end'),
+        onCancel: (c) => events.push(`cancel:${c.reason}`),
+      }),
+    });
+
+    // Pointer lock change while armed cancels active direct drag with 'environment-change'
+    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
+    el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 0, buttons: 1, timeStamp: 20 }));
+    document.dispatchEvent(new Event('pointerlockchange'));
+    expect(events).toEqual(['start', 'change', 'cancel:environment-change']);
+
+    // Adopt element into a second HTMLDocument
+    events.length = 0;
+    el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 40 }));
+    el.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 0, buttons: 1, timeStamp: 50 }));
+
+    const doc2 = document.implementation.createHTMLDocument('popup');
+    doc2.adoptNode(el);
+    doc2.body.appendChild(el);
+    handle.adopt();
+
+    expect(events).toEqual(['start', 'change', 'cancel:environment-change']);
+    expect(invalidate).toHaveBeenCalled();
+
+    // Pointer events in the new document are now tracked seamlessly
+    events.length = 0;
+    el.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 80 }));
+    doc2.dispatchEvent(pe('pointermove', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 96 }));
+    doc2.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 0, timeStamp: 112 }));
+    expect(events).toEqual(['start', 'change', 'end']);
+    handle.dispose();
+
+    // Silent adoption without explicit adopt() recovers on next pointerdown (fresh element avoids happy-dom double-adoptNode limitation)
+    const el2 = document.createElement('div');
+    document.body.appendChild(el2);
+    const silentEvents: string[] = [];
+    const h2 = attach(el2, {
+      sensors: [pointerSensor()],
+      gestures: pan({
+        axis: 'both',
+        slopPx: 0,
+        onStart: () => silentEvents.push('start'),
+        onEnd: () => silentEvents.push('end'),
+      }),
+    });
+    const doc3 = document.implementation.createHTMLDocument('popup2');
+    doc3.adoptNode(el2);
+    doc3.body.appendChild(el2);
+    el2.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 140 }));
+    doc3.dispatchEvent(pe('pointermove', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 156 }));
+    doc3.dispatchEvent(pe('pointerup', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 0, timeStamp: 172 }));
+    expect(silentEvents).toEqual(['start', 'end']);
+
+    h2.dispose();
+    expect(getDocumentTouchCount(doc3)).toBe(0);
+  });
+
+  it('motion: onScrollEnd visualViewport check and observeDevicePixelRatio', () => {
+    vi.useFakeTimers();
+    const fakeVV = new EventTarget();
+    const cb = vi.fn();
+    // Simulate a window that HAS onscrollend, while visualViewport does NOT (WebKit bug 300493)
+    const origScrollEnd = Object.getOwnPropertyDescriptor(window, 'onscrollend');
+    const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    Object.defineProperty(window, 'onscrollend', { value: null, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: fakeVV, configurable: true });
+
+    const stop = onScrollEnd(fakeVV, cb, { fallbackMs: 50 });
+    fakeVV.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(60);
+    expect(cb).toHaveBeenCalledTimes(1);
+    stop();
+
+    if (origScrollEnd) Object.defineProperty(window, 'onscrollend', origScrollEnd);
+    else delete (window as { onscrollend?: unknown }).onscrollend;
+    if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
+    else delete (window as { visualViewport?: unknown }).visualViewport;
+    vi.useRealTimers();
+
+    // observeDevicePixelRatio reports current DPR, cleans up signal listener, and unsubscribes cleanly
+    const dprs: number[] = [];
+    const ac = new AbortController();
+    const dprRemoveSpy = vi.spyOn(ac.signal, 'removeEventListener');
+    const stopDpr = observeDevicePixelRatio(window, (dpr) => dprs.push(dpr), { signal: ac.signal });
+    expect(dprs.length).toBe(1);
+    expect(dprs[0]).toBe(window.devicePixelRatio || 1);
+    stopDpr();
+    expect(dprRemoveSpy).toHaveBeenCalledWith('abort', expect.any(Function));
+  });
+
+  it('content-rect.ts: letterboxed object-fit contain/cover/fill projection, clamping, and zero hot-path reflows', () => {
+    // 16:9 video (1920x1080) inside 800x600 container -> contain fits 800x450 centered at y=75
+    const rect = computeContentRect(800, 600, 1920, 1080, 'contain');
+    expect(rect.x).toBeCloseTo(0, 5);
+    expect(rect.y).toBeCloseTo(75, 5);
+    expect(rect.width).toBeCloseTo(800, 5);
+    expect(rect.height).toBeCloseTo(450, 5);
+
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'videoWidth', { value: 1920, configurable: true });
+    Object.defineProperty(video, 'videoHeight', { value: 1080, configurable: true });
+    const rectSpy = vi.spyOn(video, 'getBoundingClientRect').mockReturnValue({
+      left: 100,
+      top: 50,
+      width: 800,
+      height: 600,
+      right: 900,
+      bottom: 650,
+      x: 100,
+      y: 50,
+      toJSON: () => ({}),
+    });
+
+    const proj = contentRectProjector(video, { fit: 'contain' });
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+    // Inside top letterbox bar (y = 50 + 20 = 70 < 50 + 75 = 125): returns null when clamp=false, clamps to y=0 when clamp=true
+    expect(proj.projectPoint(500, 70, false)).toBeNull();
+    expect(proj.projectPoint(500, 70, true)).toEqual({ x: 960, y: 0 });
+    // Center of video -> (960, 540)
+    expect(proj.projectPoint(500, 350, false)).toEqual({ x: 960, y: 540 });
+    // Delta scaling: 100 CSS px -> 240 intrinsic px
+    expect(proj.projectDelta(500, 350, 600, 450)).toEqual({ dx: 240, dy: 240 });
+    // Invalidate + hot-path projectPoint NEVER triggers layout reflow; sync() refreshes cache
+    proj.invalidate();
+    expect(proj.projectPoint(500, 350, false)).toEqual({ x: 960, y: 540 });
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+    proj.sync?.();
+    expect(rectSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('ink.ts: normalizeStylusContact cross-derives spherical/tilt and createDelegatedInkBridge enforces diameter>=1 & guards async dispose race', async () => {
+    const sample: DirectContact = {
+      epoch: asContactEpoch(1),
+      pointerId: 1,
+      deviceKind: 'pen',
+      isPrimary: true,
+      x: 10,
+      y: 20,
+      width: 1,
+      height: 1,
+      pressure: 0.6,
+      hasPressure: true,
+      altitudeAngle: Math.PI / 2,
+      azimuthAngle: 0,
+      tiltX: 30,
+      tiltY: 0,
+      twist: 0,
+      tangentialPressure: 0,
+      button: 0,
+      buttons: 1,
+      isEraser: false,
+      timeStamp: 100,
+      isTrusted: true,
+    };
+    const normalized = normalizeStylusContact(sample);
+    expect(normalized.altitudeAngle).toBeCloseTo(Math.PI / 3, 2);
+
+    const canvas = document.createElement('canvas');
+    document.body.appendChild(canvas);
+    const updateTrail = vi.fn();
+    const inkApi = {
+      requestPresenter: vi.fn(async () => ({ updateInkTrailStartPoint: updateTrail })),
+    };
+
+    const bridge = createDelegatedInkBridge(canvas, { inkApi });
+    expect(await bridge.attach()).toBe(true);
+    expect(bridge.isActive).toBe(true);
+
+    // Untrusted event is ignored
+    const untrusted = pe('pointermove', { clientX: 5, clientY: 5 });
+    expect(bridge.update(untrusted, '#000', 0)).toBe(false);
+    expect(updateTrail).not.toHaveBeenCalled();
+
+    // Trusted event clamps diameter <= 0 up to >= 1
+    const trusted = pe('pointermove', { clientX: 5, clientY: 5 });
+    Object.defineProperty(trusted, 'isTrusted', { value: true });
+    expect(bridge.update(trusted, '#000', 0)).toBe(true);
+    expect(updateTrail).toHaveBeenCalledWith(trusted, { color: '#000', diameter: 1 });
+
+    // Transient updateInkTrailStartPoint throw returns false for that frame WITHOUT permanently killing bridge.isActive
+    updateTrail.mockImplementationOnce(() => {
+      throw new Error('InvalidStateError');
+    });
+    expect(bridge.update(trusted, 'invalid-var', 2)).toBe(false);
+    expect(bridge.isActive).toBe(true);
+    expect(bridge.update(trusted, '#000', 2)).toBe(true);
+
+    bridge.dispose();
+    expect(bridge.isActive).toBe(false);
+
+    // Async dispose race: disposing while requestPresenter() is in flight MUST NOT resurrect presenter
+    let resolvePresenter!: (p: { updateInkTrailStartPoint: typeof updateTrail }) => void;
+    const raceBridge = createDelegatedInkBridge(canvas, {
+      inkApi: {
+        requestPresenter: () =>
+          new Promise((res) => {
+            resolvePresenter = res;
+          }),
+      },
+    });
+    const pending = raceBridge.attach();
+    raceBridge.dispose();
+    resolvePresenter({ updateInkTrailStartPoint: updateTrail });
+    expect(await pending).toBe(false);
+    expect(raceBridge.isActive).toBe(false);
+    canvas.remove();
+  });
+
+  it('homography.ts: 3D perspective screen-anchor pre-multiplication T(dx,dy)*acc and CSS Transforms L2 3D individual translate/rotate/scale', () => {
+    const parent = document.createElement('div');
+    const card = document.createElement('div');
+    Object.defineProperty(card, 'offsetWidth', { value: 200, configurable: true });
+    Object.defineProperty(card, 'offsetHeight', { value: 100, configurable: true });
+    parent.appendChild(card);
+    document.body.appendChild(parent);
+
+    // happy-dom strips CSS Transforms Level 2 individual properties (`translate`, `rotate`, `scale`), so stub getComputedStyle
+    const origGetCS = window.getComputedStyle.bind(window);
+    const csSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+      const base = origGetCS(el);
+      if (el === parent) {
+        return Object.assign({}, base, {
+          perspective: '500px',
+          perspectiveOrigin: '100px 50px',
+          transformStyle: 'flat',
+          transform: 'none',
+        }) as CSSStyleDeclaration;
+      }
+      if (el === card) {
+        return Object.assign({}, base, {
+          translate: '10px 20px 30px',
+          rotate: 'y 45deg',
+          scale: '2 1.5 0.5',
+          transformOrigin: '50% 50%',
+          transform: 'none',
+        }) as CSSStyleDeclaration;
+      }
+      return base;
+    });
+
+    // Compute exact expected forward 4x4 matrix around 50% 50% -> (100, 50, 0) anchored at screen (300, 150)
+    const M = new DOMMatrix()
+      .translate(100, 50, 0)
+      .multiply(new DOMMatrix().translate(10, 20, 30).rotateAxisAngle(0, 1, 0, 45).scale(2, 1.5, 0.5))
+      .translate(-100, -50, 0);
+    const P = new DOMMatrix();
+    P.m34 = -1 / 500;
+    const MP = new DOMMatrix().translate(100, 50, 0).multiply(P).translate(-100, -50, 0).multiply(M);
+    const projectRaw = (u: number, v: number) => {
+      const w = MP.m14 * u + MP.m24 * v + MP.m44;
+      return { x: (MP.m11 * u + MP.m21 * v + MP.m41) / w, y: (MP.m12 * u + MP.m22 * v + MP.m42) / w };
+    };
+    const rawTL = projectRaw(0, 0);
+    const rawTR = projectRaw(200, 0);
+    const rawBL = projectRaw(0, 100);
+    const rawBR = projectRaw(200, 100);
+    const rawCorners = [rawTL, rawTR, rawBL, rawBR];
+    const minX = Math.min(...rawCorners.map((c) => c.x));
+    const minY = Math.min(...rawCorners.map((c) => c.y));
+    const maxX = Math.max(...rawCorners.map((c) => c.x));
+    const maxY = Math.max(...rawCorners.map((c) => c.y));
+    const anchorLeft = 300;
+    const anchorTop = 150;
+
+    vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({
+      left: anchorLeft,
+      top: anchorTop,
+      width: maxX - minX,
+      height: maxY - minY,
+      right: anchorLeft + (maxX - minX),
+      bottom: anchorTop + (maxY - minY),
+      x: anchorLeft,
+      y: anchorTop,
+      toJSON: () => ({}),
+    });
+
+    const proj = planarHomographyProjector(card);
+    // Top-left local corner (0, 0) lands on screen at (rawTL.x + (anchorLeft - minX), rawTL.y + (anchorTop - minY))
+    const screenTL = {
+      x: rawTL.x + (anchorLeft - minX),
+      y: rawTL.y + (anchorTop - minY),
+    };
+    const screenBR = {
+      x: rawBR.x + (anchorLeft - minX),
+      y: rawBR.y + (anchorTop - minY),
+    };
+    const invTL = proj.projectPoint(screenTL.x, screenTL.y);
+    const invBR = proj.projectPoint(screenBR.x, screenBR.y);
+    expect(invTL).not.toBeNull();
+    expect(invBR).not.toBeNull();
+    expect(invTL?.x).toBeCloseTo(0, 3);
+    expect(invTL?.y).toBeCloseTo(0, 3);
+    expect(invBR?.x).toBeCloseTo(200, 3);
+    expect(invBR?.y).toBeCloseTo(100, 3);
+
+    csSpy.mockRestore();
+    parent.remove();
+  });
+
+  it('planarHomographyProjector rejects behind-camera w<=0 corners, preserves Safari <26.4 unscaled rect zoom fallback, and parses swapped/vertical transform-origin keywords', () => {
+    // #45: behind-camera corner (w <= 0) must not corrupt anchor minX/minY
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    Object.defineProperty(el, 'offsetWidth', { value: 200, configurable: true });
+    Object.defineProperty(el, 'offsetHeight', { value: 100, configurable: true });
+    el.getBoundingClientRect = () =>
+      ({ left: 100, top: 100, width: 200, height: 100, right: 300, bottom: 200, x: 100, y: 100, toJSON() {} }) as DOMRect;
+    const origGcs = window.getComputedStyle;
+    // Perspective tilt where corner (200, 0) has w < 0 (behind camera), while (0, 0) has w = 1
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((node: Element) => {
+      if (node === el) {
+        return {
+          translate: 'none',
+          rotate: 'none',
+          scale: 'none',
+          // m14 = -0.01 -> at u=200, w = 1 - 2 = -1 < 0; at u=0, w = 1 > 0
+          transform: 'matrix3d(1, 0, 0, -0.01, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)',
+          transformOrigin: '0px 0px 0px',
+          transformStyle: 'flat',
+          perspective: 'none',
+          perspectiveOrigin: '50% 50%',
+          zoom: '1',
+        } as unknown as CSSStyleDeclaration;
+      }
+      return origGcs.call(window, node);
+    });
+    const proj = planarHomographyProjector(el);
+    const p0 = proj.projectPoint(100, 100);
+    expect(p0).not.toBeNull();
+    // Local origin (0,0) should anchor cleanly near (100, 100), not shifted by hundreds of px from the behind-camera corner
+    expect(p0?.x).toBeCloseTo(0, 1);
+    expect(p0?.y).toBeCloseTo(0, 1);
+
+    // #46: Safari <26.4 fallback (no currentCSSZoom): getBoundingClientRect() is ALREADY unscaled, so must NOT divide rect by zoom!
+    const safariEl = document.createElement('div');
+    document.body.appendChild(safariEl);
+    Object.defineProperty(safariEl, 'offsetWidth', { value: 100, configurable: true });
+    Object.defineProperty(safariEl, 'offsetHeight', { value: 100, configurable: true });
+    // Unscaled rect at (100, 100) under CSS zoom: 2 -> clientX=200 corresponds to local x=0 (sx = 200/2 = 100 = rLeft)
+    safariEl.getBoundingClientRect = () =>
+      ({ left: 100, top: 100, width: 100, height: 100, right: 200, bottom: 200, x: 100, y: 100, toJSON() {} }) as DOMRect;
+    vi.mocked(window.getComputedStyle).mockImplementation((node: Element) => {
+      if (node === safariEl) {
+        return {
+          translate: 'none',
+          rotate: 'none',
+          scale: 'none',
+          transform: 'none',
+          transformOrigin: '0px 0px',
+          transformStyle: 'flat',
+          perspective: 'none',
+          perspectiveOrigin: '50% 50%',
+          zoom: '2',
+        } as unknown as CSSStyleDeclaration;
+      }
+      return origGcs.call(window, node);
+    });
+    const safariProj = planarHomographyProjector(safariEl);
+    // Client (200, 200) at zoom=2 -> unscaled (100, 100) -> local (0, 0)
+    const sp = safariProj.projectPoint(200, 200);
+    expect(sp?.x).toBeCloseTo(0, 3);
+    expect(sp?.y).toBeCloseTo(0, 3);
+
+    // #51a: parseOrigin handles swapped keyword order ('bottom left') and single vertical keyword ('top')
+    const rotEl = document.createElement('div');
+    document.body.appendChild(rotEl);
+    Object.defineProperty(rotEl, 'offsetWidth', { value: 100, configurable: true });
+    Object.defineProperty(rotEl, 'offsetHeight', { value: 200, configurable: true });
+    // Under scale(2) around 'bottom left' (0, 200), rect spans x:[0, 200], y:[-200, 200], so local (0, 200) maps to screen (0, 200)
+    rotEl.getBoundingClientRect = () =>
+      ({ left: 0, top: -200, width: 200, height: 400, right: 200, bottom: 200, x: 0, y: -200, toJSON() {} }) as DOMRect;
+    vi.mocked(window.getComputedStyle).mockImplementation((node: Element) => {
+      if (node === rotEl) {
+        return {
+          translate: 'none',
+          rotate: 'none',
+          scale: '2',
+          transform: 'none',
+          transformOrigin: 'bottom left',
+          transformStyle: 'flat',
+          perspective: 'none',
+          perspectiveOrigin: '50% 50%',
+          zoom: '1',
+        } as unknown as CSSStyleDeclaration;
+      }
+      return origGcs.call(window, node);
+    });
+    const originProj = planarHomographyProjector(rotEl);
+    // Screen (0, 200) -> local (0, 200) because bottom-left is the fixed pivot!
+    const pivot = originProj.projectPoint(0, 200);
+    expect(pivot?.x).toBeCloseTo(0, 2);
+    expect(pivot?.y).toBeCloseTo(200, 2);
+
+    vi.restoreAllMocks();
+    el.remove();
+    safariEl.remove();
+    rotEl.remove();
+  });
+
+  it('contentRectProjector rejects NaN even with clamp=true and rejects out-of-container points under fit:cover', () => {
+    const el = document.createElement('div');
+    el.getBoundingClientRect = () =>
+      ({ left: 100, top: 100, width: 200, height: 100, right: 300, bottom: 200, x: 100, y: 100, toJSON() {} }) as DOMRect;
+    const proj = contentRectProjector(el, { fit: 'cover', intrinsicWidth: 100, intrinsicHeight: 100 });
+    // NaN/Infinity must return null even when clamp=true
+    expect(proj.projectPoint(Number.NaN, 150, true)).toBeNull();
+    expect(proj.projectPoint(150, Number.POSITIVE_INFINITY, true)).toBeNull();
+    // Under cover (200x100 box, 100x100 intrinsic): rendered box is 200x200 at y=[50..250].
+    // Point at y=70 is INSIDE rendered media [50..250] but OUTSIDE visible container [100..200] -> must return null when clamp=false!
+    expect(proj.projectPoint(150, 70, false)).toBeNull();
+    expect(proj.projectPoint(150, 150, false)).not.toBeNull();
+  });
+
+  it('viewportStabilizer handles meta overlays-content (overlaysContent:false with height>0) and preserves keyboard on rotation; attach handles mid-bind abort and adopt() touchActionMode; motion & ink edge cases', async () => {
+    // #53a: VirtualKeyboard geometrychange with overlaysContent:false but boundingRect.height > 0 (meta interactive-widget=overlays-content)
+    const vv = Object.assign(new EventTarget(), {
+      width: 390,
+      height: 844,
+      offsetLeft: 0,
+      offsetTop: 0,
+      scale: 1,
+    });
+    const vk = Object.assign(new EventTarget(), {
+      overlaysContent: false,
+      boundingRect: { height: 260 },
+    });
+    const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const origVK = Object.getOwnPropertyDescriptor(window.navigator, 'virtualKeyboard');
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    Object.defineProperty(window.navigator, 'virtualKeyboard', { value: vk, configurable: true });
+
+    const stab = createViewportKeyboardStabilizer(window);
+    vk.dispatchEvent(new Event('geometrychange'));
+    expect(stab.state.isKeyboardOpen).toBe(true);
+    expect(stab.state.keyboardHeight).toBe(260);
+    expect(stab.state.tier).toBe('virtual-keyboard');
+    // Closing keyboard (height -> 0) clears back to closed
+    vk.boundingRect = { height: 0 };
+    vk.dispatchEvent(new Event('geometrychange'));
+    expect(stab.state.isKeyboardOpen).toBe(false);
+    expect(stab.state.keyboardHeight).toBe(0);
+    stab.dispose();
+
+    // #53b: Rotating while keyboard is open (win.innerWidth matches rotated effWidth, win.innerHeight is full rotated height) preserves keyboardHeight
+    const origIW = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    const origIH = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+    vv.width = 390;
+    vv.height = 844;
+    const stabRot = createViewportKeyboardStabilizer(window);
+    // Rotate to landscape (844x390) with keyboard open (effHeight = 190, win.innerWidth = 844, win.innerHeight = 390)
+    Object.defineProperty(window, 'innerWidth', { value: 844, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 390, configurable: true });
+    vv.width = 844;
+    vv.height = 190;
+    vv.dispatchEvent(new Event('resize'));
+    expect(stabRot.state.isKeyboardOpen).toBe(true);
+    expect(stabRot.state.keyboardHeight).toBe(200);
+    stabRot.dispose();
+
+    if (origIW) Object.defineProperty(window, 'innerWidth', origIW);
+    if (origIH) Object.defineProperty(window, 'innerHeight', origIH);
+    if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
+    else delete (window as { visualViewport?: unknown }).visualViewport;
+    if (origVK) Object.defineProperty(window.navigator, 'virtualKeyboard', origVK);
+    else delete (window.navigator as { virtualKeyboard?: unknown }).virtualKeyboard;
+
+    // #54a: aborting options.signal synchronously inside a plugin during bindRealm() must dispose immediately
+    const abEl = document.createElement('div');
+    document.body.appendChild(abEl);
+    const ac = new AbortController();
+    const hAbort = attach(abEl, {
+      gestures: pan(),
+      signal: ac.signal,
+      plugins: [
+        () => {
+          ac.abort();
+        },
+      ],
+    });
+    expect(hAbort.isDisposed).toBe(true);
+
+    // #54b: handle.update({ touchActionMode: 'manual' }) survives handle.adopt() even when surfacePolicyPlugin received initial touchActionMode
+    const adoptEl = document.createElement('div');
+    document.body.appendChild(adoptEl);
+    const hAdopt = attach(adoptEl, {
+      gestures: pan({ axis: 'x' }),
+      plugins: [surfacePolicyPlugin({ touchActionMode: 'pan-y' })],
+    });
+    expect(adoptEl.style.getPropertyValue('touch-action')).toBe('pan-y');
+    hAdopt.update({ touchActionMode: 'manual' });
+    expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
+    hAdopt.adopt();
+    expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
+    hAdopt.dispose();
+    abEl.remove();
+    adoptEl.remove();
+
+    // #55a: observeDevicePixelRatio checks disposed/aborted after synchronous onChange(dpr) before subscribing matchMedia
+    let mqAdded = 0;
+    const dprAc = new AbortController();
+    const fakeWin = {
+      devicePixelRatio: 2,
+      matchMedia: () => ({
+        addEventListener: () => {
+          mqAdded++;
+        },
+        removeEventListener: () => {},
+      }),
+    } as unknown as Pick<Window, 'matchMedia'> & { devicePixelRatio: number };
+    observeDevicePixelRatio(
+      fakeWin,
+      () => {
+        dprAc.abort();
+      },
+      { signal: dprAc.signal },
+    );
+    expect(mqAdded).toBe(0);
+
+    // #55b: onScrollEnd detects cross-realm VisualViewport structurally (does not falsely treat as window with onscrollend)
+    vi.useFakeTimers();
+    const crossRealmVV = Object.assign(new EventTarget(), { offsetTop: 0, pageTop: 0, scale: 1 });
+    let scrollEnded = 0;
+    const stopSe = onScrollEnd(crossRealmVV, () => {
+      scrollEnded++;
+    }, { fallbackMs: 50 });
+    crossRealmVV.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(60);
+    expect(scrollEnded).toBe(1);
+    stopSe();
+    vi.useRealTimers();
+
+    // #56a: createDelegatedInkBridge returns false for detached element (defaultView === null) instead of falling back to global navigator
+    const detachedDoc = document.implementation.createHTMLDocument('detached');
+    const detachedEl = detachedDoc.createElement('canvas');
+    const prevInk = (navigator as Navigator & { ink?: unknown }).ink;
+    let globalInkCalled = false;
+    Object.defineProperty(navigator, 'ink', {
+      value: {
+        requestPresenter: async () => {
+          globalInkCalled = true;
+          return { updateInkTrailStartPoint() {} };
+        },
+      },
+      configurable: true,
+    });
+    const detBridge = createDelegatedInkBridge(detachedEl);
+    expect(await detBridge.attach()).toBe(false);
+    expect(globalInkCalled).toBe(false);
+    if (prevInk === undefined) delete (navigator as { ink?: unknown }).ink;
+    else Object.defineProperty(navigator, 'ink', { value: prevInk, configurable: true });
+
+    // #56b: older in-flight attach() must not overwrite a newer attach() presenter
+    let resolveFirst!: (p: { updateInkTrailStartPoint: () => void }) => void;
+    let resolveSecond!: (p: { updateInkTrailStartPoint: () => void }) => void;
+    let callIdx = 0;
+    let used = '';
+    const bridge = createDelegatedInkBridge(null, {
+      inkApi: {
+        requestPresenter: () =>
+          new Promise((res) => {
+            if (callIdx++ === 0) resolveFirst = res;
+            else resolveSecond = res;
+          }),
+      },
+    });
+    const p1 = bridge.attach();
+    const p2 = bridge.attach();
+    resolveSecond({ updateInkTrailStartPoint: () => { used = 'second'; } });
+    expect(await p2).toBe(true);
+    resolveFirst({ updateInkTrailStartPoint: () => { used = 'first'; } });
+    expect(await p1).toBe(false);
+    bridge.update(makePointer('pointermove', { isTrusted: true }), '#000', 4);
+    expect(used).toBe('second');
+    bridge.dispose();
+  });
+
+  it('planarHomographyProjector accounts for descendant layout offset under CSS perspective ancestor', () => {
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    // Parent: 400x400 with perspective: 500px; perspective-origin: 200px 200px (center).
+    // Child: 100x100 placed at offsetLeft=200, offsetTop=100 (shifted right of perspective-origin!), rotated 45deg around Y!
+    Object.defineProperty(parent, 'offsetWidth', { value: 400, configurable: true });
+    Object.defineProperty(parent, 'offsetHeight', { value: 400, configurable: true });
+    Object.defineProperty(child, 'offsetWidth', { value: 100, configurable: true });
+    Object.defineProperty(child, 'offsetHeight', { value: 100, configurable: true });
+    Object.defineProperty(child, 'offsetLeft', { value: 200, configurable: true });
+    Object.defineProperty(child, 'offsetTop', { value: 100, configurable: true });
+    Object.defineProperty(child, 'offsetParent', { value: parent, configurable: true });
+
+    // Ground-truth CSS 3D projection:
+    // M = T(200,200) * P(-1/500) * T(-200,-200) * T(200,100) * T(50,50) * RotY(45deg) * T(-50,-50)
+    const pMat = new DOMMatrix();
+    pMat.m34 = -1 / 500;
+    const trueMat = new DOMMatrix()
+      .translate(200, 200, 0)
+      .multiply(pMat)
+      .translate(-200, -200, 0)
+      .translate(200, 100, 0)
+      .translate(50, 50, 0)
+      .rotateAxisAngle(0, 1, 0, 45)
+      .translate(-50, -50, 0);
+    const projectTrue = (u: number, v: number) => {
+      const w = trueMat.m14 * u + trueMat.m24 * v + trueMat.m44;
+      return {
+        x: (trueMat.m11 * u + trueMat.m21 * v + trueMat.m41) / w,
+        y: (trueMat.m12 * u + trueMat.m22 * v + trueMat.m42) / w,
+      };
+    };
+    const corners = [projectTrue(0, 0), projectTrue(100, 0), projectTrue(0, 100), projectTrue(100, 100)];
+    const minX = Math.min(...corners.map((c) => c.x));
+    const maxX = Math.max(...corners.map((c) => c.x));
+    const minY = Math.min(...corners.map((c) => c.y));
+    const maxY = Math.max(...corners.map((c) => c.y));
+
+    child.getBoundingClientRect = () =>
+      ({ left: minX, top: minY, right: maxX, bottom: maxY, width: maxX - minX, height: maxY - minY, x: minX, y: minY, toJSON() {} }) as DOMRect;
+
+    const origGCS = window.getComputedStyle.bind(window);
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      if (el === parent) {
+        return {
+          transform: 'none',
+          translate: 'none',
+          rotate: 'none',
+          scale: 'none',
+          transformOrigin: '200px 200px',
+          transformStyle: 'preserve-3d',
+          perspective: '500px',
+          perspectiveOrigin: '200px 200px',
+        } as unknown as CSSStyleDeclaration;
+      }
+      if (el === child) {
+        return {
+          transform: `matrix3d(${new DOMMatrix().rotateAxisAngle(0, 1, 0, 45).toFloat64Array().join(',')})`,
+          translate: 'none',
+          rotate: 'none',
+          scale: 'none',
+          transformOrigin: '50px 50px',
+          transformStyle: 'flat',
+          perspective: 'none',
+          perspectiveOrigin: '50% 50%',
+        } as unknown as CSSStyleDeclaration;
+      }
+      return origGCS(el);
+    });
+    try {
+      const proj = planarHomographyProjector(child);
+      // Project true screen position of child's bottom-right corner (100, 100) back to local coords -> MUST recover (100, 100)!
+      const screenBR = projectTrue(100, 100);
+      const localBR = proj.projectPoint(screenBR.x, screenBR.y);
+      expect(localBR).not.toBeNull();
+      expect(localBR?.x).toBeCloseTo(100, 1);
+      expect(localBR?.y).toBeCloseTo(100, 1);
+    } finally {
+      spy.mockRestore();
+      parent.remove();
+    }
+  });
+
+  it('attach() bindRealm stops mounting remaining plugins and sensors if a plugin aborts signal or disposes re-entrantly', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const ac = new AbortController();
+    let secondPluginRan = false;
+    let sensorConnected = false;
+
+    const handle = attach(el, {
+      gestures: pan(),
+      signal: ac.signal,
+      plugins: [
+        () => {
+          ac.abort();
+        },
+        () => {
+          secondPluginRan = true;
+        },
+      ],
+      sensors: [
+        {
+          id: 'probe',
+          connect() {
+            sensorConnected = true;
+          },
+        },
+      ],
+    });
+
+    expect(secondPluginRan).toBe(false);
+    expect(sensorConnected).toBe(false);
+    handle.dispose();
+    el.remove();
+  });
+
+  it('releaseAnimation does not call anim.play() when scrubbed to boundary in playback direction (prevents WAAPI auto-rewind)', () => {
+    let playCount = 0;
+    let pauseCount = 0;
+    const mockAnim = {
+      playbackRate: 1,
+      currentTime: 0,
+      effect: { getTiming: () => ({ duration: 1000 }) },
+      pause() { pauseCount++; },
+      play() { playCount++; },
+    } as unknown as Animation;
+
+    // Scrub to 1.0 (end) and release forward (+1) -> MUST NOT call play() (which would rewind to 0 in WAAPI!)
+    scrubAnimation(mockAnim, 1);
+    releaseAnimation(mockAnim, 1);
+    expect(playCount).toBe(0);
+
+    // Scrub to 0.0 (start) and release backward (-1) -> MUST NOT call play() (which would rewind to 1000!)
+    scrubAnimation(mockAnim, 0);
+    releaseAnimation(mockAnim, -1);
+    expect(playCount).toBe(0);
+
+    // Scrub to 0.5 and release forward (+1) -> MUST call play()!
+    scrubAnimation(mockAnim, 0.5);
+    releaseAnimation(mockAnim, 1);
+    expect(playCount).toBe(1);
+    expect(pauseCount).toBeGreaterThanOrEqual(3);
+  });
+
+  it('contentRectProjector under fit:"cover" with clamp=true clamps to visible container intrinsic range and returns 0 delta when collapsed', () => {
+    const el = document.createElement('div');
+    el.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    // 200x100 intrinsic inside 100x100 cover -> scale=1, geom.x=-50, visible intrinsic X is [50, 150]
+    const proj = contentRectProjector(el, { fit: 'cover', intrinsicWidth: 200, intrinsicHeight: 100 });
+    const leftClamped = proj.projectPoint(-20, 50, true);
+    const rightClamped = proj.projectPoint(120, 50, true);
+    expect(leftClamped).toEqual({ x: 50, y: 50 });
+    expect(rightClamped).toEqual({ x: 150, y: 50 });
+
+    // Collapsed 0x0 element -> projectDelta must return { dx: 0, dy: 0 }
+    el.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON() {} }) as DOMRect;
+    proj.invalidate();
+    proj.sync?.();
+    expect(proj.projectDelta(0, 0, 50, 50)).toEqual({ dx: 0, dy: 0 });
+  });
+
+  it('observeDevicePixelRatio guards non-finite DPR + Safari 15 -webkit-device-pixel-ratio fallback, and ink nulls stale presenter when API unavailable', async () => {
+    // M16a: non-finite DPR falls back to 1
+    const seen: number[] = [];
+    const queries: string[] = [];
+    const listeners = new Map<string, () => void>();
+    const mockWin = {
+      devicePixelRatio: Number.NaN,
+      matchMedia: (q: string) => {
+        queries.push(q);
+        const isWebkit = q.includes('-webkit-device-pixel-ratio');
+        return {
+          matches: isWebkit,
+          addEventListener: (_t: string, fn: () => void) => { listeners.set(q, fn); },
+          removeEventListener: () => {},
+        } as unknown as MediaQueryList;
+      },
+    };
+    const stop = observeDevicePixelRatio(mockWin, (d) => seen.push(d));
+    expect(seen).toEqual([1]);
+    // Because standard (resolution: 1dppx) did not match, Safari 15 fallback (-webkit-device-pixel-ratio: 1) MUST be subscribed!
+    expect(listeners.has('(-webkit-device-pixel-ratio: 1)')).toBe(true);
+    stop();
+
+    // Ink minor: re-attaching after detachment where navigator.ink is unavailable clears stale presenter
+    const canvas = document.createElement('canvas');
+    let inkAvailable = true;
+    const fakePresenter = { updateInkTrailStartPoint: vi.fn() };
+    const bridge = createDelegatedInkBridge(canvas, {
+      inkApi: undefined,
+    });
+    // First attach with a mock navigator.ink on ownerDocument.defaultView
+    const navAny = window.navigator as unknown as Record<string, unknown>;
+    const origInk = navAny['ink'];
+    Object.defineProperty(window.navigator, 'ink', {
+      configurable: true,
+      get: () => (inkAvailable ? { requestPresenter: async () => fakePresenter } : undefined),
+    });
+    try {
+      expect(await bridge.attach()).toBe(true);
+      expect(bridge.isActive).toBe(true);
+      inkAvailable = false;
+      expect(await bridge.attach()).toBe(false);
+      expect(bridge.isActive).toBe(false);
+    } finally {
+      if (origInk === undefined) delete navAny['ink'];
+      else Object.defineProperty(window.navigator, 'ink', { value: origInk, configurable: true });
+      bridge.dispose();
+    }
+  });
+});

@@ -1287,7 +1287,7 @@ describe('Algebra & GestureSession', () => {
     s4.dispose();
   });
 
-  it('Round 4: isolates idle untrusted hover, applies same-topology updateOptions before flushing, guards re-entrant updateOptions/deferred disables, gates ctx.emit on enabled, and locks all sequence predecessors', () => {
+  it('isolates idle untrusted hover, applies same-topology updateOptions before flushing, guards re-entrant updateOptions/deferred disables, gates ctx.emit on enabled, and locks all sequence predecessors', () => {
     // C1: untrusted idle hover must NOT taint next trusted stroke
     let lastSnap: GestureSnapshot | undefined;
     const rTap = makeStubRecognizer('tap-r4', {
@@ -1451,6 +1451,55 @@ describe('Algebra & GestureSession', () => {
     s5.dispatch(makeDownFrame(50));
     expect(predBFiredOnStroke2).toBe(false);
     s5.dispose();
+  });
+
+  it('does not treat a sequence ancestor as competing with its active successor in sequence(simultaneous(pred1, pred2), succ)', () => {
+    const events: string[] = [];
+    let moveCount = 0;
+    const pred1 = makeStubRecognizer('pred-1', {
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move') return moveCount === 1 ? { state: 'began', payload: 'p1' } : { state: 'changed', payload: 'p1' };
+        if (f.phase === 'up') return { state: 'ended', payload: 'p1' };
+        return { state: 'possible' };
+      },
+    });
+    const pred2 = makeStubRecognizer('pred-2', {
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move' && moveCount === 3) return { state: 'began', payload: 'p2' };
+        if (f.phase === 'up') return { state: 'ended', payload: 'p2' };
+        return { state: 'possible' };
+      },
+    });
+    const succ = makeStubRecognizer('succ', {
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move') return moveCount === 2 ? { state: 'began', payload: 's' } : { state: 'changed', payload: 's' };
+        if (f.phase === 'up') return { state: 'ended', payload: 's' };
+        return { state: 'possible' };
+      },
+    });
+
+    const session = new GestureSession({
+      gestures: sequence(simultaneous(pred1, pred2), succ),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    const down = makeDownFrame(0, 50, 50, 1);
+    session.dispatch(down);
+    moveCount = 1;
+    session.dispatch({ ...down, phase: 'move', timeStamp: 16 }); // pred1 begins -> unlocks succ
+    moveCount = 2;
+    session.dispatch({ ...down, phase: 'move', timeStamp: 32 }); // succ begins while pred2 is still 'possible'
+    moveCount = 3;
+    session.dispatch({ ...down, phase: 'move', timeStamp: 48 }); // pred2 begins while succ is live -> must NOT be blocked or cancel succ
+    session.dispatch({ ...down, phase: 'up', timeStamp: 64, active: [] });
+
+    expect(events).toContain('pred-2:began');
+    expect(events).toContain('succ:ended');
+    expect(events.filter((e) => e.endsWith(':cancelled'))).toEqual([]);
+    session.dispose();
   });
 });
 

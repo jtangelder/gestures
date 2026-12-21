@@ -1493,7 +1493,7 @@ describe('withPhysics() composition integration', () => {
     m3.dispose();
   });
 
-  it('Round 4: switches external MotionController in withPhysics, guards non-finite release/move velocities, preserves reducedMotion auto-sync across mounts, unwraps palmGuard configs, avoids overscroll double-rubber-band after stop, and uses post-snap scale for dynamic bounds', () => {
+  it('switches external MotionController in withPhysics, guards non-finite release/move velocities, preserves reducedMotion auto-sync across mounts, unwraps palmGuard configs, avoids overscroll double-rubber-band after stop, and uses post-snap scale for dynamic bounds', () => {
     // C7: withPhysics.updateOptions switches external MotionController cleanly
     const t7 = createTestTicker(0);
     const mA = createMotion({ ticker: t7 });
@@ -1568,6 +1568,32 @@ describe('withPhysics() composition integration', () => {
     expect(m12.state.x).toBeCloseTo(0, 1);
     expect(m12.state.overscrollX).toBeCloseTo(0, 1);
     m12.dispose();
+  });
+
+  it('withPhysics detects cyclic combinator graphs and syncs reducedMotion immediately on bind and updateMetrics', () => {
+    // 1. Cycle detection throws an explicit cycle error instead of RangeError stack overflow
+    const cyclic: { combinator: string; children: unknown[] } = { combinator: 'simultaneous', children: [] };
+    cyclic.children.push(cyclic);
+    expect(() => withPhysics(cyclic as never, {})).toThrow(/cycle/i);
+
+    // 2. Immediate reducedMotion sync via onMetricsChange before any pointer frame arrives
+    const t = createTestTicker(0);
+    const motion = createMotion({ ticker: t });
+    const session = new GestureSession({
+      gestures: withPhysics(pan(), motion),
+      metrics: { reducedMotion: true },
+    });
+    motion.animateTo({ x: 100 });
+    expect(motion.state.phase).toBe('idle');
+    expect(motion.state.x).toBe(100);
+
+    // Dynamic updateMetrics({ reducedMotion: false }) restores animated settling before any pointer frame
+    session.updateMetrics({ reducedMotion: false });
+    motion.animateTo({ x: 200 });
+    expect(motion.state.phase).toBe('settling');
+
+    session.dispose();
+    motion.dispose();
   });
 });
 
