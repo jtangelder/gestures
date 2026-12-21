@@ -58,11 +58,9 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const cx = box.x + box.width / 2;
     const cy = box.y + box.height / 2;
 
-    // Double-click to zoom to 2.5x
+    // Double-click to zoom to 2.5x (poll: headless WebKit cold-start rAF can stall past a fixed 450ms wait)
     await page.mouse.dblclick(cx, cy);
-    await page.waitForTimeout(450);
-    const zoomed = await getDemoState<{ scale: number; photoIdx: number }>(page);
-    expect(zoomed.scale).toBeGreaterThan(2);
+    await expect.poll(async () => (await getDemoState<{ scale: number }>(page)).scale).toBeGreaterThan(2);
 
     // Double-click again to zoom back to 1x (poll: swipe is ignored until the unzoom spring settles)
     await page.mouse.dblclick(cx, cy);

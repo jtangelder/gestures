@@ -874,13 +874,18 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
               expect(Math.abs(afterDomCX - (ox + after.state.x))).toBeLessThan(1.5);
               expect(Math.abs(afterDomCY - (oy + after.state.y))).toBeLessThan(1.5);
 
-              // 2. Real-browser Sticky-Finger focal invariant (accounts for integer CDP touch rounding)
+              // 2. Real-browser Sticky-Finger focal invariant (accounts for integer CDP touch rounding & default 10px touch slop)
+              const subSlopPan =
+                stroke.kind === 'pan1f' &&
+                Math.hypot(stroke.endFocalX - stroke.startFocalX, stroke.endFocalY - stroke.startFocalY) < 10;
+              const targetFX = subSlopPan ? stroke.startFocalX : stroke.endFocalX;
+              const targetFY = subSlopPan ? stroke.startFocalY : stroke.endFocalY;
               const c1 = Math.cos(after.state.rotationRad);
               const s1 = Math.sin(after.state.rotationRad);
               const pinnedX = ox + after.state.x + (localU * c1 - localV * s1) * after.state.scale;
               const pinnedY = oy + after.state.y + (localU * s1 + localV * c1) * after.state.scale;
-              expect(Math.abs(pinnedX - stroke.endFocalX)).toBeLessThan(4.5);
-              expect(Math.abs(pinnedY - stroke.endFocalY)).toBeLessThan(4.5);
+              expect(Math.abs(pinnedX - targetFX)).toBeLessThan(4.5);
+              expect(Math.abs(pinnedY - targetFY)).toBeLessThan(4.5);
 
               // 3. Real DOM center pinning invariants per gesture type
               if (stroke.kind === 'centered_pinch_rotate') {
@@ -890,8 +895,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
                 expect(Math.abs(afterDomCY - oy)).toBeLessThan(3.0);
                 expect(Math.abs(after.state.scale - stroke.expectedScaleRatio)).toBeLessThan(0.15);
               } else if (stroke.kind === 'pan1f') {
-                expect(Math.abs((afterDomCX - beforeDomCX) - (stroke.endFocalX - stroke.startFocalX))).toBeLessThan(3.0);
-                expect(Math.abs((afterDomCY - beforeDomCY) - (stroke.endFocalY - stroke.startFocalY))).toBeLessThan(3.0);
+                expect(Math.abs((afterDomCX - beforeDomCX) - (targetFX - stroke.startFocalX))).toBeLessThan(3.0);
+                expect(Math.abs((afterDomCY - beforeDomCY) - (targetFY - stroke.startFocalY))).toBeLessThan(3.0);
               } else if (stroke.kind === 'wheel_zoom') {
                 if (stroke.expectedScaleRatio > 1) {
                   expect(after.state.scale).toBeGreaterThan(before.state.scale);
