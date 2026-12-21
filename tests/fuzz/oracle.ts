@@ -292,7 +292,7 @@ export class GestureOracle {
 
     // Layer 3 (INV-3): Strict FSM lifecycle grammar + Layer 7 (INV-8): Incremental <-> cumulative continuity
     const isSemanticOneShot = p?.['modality'] === 'semantic' || p?.['deviceKind'] === 'semantic';
-    if (isSemanticOneShot && this.#activeContinuous.has(ev.recognizerId) && p && ev.state === 'changed') {
+    if (isSemanticOneShot && p && ev.state === 'changed') {
       this.#checkDeltaContinuity(baseKind, ev.recognizerId, label, 'changed', p);
     }
     if (CONTINUOUS_KINDS.has(baseKind) && !isSemanticOneShot) {
@@ -377,7 +377,9 @@ export class GestureOracle {
       acc.sumDRot += dRot;
     } else if (state === 'changed' && p['modality'] === 'semantic' && (kind === 'pinch' || kind === 'rotate')) {
       const prev = this.#preSemantic.get(id) ?? { scale: 1, rot: 0 };
-      this.#preSemantic.set(id, { scale: prev.scale * dScale, rot: prev.rot + dRot });
+      const scale = kind === 'pinch' && typeof p['scale'] === 'number' && p['scale'] > 0 ? p['scale'] : prev.scale * dScale;
+      const rot = kind === 'rotate' && typeof p['rotationRad'] === 'number' ? p['rotationRad'] : prev.rot + dRot;
+      this.#preSemantic.set(id, { scale, rot });
     }
     if (!acc) return;
 
