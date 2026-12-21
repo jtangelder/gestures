@@ -2,17 +2,6 @@
 
 Stop fighting broken Safari trackpad pinch, hijacked mobile scrolling, stolen button clicks inside draggable cards, `pointermove` layout thrashing, and impossible-to-reproduce iPad bugs. `@gestures` unifies touchscreens, trackpads, active styluses, mice, Pointer Lock, and WCAG 2.2 AA keyboard/screen-reader inputs around one pure ES2022 zero-DOM engine — with zero runtime dependencies and zero `stopPropagation()`.
 
-## When to use `@gestures` vs. alternatives
-
-| Tool | Best fit | Where it falls short vs. `@gestures` |
-| --- | --- | --- |
-| **Native CSS (`scroll-snap`, Overflow 5)** | Simple 1D carousels & paged lists | No 2D pan/pinch/rotate, no `hold -> drag` handoff, no custom physics or multi-recognizer state machines. **Prefer CSS when 1D native scroll is enough.** |
-| **Hammer.js** | Legacy apps already on Hammer | Built around old Touch/Mouse heuristics; unmaintained; no trackpad pinch/rotate, stylus palm guard, `touch-action` lattice, or WCAG 2.2 parity. See [migration guide](docs/guides/migrating-from-hammer.md). |
-| **`@use-gesture`** | Quick React hook bindings | Hook-centric rather than framework-agnostic; limited cross-tree arbitration, no `sequence(hold, pan)` contact handoff, no deterministic JSONL replay. **`@gestures/react` includes compatible hooks** (`useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, `useGesture`). See [migration guide](docs/guides/migrating-from-use-gesture.md). |
-| **`interact.js`** | Classic DOM drag/drop & resize boxes | Heavier DOM-first model; not designed around composable multi-touch physics, Safari `GestureEvent`, or zero-DOM headless testing. |
-| **Motion / Framer Motion** | Full React animation & layout suites | Great if you already ship Motion for layout/exit transitions; `@gestures` stays lighter, framework-agnostic, and focused on input correctness. |
-| **`@gestures`** | Canvases, maps, bottom sheets, carousels, editors, timelines, audio mixers, stylus/trackpad apps | Currently `0.1.0` (pre-`1.0.0` manual hardware matrix pending in [real-device-matrix.md](docs/real-device-matrix.md)). |
-
 ## Guides, Deep Dives & Demos
 
 - **Migration & workflow guides:** [Migrating from Hammer.js](docs/guides/migrating-from-hammer.md) · [Migrating from `@use-gesture`](docs/guides/migrating-from-use-gesture.md) · [Recording & replaying device bugs (`@gestures/devtools`)](docs/guides/debugging-and-replay.md)

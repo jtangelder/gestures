@@ -1144,51 +1144,6 @@ a {
   font-size: 0.84rem;
 }
 
-/* Honest comparison table */
-.compare-wrap {
-  margin-block-start: 1.1rem;
-  overflow-x: auto;
-  border-block: 1px solid var(--border);
-}
-
-.compare-table {
-  inline-size: 100%;
-  min-inline-size: 32rem;
-  border-collapse: collapse;
-  font-size: 0.89rem;
-}
-
-.compare-table th,
-.compare-table td {
-  padding: 0.65rem 0.75rem;
-  text-align: left;
-  vertical-align: top;
-  border-block-end: 1px solid var(--border);
-}
-
-.compare-table tr:last-child th,
-.compare-table tr:last-child td {
-  border-block-end: 0;
-}
-
-.compare-table thead th {
-  font-size: 0.8rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-
-.compare-table tbody th {
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.compare-table td {
-  color: var(--muted);
-}
-
 .section-links {
   display: flex;
   flex-wrap: wrap;
