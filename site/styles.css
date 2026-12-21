@@ -1090,27 +1090,27 @@ a {
   font-size: 0.96rem;
 }
 
-/* Elevated real-life demos grid */
+/* Compact real-life demos grid */
 .demo-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.65rem;
-  margin-block-start: 1.15rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+  margin-block-start: 0.85rem;
 }
 
-@media (min-width: 560px) {
+@media (min-width: 600px) {
   .demo-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
 .demo-card {
   display: flex;
   flex-direction: column;
-  gap: 0.2rem;
-  padding: 0.85rem 0.95rem;
+  gap: 0.1rem;
+  padding: 0.52rem 0.68rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   background: var(--surface);
   text-decoration: none;
   color: inherit;
@@ -1128,15 +1128,20 @@ a {
 }
 
 .demo-card strong {
-  font-size: 0.92rem;
+  font-size: 0.86rem;
   font-weight: 600;
   color: var(--text);
 }
 
 .demo-card span {
-  font-size: 0.84rem;
-  line-height: 1.4;
+  font-size: 0.78rem;
+  line-height: 1.3;
   color: var(--muted);
+}
+
+.links-note {
+  color: var(--muted);
+  font-size: 0.84rem;
 }
 
 /* Honest comparison table */
@@ -1187,9 +1192,10 @@ a {
 .section-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem 1.25rem;
-  margin-block-start: 1rem;
-  font-size: 0.9rem;
+  align-items: baseline;
+  gap: 0.4rem 0.9rem;
+  margin-block-start: 0.75rem;
+  font-size: 0.88rem;
 }
 
 .section-links a {
