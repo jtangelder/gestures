@@ -99,6 +99,58 @@ describe('Coordinate projector and CSS transform browser quirks', () => {
     expect(clamped?.x).toBeCloseTo(800, 6);
     expect(clamped?.y).toBeCloseTo(0, 6);
 
+    // Verify cover and fill modes + intrinsic videoWidth/videoHeight detection
+    const cover = computeContentRect(400, 400, 1600, 800, 'cover');
+    expect(cover.width).toBe(800);
+    expect(cover.x).toBe(-200);
+    const fill = computeContentRect(400, 400, 1600, 800, 'fill');
+    expect(fill.scaleX).toBeCloseTo(0.25, 6);
+    expect(fill.scaleY).toBeCloseTo(0.5, 6);
+
+    const mediaEl = document.createElement('video');
+    mediaEl.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 180, right: 320, bottom: 180, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    Object.defineProperty(mediaEl, 'videoWidth', { value: 1920, configurable: true });
+    Object.defineProperty(mediaEl, 'videoHeight', { value: 1080, configurable: true });
+    const mediaProj = contentRectProjector(mediaEl, { fit: 'contain' });
+    const mid = mediaProj.projectPoint(160, 90, false);
+    expect(mid?.x).toBeCloseTo(960, 4);
+    expect(mid?.y).toBeCloseTo(540, 4);
+
     video.remove();
+  });
+
+  it('falls back to multiplying ancestor computed CSS zoom when currentCSSZoom is unavailable (Safari < 26.4)', () => {
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    // Without currentCSSZoom, getBoundingClientRect is unscaled while clientX/Y are zoom-scaled
+    child.getBoundingClientRect = () => ({ left: 50, top: 25, width: 200, height: 100, right: 250, bottom: 125, x: 50, y: 25, toJSON: () => ({}) }) as DOMRect;
+    const origGetCS = window.getComputedStyle.bind(window);
+    window.getComputedStyle = ((node: Element) => {
+      const base = origGetCS(node);
+      if (node === parent) {
+        return new Proxy(base, {
+          get(target, prop) {
+            if (prop === 'zoom') return '200%';
+            const v = Reflect.get(target, prop);
+            return typeof v === 'function' ? v.bind(target) : v;
+          },
+        });
+      }
+      return base;
+    }) as typeof window.getComputedStyle;
+
+    try {
+      const proj = planarHomographyProjector(child);
+      // Viewport (300, 150) / zoom 2 = (150, 75), minus unscaled rect origin (50, 25) = local (100, 50)
+      const pt = proj.projectPoint(300, 150, false);
+      expect(pt?.x).toBeCloseTo(100, 4);
+      expect(pt?.y).toBeCloseTo(50, 4);
+    } finally {
+      window.getComputedStyle = origGetCS;
+      parent.remove();
+    }
   });
 });

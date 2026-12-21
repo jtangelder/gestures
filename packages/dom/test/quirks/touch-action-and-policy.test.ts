@@ -128,6 +128,35 @@ describe('CSS touch-action, selection policy, and drag-guard browser quirks', ()
     el.remove();
   });
 
+  it('locks multi-touch touchstart under touchActionMode: "pan-y" and resets lock cleanly on touchcancel', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const handle = attachSurface(el, {
+      touchActionMode: 'pan-y',
+      gestures: [pan({ axis: 'both', pointers: 2 })],
+    });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    // Two simultaneous touches trigger immediate touchstart + touchmove lock
+    const twoDown = makeTouchEvent('touchstart', [{ x: 20, y: 20 }, { x: 80, y: 20 }], 10);
+    el.dispatchEvent(twoDown);
+    expect(twoDown.defaultPrevented).toBe(true);
+
+    const twoMove = makeTouchEvent('touchmove', [{ x: 30, y: 20 }, { x: 90, y: 20 }], 26);
+    el.dispatchEvent(twoMove);
+    expect(twoMove.defaultPrevented).toBe(true);
+
+    // touchcancel clears the lock so a subsequent single-finger vertical scroll is not blocked
+    el.dispatchEvent(makeTouchEvent('touchcancel', [], 40));
+    el.dispatchEvent(makeTouchEvent('touchstart', [{ x: 20, y: 20 }], 100));
+    const singleMove = makeTouchEvent('touchmove', [{ x: 20, y: 60 }], 116);
+    el.dispatchEvent(singleMove);
+    expect(singleMove.defaultPrevented).toBe(false);
+
+    handle.dispose();
+    el.remove();
+  });
+
   it('leaves inline touch-action untouched on editable inputs and textareas to preserve Android stylus handwriting', () => {
     for (const tag of ['input', 'textarea'] as const) {
       const el = document.createElement(tag);

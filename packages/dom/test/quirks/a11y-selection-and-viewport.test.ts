@@ -260,6 +260,123 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     stab.dispose();
   });
 
+  it('yields desktop mouse drags on rendered text glyphs (caretPositionFromPoint & caretRangeFromPoint) and cancels pending gestures on selectionchange', () => {
+    const el = document.createElement('div');
+    el.textContent = 'Drag or select me';
+    document.body.appendChild(el);
+    const textNode = el.firstChild;
+
+    const onChange = vi.fn();
+    const onTap = vi.fn();
+    const handle = attachSurface(el, {
+      plugins: [selectionArbiterPlugin()],
+      gestures: [
+        pan({ axis: 'both', onChange }),
+        tap({ onRecognize: onTap }),
+      ],
+    });
+
+    const docWithCaret = document as unknown as {
+      caretPositionFromPoint?: ((x: number, y: number) => { offsetNode: Node | null; offset: number } | null) | undefined;
+      caretRangeFromPoint?: ((x: number, y: number) => Range | null) | undefined;
+    };
+    const origCaretPos = docWithCaret.caretPositionFromPoint;
+    const origCaretRange = docWithCaret.caretRangeFromPoint;
+    const origCreateRange = document.createRange.bind(document);
+    const origGetSelection = window.getSelection;
+
+    document.createRange = (() => {
+      const r = origCreateRange();
+      r.getBoundingClientRect = () => ({ left: 10, top: 10, right: 20, bottom: 26, width: 10, height: 16, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+      return r;
+    }) as typeof document.createRange;
+
+    try {
+      // 1. Standard caretPositionFromPoint hits glyph -> mouse drag yields
+      docWithCaret.caretPositionFromPoint = () => (textNode ? { offsetNode: textNode, offset: 2 } : null);
+      el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 15, clientY: 18, timeStamp: 10 }));
+      el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 55, clientY: 18, timeStamp: 26 }));
+      el.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 55, clientY: 18, timeStamp: 40 }));
+      expect(onChange).not.toHaveBeenCalled();
+
+      // 2. Fallback to caretRangeFromPoint when caretPositionFromPoint is unavailable (WebKit) -> also yields on glyph
+      docWithCaret.caretPositionFromPoint = undefined;
+      docWithCaret.caretRangeFromPoint = () =>
+        (textNode ? ({ startContainer: textNode, startOffset: 2 } as unknown as Range) : null);
+      el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 15, clientY: 18, timeStamp: 60 }));
+      el.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 55, clientY: 18, timeStamp: 76 }));
+      el.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 55, clientY: 18, timeStamp: 90 }));
+      expect(onChange).not.toHaveBeenCalled();
+
+      // 3. Touch press starts on blank space, then native long-press triggers selectionchange inside target -> yields pending drag & tap
+      docWithCaret.caretRangeFromPoint = () => null;
+      el.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 200, clientY: 200, timeStamp: 120 }));
+      window.getSelection = (() => ({
+        isCollapsed: false,
+        rangeCount: 1,
+        anchorNode: textNode,
+        focusNode: textNode,
+        getRangeAt: () => ({ intersectsNode: () => true }),
+      })) as unknown as typeof window.getSelection;
+      document.dispatchEvent(new Event('selectionchange'));
+      el.dispatchEvent(pe('pointermove', { pointerId: 3, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 250, clientY: 200, timeStamp: 140 }));
+      el.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'touch', isPrimary: true, buttons: 0, clientX: 250, clientY: 200, timeStamp: 160 }));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(onTap).not.toHaveBeenCalled();
+
+      // 4. Positive control: dragging on blank space with no active selection still pans normally
+      window.getSelection = (() => ({ isCollapsed: true, rangeCount: 0 })) as unknown as typeof window.getSelection;
+      el.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 200, clientY: 200, timeStamp: 200 }));
+      el.dispatchEvent(pe('pointermove', { pointerId: 4, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 260, clientY: 200, timeStamp: 216 }));
+      el.dispatchEvent(pe('pointerup', { pointerId: 4, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 260, clientY: 200, timeStamp: 232 }));
+      expect(onChange).toHaveBeenCalled();
+    } finally {
+      docWithCaret.caretPositionFromPoint = origCaretPos;
+      docWithCaret.caretRangeFromPoint = origCaretRange;
+      document.createRange = origCreateRange;
+      window.getSelection = origGetSelection;
+      handle.dispose();
+      el.remove();
+    }
+  });
+
+  it('resets baseline across portrait-to-landscape orientation swaps and falls back to Tier-3 window.resize when visualViewport is absent', () => {
+    // 1. Portrait -> landscape axis swap via visualViewport.resize does NOT report a bogus open keyboard
+    const vv = createFakeVisualViewport({ width: 390, height: 844, scale: 1 });
+    const winWithVv = Object.assign(new EventTarget(), {
+      innerWidth: 390,
+      innerHeight: 844,
+      visualViewport: vv,
+    }) as unknown as Window;
+    const stabVv = createViewportKeyboardStabilizer(winWithVv);
+    vv.width = 844;
+    vv.height = 390;
+    Object.assign(winWithVv, { innerWidth: 844, innerHeight: 390 });
+    vv.dispatchEvent(new Event('resize'));
+    expect(stabVv.state.isKeyboardOpen).toBe(false);
+    expect(stabVv.state.keyboardHeight).toBe(0);
+    stabVv.dispose();
+
+    // 2. Tier-3 layout-resize fallback when visualViewport is unavailable (interactive-widget=resizes-content)
+    const winNoVv = Object.assign(new EventTarget(), {
+      innerWidth: 400,
+      innerHeight: 800,
+      visualViewport: null,
+    }) as unknown as Window;
+    const stabLayout = createViewportKeyboardStabilizer(winNoVv);
+    Object.assign(winNoVv, { innerHeight: 500 });
+    winNoVv.dispatchEvent(new Event('resize'));
+    expect(stabLayout.state.tier).toBe('layout-resize');
+    expect(stabLayout.state.isKeyboardOpen).toBe(true);
+    expect(stabLayout.state.keyboardHeight).toBe(300);
+
+    // Orientation swap clears keyboard state cleanly
+    Object.assign(winNoVv, { innerWidth: 800, innerHeight: 400 });
+    winNoVv.dispatchEvent(new Event('orientationchange'));
+    expect(stabLayout.state.isKeyboardOpen).toBe(false);
+    stabLayout.dispose();
+  });
+
   it('focuses inputs with preventScroll: true, skips non-editable buttons, and blurs text inputs inside open Shadow DOM', () => {
     const input = document.createElement('input');
     const button = document.createElement('button');
