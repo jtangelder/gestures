@@ -36,8 +36,8 @@
         <div class="col intro-inner">
           <h1>Gestures for every input.</h1>
           <p class="lead">
-            Touch, trackpads, mice, pens, and keyboard in one 4.2&nbsp;KB zero-dependency TypeScript
-            engine that works in the browser or without a DOM.
+            Touch, trackpads, mice, pens, and keyboard without broken Safari pinch, hijacked mobile
+            scrolling, or stolen button clicks — in one 4.2&nbsp;KB zero-dependency TypeScript engine.
           </p>
 
           <div class="intro-actions">
@@ -159,16 +159,64 @@
     </div>
 
     <main id="main-content" tabindex="-1">
-      <div class="wide">
-        <p class="showcase-note">
-          Want live pointer coordinates, raw event JSON, or preset testing?
-          <a href="./playground.html">Open the Playground →</a>
-        </p>
-        <p class="showcase-note">
-          Learning the API? Browse 10 real-life apps with source —
-          <a href="./demos/index.html">View the Demos →</a>
-        </p>
-      </div>
+      <section id="demos" class="chapter">
+        <div class="col">
+          <h2>Real-life demos</h2>
+          <p>
+            Ten standalone apps built with <code>@gestures</code> — each links directly to its
+            source code. Or inspect live pointer coordinates and raw JSON in the
+            <a href="./playground.html">Playground →</a>
+          </p>
+
+          <div class="demo-grid">
+            <a class="demo-card" href="./demos/01-photo-lightbox.html">
+              <strong>Photo Lightbox</strong>
+              <span>Pinch, pan, momentum, double-tap, quick-scale, and swipe.</span>
+            </a>
+            <a class="demo-card" href="./demos/02-card-deck.html">
+              <strong>Swipeable Card Deck</strong>
+              <span>Flick cards away with spring snap-back and keyboard actions.</span>
+            </a>
+            <a class="demo-card" href="./demos/03-kanban-board.html">
+              <strong>Kanban Board</strong>
+              <span>Hold-to-drag cards inside scrolling columns without breaking text inputs.</span>
+            </a>
+            <a class="demo-card" href="./demos/04-inking-canvas.html">
+              <strong>Stylus Inking Canvas</strong>
+              <span>Pen drawing with palm rejection while two fingers move the canvas.</span>
+            </a>
+            <a class="demo-card" href="./demos/05-bottom-sheet-drawer.html">
+              <strong>Bottom Sheet &amp; Drawer</strong>
+              <span>RTL-aware edge swipe, three snap heights, and scroll-to-sheet handoff.</span>
+            </a>
+            <a class="demo-card" href="./demos/06-inbox-list.html">
+              <strong>Inbox List</strong>
+              <span>Swipe actions, pull-to-refresh, hold multi-select, and native scroll.</span>
+            </a>
+            <a class="demo-card" href="./demos/07-cad-viewport.html">
+              <strong>3D CAD Viewport</strong>
+              <span>Multi-button mouse, touch orbit/pan/roll, and Pointer Lock fly mode.</span>
+            </a>
+            <a class="demo-card" href="./demos/08-whiteboard-nodes.html">
+              <strong>Infinite Whiteboard</strong>
+              <span>Movable editable notes with 1-finger-to-2-finger board escalation.</span>
+            </a>
+            <a class="demo-card" href="./demos/09-video-timeline.html">
+              <strong>Video Timeline</strong>
+              <span>Scrubbable zoomed timeline, double-tap seek, and hold for 2× speed.</span>
+            </a>
+            <a class="demo-card" href="./demos/10-audio-mixer.html">
+              <strong>Multi-Touch Audio Mixer</strong>
+              <span>Six faders and dials driven simultaneously with zero cross-talk.</span>
+            </a>
+          </div>
+
+          <div class="section-links">
+            <a href="./demos/index.html">Browse all demos →</a>
+            <a href="./playground.html">Open Playground →</a>
+          </div>
+        </div>
+      </section>
 
       <section id="how-it-works" class="chapter">
         <div class="col">
@@ -346,7 +394,68 @@
                 replay it in Node, backed by Playwright E2E across Chromium, Firefox, and WebKit
                 plus continuous Chromium CDP fuzz testing.
               </p>
+              <div class="section-links">
+                <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/debugging-and-replay.md" target="_blank" rel="noopener noreferrer">Record &amp; replay guide →</a>
+                <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/deferred-pointer-capture.md" target="_blank" rel="noopener noreferrer">Deferred capture note →</a>
+                <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/tick1-wheel-and-deltamode.md" target="_blank" rel="noopener noreferrer">Tick-1 wheel note →</a>
+                <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/css-zoom-and-3d-homography.md" target="_blank" rel="noopener noreferrer">CSS zoom &amp; homography →</a>
+              </div>
             </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="compare" class="chapter">
+        <div class="col">
+          <h2>When to use <code>@gestures</code></h2>
+          <p>
+            Use native CSS when 1D scroll-snapping is enough. Reach for <code>@gestures</code> when
+            multi-touch, trackpads, styluses, nested elements, and accessibility all have to work
+            together cleanly.
+          </p>
+
+          <div class="compare-wrap">
+            <table class="compare-table">
+              <thead>
+                <tr>
+                  <th scope="col">Option</th>
+                  <th scope="col">Best fit</th>
+                  <th scope="col">Trade-off vs. <code>@gestures</code></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Native CSS</th>
+                  <td>1D carousels &amp; paged lists</td>
+                  <td>No 2D pinch/rotate, <code>hold → drag</code> handoff, or custom physics</td>
+                </tr>
+                <tr>
+                  <th scope="row">Hammer.js</th>
+                  <td>Legacy apps already on Hammer</td>
+                  <td>Unmaintained; no trackpad gestures, palm guard, or WCAG 2.2 parity</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>@use-gesture</code></th>
+                  <td>Quick React hook bindings</td>
+                  <td>React-centric; weaker cross-tree arbitration and no JSONL replay</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>interact.js</code></th>
+                  <td>DOM drag/drop &amp; resize boxes</td>
+                  <td>No Safari <code>GestureEvent</code>, physics, or zero-DOM headless core</td>
+                </tr>
+                <tr>
+                  <th scope="row">Motion</th>
+                  <td>Full React animation suites</td>
+                  <td>Heavier and framework-coupled; best when you already use its layout engine</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="section-links">
+            <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/migrating-from-hammer.md" target="_blank" rel="noopener noreferrer">Migrating from Hammer.js →</a>
+            <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/migrating-from-use-gesture.md" target="_blank" rel="noopener noreferrer">Migrating from @use-gesture →</a>
           </div>
         </div>
       </section>

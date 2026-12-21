@@ -1,6 +1,23 @@
 # `@gestures`
 
-A greenfield, zero-legacy, modular TypeScript gesture engine for modern web devices — unifying touchscreens, laptop/tablet trackpads, active styluses, mice, Pointer Lock, and WCAG 2.2 AA assistive inputs around a pure ES2022 zero-DOM microkernel.
+Stop fighting broken Safari trackpad pinch, hijacked mobile scrolling, stolen button clicks inside draggable cards, `pointermove` layout thrashing, and impossible-to-reproduce iPad bugs. `@gestures` unifies touchscreens, trackpads, active styluses, mice, Pointer Lock, and WCAG 2.2 AA keyboard/screen-reader inputs around one pure ES2022 zero-DOM engine — with zero runtime dependencies and zero `stopPropagation()`.
+
+## When to use `@gestures` vs. alternatives
+
+| Tool | Best fit | Where it falls short vs. `@gestures` |
+| --- | --- | --- |
+| **Native CSS (`scroll-snap`, Overflow 5)** | Simple 1D carousels & paged lists | No 2D pan/pinch/rotate, no `hold -> drag` handoff, no custom physics or multi-recognizer state machines. **Prefer CSS when 1D native scroll is enough.** |
+| **Hammer.js** | Legacy apps already on Hammer | Built around old Touch/Mouse heuristics; unmaintained; no trackpad pinch/rotate, stylus palm guard, `touch-action` lattice, or WCAG 2.2 parity. See [migration guide](docs/guides/migrating-from-hammer.md). |
+| **`@use-gesture`** | Quick React hook bindings | Hook-centric rather than framework-agnostic; limited cross-tree arbitration, no `sequence(hold, pan)` contact handoff, no deterministic JSONL replay. See [migration guide](docs/guides/migrating-from-use-gesture.md). |
+| **`interact.js`** | Classic DOM drag/drop & resize boxes | Heavier DOM-first model; not designed around composable multi-touch physics, Safari `GestureEvent`, or zero-DOM headless testing. |
+| **Motion / Framer Motion** | Full React animation & layout suites | Great if you already ship Motion for layout/exit transitions; `@gestures` stays lighter, framework-agnostic, and focused on input correctness. |
+| **`@gestures`** | Canvases, maps, bottom sheets, carousels, editors, timelines, audio mixers, stylus/trackpad apps | Currently `0.1.0` (pre-`1.0.0` manual hardware matrix pending in [real-device-matrix.md](docs/real-device-matrix.md)). |
+
+## Guides, Deep Dives & Demos
+
+- **Migration & workflow guides:** [Migrating from Hammer.js](docs/guides/migrating-from-hammer.md) · [Migrating from `@use-gesture`](docs/guides/migrating-from-use-gesture.md) · [Recording & replaying device bugs (`@gestures/devtools`)](docs/guides/debugging-and-replay.md)
+- **Engineering deep dives:** [Deferred pointer capture](docs/notes/deferred-pointer-capture.md) · [Tick-1 wheel interception & `deltaMode`](docs/notes/tick1-wheel-and-deltamode.md) · [CSS `zoom`, `perspective()`, & 3×3 homography](docs/notes/css-zoom-and-3d-homography.md)
+- **Live demos & source:** [Interactive Playground](https://jorik.dev/gestures/playground.html) · [10 Real-Life Demos](https://jorik.dev/gestures/demos/index.html) ([source](tests/demos/)): photo lightbox, swipeable card deck, kanban board, stylus inking canvas, bottom sheet + edge drawer, inbox list, 3D CAD viewport, infinite whiteboard, video timeline, and multi-touch audio mixer.
 
 ## Packages
 

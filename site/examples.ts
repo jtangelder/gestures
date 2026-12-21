@@ -118,20 +118,22 @@ attach(cardEl, {
 import { attachSurface, simultaneous } from '@gestures/dom';
 import { pan, pinch } from '@gestures/recognizers';
 
-export function Canvas() {
+export function Canvas({ disabled, onPan, onZoom }: CanvasProps) {
   const ref = useRef<HTMLDivElement>(null);
+  const handleRef = useRef<ReturnType<typeof attachSurface> | null>(null);
+  const gestures = () => simultaneous(
+    pan({ enabled: !disabled, onChange: (e) => onPan(e.deltaX, e.deltaY) }),
+    pinch({ enabled: !disabled, onChange: (e) => onZoom(e.deltaScale, e.focalX, e.focalY) }),
+  );
 
   useEffect(() => {
     if (!ref.current) return;
-    const handle = attachSurface(ref.current, {
-      gestures: simultaneous(
-        pan({ onChange: (e) => console.log(e.deltaX, e.deltaY) }),
-        pinch({ onChange: (e) => console.log(e.scale) }),
-      ),
-    });
-    return () => handle.dispose();
+    const handle = attachSurface(ref.current, { gestures: gestures() });
+    handleRef.current = handle;
+    return () => { handle.dispose(); handleRef.current = null; };
   }, []);
 
+  useEffect(() => { handleRef.current?.update({ gestures: gestures() }); }, [disabled, onPan, onZoom]);
   return <div ref={ref} tabIndex={0} className="canvas" />;
 }`,
   },
@@ -155,6 +157,76 @@ const session = new GestureSession({
 
 const c1 = createDirectContact({ epoch: asContactEpoch(1), pointerId: 1, x: 100, y: 120, timeStamp: 0 });
 session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });`,
+  },
+  {
+    id: 'vue',
+    label: 'Vue',
+    install: 'pnpm add @gestures/dom @gestures/recognizers',
+    code: `<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { attachSurface, simultaneous } from '@gestures/dom';
+import { pan, pinch } from '@gestures/recognizers';
+
+const el = ref<HTMLElement | null>(null);
+let handle: ReturnType<typeof attachSurface> | null = null;
+
+onMounted(() => {
+  if (!el.value) return;
+  handle = attachSurface(el.value, {
+    gestures: simultaneous(
+      pan({ onChange: (e) => console.log(e.deltaX, e.deltaY) }),
+      pinch({ onChange: (e) => console.log(e.scale) }),
+    ),
+  });
+});
+
+onBeforeUnmount(() => handle?.dispose());
+</script>
+
+<template><div ref="el" tabindex="0" class="canvas" /></template>`,
+  },
+  {
+    id: 'svelte',
+    label: 'Svelte',
+    install: 'pnpm add @gestures/dom @gestures/recognizers',
+    code: `<script lang="ts">
+import { attachSurface, simultaneous } from '@gestures/dom';
+import { pan, pinch } from '@gestures/recognizers';
+
+function gesturable(node: HTMLElement) {
+  const handle = attachSurface(node, {
+    gestures: simultaneous(
+      pan({ onChange: (e) => console.log(e.deltaX, e.deltaY) }),
+      pinch({ onChange: (e) => console.log(e.scale) }),
+    ),
+  });
+  return {
+    destroy: () => handle.dispose(),
+  };
+}
+</script>
+
+<div use:gesturable tabindex="0" class="canvas" />`,
+  },
+  {
+    id: 'replay',
+    label: 'Replay',
+    install: 'pnpm add -D @gestures/devtools',
+    code: `// 1. In the browser: capture normalized zero-PII JSONL
+import type { InputFrame } from '@gestures/core';
+import { serializeTrace } from '@gestures/devtools/trace';
+const frames: InputFrame[] = [];
+attachSurface(el, { onFrame: (f) => frames.push(f), gestures });
+const jsonl = serializeTrace(frames); // strips nativeEvent
+
+// 2. In Vitest (Node, zero DOM): replay the exact bug forever
+import { GestureSession } from '@gestures/core';
+import { createManualClock } from '@gestures/core/testing';
+import { parseTrace, replayTrace } from '@gestures/devtools/trace';
+const parsed = parseTrace(jsonl, { mode: 'strict' });
+const clock = createManualClock(parsed[0]?.timeStamp ?? 0);
+const session = new GestureSession({ clock, metrics: { width: 800, height: 600 }, gestures });
+replayTrace(parsed, session, clock, { flushMs: 500 });`,
   },
 ];
 
