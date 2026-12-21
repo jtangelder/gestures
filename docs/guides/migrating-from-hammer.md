@@ -78,3 +78,4 @@ handle.dispose();
 3. **Scroll safety by default:** `pan({ axis: 'x' })` sets strict `touch-action: pan-y` so vertical page scrolling stays on the compositor thread. Pass `touchActionMode: 'pan-y'` on multi-touch containers to keep 1-finger vertical scroll native.
 4. **No `stopPropagation()`:** Nested surfaces coordinate through a shared per-document `Coordinator` instead of swallowing DOM events.
 5. **Trackpad & keyboard work automatically:** `attachSurface()` includes `trackpadSensor()`, `webkitGestureSensor()`, and `a11ySensor()`, so Safari trackpad pinch/rotate, `ctrl+wheel`, arrow keys, `+`/`-`, and `[`/`]` work without extra listeners.
+6. **Using React 18/19?** Swap `attachSurface()` for `useSurface()` or `<GestureSurface>` from [`@gestures/react`](../../packages/react) — callbacks and options update in place across re-renders without tearing down live drags.

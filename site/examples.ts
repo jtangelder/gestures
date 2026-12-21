@@ -113,28 +113,26 @@ attach(cardEl, {
   {
     id: 'react',
     label: 'React',
-    install: 'pnpm add @gestures/dom @gestures/recognizers',
-    code: `import { useEffect, useRef } from 'react';
-import { attachSurface, simultaneous } from '@gestures/dom';
+    install: 'pnpm add @gestures/react @gestures/dom @gestures/recognizers',
+    code: `import { useDrag, useSurface } from '@gestures/react';
+import { simultaneous } from '@gestures/dom';
 import { pan, pinch } from '@gestures/recognizers';
 
-export function Canvas({ disabled, onPan, onZoom }: CanvasProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const handleRef = useRef<ReturnType<typeof attachSurface> | null>(null);
-  const gestures = () => simultaneous(
-    pan({ enabled: !disabled, onChange: (e) => onPan(e.deltaX, e.deltaY) }),
-    pinch({ enabled: !disabled, onChange: (e) => onZoom(e.deltaScale, e.focalX, e.focalY) }),
-  );
-
-  useEffect(() => {
-    if (!ref.current) return;
-    const handle = attachSurface(ref.current, { gestures: gestures() });
-    handleRef.current = handle;
-    return () => { handle.dispose(); handleRef.current = null; };
-  }, []);
-
-  useEffect(() => { handleRef.current?.update({ gestures: gestures() }); }, [disabled, onPan, onZoom]);
+// Direct @gestures wrapper — updates in place without tearing down live drags
+export function Canvas({ onPan, onZoom }: { onPan: (dx: number, dy: number) => void; onZoom: (s: number, fx: number, fy: number) => void }) {
+  const { ref } = useSurface<HTMLDivElement>({
+    gestures: simultaneous(
+      pan({ onChange: (e) => onPan(e.deltaX, e.deltaY) }),
+      pinch({ onChange: (e) => onZoom(e.deltaScale, e.focalX, e.focalY) }),
+    ),
+  });
   return <div ref={ref} tabIndex={0} className="canvas" />;
+}
+
+// Or @use-gesture-style hooks (useDrag, usePinch, useWheel, useMove, useHover, useScroll, useGesture)
+export function DraggableCard() {
+  const bind = useDrag(({ offset: [x, y] }) => console.log(x, y));
+  return <div {...bind()} className="card" />;
 }`,
   },
   {

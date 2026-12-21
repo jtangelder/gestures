@@ -206,7 +206,8 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await tabs.nth(3).press('ArrowRight');
   await expect(tabs.nth(4)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-react')).toBeVisible();
-  await expect(page.locator('#qs-panel-react')).toContainText('handleRef.current?.update');
+  await expect(page.locator('#qs-panel-react')).toContainText('useSurface');
+  await expect(page.locator('#qs-panel-react')).toContainText('useDrag');
   await tabs.nth(4).press('ArrowRight');
   await expect(tabs.nth(5)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-headless')).toBeVisible();

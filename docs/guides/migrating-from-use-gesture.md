@@ -1,91 +1,104 @@
 # Migrating from `@use-gesture`
 
-`@gestures` works in plain TypeScript, React, Vue, Svelte, Solid, and Web Components with one small handle (`update()`, `adopt()`, `trigger()`, `dispose()`). You do not need a framework adapter package to avoid stale closures or mid-drag teardown.
+[`@gestures/react`](../../packages/react) gives you a drop-in-style migration path with familiar `const bind = useDrag(...)` / `<div {...bind()} />` hooks — plus `useSurface()` and `<GestureSurface>` when you want full `@gestures` composition, `sequence(hold(), pan())`, or `withPhysics()`.
 
-## Concept mapping
+## Install
 
-| `@use-gesture` | `@gestures` |
-| --- | --- |
-| `useDrag` / `createUseGesture` | `attachSurface(el, { gestures: pan(...) })` |
-| `usePinch` / `useWheel` | `pinch(...)` / `pan({ acceptWheel: true })` (trackpad pinch + wheel are included by default in `attachSurface()`) |
-| `movement: [mx, my]` / `delta: [dx, dy]` | `e.totalX` / `e.totalY` and `e.deltaX` / `e.deltaY` |
-| `velocity: [vx, vy]` | `e.vx` / `e.vy` (px/s) |
-| `bounds` + `rubberband` | `withPhysics(pan(...), { bounds: { x: [-200, 200] }, onUpdate })` from `@gestures/physics/motion` |
-| `filterTaps: true` | Built-in per-device slop (`4 px` mouse, `6 px` pen, `10 px` touch) + `exclusive()` |
-| `axis: 'lock'` | `pan({ axis: 'both', lockAngleDeg: ... })` (sticky-rail axis lock with breakout) |
-| `enabled: boolean` | Pass `enabled` to recognizers and call `handle.update(...)` |
-| `event.stopPropagation()` | Not used — cross-tree arbitration flows through `Coordinator` |
+```bash
+pnpm add @gestures/react @gestures/dom @gestures/recognizers
+```
 
-## React without stale closures or torn-down drags
+## Fast path: `@use-gesture`-compatible hooks
 
-Mount the handle once, then update callbacks and options in place with `handle.update()` whenever props or state change:
+`@gestures/react` exports `useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, and `useGesture`, backed by `@gestures/dom`'s multi-device sensors, `SurfacePolicy`, and `Coordinator`.
 
 ```tsx
-import { useEffect, useRef } from 'react';
-import { attachSurface, simultaneous } from '@gestures/dom';
-import { pan, pinch } from '@gestures/recognizers';
+import { useDrag, useGesture } from '@gestures/react';
 
-export function Canvas({
-  disabled,
-  onPan,
-  onZoom,
-}: {
-  disabled?: boolean;
-  onPan: (dx: number, dy: number) => void;
-  onZoom: (deltaScale: number, fx: number, fy: number) => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const handleRef = useRef<ReturnType<typeof attachSurface> | null>(null);
+export function DraggableCard() {
+  const bind = useDrag(
+    ({ offset: [x, y], active }) => {
+      // offset accumulates across drags; active is true while dragging
+      console.log({ x, y, active });
+    },
+    { bounds: { left: -200, right: 200 }, threshold: 6 },
+  );
 
-  const buildGestures = () =>
-    simultaneous(
-      pan({ enabled: !disabled, onChange: (e) => onPan(e.deltaX, e.deltaY) }),
-      pinch({ enabled: !disabled, onChange: (e) => onZoom(e.deltaScale, e.focalX, e.focalY) }),
-    );
+  return <div {...bind()} className="card" />;
+}
 
-  useEffect(() => {
-    if (!ref.current) return;
-    const handle = attachSurface(ref.current, { gestures: buildGestures() });
-    handleRef.current = handle;
-    return () => {
-      handle.dispose();
-      handleRef.current = null;
-    };
-  }, []);
+export function InteractiveCanvas() {
+  const bind = useGesture(
+    {
+      onDrag: ({ offset: [x, y] }) => setPos(x, y),
+      onPinch: ({ offset: [scale] }) => setScale(scale),
+      onHover: ({ hovering }) => setHovered(hovering),
+      onTap: ({ taps }) => console.log('tapped', taps),
+    },
+    {
+      drag: { bounds: { left: -200, right: 200 } },
+      pinch: { scaleBounds: { min: 0.5, max: 3 } },
+    },
+  );
 
-  // Re-wire latest callbacks/options in place without aborting an active drag
-  useEffect(() => {
-    handleRef.current?.update({ gestures: buildGestures() });
-  }, [disabled, onPan, onZoom]);
-
-  return <div ref={ref} tabIndex={0} className="canvas" />;
+  return <div {...bind()} className="canvas" />;
 }
 ```
 
-## Replacing `bounds` & `rubberband` with `@gestures/physics/motion`
+## Concept mapping
 
-Instead of manually combining `rubberband` math with `requestAnimationFrame` or a separate spring library, wrap the recognizer tree directly:
+| `@use-gesture` | `@gestures/react` / `@gestures` |
+| --- | --- |
+| `useDrag` / `usePinch` / `useWheel` / `useMove` / `useHover` / `useScroll` / `useGesture` | Same hook names from `@gestures/react` |
+| `bounds` / `scaleBounds` (clamping) | Supported on `@gestures/react` hooks (`bounds`, `scaleBounds`) |
+| `rubberband` + springs/fling decay | Wrap recognizers with `withPhysics()` from `@gestures/physics/motion` via `useSurface()` or `<GestureSurface>` |
+| `threshold` | Supported as an alias for `slopPx` on `useDrag` (default per-device slop: `4 px` mouse, `6 px` pen, `10 px` touch) |
+| `enabled: boolean` | Supported directly on all hooks, `useSurface()`, and `<GestureSurface>` |
+| `onRotate`, `onTap`, `onHold`, `onSwipe`, `onTransform`, `onQuickScale`, `onEdge` | Built right into `useGesture()` handlers |
+| `event.stopPropagation()` | Not used — cross-tree arbitration flows through `Coordinator` |
 
-```ts
-import { attachSurface } from '@gestures/dom';
-import { createMotion, withPhysics } from '@gestures/physics/motion';
-import { pan } from '@gestures/recognizers';
+## Full `@gestures` API (`useSurface` & `<GestureSurface>`)
 
-const motion = createMotion({
-  bounds: { x: [-180, 180] },
-  onUpdate: ({ x }) => {
-    sheetEl.style.transform = `translate3d(${x}px, 0, 0)`;
-  },
-});
+Use `useSurface()` or `<GestureSurface>` when you want `simultaneous`, `exclusive`, `sequence(hold(), pan())`, `race`, or `withPhysics()`. Both update gestures and callbacks **in place** across re-renders without tearing down live drags or DOM listeners:
 
-attachSurface(sheetEl, {
-  gestures: withPhysics(pan({ axis: 'x' }), motion),
-});
+```tsx
+import { useSurface, GestureSurface } from '@gestures/react';
+import { simultaneous } from '@gestures/dom';
+import { withPhysics } from '@gestures/physics/motion';
+import { pan, pinch } from '@gestures/recognizers';
+
+export function PhysicsTrack() {
+  const { ref, handleRef } = useSurface<HTMLDivElement>({
+    gestures: withPhysics(pan({ axis: 'x' }), {
+      bounds: { x: [-180, 180] },
+      onUpdate: ({ x }) => {
+        const el = handleRef.current?.element as HTMLElement | undefined;
+        if (el) el.style.transform = `translate3d(${x}px, 0, 0)`;
+      },
+    }),
+  });
+
+  return <div ref={ref} tabIndex={0} className="track" />;
+}
+
+export function Canvas({ onPan, onZoom }: { onPan: (dx: number, dy: number) => void; onZoom: (ds: number, fx: number, fy: number) => void }) {
+  return (
+    <GestureSurface
+      as="section"
+      tabIndex={0}
+      className="canvas"
+      gestures={simultaneous(
+        pan({ axis: 'both', onChange: (e) => onPan(e.deltaX, e.deltaY) }),
+        pinch({ onChange: (e) => onZoom(e.deltaScale, e.focalX, e.focalY) }),
+      )}
+    />
+  );
+}
 ```
 
 ## What you gain by switching
 
 - **Live contact handoff:** `sequence(hold(), pan())` transfers a pressed finger straight from hold into drag without lifting.
 - **Native trackpad + Safari rotation:** `trackpadSensor()` and `webkitGestureSensor()` prevent paired `wheel(ctrlKey: true)` double-zoom on Safari while exposing native trackpad pinch and rotation.
-- **Accessibility & programmatic control:** `a11ySensor()` + `handle.trigger({ action: 'zoom', scaleFactor: 1.25 })` cover keyboard and single-pointer WCAG 2.2 AA alternatives through the same recognizer pipeline.
+- **Accessibility & programmatic control:** `a11ySensor()` + `trigger({ action: 'zoom', scaleFactor: 1.25 })` (returned by `useSurface()`) cover keyboard and single-pointer WCAG 2.2 AA alternatives through the same recognizer pipeline.
 - **Reproducible bug reports:** Record real-device input with `@gestures/devtools` and replay it deterministically in Node (see [debugging-and-replay.md](debugging-and-replay.md)).

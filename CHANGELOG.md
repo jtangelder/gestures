@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`@gestures/core/algebra` subpath**: Exported `isCombinatorNode`, `mapGestureTree`, and `compileGestureTree` helpers, plus surface `originX`/`originY` metrics and `enabled`/modifier options across core and recognizers.
 - **`@gestures/physics` & `@gestures/physics/motion`**: Added 1D `OneEuroFilter` (`OneEuroFilterOptions`), dynamic `bounds` callbacks, `MotionController.zoomTo()`, and `MotionSpringConfig` precision options (`precision`, `velocityPrecision`).
+- **`@gestures/react` adapter**: Added React 18/19 package with `useSurface()`, declarative `<GestureSurface>`, and `@use-gesture`-compatible hooks (`useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, `useGesture`).
 - **Demos & Cross-Browser Verification**: Added 10 standalone demo apps (`tests/demos/`), domain-organized quirk unit test suites, granular subsystem fuzzers (15,330+ default runs), and extended Playwright E2E + CI to run Chromium, Firefox, and WebKit.
 - **Security & CI Gates**: Added secret-pattern checks to `scripts/floor-guard.mjs`, `pnpm audit --audit-level=high` to `scripts/check-deps.mjs`, and pinned CI tools.
 

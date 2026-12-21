@@ -8,7 +8,7 @@ Stop fighting broken Safari trackpad pinch, hijacked mobile scrolling, stolen bu
 | --- | --- | --- |
 | **Native CSS (`scroll-snap`, Overflow 5)** | Simple 1D carousels & paged lists | No 2D pan/pinch/rotate, no `hold -> drag` handoff, no custom physics or multi-recognizer state machines. **Prefer CSS when 1D native scroll is enough.** |
 | **Hammer.js** | Legacy apps already on Hammer | Built around old Touch/Mouse heuristics; unmaintained; no trackpad pinch/rotate, stylus palm guard, `touch-action` lattice, or WCAG 2.2 parity. See [migration guide](docs/guides/migrating-from-hammer.md). |
-| **`@use-gesture`** | Quick React hook bindings | Hook-centric rather than framework-agnostic; limited cross-tree arbitration, no `sequence(hold, pan)` contact handoff, no deterministic JSONL replay. See [migration guide](docs/guides/migrating-from-use-gesture.md). |
+| **`@use-gesture`** | Quick React hook bindings | Hook-centric rather than framework-agnostic; limited cross-tree arbitration, no `sequence(hold, pan)` contact handoff, no deterministic JSONL replay. **`@gestures/react` includes compatible hooks** (`useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, `useGesture`). See [migration guide](docs/guides/migrating-from-use-gesture.md). |
 | **`interact.js`** | Classic DOM drag/drop & resize boxes | Heavier DOM-first model; not designed around composable multi-touch physics, Safari `GestureEvent`, or zero-DOM headless testing. |
 | **Motion / Framer Motion** | Full React animation & layout suites | Great if you already ship Motion for layout/exit transitions; `@gestures` stays lighter, framework-agnostic, and focused on input correctness. |
 | **`@gestures`** | Canvases, maps, bottom sheets, carousels, editors, timelines, audio mixers, stylus/trackpad apps | Currently `0.1.0` (pre-`1.0.0` manual hardware matrix pending in [real-device-matrix.md](docs/real-device-matrix.md)). |
@@ -27,6 +27,7 @@ Stop fighting broken Safari trackpad pinch, hijacked mobile scrolling, stolen bu
 | [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (zero DOM) | Built-in `tap`, `hold`, `pan`, `swipe` (`mode: 'strict' \| 'fling'`), `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard` / `withPalmGuard`, and `asyncRecognizer` |
 | [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Millisecond-standardized analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(durationMs, bounce)` `Spring`, 1D & vector-coupled 2D 1€ filters (`OneEuroFilter`, `OneEuroFilter2D`), plus `@gestures/physics/motion` (`withPhysics`, `createMotion` with dynamic `bounds` & `zoomTo()`) |
 | [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` (defaults to `[pointerSensor()]`) & batteries-included `attachSurface()`, re-exported combinators, `computeTouchAction` / `TouchActionMode`, opt-in `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`, `selectionArbiterPlugin()`, `viewportStabilizerPlugin()`), hardened sensors, plus `@gestures/dom/projectors` (`viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`) and `@gestures/dom/helpers` (`createDelegatedInkBridge`, WAAPI/dismiss/keyboard helpers) |
+| [`@gestures/react`](packages/react) | React ≥ 18 | Optional React 18/19 adapter providing `useSurface()`, declarative `<GestureSurface>`, and `@use-gesture`-compatible hooks (`useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, `useGesture`) |
 | [`@gestures/devtools`](packages/devtools) | Browser / Node | Passive `DomTraceRecorder`, 20-check WCAG 2.2 / `touch-action` / viewport / selection / stylus `auditSurface()`, and pure-Node `@gestures/devtools/trace` for zero-PII JSONL `TraceLog` replay and 13-rule DOM anomaly analysis (`parseDomTrace`, `analyzeAnomalies`) |
 
 ## Quick Start
@@ -37,7 +38,7 @@ Install two packages for browser apps (`@gestures/dom` re-exports the combinator
 pnpm add @gestures/dom @gestures/recognizers
 ```
 
-`attachSurface()` wires `standardSensors()` and `standardPlugins()` automatically and returns a tiny handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that plugs directly into Vanilla TypeScript, React, or any UI framework lifecycle with no adapter package required. For ultra-minimal pointer-only bundles, call `attach()` directly (defaults to `[pointerSensor()]`).
+`attachSurface()` wires `standardSensors()` and `standardPlugins()` automatically and returns a tiny handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that plugs directly into Vanilla TypeScript, Vue, Svelte, or any UI framework lifecycle with no adapter required. Using React 18/19? Install [`@gestures/react`](packages/react) for `useSurface()`, `<GestureSurface>`, and `@use-gesture`-compatible hooks (`useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, `useGesture`). For ultra-minimal pointer-only bundles, call `attach()` directly (defaults to `[pointerSensor()]`).
 
 ```ts
 import { attachSurface, exclusive, rafSchedulePlugin, simultaneous } from '@gestures/dom';
@@ -142,7 +143,7 @@ pnpm run check:fast      # floor-guard, check:compat, tsc -b, eslint, dependency
 pnpm run check:deps      # zero external runtime deps + pnpm audit (--audit-level=high)
 pnpm run test:coverage   # Vitest unit, DOM, Node harness & 120 Hz perf suite with v8 coverage
 pnpm run test:fuzz       # fast-check property fuzzing (multi-modal TraceAction IR + oracle)
-pnpm run build           # build all 5 ESM + .d.ts packages
+pnpm run build           # build all 6 ESM + .d.ts packages
 pnpm run check:size      # brotli bundle budget verification
 pnpm run test:package    # published ESM/SSR, tree-shaking & external NodeNext/Bundler .d.ts suite
 pnpm run test:e2e        # Playwright (Chromium, Firefox, WebKit) quirks, demos & Chromium CDP/LoAF suite
