@@ -245,10 +245,12 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
           yieldedPointers.delete((raw as PointerEvent).pointerId);
           if (yieldedPointers.size === 0) clearYielded();
         };
-        // Listen in bubble phase so DocumentDispatcher (capture phase) processes pointerup while yielded is still true
+        // Listen in bubble phase so DocumentDispatcher (capture phase) processes pointerup while yielded is still true.
+        // WebKit fires dragend without pointerup/pointercancel when dragging selected text natively, so clear on dragend too.
         const opts = { passive: true, signal: releaseAc.signal } as const;
         doc.addEventListener('pointerup', onRelease, opts);
         doc.addEventListener('pointercancel', onRelease, opts);
+        doc.addEventListener('dragend', clearYielded, opts);
         bindPageVisibilityCancel(doc, clearYielded, releaseAc.signal);
       }
     };

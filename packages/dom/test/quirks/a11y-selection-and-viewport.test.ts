@@ -299,13 +299,13 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
       el.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 55, clientY: 18, timeStamp: 40 }));
       expect(onChange).not.toHaveBeenCalled();
 
-      // 2. Fallback to caretRangeFromPoint when caretPositionFromPoint is unavailable (WebKit) -> also yields on glyph
+      // 2. Fallback to caretRangeFromPoint when caretPositionFromPoint is unavailable (WebKit) -> yields on glyph and clears on dragend without pointerup
       docWithCaret.caretPositionFromPoint = undefined;
       docWithCaret.caretRangeFromPoint = () =>
         (textNode ? ({ startContainer: textNode, startOffset: 2 } as unknown as Range) : null);
       el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 15, clientY: 18, timeStamp: 60 }));
       el.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 55, clientY: 18, timeStamp: 76 }));
-      el.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 55, clientY: 18, timeStamp: 90 }));
+      document.dispatchEvent(new Event('dragend', { bubbles: true }));
       expect(onChange).not.toHaveBeenCalled();
 
       // 3. Touch press starts on blank space, then native long-press triggers selectionchange inside target -> yields pending drag & tap
