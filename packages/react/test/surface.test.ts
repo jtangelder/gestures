@@ -1,0 +1,154 @@
+// @vitest-environment happy-dom
+import { createElement, createRef, StrictMode, useRef } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import type { GestureHandle } from '@gestures/dom';
+import { pan, tap } from '@gestures/recognizers';
+import { GestureSurface, useSurface } from '@gestures/react';
+import { makePointer, mountReact } from './react-test-helpers.js';
+
+describe('@gestures/react — useSurface and <GestureSurface>', () => {
+  it('attaches via callback ref, preserves live gesture across re-renders, and disposes on unmount', () => {
+    const log: string[] = [];
+    let latestTrigger: GestureHandle['trigger'] | null = null;
+    let latestHandleRef: { readonly current: GestureHandle | null } | null = null;
+
+    function Box({ label }: { readonly label: string }) {
+      const { ref, handleRef, trigger } = useSurface<HTMLDivElement>({
+        gestures: [
+          pan({
+            axis: 'x',
+            slopPx: 4,
+            onStart: () => log.push(`start:${label}`),
+            onChange: (e) => log.push(`change:${label}:${Math.round(e.totalX)}`),
+            onEnd: () => log.push(`end:${label}`),
+          }),
+        ],
+      });
+      latestTrigger = trigger;
+      latestHandleRef = handleRef;
+      return createElement('div', { ref, 'data-testid': 'box' });
+    }
+
+    const tree = mountReact(createElement(Box, { label: 'v1' }));
+    const el = tree.container.querySelector('[data-testid="box"]') as HTMLDivElement;
+    expect(latestHandleRef?.current).not.toBeNull();
+    expect(el.style.touchAction).toBe('pan-y');
+
+    // Start dragging under v1
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    el.dispatchEvent(makePointer('pointermove', { clientX: 20, clientY: 0, timeStamp: 20 }));
+    expect(log).toContain('start:v1');
+
+    // Re-render mid-drag with new label — must update callbacks in place without tearing down the live drag
+    const handleBefore = latestHandleRef?.current;
+    tree.rerender(createElement(Box, { label: 'v2' }));
+    expect(latestHandleRef?.current).toBe(handleBefore);
+
+    el.dispatchEvent(makePointer('pointermove', { clientX: 40, clientY: 0, timeStamp: 30 }));
+    el.dispatchEvent(makePointer('pointerup', { clientX: 40, clientY: 0, timeStamp: 40 }));
+    expect(log).toContain('change:v2:40');
+    expect(log).toContain('end:v2');
+
+    // Semantic trigger works on attached surface
+    expect(latestTrigger?.({ action: 'nudge', deltaX: 12 })).toBe(true);
+    expect(log.some((entry) => entry.startsWith('change:v2:'))).toBe(true);
+
+    // Unmount disposes handle and restores touch-action
+    tree.unmount();
+    expect(handleBefore?.isDisposed).toBe(true);
+    expect(latestHandleRef?.current).toBeNull();
+    expect(el.style.touchAction).toBe('');
+  });
+
+  it('survives React StrictMode double-mount cleanly', () => {
+    const onTap = vi.fn();
+
+    function TapBox() {
+      const { ref } = useSurface<HTMLDivElement>({
+        gestures: [tap({ onRecognize: onTap })],
+      });
+      return createElement('div', { ref, 'data-testid': 'strict-box' });
+    }
+
+    const tree = mountReact(createElement(StrictMode, null, createElement(TapBox)));
+    const el = tree.container.querySelector('[data-testid="strict-box"]') as HTMLDivElement;
+
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 10, clientY: 10, timeStamp: 10 }));
+    el.dispatchEvent(makePointer('pointerup', { clientX: 10, clientY: 10, timeStamp: 40 }));
+    expect(onTap).toHaveBeenCalledTimes(1);
+
+    tree.unmount();
+  });
+
+  it('supports external target ref and enabled toggle', () => {
+    const onTap = vi.fn();
+
+    function TargetBox({ enabled }: { readonly enabled: boolean }) {
+      const targetRef = useRef<HTMLDivElement | null>(null);
+      useSurface({
+        target: targetRef,
+        enabled,
+        gestures: [tap({ onRecognize: onTap })],
+      });
+      return createElement('div', { ref: targetRef, 'data-testid': 'target-box' });
+    }
+
+    const tree = mountReact(createElement(TargetBox, { enabled: true }));
+    const el = tree.container.querySelector('[data-testid="target-box"]') as HTMLDivElement;
+
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 10, clientY: 10, timeStamp: 10 }));
+    el.dispatchEvent(makePointer('pointerup', { clientX: 10, clientY: 10, timeStamp: 40 }));
+    expect(onTap).toHaveBeenCalledTimes(1);
+
+    // Disable surface -> no longer responds
+    tree.rerender(createElement(TargetBox, { enabled: false }));
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 10, clientY: 10, timeStamp: 100 }));
+    el.dispatchEvent(makePointer('pointerup', { clientX: 10, clientY: 10, timeStamp: 130 }));
+    expect(onTap).toHaveBeenCalledTimes(1);
+
+    // Re-enable -> responds again
+    tree.rerender(createElement(TargetBox, { enabled: true }));
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 10, clientY: 10, timeStamp: 200 }));
+    el.dispatchEvent(makePointer('pointerup', { clientX: 10, clientY: 10, timeStamp: 230 }));
+    expect(onTap).toHaveBeenCalledTimes(2);
+
+    tree.unmount();
+  });
+
+  it('<GestureSurface> renders wrapper element, forwards ref & handleRef, and supports polymorphic as prop', () => {
+    const onTap = vi.fn();
+    const domRef = createRef<HTMLElement>();
+    const handleRef = createRef<GestureHandle | null>();
+
+    const tree = mountReact(
+      createElement(
+        GestureSurface,
+        {
+          as: 'section',
+          ref: domRef,
+          handleRef,
+          className: 'surface-card',
+          'data-testid': 'surface-comp',
+          gestures: [tap({ onRecognize: onTap })],
+        },
+        createElement('span', null, 'Hello'),
+      ),
+    );
+
+    const el = tree.container.querySelector('[data-testid="surface-comp"]') as HTMLElement;
+    expect(el.tagName).toBe('SECTION');
+    expect(el.className).toBe('surface-card');
+    expect(el.textContent).toBe('Hello');
+    expect(domRef.current).toBe(el);
+    expect(handleRef.current).not.toBeNull();
+
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 10 }));
+    el.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 30 }));
+    expect(onTap).toHaveBeenCalledTimes(1);
+
+    const handle = handleRef.current;
+    tree.unmount();
+    expect(handle?.isDisposed).toBe(true);
+    expect(handleRef.current).toBeNull();
+  });
+});

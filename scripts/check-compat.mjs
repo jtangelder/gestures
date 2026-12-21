@@ -34,7 +34,7 @@ export const FORBIDDEN_RUNTIME_APIS = [
   ['RegExp /v unicodeSets flag', /(?:[=(,:!&|?]\s*)\/(?:[^/\\\n]|\\.)+\/[dgimsuy]*v[dgimsuy]*/],
 ];
 
-const PACKAGES = ['core', 'physics', 'recognizers', 'dom', 'devtools'];
+const PACKAGES = ['core', 'physics', 'recognizers', 'dom', 'react', 'devtools'];
 
 function walkFiles(dir, predicate, out = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

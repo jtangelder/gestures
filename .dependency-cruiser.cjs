@@ -36,6 +36,13 @@ module.exports = {
       from: { path: '^packages/dom/src/' },
       to: { path: '^packages/(?!dom/|core/)' },
     },
+    {
+      name: 'react-allowed-deps',
+      severity: 'error',
+      comment: '@gestures/react may depend only on @gestures/{core,dom,recognizers}.',
+      from: { path: '^packages/react/src/' },
+      to: { path: '^packages/(?!react/|core/|dom/|recognizers/)' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },

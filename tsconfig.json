@@ -5,6 +5,7 @@
     { "path": "./packages/physics" },
     { "path": "./packages/recognizers" },
     { "path": "./packages/dom" },
+    { "path": "./packages/react" },
     { "path": "./packages/devtools" }
   ]
 }

@@ -1,0 +1,57 @@
+{
+  "name": "@gestures/react",
+  "version": "0.1.0",
+  "description": "React adapter for @gestures: useSurface / <GestureSurface> wrappers and @use-gesture-compatible hooks (useDrag, usePinch, useWheel, useMove, useHover, useScroll, useGesture).",
+  "author": "J. Tangelder",
+  "license": "MIT",
+  "homepage": "https://jorik.dev/gestures/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jtangelder/gestures.git",
+    "directory": "packages/react"
+  },
+  "bugs": {
+    "url": "https://github.com/jtangelder/gestures/issues"
+  },
+  "keywords": [
+    "gestures",
+    "react",
+    "hooks",
+    "use-gesture",
+    "drag",
+    "pinch",
+    "pointer-events",
+    "touch",
+    "trackpad",
+    "typescript"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "sideEffects": false,
+  "main": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@gestures/core": "workspace:*",
+    "@gestures/dom": "workspace:*",
+    "@gestures/recognizers": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  }
+}

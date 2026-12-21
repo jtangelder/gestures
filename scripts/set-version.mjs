@@ -6,6 +6,7 @@ const WORKSPACE_DIRS = [
   'packages/physics',
   'packages/recognizers',
   'packages/dom',
+  'packages/react',
   'packages/devtools',
 ];
 

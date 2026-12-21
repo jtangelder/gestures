@@ -15,6 +15,7 @@
     "packages/dom/src/index.ts",
     "packages/dom/src/projectors.ts",
     "packages/dom/src/helpers.ts",
+    "packages/react/src/index.ts",
     "packages/devtools/src/index.ts",
     "packages/devtools/src/trace.ts"
   ],

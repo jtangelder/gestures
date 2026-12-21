@@ -32,6 +32,7 @@ const WORKSPACE_PACKAGES: readonly WorkspacePackage[] = [
   { name: '@gestures/physics', dir: 'packages/physics', pureZeroDom: true },
   { name: '@gestures/recognizers', dir: 'packages/recognizers', pureZeroDom: true },
   { name: '@gestures/dom', dir: 'packages/dom', pureZeroDom: false },
+  { name: '@gestures/react', dir: 'packages/react', pureZeroDom: false },
   { name: '@gestures/devtools', dir: 'packages/devtools', pureZeroDom: false },
 ];
 
@@ -52,13 +53,18 @@ function newestMtimeMs(dir: string): number {
 function withExternalConsumer<T>(fn: (consumerDir: string) => T | Promise<T>): Promise<T> {
   const consumerDir = mkdtempSync(path.join(os.tmpdir(), 'gestures-pkg-consumer-'));
   const scopeDir = path.join(consumerDir, 'node_modules', '@gestures');
+  const typesScopeDir = path.join(consumerDir, 'node_modules', '@types');
   mkdirSync(scopeDir, { recursive: true });
+  mkdirSync(typesScopeDir, { recursive: true });
   writeFileSync(path.join(consumerDir, 'package.json'), JSON.stringify({ name: 'consumer-app', private: true, type: 'module' }));
 
   for (const pkg of WORKSPACE_PACKAGES) {
     const shortName = pkg.name.replace('@gestures/', '');
     symlinkSync(path.join(rootDir, pkg.dir), path.join(scopeDir, shortName), 'dir');
   }
+  // Expose peer dependency `react` and `@types/react` for `@gestures/react` consumer verification
+  symlinkSync(path.join(rootDir, 'node_modules', 'react'), path.join(consumerDir, 'node_modules', 'react'), 'dir');
+  symlinkSync(path.join(rootDir, 'node_modules', '@types', 'react'), path.join(typesScopeDir, 'react'), 'dir');
 
   return Promise.resolve()
     .then(() => fn(consumerDir))
@@ -170,6 +176,7 @@ const recognizers = await import('@gestures/recognizers');
 const dom = await import('@gestures/dom');
 const domProjectors = await import('@gestures/dom/projectors');
 const domHelpers = await import('@gestures/dom/helpers');
+const reactAdapter = await import('@gestures/react');
 const devtools = await import('@gestures/devtools');
 const devtoolsTrace = await import('@gestures/devtools/trace');
 
@@ -178,7 +185,7 @@ if (globalsAfter.length > 0) {
   throw new Error('Unexpected global pollution on import: ' + globalsAfter.join(', '));
 }
 
-// Verify curated exports exist across all 5 packages and subpaths
+// Verify curated exports exist across all 6 packages and subpaths
 const checks = [
   ['core.GestureSession', typeof core.GestureSession === 'function'],
   ['core.simultaneous', typeof core.simultaneous === 'function'],
@@ -231,6 +238,15 @@ const checks = [
   ['dom/helpers.createDelegatedInkBridge', typeof domHelpers.createDelegatedInkBridge === 'function'],
   ['dom/helpers.bindDismiss', typeof domHelpers.bindDismiss === 'function'],
   ['dom/helpers.observeDevicePixelRatio', typeof domHelpers.observeDevicePixelRatio === 'function'],
+  ['react.useSurface', typeof reactAdapter.useSurface === 'function'],
+  ['react.GestureSurface', typeof reactAdapter.GestureSurface === 'object'],
+  ['react.useGesture', typeof reactAdapter.useGesture === 'function'],
+  ['react.useDrag', typeof reactAdapter.useDrag === 'function'],
+  ['react.usePinch', typeof reactAdapter.usePinch === 'function'],
+  ['react.useWheel', typeof reactAdapter.useWheel === 'function'],
+  ['react.useMove', typeof reactAdapter.useMove === 'function'],
+  ['react.useHover', typeof reactAdapter.useHover === 'function'],
+  ['react.useScroll', typeof reactAdapter.useScroll === 'function'],
   ['devtools.serializeTrace', typeof devtools.serializeTrace === 'function'],
   ['devtools.DomTraceRecorder', typeof devtools.DomTraceRecorder === 'function'],
   ['devtools.auditSurface', typeof devtools.auditSurface === 'function'],
@@ -458,12 +474,37 @@ import {
   observeDevicePixelRatio,
 } from '@gestures/dom/helpers';
 import {
+  GestureSurface,
+  useDrag,
+  useGesture,
+  useHover,
+  useMove,
+  usePinch,
+  useScroll,
+  useSurface,
+  useWheel,
+  type DragState,
+} from '@gestures/react';
+import {
   DomTraceRecorder,
   auditSurface,
   parseTrace,
   replayTrace,
   serializeTrace,
 } from '@gestures/devtools';
+
+export function wireReactTypes(): void {
+  void GestureSurface;
+  void useSurface;
+  void useGesture;
+  void usePinch;
+  void useWheel;
+  void useMove;
+  void useHover;
+  void useScroll;
+  const bind = useDrag((s: DragState) => void s.offset[0], { axis: 'x', bounds: { left: -100, right: 100 } });
+  void bind('item');
+}
 
 export function wireConsumer(el: HTMLElement): () => void {
   const filter = new OneEuroFilter2D({ minCutoff: 1.0, beta: 0.05 });
