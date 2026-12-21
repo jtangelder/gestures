@@ -1,6 +1,6 @@
 # Constraints
 
-Last reviewed: 2026-12-20
+Last reviewed: 2026-12-21
 
 ## Floor (always enforced)
 
@@ -15,7 +15,7 @@ Last reviewed: 2026-12-20
 
 | Dimension | Rule | Checked by | Runs at |
 | :--- | :--- | :--- | :--- |
-| Floor | Zero suppressions, stubs, or skipped tests | `node scripts/floor-guard.mjs` | every edit, CI |
+| Floor | Zero suppressions, stubs, skipped tests, or secrets | `node scripts/floor-guard.mjs` | every edit, CI |
 | Types | Zero TypeScript errors (incl. strict ES2022 zero-DOM pure check) | `pnpm run typecheck` | every edit, CI |
 | Lint | Zero ESLint errors or warnings | `pnpm run lint` | every edit, CI |
 | Architecture | Strictly acyclic capability graph; zero DOM imports in `core`/`recognizers`/`physics` | `pnpm run depcruise` | every edit, CI |
@@ -23,7 +23,7 @@ Last reviewed: 2026-12-20
 | Coverage | Changed lines ≥ 85%; `core` & `physics` branch coverage ≥ 90% | `pnpm run test:coverage` | task end, CI |
 | Bundle Size | `core ≤ 4.2 KB`, `physics ≤ 1.6 KB`, `physics/motion ≤ 4.75 KB`, `dom (base+pointer) ≤ 4.15 KB`, `dom (+trackpad+webkit) ≤ 6.15 KB`, minimal app (`core+pointer+pan+tap`) `≤ 12.25 KB` brotli | `pnpm run check:size` | task end, CI |
 | Performance / INP | Zero forced reflows in LoAF (`forcedStyleAndLayoutDuration === 0`); hot-path `< 0.2 ms/move` mean | `pnpm run test:e2e` | CI |
-| Property Fuzz | 10,000 randomized interleaved input/cancel/blur/dispose streams with zero invariant violations | `pnpm run test:fuzz` | CI |
+| Property Fuzz | 15,330+ randomized interleaved input/cancel/blur/dispose streams with zero invariant violations | `pnpm run test:fuzz` | CI |
 | Dependencies | Zero runtime dependencies across all packages; zero high/critical dev vulnerabilities | `node scripts/check-deps.mjs` | CI |
 
 ## Exceptions

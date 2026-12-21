@@ -8,8 +8,8 @@ A greenfield, zero-legacy, modular TypeScript gesture engine for modern web devi
 | --- | --- | --- |
 | [`@gestures/core`](packages/core) | Pure ES2022 (zero DOM) | Canonical 4-variant `InputFrame`, DAG composition algebra (`simultaneous`, `exclusive`, `sequence`, `race`), `GestureSession` (`GestureSnapshot`), plus tree-shakeable subpaths `@gestures/core/algebra` (`isCombinatorNode`, `mapGestureTree`, `compileGestureTree`), `@gestures/core/velocity` (`VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`), `@gestures/core/geometry` (`MultiTouchGeometry`, `projectLogicalAxes`, `normalizeStylusContact`), and `@gestures/core/testing` (`createManualClock`, `createDirectContact`, `compileGestureTree`) |
 | [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (zero DOM) | Built-in `tap`, `hold`, `pan`, `swipe` (`mode: 'strict' \| 'fling'`), `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard` / `withPalmGuard`, and `asyncRecognizer` |
-| [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Millisecond-standardized analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(durationMs, bounce)` `Spring`, vector-coupled 2D 1€ filter (`OneEuroFilter2D`), plus `@gestures/physics/motion` (`withPhysics`, `createMotion`) |
-| [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` (defaults to `[pointerSensor()]`) & batteries-included `attachSurface()`, re-exported combinators, opt-in `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`, `selectionArbiterPlugin()`, `viewportStabilizerPlugin()`), hardened sensors, plus `@gestures/dom/projectors` (`viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`) and `@gestures/dom/helpers` (`createDelegatedInkBridge`, WAAPI/dismiss/keyboard helpers) |
+| [`@gestures/physics`](packages/physics) | Pure ES2022 (zero DOM) | Millisecond-standardized analytical iOS exponential decay & boundary collision, Android `OverScroller` spline, clamped hyperbolic `rubberBand`/`rubberBandInverse`, pre-clamped focal camera `applyFocalTransform`, WWDC23 `(durationMs, bounce)` `Spring`, 1D & vector-coupled 2D 1€ filters (`OneEuroFilter`, `OneEuroFilter2D`), plus `@gestures/physics/motion` (`withPhysics`, `createMotion` with dynamic `bounds` & `zoomTo()`) |
+| [`@gestures/dom`](packages/dom) | Browser DOM | Single per-`Document` lazy `DocumentDispatcher`, lean `attach()` (defaults to `[pointerSensor()]`) & batteries-included `attachSurface()`, re-exported combinators, `computeTouchAction` / `TouchActionMode`, opt-in `AttachPlugin`s (`standardPlugins()`, `coordinatorPlugin()`, `surfacePolicyPlugin()`, `rafSchedulePlugin()`, `reducedMotionPlugin()`, `viewportMetricsPlugin()`, `inputGuardsPlugin()`, `selectionArbiterPlugin()`, `viewportStabilizerPlugin()`), hardened sensors, plus `@gestures/dom/projectors` (`viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`) and `@gestures/dom/helpers` (`createDelegatedInkBridge`, WAAPI/dismiss/keyboard helpers) |
 | [`@gestures/devtools`](packages/devtools) | Browser / Node | Passive `DomTraceRecorder`, 20-check WCAG 2.2 / `touch-action` / viewport / selection / stylus `auditSurface()`, and pure-Node `@gestures/devtools/trace` for zero-PII JSONL `TraceLog` replay and 13-rule DOM anomaly analysis (`parseDomTrace`, `analyzeAnomalies`) |
 
 ## Quick Start
@@ -121,14 +121,14 @@ For simple 1D snap carousels or paged lists that only need native inertial scrol
 ## Development & Verification
 
 ```bash
-pnpm run check:fast      # floor-guard, tsc -b, eslint, dependency-cruiser
-pnpm run check:deps      # zero external runtime dependencies check
+pnpm run check:fast      # floor-guard, check:compat, tsc -b, eslint, dependency-cruiser
+pnpm run check:deps      # zero external runtime deps + pnpm audit (--audit-level=high)
 pnpm run test:coverage   # Vitest unit, DOM, Node harness & 120 Hz perf suite with v8 coverage
 pnpm run test:fuzz       # fast-check property fuzzing (multi-modal TraceAction IR + oracle)
 pnpm run build           # build all 5 ESM + .d.ts packages
 pnpm run check:size      # brotli bundle budget verification
 pnpm run test:package    # published ESM/SSR, tree-shaking & external NodeNext/Bundler .d.ts suite
-pnpm run test:e2e        # Playwright + Chromium CDP fuzz, browser quirks & LoAF zero-reflow suite
+pnpm run test:e2e        # Playwright (Chromium, Firefox, WebKit) quirks, demos & Chromium CDP/LoAF suite
 pnpm run test:fuzz:cdp   # Chromium CDP real-browser fuzz suite only
 pnpm run test:ios        # Real iOS Safari / remote W3C WebDriver suite (requires Appium or IOS_WEBDRIVER_URL)
 ```

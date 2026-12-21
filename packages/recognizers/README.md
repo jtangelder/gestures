@@ -1,6 +1,6 @@
 # @gestures/recognizers
 
-Pure ES2022, zero-DOM built-in gesture recognizers for `@gestures/core`: `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `withPalmGuard`, and `asyncRecognizer`.
+Pure ES2022, zero-DOM built-in gesture recognizers for `@gestures/core`: `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform` (with direct-pointer slop & velocity), `quickScale`, `edge`, `withPalmGuard` (default `maxTouchDiameterPx: 90`), and `asyncRecognizer`. Built-in recognizers accept `enabled?: boolean` for toggling in place via `handle.update()`.
 
 ## Install
 

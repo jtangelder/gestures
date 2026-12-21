@@ -45,7 +45,7 @@ A pluggable spatial transform (`viewportProjector`, `elementProjector`, `planarH
 _Avoid_: Coordinate helper, transformer
 
 **Logical Axes**:
-An orthogonal directional mapping derived from a **Surface**'s `direction` and `writing-mode` (all 10 CSS combinations), projecting physical deltas into **Direct Handle** and **Content Advance** logical deltas while preserving physical coordinates for rotation and spatial media.
+An orthogonal directional mapping derived from a **Surface**'s `direction` and `writing-mode` (all 10 CSS combinations), projecting physical deltas into **Direct Handle** (`inlineHandle`, `blockHandle`) and **Content Advance** (`inlineAdvance`, `blockAdvance`) logical deltas while preserving physical coordinates for rotation and spatial media.
 _Avoid_: RTL flag, `isRTL`
 
 **Slop**:

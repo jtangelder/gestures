@@ -10,7 +10,7 @@ pnpm add @gestures/dom @gestures/recognizers
 
 ## Subpaths
 
-- `@gestures/dom` — `attach`, `attachSurface`, `standardSensors`, `standardPlugins`, re-exported combinators, sensors, and plugins
+- `@gestures/dom` — `attach`, `attachSurface`, `standardSensors`, `standardPlugins`, `computeTouchAction`, `TouchActionMode`, re-exported combinators, sensors (with lazy element-scoped `{ passive: false }` binding on `trackpadSensor` & `webkitGestureSensor`), and plugins
 - `@gestures/dom/projectors` — `viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`, `computeContentRect`
 - `@gestures/dom/helpers` — `observeReducedMotion`, `observeDevicePixelRatio`, `onScrollEnd`, `scrubAnimation`, `releaseAnimation`, `regrabAnimation`, `bindDismiss`, `requestSmartPointerLock`, `focusInputSynchronously`, `dismissKeyboardWithoutJump`, `createDelegatedInkBridge`, `isPointInOrNearActiveSelection`
 
