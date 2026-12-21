@@ -134,112 +134,105 @@ function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number
   return [ch.offsetLeft || 0, ch.offsetTop || 0];
 }
 
-function readElementMatrix(el: Element, rectZoomDivisor: number): readonly number[] {
-  const win = el.ownerDocument.defaultView;
-  const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-  const rLeft = rect ? rect.left / rectZoomDivisor : 0;
-  const rTop = rect ? rect.top / rectZoomDivisor : 0;
-  const DOMMat = (win as (Window & { DOMMatrix?: typeof DOMMatrix }) | null)?.DOMMatrix ?? globalThis.DOMMatrix;
+type TransformStyleDeclaration = CSSStyleDeclaration & {
+  translate?: string;
+  rotate?: string;
+  scale?: string;
+  perspective?: string;
+  perspectiveOrigin?: string;
+};
 
-  if (!win || typeof win.getComputedStyle !== 'function' || typeof DOMMat !== 'function') {
-    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rLeft, rTop, 0, 1];
+/** Composes CSS Transforms L2 individual properties (`translate`/`rotate`/`scale`) + `transform` around `transform-origin`. */
+function composeNodeTransform(
+  DOMMat: typeof DOMMatrix,
+  cs: TransformStyleDeclaration,
+  nodeW: number,
+  nodeH: number,
+): DOMMatrix | null {
+  // Never pass CSS Transforms Level 2 individual properties (`translate`, `rotate`, `scale`) as raw strings to
+  // `new DOMMatrix(...)`: real browsers throw `SyntaxError` on 3D forms like `translate: 10px 20px 30px`,
+  // `rotate: y 45deg`, or `scale: 2 1.5 0.5` because `DOMMatrix` only parses CSS `transform` functions.
+  const hasTranslate = Boolean(cs.translate && cs.translate !== 'none');
+  const hasRotate = Boolean(cs.rotate && cs.rotate !== 'none');
+  const hasScale = Boolean(cs.scale && cs.scale !== 'none');
+  const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
+  if (!hasTranslate && !hasRotate && !hasScale && !hasTransform) return null;
+
+  const localTransform = new DOMMat();
+  if (hasTranslate && cs.translate) {
+    const parts = cs.translate.trim().split(/\s+/);
+    localTransform.translateSelf(
+      parseLengthOrPct(parts[0], nodeW),
+      parts[1] !== undefined ? parseLengthOrPct(parts[1], nodeH) : 0,
+      Number.parseFloat(parts[2] ?? '0') || 0,
+    );
   }
-
-  // Walk flat tree to compose CSS Transforms L2 (translate/rotate/scale/transform), perspective, and preserve-3d flattening
-  const chain: Element[] = [];
-  let cur: Element | null = el;
-  while (cur) {
-    chain.push(cur);
-    cur = flatParent(cur);
+  if (hasRotate && cs.rotate) {
+    applyIndividualRotate(localTransform, cs.rotate);
   }
-
-  let acc = new DOMMat();
-  for (let i = chain.length - 1; i >= 0; i--) {
-    const node = chain[i];
-    if (!node) continue;
-    const cs = win.getComputedStyle(node) as CSSStyleDeclaration & {
-      translate?: string;
-      rotate?: string;
-      scale?: string;
-      perspective?: string;
-      perspectiveOrigin?: string;
-    };
-    const nodeW = (node as HTMLElement).offsetWidth || 0;
-    const nodeH = (node as HTMLElement).offsetHeight || 0;
-
-    // Never pass CSS Transforms Level 2 individual properties (`translate`, `rotate`, `scale`) as raw strings to
-    // `new DOMMatrix(...)`: real browsers throw `SyntaxError` on 3D forms like `translate: 10px 20px 30px`,
-    // `rotate: y 45deg`, or `scale: 2 1.5 0.5` because `DOMMatrix` only parses CSS `transform` functions.
-    const hasTranslate = Boolean(cs.translate && cs.translate !== 'none');
-    const hasRotate = Boolean(cs.rotate && cs.rotate !== 'none');
-    const hasScale = Boolean(cs.scale && cs.scale !== 'none');
-    const hasTransform = Boolean(cs.transform && cs.transform !== 'none');
-
-    if (hasTranslate || hasRotate || hasScale || hasTransform) {
-      const localTransform = new DOMMat();
-      if (hasTranslate && cs.translate) {
-        const parts = cs.translate.trim().split(/\s+/);
-        localTransform.translateSelf(
-          parseLengthOrPct(parts[0], nodeW),
-          parts[1] !== undefined ? parseLengthOrPct(parts[1], nodeH) : 0,
-          Number.parseFloat(parts[2] ?? '0') || 0,
-        );
-      }
-      if (hasRotate && cs.rotate) {
-        applyIndividualRotate(localTransform, cs.rotate);
-      }
-      if (hasScale && cs.scale) {
-        const parts = cs.scale.trim().split(/\s+/);
-        const sx = parseScaleValue(parts[0] as string);
-        const sy = parts[1] !== undefined ? parseScaleValue(parts[1]) : sx;
-        const sz = parts[2] !== undefined ? parseScaleValue(parts[2]) : 1;
-        localTransform.scaleSelf(sx, sy, sz);
-      }
-      if (hasTransform && cs.transform) {
-        try {
-          localTransform.multiplySelf(new DOMMat(cs.transform));
-        } catch {
-          // Ignore unparseable non-matrix computed transform strings in mock DOM environments
-        }
-      }
-
-      const [ox, oy, oz] = parseOrigin(cs.transformOrigin, nodeW, nodeH);
-      const local = new DOMMat()
-        .translate(ox, oy, oz)
-        .multiply(localTransform)
-        .translate(-ox, -oy, -oz);
-      acc = acc.multiply(local);
-    }
-
-    // Apply ancestor perspective matrix and descendant layout offset relative to perspective-origin
-    if (i > 0) {
-      if (cs.transformStyle && cs.transformStyle !== 'preserve-3d') {
-        acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
-        acc.m33 = 1;
-      }
-      if (cs.perspective && cs.perspective !== 'none') {
-        const p = Number.parseFloat(cs.perspective);
-        if (Number.isFinite(p) && p > 0) {
-          const [px, py] = parseOrigin(cs.perspectiveOrigin, nodeW, nodeH);
-          const pMat = new DOMMat();
-          pMat.m34 = -1 / p;
-          acc = acc.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
-        }
-      }
-      const nextChild = chain[i - 1];
-      if (nextChild && (acc.m14 !== 0 || acc.m24 !== 0 || acc.m34 !== 0)) {
-        const [lx, ly] = layoutOffsetWithin(nextChild, node);
-        if (lx !== 0 || ly !== 0) {
-          acc = acc.multiply(new DOMMat().translate(lx, ly, 0));
-        }
-      }
+  if (hasScale && cs.scale) {
+    const parts = cs.scale.trim().split(/\s+/);
+    const sx = parseScaleValue(parts[0] as string);
+    const sy = parts[1] !== undefined ? parseScaleValue(parts[1]) : sx;
+    const sz = parts[2] !== undefined ? parseScaleValue(parts[2]) : 1;
+    localTransform.scaleSelf(sx, sy, sz);
+  }
+  if (hasTransform && cs.transform) {
+    try {
+      localTransform.multiplySelf(new DOMMat(cs.transform));
+    } catch {
+      // Ignore unparseable non-matrix computed transform strings in mock DOM environments
     }
   }
+  const [ox, oy, oz] = parseOrigin(cs.transformOrigin, nodeW, nodeH);
+  return new DOMMat().translate(ox, oy, oz).multiply(localTransform).translate(-ox, -oy, -oz);
+}
 
-  // Anchor the transformed local box's screen-space bounding box to getBoundingClientRect() (zero zoom double-scaling).
-  // Under 3D perspective (`m14 != 0` or `m24 != 0`), a post-projection screen translation `(dx, dy)` MUST pre-multiply
-  // `T(dx, dy, 0) * acc` so `(x/w + dx, y/w + dy) = ((x + dx*w)/w, (y + dy*w)/w)` — shifting only `m41`/`m42`
-  // divides `(dx, dy)` by perspective depth `w(u, v)` and warps off-origin points by 100+ px.
+/** Applies ancestor preserve-3d flattening, CSS `perspective`, and descendant layout offset relative to `perspective-origin`. */
+function applyAncestorPerspective(
+  DOMMat: typeof DOMMatrix,
+  acc: DOMMatrix,
+  cs: TransformStyleDeclaration,
+  node: Element,
+  nextChild: Element | undefined,
+  nodeW: number,
+  nodeH: number,
+): DOMMatrix {
+  if (cs.transformStyle && cs.transformStyle !== 'preserve-3d') {
+    acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
+    acc.m33 = 1;
+  }
+  let out = acc;
+  if (cs.perspective && cs.perspective !== 'none') {
+    const p = Number.parseFloat(cs.perspective);
+    if (Number.isFinite(p) && p > 0) {
+      const [px, py] = parseOrigin(cs.perspectiveOrigin, nodeW, nodeH);
+      const pMat = new DOMMat();
+      pMat.m34 = -1 / p;
+      out = out.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
+    }
+  }
+  if (nextChild && (out.m14 !== 0 || out.m24 !== 0 || out.m34 !== 0)) {
+    const [lx, ly] = layoutOffsetWithin(nextChild, node);
+    if (lx !== 0 || ly !== 0) out = out.multiply(new DOMMat().translate(lx, ly, 0));
+  }
+  return out;
+}
+
+/**
+ * Anchors the transformed local box's screen-space bounding box to `getBoundingClientRect()` (zero zoom double-scaling).
+ * Under 3D perspective (`m14 != 0` or `m24 != 0`), a post-projection screen translation `(dx, dy)` MUST pre-multiply
+ * `T(dx, dy, 0) * acc` so `(x/w + dx, y/w + dy) = ((x + dx*w)/w, (y + dy*w)/w)` — shifting only `m41`/`m42`
+ * divides `(dx, dy)` by perspective depth `w(u, v)` and warps off-origin points by 100+ px.
+ */
+function anchorMatrixToBoundingRect(
+  el: Element,
+  acc: DOMMatrix,
+  rect: DOMRect | null,
+  rectZoomDivisor: number,
+  rLeft: number,
+  rTop: number,
+): readonly number[] {
   const localW = (el as HTMLElement).offsetWidth || (rect ? rect.width / rectZoomDivisor : 0);
   const localH = (el as HTMLElement).offsetHeight || (rect ? rect.height / rectZoomDivisor : 0);
   let shiftX = rLeft;
@@ -278,6 +271,42 @@ function readElementMatrix(el: Element, rectZoomDivisor: number): readonly numbe
     acc.m31 + shiftX * acc.m34, acc.m32 + shiftY * acc.m34, acc.m33, acc.m34,
     acc.m41 + shiftX * acc.m44, acc.m42 + shiftY * acc.m44, acc.m43, acc.m44,
   ];
+}
+
+function readElementMatrix(el: Element, rectZoomDivisor: number): readonly number[] {
+  const win = el.ownerDocument.defaultView;
+  const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+  const rLeft = rect ? rect.left / rectZoomDivisor : 0;
+  const rTop = rect ? rect.top / rectZoomDivisor : 0;
+  const DOMMat = (win as (Window & { DOMMatrix?: typeof DOMMatrix }) | null)?.DOMMatrix ?? globalThis.DOMMatrix;
+
+  if (!win || typeof win.getComputedStyle !== 'function' || typeof DOMMat !== 'function') {
+    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rLeft, rTop, 0, 1];
+  }
+
+  // Walk flat tree to compose CSS Transforms L2 (translate/rotate/scale/transform), perspective, and preserve-3d flattening
+  const chain: Element[] = [];
+  let cur: Element | null = el;
+  while (cur) {
+    chain.push(cur);
+    cur = flatParent(cur);
+  }
+
+  let acc = new DOMMat();
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const node = chain[i];
+    if (!node) continue;
+    const cs = win.getComputedStyle(node) as TransformStyleDeclaration;
+    const nodeW = (node as HTMLElement).offsetWidth || 0;
+    const nodeH = (node as HTMLElement).offsetHeight || 0;
+    const local = composeNodeTransform(DOMMat, cs, nodeW, nodeH);
+    if (local) acc = acc.multiply(local);
+    if (i > 0) {
+      acc = applyAncestorPerspective(DOMMat, acc, cs, node, chain[i - 1], nodeW, nodeH);
+    }
+  }
+
+  return anchorMatrixToBoundingRect(el, acc, rect, rectZoomDivisor, rLeft, rTop);
 }
 
 /**

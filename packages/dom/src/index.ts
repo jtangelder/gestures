@@ -24,7 +24,8 @@ export {
   viewportMetricsPlugin,
   type StandardPluginsOptions,
 } from './plugins.js';
-export { computeTouchAction, type SurfacePolicyOptions, type TouchActionMode } from './policy.js';
+export { type SurfacePolicyOptions } from './policy.js';
+export { computeTouchAction, type TouchActionMode } from './touch-action.js';
 export { selectionArbiterPlugin, type SelectionArbiterOptions } from './selection.js';
 export { a11ySensor, type A11ySensorOptions } from './sensors/a11y.js';
 export { forceTouchSensor } from './sensors/force-touch.js';

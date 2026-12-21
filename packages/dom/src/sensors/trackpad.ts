@@ -11,6 +11,7 @@ import {
   acquireKeyModifiers,
   bindPageVisibilityCancel,
   claimedIndirect,
+  docNow,
   getElementState,
   readModifiers,
 } from '../sensor-state.js';
@@ -51,19 +52,14 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const doc = target.ownerDocument;
       const win = doc.defaultView;
       const elState = getElementState(target);
-      const controller = new AbortController();
-      const [readKeyMask, releaseKeyMods] = acquireKeyModifiers(doc);
+      const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver ?? globalThis.ResizeObserver;
+
+      let listenerAc: AbortController | null = null;
+      let keyMods: ReturnType<typeof acquireKeyModifiers> | null = null;
+      let resizeObserver: ResizeObserver | null = null;
 
       // Cache page height via ResizeObserver — never force layout reflow inside the wheel handler
       let cachedPageHeight = win && win.innerHeight > 0 ? win.innerHeight : 800;
-      const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver ?? globalThis.ResizeObserver;
-      const resizeObserver = RO
-        ? new RO((entries) => {
-            const height = entries[0]?.contentRect.height;
-            if (height && height > 0) cachedPageHeight = height;
-          })
-        : null;
-      resizeObserver?.observe(target);
 
       // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (guarded against Chromium Linux false), else 4-sample ring
       let sawNativeMomentum = false;
@@ -89,9 +85,23 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         }
       };
 
-      const shouldIntercept = (frame: IndirectPinchFrame | IndirectScrollFrame): boolean =>
-        elState.shouldInterceptWheel?.(frame) === 'intercept' ||
-        [...(elState.sessions ?? [])].some((s) => s.shouldInterceptWheel(frame) === 'intercept');
+      const wantsWheel = (): boolean => {
+        if (elState.shouldInterceptWheel || !elState.sessions?.size) return true;
+        for (const s of elState.sessions) {
+          if (s.policy.requireTick1Wheel || s.policy.requireSafariGesture) return true;
+        }
+        return false;
+      };
+
+      const shouldIntercept = (frame: IndirectPinchFrame | IndirectScrollFrame): boolean => {
+        if (elState.shouldInterceptWheel?.(frame) === 'intercept') return true;
+        if (elState.sessions) {
+          for (const s of elState.sessions) {
+            if (s.shouldInterceptWheel(frame) === 'intercept') return true;
+          }
+        }
+        return false;
+      };
 
       const dispatchIndirect = (frame: IndirectPinchFrame | IndirectScrollFrame, nativeEvent: WheelEvent) => {
         if (frame.modality === 'scroll') {
@@ -184,7 +194,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         // Enforce isTrusted lock-in during active trusted wheel/pinch sessions
         if (claimedIndirect.has(event) || (activeMode !== null && sessionTrusted && !event.isTrusted)) return;
 
-        const trackedMask = readKeyMask();
+        const trackedMask = keyMods?.[0]() ?? 0;
         const modifiers = readModifiers(event) | trackedMask;
         const isCtrl = (modifiers & CTRL_BIT) !== 0;
         // Suppress Safari 15+ paired `wheel(ctrlKey: true)` double-zoom during & 200ms after native GestureEvent
@@ -248,9 +258,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           const deltaScale = isDiscrete
             ? deltaY < 0
               ? discreteFactor
-              : deltaY > 0
-                ? 1 / discreteFactor
-                : 1
+              : 1 / discreteFactor
             : Math.exp(-Math.max(-MAX_SMOOTH_PINCH_DELTA_PX, Math.min(MAX_SMOOTH_PINCH_DELTA_PX, deltaY)) / 100);
           cumulativeScale *= deltaScale;
           dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
@@ -274,19 +282,49 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         idleTimer = setTimeout(() => finishSession('end', event.timeStamp + idleMs), idleMs);
       };
 
-      // Element-scoped ONLY — never attach passive: false on window or document
-      target.addEventListener('wheel', onWheel, { passive: false, signal: controller.signal });
+      const unbind = () => {
+        clearIdle();
+        listenerAc?.abort();
+        listenerAc = null;
+        keyMods?.[1]();
+        keyMods = null;
+        resizeObserver?.disconnect();
+        resizeObserver = null;
+      };
 
-      // Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
-      bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), controller.signal);
+      // Only bind element-scoped { passive: false } wheel listener when a session needs Tick-#1 wheel or Safari pinch
+      // suppression; avoids registering non-fast scrollable regions on tap/hold/swipe-only surfaces.
+      const syncBinding = () => {
+        if (signal.aborted) return;
+        const want = wantsWheel();
+        if (want && !listenerAc) {
+          listenerAc = new AbortController();
+          keyMods = acquireKeyModifiers(doc);
+          if (RO) {
+            resizeObserver = new RO((entries) => {
+              const height = entries[0]?.contentRect.height;
+              if (height && height > 0) cachedPageHeight = height;
+            });
+            resizeObserver.observe(target);
+          }
+          // Element-scoped ONLY — never attach passive: false on window or document
+          target.addEventListener('wheel', onWheel, { passive: false, signal: listenerAc.signal });
+          // Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
+          bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), listenerAc.signal);
+        } else if (!want && listenerAc) {
+          finishSession('cancel', docNow(doc));
+          unbind();
+        }
+      };
+
+      (elState.sync ??= new Set()).add(syncBinding);
+      syncBinding();
 
       signal.addEventListener(
         'abort',
         () => {
-          clearIdle();
-          controller.abort();
-          releaseKeyMods();
-          resizeObserver?.disconnect();
+          elState.sync?.delete(syncBinding);
+          unbind();
         },
         { once: true },
       );

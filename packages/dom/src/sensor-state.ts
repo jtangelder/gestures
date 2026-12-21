@@ -220,6 +220,18 @@ export function resolveElement(target: EventTarget | null | undefined): Element 
   return (target as Node).nodeType === 3 ? (target as Node).parentElement : (target as Element).tagName ? (target as Element) : null;
 }
 
+/** Flat-tree containment check crossing slotted elements and Shadow DOM roots. */
+export function flatContains(container: Element, node: Node | null | undefined): boolean {
+  if (!node) return false;
+  if (container === node || container.contains(node)) return true;
+  let cur = resolveElement(node);
+  while (cur) {
+    if (cur === container) return true;
+    cur = flatParent(cur);
+  }
+  return false;
+}
+
 /** Cross-realm Selection lookup safe across iframes and detached documents. */
 export function getDocSelection(doc: Document | null | undefined): Selection | null {
   return (doc?.defaultView?.getSelection?.() ?? doc?.getSelection?.() ?? null) as Selection | null;

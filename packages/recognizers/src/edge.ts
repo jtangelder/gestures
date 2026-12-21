@@ -13,8 +13,15 @@ import type {
   SurfacePolicyRequirements,
   VelocityStrategy,
 } from '@gestures/core';
-import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
-import { defaultSlop, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import {
+  createVelocityEngine,
+  defaultSlop,
+  feedVelocity,
+  isDirectFrameTrusted,
+  isMouseBlocked,
+  isTrackedContactEnded,
+  makeRecognizerId,
+} from './shared.js';
 
 export type PhysicalEdgeSide = 'left' | 'right' | 'top' | 'bottom';
 export type EdgeSide = PhysicalEdgeSide | 'inline-start' | 'inline-end' | 'block-start' | 'block-end';
@@ -80,9 +87,7 @@ function resolvePhysicalEdge(side: EdgeSide, metrics: SurfaceMetrics): PhysicalE
 export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   const { id, explicitId } = makeRecognizerId(`edge-${options.edge}`, options.id);
   let cfg: EdgeOptions = { ...options };
-  const makeVel = (strategy?: VelocityStrategy) =>
-    new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
-  let vel = makeVel(cfg.velocityStrategy);
+  let vel = createVelocityEngine(cfg.velocityStrategy);
 
   let phase: 'idle' | 'possible' | 'active' = 'idle';
   let trackedEpoch: ContactEpoch | undefined;
@@ -201,8 +206,9 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       return cfg as unknown as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      const nextCfg: EdgeOptions = { ...(next as unknown as EdgeOptions) };
-      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
+      const raw = next as Partial<EdgeOptions>;
+      const nextCfg: EdgeOptions = { ...raw, edge: raw.edge ?? cfg.edge };
+      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = createVelocityEngine(nextCfg.velocityStrategy);
       cfg = nextCfg;
     },
     onMetricsChange(metrics: SurfaceMetrics) {
@@ -316,9 +322,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
 
       if (frame.phase === 'up') {
         if (phase === 'idle') return { state: 'idle' };
-        const liftedTracked =
-          frame.changed.some((c) => c.epoch === trackedEpoch) || !frame.active.some((c) => c.epoch === trackedEpoch);
-        if (!liftedTracked) return holdState();
+        if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
         if (phase === 'active') {
           modifiers = frame.modifiers;
           const trusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -333,9 +337,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
 
       if (frame.phase === 'cancel') {
         if (phase === 'idle') return { state: 'idle' };
-        const cancelledTracked =
-          frame.changed.some((c) => c.epoch === trackedEpoch) || !frame.active.some((c) => c.epoch === trackedEpoch);
-        if (!cancelledTracked) return holdState();
+        if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
         return cancelOrFail();
       }
 

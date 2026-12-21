@@ -3,7 +3,7 @@ import { tagPlugin } from './plugin-util.js';
 import {
   bindPageVisibilityCancel,
   eventOrigin,
-  flatParent,
+  flatContains,
   getDocSelection,
   getElementState,
   isEditableElement,
@@ -210,15 +210,14 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
     let yielded = false;
     let passedDown = false;
 
-    const inTarget = (node: Node | null | undefined): boolean => {
-      if (!node) return false;
-      if (node === target || target.contains(node)) return true;
-      let cur = resolveElement(node);
-      while (cur) {
-        if (cur === target) return true;
-        cur = flatParent(cur);
+    const matchesHandle = (originEl: Element | null): boolean => {
+      if (!handleSelector || !originEl || typeof originEl.closest !== 'function') return false;
+      try {
+        return Boolean(originEl.closest(handleSelector));
+      } catch {
+        // Invalid consumer-provided CSS selector must not abort pointerdown arbitration
+        return false;
       }
-      return false;
     };
 
     const setYielded = (value: boolean) => {
@@ -276,7 +275,7 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
           return;
         }
         // 2. Explicit drag handles take priority even when adjacent text is selected
-        if (handleSelector && originEl && typeof originEl.closest === 'function' && originEl.closest(handleSelector)) {
+        if (matchesHandle(originEl)) {
           clearYielded();
           return;
         }
@@ -319,7 +318,7 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
             for (const sr of composed) {
               if (sr.collapsed) continue;
               hasNonCollapsed = true;
-              if (inTarget(sr.startContainer) || inTarget(sr.endContainer)) {
+              if (flatContains(target, sr.startContainer) || flatContains(target, sr.endContainer)) {
                 touchesTarget = true;
                 break;
               }
@@ -329,10 +328,14 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
           }
         }
         if (!touchesTarget && sel && !sel.isCollapsed) {
-          touchesTarget =
-            inTarget(sel.anchorNode) ||
-            inTarget(sel.focusNode) ||
-            (sel.rangeCount > 0 && Boolean(sel.getRangeAt(0)?.intersectsNode?.(target)));
+          touchesTarget = flatContains(target, sel.anchorNode) || flatContains(target, sel.focusNode);
+          if (!touchesTarget && sel.rangeCount > 0) {
+            try {
+              touchesTarget = Boolean(sel.getRangeAt(0)?.intersectsNode?.(target));
+            } catch {
+              // Ignore cross-document or disconnected node DOMException from Range.intersectsNode
+            }
+          }
         }
         if (hasNonCollapsed && touchesTarget) {
           setYielded(true);

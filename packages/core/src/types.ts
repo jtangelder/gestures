@@ -346,6 +346,11 @@ export interface Recognizer<TPayload = unknown> {
   onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TPayload>;
   onTimer?(timerId: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<TPayload>;
   onActivate?(seed: ActivationSeed, ctx: RecognizerContext): void;
+  /**
+   * Replaces recognizer configuration in place during live `session.updateOptions({ gestures })` updates.
+   * Built-in recognizers replace optional keys wholesale (so removed options reset to defaults) while preserving
+   * required structural fields (such as `edge` or `classify`) if omitted by direct callers.
+   */
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
   /** Optional hook invoked when surface metrics initialize or change (e.g. writingMode updates before first touch). */
   onMetricsChange?(metrics: SurfaceMetrics): void;

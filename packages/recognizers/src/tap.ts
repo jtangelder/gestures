@@ -17,6 +17,7 @@ import {
   isMouseBlocked,
   makeRecognizerId,
   pickByDevice,
+  surfaceCenter,
 } from './shared.js';
 
 export interface TapBounds {
@@ -137,11 +138,12 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         if (frame.action === 'tap' && cfg.acceptSemantic !== false) {
           if (targetTaps !== 1) return fail(ctx);
           reset(ctx);
+          const center = surfaceCenter(ctx.metrics);
           return {
             state: 'ended',
             payload: {
-              x: frame.x ?? (ctx.metrics.originX ?? 0) + ctx.metrics.width * 0.5,
-              y: frame.y ?? (ctx.metrics.originY ?? 0) + ctx.metrics.height * 0.5,
+              x: frame.x ?? center.x,
+              y: frame.y ?? center.y,
               taps: 1,
               pointers: 1,
               deviceKind: 'semantic',

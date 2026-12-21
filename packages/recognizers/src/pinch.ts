@@ -12,7 +12,7 @@ import type {
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { isDirectFrameTrusted, makeRecognizerId } from './shared.js';
+import { isDirectFrameTrusted, makeRecognizerId, surfaceCenter } from './shared.js';
 
 export interface PinchPayload {
   readonly scale: number;
@@ -150,13 +150,14 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
             semanticScale *= factor;
             emittedScale *= factor;
           }
+          const center = surfaceCenter(ctx.metrics);
           return {
             state: 'changed',
             payload: makePayload(
               lastScale,
               factor,
-              frame.x ?? (ctx.metrics.originX ?? 0) + ctx.metrics.width * 0.5,
-              frame.y ?? (ctx.metrics.originY ?? 0) + ctx.metrics.height * 0.5,
+              frame.x ?? center.x,
+              frame.y ?? center.y,
               0,
               0,
               'semantic',

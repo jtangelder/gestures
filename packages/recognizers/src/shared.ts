@@ -1,16 +1,36 @@
 import {
   asRecognizerId,
   MOD_CTRL,
+  type ContactEpoch,
   type DirectContact,
   type DirectContactFrame,
   type RecognizerId,
+  type SurfaceMetrics,
 } from '@gestures/core';
-import type { VelocityEngine } from '@gestures/core/velocity';
+import { VelocityEngine, type VelocityStrategy } from '@gestures/core/velocity';
 
 let seq = 0;
 
 export function makeRecognizerId(kind: string, explicit?: string): { readonly id: RecognizerId; readonly explicitId: boolean } {
   return { id: asRecognizerId(explicit ?? `${kind}#${++seq}`), explicitId: explicit !== undefined };
+}
+
+/** Creates a VelocityEngine preconfigured with the standard 80ms mouse lift-off gap. */
+export function createVelocityEngine(strategy?: VelocityStrategy): VelocityEngine {
+  return new VelocityEngine({ ...(strategy ? { strategy } : {}), mouseLiftGapMs: 80 });
+}
+
+/** Returns the viewport center point of a surface from its cached metrics (fallback focal point for semantic frames). */
+export function surfaceCenter(metrics: SurfaceMetrics): { readonly x: number; readonly y: number } {
+  return {
+    x: (metrics.originX ?? 0) + metrics.width * 0.5,
+    y: (metrics.originY ?? 0) + metrics.height * 0.5,
+  };
+}
+
+/** Returns true when a tracked contact epoch appears in `frame.changed` or is no longer present in `frame.active`. */
+export function isTrackedContactEnded(frame: DirectContactFrame, epoch: ContactEpoch | undefined): boolean {
+  return frame.changed.some((c) => c.epoch === epoch) || !frame.active.some((c) => c.epoch === epoch);
 }
 
 export function centroidOf(contacts: readonly DirectContact[]): { readonly x: number; readonly y: number } {

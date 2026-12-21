@@ -1,5 +1,12 @@
 import { mergePolicies, type SurfacePolicyRequirements } from '@gestures/core';
 import {
+  applyOrRestoreProp,
+  setRootSelectionLock,
+  type RootLockHolder,
+  type SavedProp,
+} from './policy-root-lock.js';
+import { syncTouchScrollGuard, type TouchGuardState, type TouchPointSnap } from './policy-touch-guard.js';
+import {
   bindPageVisibilityCancel,
   eventOrigin,
   getElementState,
@@ -26,8 +33,6 @@ export interface PolicyLease {
   release(): void;
 }
 
-type SavedProp = readonly [value: string, priority: string];
-
 interface LeaseEntry {
   req: SurfacePolicyRequirements;
   mode: TouchActionMode;
@@ -35,24 +40,13 @@ interface LeaseEntry {
   active: boolean;
 }
 
-interface RootLockState {
-  readonly holders: Set<PolicyStack>;
-  readonly saved: Map<string, SavedProp>;
-  ac: AbortController;
-}
-
-interface TouchPointSnap {
-  readonly x: number;
-  readonly y: number;
-  readonly t: number;
-}
-
-interface PolicyStack {
+interface PolicyStack extends RootLockHolder, TouchGuardState {
   readonly saved: Map<string, SavedProp>;
   readonly leases: Set<LeaseEntry>;
   readonly listenersAc: AbortController;
   mounted: boolean;
   touchActionRafId: number | null;
+  touchActionRafWin: Window | null;
   managedTouchAction: boolean;
   rootLockDoc: Document | null;
   suppressRightDragCtx: boolean;
@@ -82,91 +76,12 @@ const MANAGED_PROPS = [
   '-webkit-touch-callout',
   '-webkit-user-drag',
 ] as const;
-const ROOT_SELECT_PROPS = ['user-select', '-webkit-user-select'] as const;
 const POLICY_STACKS = /* @__PURE__ */ new WeakMap<StyleableElement, PolicyStack>();
-const ROOT_SELECTION_LOCKS = /* @__PURE__ */ new WeakMap<Document, RootLockState>();
 
 /** Detects WebKit engines (Safari / iOS WKWebView) via `-webkit-touch-callout`, which Blink and Gecko reject. */
 function isWebKitTouchEngine(win: Window | null | undefined): boolean {
   const cssObj = (win as (Window & { CSS?: typeof CSS }) | null)?.CSS ?? globalThis.CSS;
   return Boolean(cssObj?.supports?.('-webkit-touch-callout', 'none'));
-}
-
-/**
- * Applies a managed CSS property (skipping redundant writes), or restores its exact pre-attach value and !important priority.
- * Returns `true` when the DOM inline style actually changed.
- */
-function applyOrRestoreProp(
-  style: CSSStyleDeclaration,
-  saved: Map<string, SavedProp>,
-  prop: string,
-  value: string,
-): boolean {
-  const original = saved.get(prop);
-  const nextVal = value || (original?.[0] ?? '');
-  const nextPrio = value ? '' : (original?.[1] ?? '');
-  if (style.getPropertyValue(prop) === nextVal && style.getPropertyPriority(prop) === nextPrio) return false;
-  if (nextVal) style.setProperty(prop, nextVal, nextPrio);
-  else style.removeProperty(prop);
-  return true;
-}
-
-/**
- * Per-Document root selection lock on `document.documentElement`:
- * tracks active PolicyStack holders in a Set so off-surface drags never highlight sibling text,
- * and fail-safe release on blur/pagehide/hide clears every holder cleanly without stale ref-count drift.
- */
-function setRootSelectionLock(doc: Document | null | undefined, holder: PolicyStack, acquire: boolean): void {
-  if (!doc || !doc.documentElement) return;
-  const root = doc.documentElement;
-  let state = ROOT_SELECTION_LOCKS.get(doc);
-
-  if (acquire) {
-    if (!state) {
-      const style = root.style;
-      const ac = new AbortController();
-      const saved = new Map<string, SavedProp>();
-      // Read ALL aliased properties before writing any (in Chromium, -webkit-user-select reflects user-select)
-      for (const prop of ROOT_SELECT_PROPS) {
-        saved.set(prop, [style.getPropertyValue(prop), style.getPropertyPriority(prop)]);
-      }
-      for (const prop of ROOT_SELECT_PROPS) {
-        style.setProperty(prop, 'none');
-      }
-      state = { holders: new Set(), saved, ac };
-      ROOT_SELECTION_LOCKS.set(doc, state);
-
-      doc.addEventListener(
-        'selectstart',
-        (ev) => {
-          if (!isEditableElement(eventOrigin(ev)) && ev.cancelable) ev.preventDefault();
-        },
-        { signal: ac.signal },
-      );
-
-      // Fail-safe release if window loses focus mid-drag so document never stays locked unselectable
-      const forceRelease = () => {
-        const cur = ROOT_SELECTION_LOCKS.get(doc);
-        if (!cur) return;
-        for (const h of cur.holders) h.rootLockDoc = null;
-        cur.holders.clear();
-        releaseRootLock(doc, cur);
-      };
-      bindPageVisibilityCancel(doc, forceRelease, ac.signal);
-    }
-    state.holders.add(holder);
-  } else if (state) {
-    state.holders.delete(holder);
-    if (state.holders.size === 0) releaseRootLock(doc, state);
-  }
-}
-
-function releaseRootLock(doc: Document, state: RootLockState): void {
-  state.ac.abort();
-  ROOT_SELECTION_LOCKS.delete(doc);
-  const style = doc.documentElement?.style;
-  if (!style) return;
-  for (const prop of ROOT_SELECT_PROPS) applyOrRestoreProp(style, state.saved, prop, '');
 }
 
 /** Binds non-scroll policy listeners once per PolicyStack under a single AbortSignal, gated by live stack flags. */
@@ -290,122 +205,12 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
   el.addEventListener('pointerup', onSideUp, opts);
 }
 
-/**
- * Conditional non-passive touch guard for `touchActionMode: 'pan-y' | 'pan-x'`:
- * keeps native 1-finger scrolling untouched when idle, while calling `preventDefault()` ONLY when
- * 2+ fingers land (pinch/rotate/2F-pan), a continuous gesture is active (e.g. `hold -> pan`),
- * or a rapid Tap #2 moves vertically (e.g. `quickScale`), with zero hot-path layout reads.
- */
-function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled: boolean): void {
-  if (!enabled) {
-    if (stack.touchGuardAc) {
-      stack.touchGuardAc.abort();
-      stack.touchGuardAc = null;
-    }
-    stack.touchLock = false;
-    stack.tap1Down = null;
-    stack.lastTapEnd = null;
-    return;
-  }
-  if (stack.touchGuardAc) return;
-  const ac = new AbortController();
-  stack.touchGuardAc = ac;
-  const nonPassive: AddEventListenerOptions = { passive: false, signal: ac.signal };
-  const passive: AddEventListenerOptions = { passive: true, signal: ac.signal };
-
-  el.addEventListener(
-    'touchstart',
-    (raw) => {
-      const ev = raw as TouchEvent;
-      if (isEditableElement(eventOrigin(ev))) return;
-      const touches = ev.touches;
-      if (touches.length >= 2 && stack.touchNeedMultiLock) {
-        stack.touchLock = true;
-        stack.tap1Down = null;
-        stack.lastTapEnd = null;
-        if (ev.cancelable) ev.preventDefault();
-        return;
-      }
-      if (touches.length === 1) {
-        const pt = touches[0];
-        if (!pt) return;
-        const prev = stack.lastTapEnd;
-        if (
-          stack.touchNeedTap2Lock &&
-          prev &&
-          ev.timeStamp - prev.t <= 300 &&
-          (Number.isNaN(prev.x) || Math.hypot(pt.clientX - prev.x, pt.clientY - prev.y) <= 80)
-        ) {
-          // Arm move-only lock for tap-and-a-half (quickScale) without breaking double-tap clicks/focus
-          stack.touchLock = true;
-          stack.tap1Down = null;
-          stack.lastTapEnd = null;
-        } else {
-          stack.touchLock = false;
-          stack.lastTapEnd = null;
-          stack.tap1Down = { x: pt.clientX, y: pt.clientY, t: ev.timeStamp };
-        }
-      }
-    },
-    nonPassive,
-  );
-
-  el.addEventListener(
-    'touchmove',
-    (raw) => {
-      const ev = raw as TouchEvent;
-      if (isEditableElement(eventOrigin(ev))) return;
-      const touches = ev.touches;
-      if (stack.tap1Down && touches.length === 1) {
-        const pt = touches[0];
-        if (pt && Math.hypot(pt.clientX - stack.tap1Down.x, pt.clientY - stack.tap1Down.y) > 12) {
-          stack.tap1Down = null;
-        }
-      }
-      if (touches.length >= 2 && stack.touchNeedMultiLock) {
-        stack.touchLock = true;
-      }
-      if ((stack.touchLock || stack.anyActive) && ev.cancelable) {
-        ev.preventDefault();
-      }
-    },
-    nonPassive,
-  );
-
-  el.addEventListener(
-    'touchend',
-    (raw) => {
-      const ev = raw as TouchEvent;
-      if (ev.touches.length === 0) {
-        if (stack.tap1Down && !stack.anyActive && !stack.touchLock && ev.timeStamp - stack.tap1Down.t <= 300) {
-          stack.lastTapEnd = { x: stack.tap1Down.x, y: stack.tap1Down.y, t: ev.timeStamp };
-        }
-        stack.tap1Down = null;
-        stack.touchLock = false;
-      }
-    },
-    passive,
-  );
-
-  el.addEventListener(
-    'touchcancel',
-    (raw) => {
-      const ev = raw as TouchEvent;
-      if (ev.touches.length === 0) {
-        stack.tap1Down = null;
-        stack.lastTapEnd = null;
-        stack.touchLock = false;
-      }
-    },
-    passive,
-  );
-}
-
 function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   // Restore every managed inline property and priority once the final lease releases
   if (stack.touchActionRafId !== null) {
-    el.ownerDocument?.defaultView?.cancelAnimationFrame?.(stack.touchActionRafId);
+    (stack.touchActionRafWin ?? el.ownerDocument?.defaultView)?.cancelAnimationFrame?.(stack.touchActionRafId);
     stack.touchActionRafId = null;
+    stack.touchActionRafWin = null;
   }
   if (stack.rightDragTimer !== null) {
     clearTimeout(stack.rightDragTimer);
@@ -513,8 +318,10 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   if (taChanged && stack.mounted && stack.touchActionRafId === null) {
     const win = el.ownerDocument?.defaultView;
     if (win && typeof win.requestAnimationFrame === 'function' && isWebKitTouchEngine(win)) {
+      stack.touchActionRafWin = win;
       stack.touchActionRafId = win.requestAnimationFrame(() => {
         stack.touchActionRafId = null;
+        stack.touchActionRafWin = null;
       });
     }
   }
@@ -596,6 +403,7 @@ export function applySurfacePolicy(
       listenersAc: new AbortController(),
       mounted: false,
       touchActionRafId: null,
+      touchActionRafWin: null,
       managedTouchAction: false,
       rootLockDoc: null,
       suppressRightDragCtx: false,

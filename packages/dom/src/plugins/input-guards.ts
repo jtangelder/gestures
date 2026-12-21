@@ -4,21 +4,20 @@ import { tagPlugin } from '../plugin-util.js';
 import {
   bindPageVisibilityCancel,
   eventOrigin,
-  flatParent,
+  flatContains,
   isEditableElement,
 } from '../sensor-state.js';
 
 const IME_POST_GUARD_MS = 100;
 
-function flatContains(container: Element, node: Node | null): boolean {
-  if (!node) return false;
-  if (container === node || container.contains(node)) return true;
-  let cur: Element | null = node.nodeType === 1 ? (node as Element) : node.parentElement;
-  while (cur) {
-    if (cur === container) return true;
-    cur = flatParent(cur);
+/** Safely checks CSS Selectors L4 `:modal` (throws SyntaxError on Chrome/Firefox 90-104 and Safari 15.0-15.5). */
+function isModalDialog(el: Element): boolean {
+  try {
+    return Boolean(el.matches?.(':modal'));
+  } catch {
+    // Baseline browsers without CSS Selectors L4 `:modal` support throw SyntaxError
+    return false;
   }
-  return false;
 }
 
 interface SharedInputGuards {
@@ -105,7 +104,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
           const wasTracked = idx >= 0;
           if (wasTracked) openDialogs.splice(idx, 1);
           const newState = (event as Event & { readonly newState?: string }).newState;
-          const isModal = Boolean(el.matches?.(':modal'));
+          const isModal = isModalDialog(el);
           if (isModal && (newState === 'open' || newState === undefined)) {
             openDialogs.push(el);
             onEnvironmentChange(event);
@@ -152,14 +151,18 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       try {
         // Fast-path live HTMLCollection tag lookup to avoid full `querySelectorAll('dialog:modal')` scan when no <dialog> exists
         if (typeof doc.getElementsByTagName === 'function' && doc.getElementsByTagName('dialog').length === 0) {
+          openDialogs.length = 0;
           return false;
         }
         const modals = doc.querySelectorAll('dialog:modal');
-        if (!modals.length) return false;
+        if (!modals.length) {
+          openDialogs.length = 0;
+          return false;
+        }
         // Prefer tracked top-layer open order over DOM tree order for stacked modals
         for (let i = openDialogs.length - 1; i >= 0; i--) {
           const d = openDialogs[i] as Element;
-          if (!d.isConnected || !d.matches?.(':modal')) openDialogs.splice(i, 1);
+          if (!d.isConnected || !isModalDialog(d)) openDialogs.splice(i, 1);
         }
         // Sync any modal opened synchronously on this tick before its async `toggle` event fires
         for (let i = 0; i < modals.length; i++) {

@@ -16,9 +16,9 @@ import type {
   VelocityEstimate,
   VelocityStrategy,
 } from '@gestures/core';
-import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
 import {
   centroidOf,
+  createVelocityEngine,
   defaultSlop,
   feedVelocity,
   isDirectFrameTrusted,
@@ -92,9 +92,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   const { id, explicitId } = makeRecognizerId('pan', options.id);
   let cfg: PanOptions = { ...options };
   // Chromium Aura/Android uses an 80ms UP stop tolerance for mouse (button-release micro-pause) vs 40ms for touch
-  const makeVel = (strategy?: VelocityStrategy) =>
-    new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
-  let velocity = makeVel(cfg.velocityStrategy);
+  let velocity = createVelocityEngine(cfg.velocityStrategy);
 
   let epochs: number[] = [];
   let anchorX = 0;
@@ -517,7 +515,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     },
     updateOptions(next) {
       const nextCfg: PanOptions = { ...(next as PanOptions) };
-      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) velocity = makeVel(nextCfg.velocityStrategy);
+      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) velocity = createVelocityEngine(nextCfg.velocityStrategy);
       cfg = nextCfg;
     },
     shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {

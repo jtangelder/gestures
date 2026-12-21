@@ -135,29 +135,15 @@ function hasInlineTouchAncestor(el: Element): boolean {
   return false;
 }
 
-/**
- * Audits a gesture surface element for WCAG 2.2 SC 2.5.8 target size, keyboard/ARIA accessibility,
- * CSS touch-action/selection/viewport pitfalls, and stylus handwriting conflicts.
- */
-export function auditSurface(el: Element): SurfaceWarning[] {
-  const warnings: SurfaceWarning[] = [];
-  const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-  if (rect && (rect.width > 0 || rect.height > 0) && (rect.width < 24 || rect.height < 24)) {
-    warnings.push({
-      code: 'TARGET_TOO_SMALL',
-      severity: 'warn',
-      message: `WCAG 2.2 SC 2.5.8: target size ${Math.round(rect.width)}x${Math.round(rect.height)}px is below the 24x24px minimum.`,
-    });
-  }
-
-  const win = el.ownerDocument?.defaultView ?? null;
-  const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
-  const style = 'style' in el ? (el as HTMLElement).style : null;
-  const inlineTa = style ? style.getPropertyValue('touch-action') : '';
-  const ta = (inlineTa || cs?.touchAction || '').trim();
-  const tag = el.localName.toLowerCase();
-  const textEditable = isTextEditableTarget(el);
-
+function auditTouchActionAndLayout(
+  el: Element,
+  style: CSSStyleDeclaration | null,
+  cs: CSSStyleDeclaration | null,
+  ta: string,
+  tag: string,
+  textEditable: boolean,
+  warnings: SurfaceWarning[],
+): void {
   if (DIRECTIONAL_RE.test(ta)) {
     warnings.push({
       code: 'TOUCH_ACTION_DIRECTIONAL_TRAP',
@@ -184,12 +170,7 @@ export function auditSurface(el: Element): SurfaceWarning[] {
   }
 
   // overflow: hidden + touch-action: none blocks VoiceOver 3-finger scroll & TalkBack ACTION_SCROLL
-  if (
-    ta === 'none' &&
-    (ovX === 'hidden' || ovY === 'hidden') &&
-    tag !== 'canvas' &&
-    !el.hasAttribute('aria-controls')
-  ) {
+  if (ta === 'none' && (ovX === 'hidden' || ovY === 'hidden') && tag !== 'canvas' && !el.hasAttribute('aria-controls')) {
     warnings.push({
       code: 'OVERFLOW_HIDDEN_SCROLL_TRAP',
       severity: 'warn',
@@ -203,9 +184,7 @@ export function auditSurface(el: Element): SurfaceWarning[] {
   if (
     ta &&
     ta !== 'auto' &&
-    (isInnerSvg ||
-      IGNORED_TABLE_DISPLAYS.has(display) ||
-      (display === 'inline' && !REPLACED_INLINE_TAGS.has(tag)))
+    (isInnerSvg || IGNORED_TABLE_DISPLAYS.has(display) || (display === 'inline' && !REPLACED_INLINE_TAGS.has(tag)))
   ) {
     warnings.push({
       code: 'TOUCH_ACTION_IGNORED_DISPLAY',
@@ -233,6 +212,23 @@ export function auditSurface(el: Element): SurfaceWarning[] {
     });
   }
 
+  // Canvas surfaces without touch-action: none risk OS handwriting / Scribble hijack
+  if (tag === 'canvas' && ta !== 'none') {
+    warnings.push({
+      code: 'CANVAS_STYLUS_HANDWRITING_TRAP',
+      severity: 'warn',
+      message: 'Set touch-action: none on inking <canvas> surfaces to prevent Android Stylus Handwriting / Windows Ink hijack.',
+    });
+  }
+}
+
+function auditViewportAndSelection(
+  el: Element,
+  style: CSSStyleDeclaration | null,
+  cs: CSSStyleDeclaration | null,
+  textEditable: boolean,
+  warnings: SurfaceWarning[],
+): void {
   // Dynamic viewport units (dvh/dvb/dv*) thrash layout mid-drag as URL bars / keyboards animate
   const cssText = `${style?.cssText ?? ''} ${el.getAttribute('style') ?? ''}`;
   if (DYNAMIC_VP_RE.test(cssText)) {
@@ -278,7 +274,9 @@ export function auditSurface(el: Element): SurfaceWarning[] {
       message: 'Never set user-select: none on text-editable fields; it breaks caret placement and text selection.',
     });
   }
+}
 
+function auditAccessibility(el: Element, tag: string, textEditable: boolean, warnings: SurfaceWarning[]): void {
   // Inline touch handlers on ancestors kill WebKit VoiceOver fallback click
   if (hasInlineTouchAncestor(el)) {
     warnings.push({
@@ -294,15 +292,6 @@ export function auditSurface(el: Element): SurfaceWarning[] {
       code: 'ARIA_ACTIONS_NO_ANDROID_FALLBACK',
       severity: 'warn',
       message: 'aria-actions is disabled on Chrome for Android; render focusable fallback action buttons.',
-    });
-  }
-
-  // Canvas surfaces without touch-action: none risk OS handwriting / Scribble hijack
-  if (tag === 'canvas' && ta !== 'none') {
-    warnings.push({
-      code: 'CANVAS_STYLUS_HANDWRITING_TRAP',
-      severity: 'warn',
-      message: 'Set touch-action: none on inking <canvas> surfaces to prevent Android Stylus Handwriting / Windows Ink hijack.',
     });
   }
 
@@ -343,6 +332,34 @@ export function auditSurface(el: Element): SurfaceWarning[] {
       message: 'Custom role="slider" requires aria-valuenow, aria-valuemin, and aria-valuemax for VoiceOver/TalkBack adjustability.',
     });
   }
+}
+
+/**
+ * Audits a DOM gesture surface for WCAG 2.2 AA operability, ARIA/focus completeness,
+ * CSS touch-action/selection/viewport pitfalls, and stylus handwriting conflicts.
+ */
+export function auditSurface(el: Element): SurfaceWarning[] {
+  const warnings: SurfaceWarning[] = [];
+  const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+  if (rect && (rect.width > 0 || rect.height > 0) && (rect.width < 24 || rect.height < 24)) {
+    warnings.push({
+      code: 'TARGET_TOO_SMALL',
+      severity: 'warn',
+      message: `WCAG 2.2 SC 2.5.8: target size ${Math.round(rect.width)}x${Math.round(rect.height)}px is below the 24x24px minimum.`,
+    });
+  }
+
+  const win = el.ownerDocument?.defaultView ?? null;
+  const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(el) : null;
+  const style = 'style' in el ? (el as HTMLElement).style : null;
+  const inlineTa = style ? style.getPropertyValue('touch-action') : '';
+  const ta = (inlineTa || cs?.touchAction || '').trim();
+  const tag = el.localName.toLowerCase();
+  const textEditable = isTextEditableTarget(el);
+
+  auditTouchActionAndLayout(el, style, cs, ta, tag, textEditable, warnings);
+  auditViewportAndSelection(el, style, cs, textEditable, warnings);
+  auditAccessibility(el, tag, textEditable, warnings);
 
   return warnings;
 }

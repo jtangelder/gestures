@@ -9,7 +9,7 @@ import type {
   RecognizerResult,
   TimerId,
 } from '@gestures/core';
-import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId, pickByDevice } from './shared.js';
+import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, isTrackedContactEnded, makeRecognizerId, pickByDevice } from './shared.js';
 
 export interface QuickScalePayload {
   readonly scale: number;
@@ -227,15 +227,12 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           ctx.requestCapture(pt.epoch);
           return emitScale('began');
         }
-        if (stage === 'scaling') return emitScale('changed');
-        return { state: 'possible' };
+        return emitScale('changed');
       }
 
       if (frame.phase === 'up') {
         if (stage === 'idle' || stage === 'await-tap2') return holdState();
-        const liftedTracked =
-          frame.changed.some((c) => c.epoch === trackedEpoch) || !frame.active.some((c) => c.epoch === trackedEpoch);
-        if (!liftedTracked) return holdState();
+        if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (stage === 'tap1-down') {
           clearTimer(ctx);
@@ -259,22 +256,19 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           reset(ctx);
           return { state: 'failed' };
         }
-        if (stage === 'scaling') {
-          const payload: QuickScalePayload = {
-            scale: lastScale,
-            deltaScale: 1,
-            focalX,
-            focalY,
-            deltaY: 0,
-            totalY: lastTotalY,
-            modifiers: frame.modifiers,
-            timeStamp: frame.timeStamp,
-            isTrusted: streamTrusted,
-          };
-          reset(ctx);
-          return { state: 'ended', payload };
-        }
-        return { state: 'idle' };
+        const payload: QuickScalePayload = {
+          scale: lastScale,
+          deltaScale: 1,
+          focalX,
+          focalY,
+          deltaY: 0,
+          totalY: lastTotalY,
+          modifiers: frame.modifiers,
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted,
+        };
+        reset(ctx);
+        return { state: 'ended', payload };
       }
 
       if (frame.phase === 'cancel') {

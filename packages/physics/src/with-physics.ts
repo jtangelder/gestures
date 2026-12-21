@@ -25,6 +25,7 @@ export interface PhysicsRecognizerLike {
   onTimer?(timerId: never, now: number, ctx: never): unknown;
   onActivate?(seed: never, ctx: never): void;
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
+  onMetricsChange?(metrics: { readonly reducedMotion?: boolean }): void;
   onCancel(reason: never, ctx: never): void;
   reset(): void;
   onDispose?(): void;
@@ -243,6 +244,10 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           ensureTransformStateSync(next);
         }
       },
+      onMetricsChange(metrics) {
+        syncReducedMotion(undefined, { metrics });
+        inner.onMetricsChange?.(metrics);
+      },
       onFrame(frame, ctx) {
         const ts = (frame as { readonly timeStamp?: number } | null | undefined)?.timeStamp;
         if (typeof ts === 'number' && Number.isFinite(ts)) lastFrameTime = ts;
@@ -273,10 +278,20 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
     };
   };
 
-  const wrapNode = <T extends PhysicsGestureNodeLike>(cur: T): T =>
-    isCombinatorNode(cur)
-      ? ({ ...cur, children: cur.children.map((child) => wrapNode(child)) } as T)
-      : (wrapLeaf(cur) as T);
+  // Mirror @gestures/core's mapGestureTree DFS cycle guard while keeping @gestures/physics standalone
+  const visiting = new Set<PhysicsCombinatorLike>();
+  const wrapNode = <T extends PhysicsGestureNodeLike>(cur: T): T => {
+    if (!isCombinatorNode(cur)) return wrapLeaf(cur) as T;
+    if (visiting.has(cur)) {
+      throw new Error(`Cycle detected in gesture combinator graph at "${cur.combinator}"`);
+    }
+    visiting.add(cur);
+    try {
+      return { ...cur, children: cur.children.map((child) => wrapNode(child)) } as T;
+    } finally {
+      visiting.delete(cur);
+    }
+  };
 
   return wrapNode(node);
 }

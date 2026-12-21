@@ -2,6 +2,21 @@ import { compileGestureTree, type CompiledGesturePlan } from './algebra.js';
 import { createRuntimeClock, type ClockScheduler } from './clock.js';
 import { projectLogicalAxes } from './geometry.js';
 import {
+  allTrusted,
+  hasBlockerState,
+  hasEnded,
+  isCompetingSlots,
+  isDone,
+  isLive,
+  isPeerBlockedSlot,
+  isPendingOrLive,
+  isPossible,
+  isSameTopologyPlan,
+  isTerminal,
+  isWinning,
+  type QueuedEvent,
+} from './session-arbitration.js';
+import {
   mergePolicies,
   type CancelReason,
   type ContactEpoch,
@@ -98,26 +113,6 @@ const CALLBACK_KEYS: readonly CallbackKey[] = [
   'onRequestCapture',
   'onPolicyChange',
 ];
-
-/** Queued emission recorded while a recognizer waits for a higher-priority exclusive() sibling to settle. */
-type QueuedEvent = [state: GestureEmitState, payload: unknown, timeStamp: number, isTrusted: boolean];
-
-const isLive = (state: RecognizerState | undefined): boolean => state === 'began' || state === 'changed';
-const isWinning = (state: RecognizerState | undefined): state is GestureEmitState => isLive(state) || state === 'ended';
-const isPossible = (state: RecognizerState | undefined): boolean => state === 'possible';
-const isPendingOrLive = (state: RecognizerState | undefined): boolean => isPossible(state) || isLive(state);
-const isTerminal = (state: RecognizerState | undefined): state is 'failed' | 'cancelled' =>
-  state === 'failed' || state === 'cancelled';
-const isDone = (state: RecognizerState | undefined): boolean => state === 'ended' || isTerminal(state);
-const hasEnded = (queue: readonly QueuedEvent[] | undefined): boolean => Boolean(queue?.some((ev) => ev[0] === 'ended'));
-
-const allTrusted = (list: readonly DirectContact[]): boolean => list.every((c) => c.isTrusted);
-
-const sameAdjacency = (a: readonly ReadonlySet<number>[], b: readonly ReadonlySet<number>[]): boolean =>
-  a.every((set, i) => {
-    const other = b[i] as ReadonlySet<number>;
-    return set.size === other.size && [...set].every((v) => other.has(v));
-  });
 
 let sessionSurfaceSeq = 0;
 
@@ -465,27 +460,12 @@ export class GestureSession {
     return this.#leaves[slot]?.config?.['enabled'] !== false;
   }
 
-  #hasSequenceAncestor(node: number, target: number): boolean {
-    for (const pred of this.#sequencePredecessors[node] as ReadonlySet<number>) {
-      if (pred === target || this.#hasSequenceAncestor(pred, target)) return true;
-    }
-    return false;
-  }
-
   #isCompeting(a: number, b: number): boolean {
-    return (
-      a !== b &&
-      !(this.#simultaneousWith[a] as ReadonlySet<number>).has(b) &&
-      !this.#hasSequenceAncestor(a, b) &&
-      !this.#hasSequenceAncestor(b, a)
-    );
+    return isCompetingSlots(this.#simultaneousWith, this.#sequencePredecessors, a, b);
   }
 
   #hasBlocker(slot: number, predicate: (state: RecognizerState | undefined) => boolean): boolean {
-    for (const blockerSlot of this.#blockedBy[slot] as ReadonlySet<number>) {
-      if (predicate(this.#states[blockerSlot])) return true;
-    }
-    return false;
+    return hasBlockerState(this.#blockedBy, this.#states, slot, predicate);
   }
 
   #canRunSlot(slot: number, allowDone?: boolean): boolean {
@@ -502,31 +482,27 @@ export class GestureSession {
     contactCount: number,
     matchPeer: (state: RecognizerState | undefined) => boolean,
   ): boolean {
-    const minContacts = this.#minContactsOf(slot);
-    return this.#states.some(
-      (peerState, peerSlot) =>
-        matchPeer(peerState) &&
-        this.#isCompeting(slot, peerSlot) &&
-        (minContacts < 2 ||
-          contactCount < minContacts ||
-          this.#minContactsOf(peerSlot) >= minContacts ||
-          (this.#blockedBy[slot] as ReadonlySet<number>).has(peerSlot)),
+    return isPeerBlockedSlot(
+      this.#simultaneousWith,
+      this.#sequencePredecessors,
+      this.#blockedBy,
+      this.#states,
+      this.#leafMinContacts,
+      slot,
+      contactCount,
+      matchPeer,
     );
   }
 
   #isSameTopology(nextPlan: CompiledGesturePlan): boolean {
-    return (
-      nextPlan.leaves.length === this.#leaves.length &&
-      sameAdjacency(this.#simultaneousWith, nextPlan.simultaneousWith) &&
-      sameAdjacency(this.#blockedBy, nextPlan.blockedBy) &&
-      sameAdjacency(this.#sequencePredecessors, nextPlan.sequencePredecessors) &&
-      this.#leaves.every((existing, i) => {
-        const incoming = nextPlan.leaves[i] as Recognizer<unknown>;
-        const matchesIdentity =
-          existing.id === incoming.id || (!existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind);
-        const supportsInPlaceUpdate = existing === incoming || Boolean(existing.updateOptions && incoming.config);
-        return matchesIdentity && supportsInPlaceUpdate;
-      })
+    return isSameTopologyPlan(
+      {
+        leaves: this.#leaves,
+        simultaneousWith: this.#simultaneousWith,
+        blockedBy: this.#blockedBy,
+        sequencePredecessors: this.#sequencePredecessors,
+      },
+      nextPlan,
     );
   }
 

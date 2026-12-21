@@ -294,6 +294,136 @@ function wrapPalmGuardLeaf<TPayload>(
     state: isLive(innerState) ? 'unchanged' : innerState === 'possible' || buffered.length > 0 ? 'possible' : 'idle',
   });
 
+  const makeCancelFrame = (
+    frame: DirectContactFrame,
+    active: readonly DirectContact[],
+    changed: readonly DirectContact[],
+  ): DirectContactFrame => ({
+    ...frame,
+    phase: 'cancel',
+    cancelReason: 'platform-cancel',
+    active,
+    changed,
+    coalesced: changed,
+  });
+
+  const clearInternalState = (ctx?: RecognizerContext) => {
+    clearDefer(ctx);
+    deferredInnerTimers = [];
+    passedEpochs.clear();
+    innerState = 'idle';
+    guard.resetActive();
+  };
+
+  const handleFilteredNull = (
+    frame: DirectContactFrame,
+    ctx: RecognizerContext,
+    preemptTimerRes?: RecognizerResult<TPayload>,
+  ): RecognizerResult<TPayload> => {
+    const validCount = guard.countValidTouches(frame.active);
+    const survivors = frame.active.filter((c) => !guard.isPalm(c, frame.timeStamp, validCount));
+    if (survivors.length > 0) {
+      const rejectedPassed = frame.changed.filter((c) => passedEpochs.has(c.epoch));
+      if (rejectedPassed.length > 0) {
+        for (const c of rejectedPassed) passedEpochs.delete(c.epoch);
+        return track(inner.onFrame(makeCancelFrame(frame, survivors, rejectedPassed), ctx));
+      }
+      return preemptTimerRes ?? holdCurrentState();
+    }
+
+    const touchedKnown =
+      frame.changed.some((c) => passedEpochs.has(c.epoch)) || frame.active.some((c) => passedEpochs.has(c.epoch));
+    const touchedBuffered =
+      buffered.length > 0 &&
+      buffered.some((bf) =>
+        bf.active.some(
+          (c) => frame.changed.some((ch) => ch.epoch === c.epoch) || frame.active.some((ac) => ac.epoch === c.epoch),
+        ),
+      );
+    if (buffered.length > 0 && (touchedBuffered || touchedKnown || frame.phase === 'cancel' || frame.active.length === 0)) {
+      clearDefer(ctx);
+      if (touchedKnown) passedEpochs.clear();
+      const fallback: RecognizerResult<TPayload> =
+        touchedKnown || (touchedBuffered && innerState === 'idle') ? { state: 'failed' } : holdCurrentState();
+      return drainDeferredTimers(ctx, fallback);
+    }
+    if (isLive(innerState)) {
+      innerState = 'idle';
+      passedEpochs.clear();
+      inner.onCancel('platform-cancel', ctx);
+      return { state: 'cancelled', cancelReason: 'platform-cancel' };
+    }
+    if (innerState === 'possible' && touchedKnown) {
+      innerState = 'idle';
+      passedEpochs.clear();
+      inner.onCancel('platform-cancel', ctx);
+      return { state: 'failed' };
+    }
+    return preemptTimerRes ?? holdCurrentState();
+  };
+
+  // Detect previously forwarded contacts stripped out of a non-null filtered frame (e.g. pen landing during an
+  // active touch gesture, or a 2nd finger flattening into a palm in a batched multi-finger move).
+  const handleStrippedPassed = (
+    frame: DirectContactFrame,
+    filtered: DirectContactFrame,
+    ctx: RecognizerContext,
+  ): RecognizerResult<TPayload> | null => {
+    if (passedEpochs.size === 0) return null;
+    const filteredActiveEpochs = new Set(filtered.active.map((c) => c.epoch));
+    const strippedPassed = frame.active.filter(
+      (c) => passedEpochs.has(c.epoch) && !filteredActiveEpochs.has(c.epoch),
+    );
+    if (strippedPassed.length === 0) return null;
+    for (const c of strippedPassed) passedEpochs.delete(c.epoch);
+    if (!isLive(innerState) && innerState !== 'possible') return null;
+
+    const survivingPassed = filtered.active.filter((c) => passedEpochs.has(c.epoch));
+    if (survivingPassed.length === 0) {
+      const wasLive = isLive(innerState);
+      innerState = 'idle';
+      passedEpochs.clear();
+      inner.onCancel('platform-cancel', ctx);
+      return wasLive ? { state: 'cancelled', cancelReason: 'platform-cancel' } : null;
+    }
+    const cancelRes = track(inner.onFrame(makeCancelFrame(frame, survivingPassed, strippedPassed), ctx));
+    if (cancelRes.state === 'cancelled' || cancelRes.state === 'failed') {
+      passedEpochs.clear();
+      return cancelRes;
+    }
+    return null;
+  };
+
+  const handleDeferral = (
+    filtered: DirectContactFrame,
+    ctx: RecognizerContext,
+  ): RecognizerResult<TPayload> | null => {
+    if (buffered.length > 0) {
+      if (filtered.phase === 'hover') return { state: 'possible' };
+      if (filtered.phase === 'cancel') {
+        clearDefer(ctx);
+        return drainDeferredTimers(ctx, holdCurrentState());
+      }
+      if (deferralMs === 0 || filtered.phase === 'up' || filtered.active.length >= 2) {
+        return flushBuffered(ctx, filtered);
+      }
+      buffered.push(filtered);
+      return { state: 'possible' };
+    }
+    if (
+      deferralMs > 0 &&
+      filtered.phase === 'down' &&
+      filtered.active.length === 1 &&
+      filtered.active[0]?.deviceKind === 'touch' &&
+      !isLive(innerState)
+    ) {
+      buffered.push(filtered);
+      deferTimer = ctx.scheduleTimer(deferralMs);
+      return { state: 'possible' };
+    }
+    return null;
+  };
+
   const wrapped: Recognizer<TPayload> = {
     ...inner,
     kind: `palm-guard:${inner.kind}`,
@@ -354,115 +484,13 @@ function wrapPalmGuardLeaf<TPayload>(
         }
 
         const filtered = guard.filterFrame(frame);
-        if (!filtered) {
-          const validCount = guard.countValidTouches(frame.active);
-          const survivors = frame.active.filter((c) => !guard.isPalm(c, frame.timeStamp, validCount));
-          if (survivors.length > 0) {
-            const rejectedPassed = frame.changed.filter((c) => passedEpochs.has(c.epoch));
-            if (rejectedPassed.length > 0) {
-              for (const c of rejectedPassed) passedEpochs.delete(c.epoch);
-              const cancelFrame: DirectContactFrame = {
-                ...frame,
-                phase: 'cancel',
-                cancelReason: 'platform-cancel',
-                active: survivors,
-                changed: rejectedPassed,
-                coalesced: rejectedPassed,
-              };
-              return track(inner.onFrame(cancelFrame, ctx));
-            }
-            return preemptTimerRes ?? holdCurrentState();
-          }
-          const touchedKnown =
-            frame.changed.some((c) => passedEpochs.has(c.epoch)) || frame.active.some((c) => passedEpochs.has(c.epoch));
-          const touchedBuffered =
-            buffered.length > 0 &&
-            buffered.some((bf) =>
-              bf.active.some(
-                (c) => frame.changed.some((ch) => ch.epoch === c.epoch) || frame.active.some((ac) => ac.epoch === c.epoch),
-              ),
-            );
-          if (buffered.length > 0 && (touchedBuffered || touchedKnown || frame.phase === 'cancel' || frame.active.length === 0)) {
-            clearDefer(ctx);
-            if (touchedKnown) passedEpochs.clear();
-            const fallback: RecognizerResult<TPayload> =
-              touchedKnown || (touchedBuffered && innerState === 'idle') ? { state: 'failed' } : holdCurrentState();
-            return drainDeferredTimers(ctx, fallback);
-          }
-          if (isLive(innerState)) {
-            innerState = 'idle';
-            passedEpochs.clear();
-            inner.onCancel('platform-cancel', ctx);
-            return { state: 'cancelled', cancelReason: 'platform-cancel' };
-          }
-          if (innerState === 'possible' && touchedKnown) {
-            innerState = 'idle';
-            passedEpochs.clear();
-            inner.onCancel('platform-cancel', ctx);
-            return { state: 'failed' };
-          }
-          return preemptTimerRes ?? holdCurrentState();
-        }
+        if (!filtered) return handleFilteredNull(frame, ctx, preemptTimerRes);
 
-        // Detect previously forwarded contacts stripped out of a non-null filtered frame (e.g. pen landing during an
-        // active touch gesture, or a 2nd finger flattening into a palm in a batched multi-finger move).
-        if (passedEpochs.size > 0) {
-          const filteredActiveEpochs = new Set(filtered.active.map((c) => c.epoch));
-          const strippedPassed = frame.active.filter(
-            (c) => passedEpochs.has(c.epoch) && !filteredActiveEpochs.has(c.epoch),
-          );
-          if (strippedPassed.length > 0) {
-            for (const c of strippedPassed) passedEpochs.delete(c.epoch);
-            if (isLive(innerState) || innerState === 'possible') {
-              const survivingPassed = filtered.active.filter((c) => passedEpochs.has(c.epoch));
-              if (survivingPassed.length === 0) {
-                const wasLive = isLive(innerState);
-                innerState = 'idle';
-                passedEpochs.clear();
-                inner.onCancel('platform-cancel', ctx);
-                if (wasLive) return { state: 'cancelled', cancelReason: 'platform-cancel' };
-              } else {
-                const cancelFrame: DirectContactFrame = {
-                  ...frame,
-                  phase: 'cancel',
-                  cancelReason: 'platform-cancel',
-                  active: survivingPassed,
-                  changed: strippedPassed,
-                  coalesced: strippedPassed,
-                };
-                const cancelRes = track(inner.onFrame(cancelFrame, ctx));
-                if (cancelRes.state === 'cancelled' || cancelRes.state === 'failed') {
-                  passedEpochs.clear();
-                  return cancelRes;
-                }
-              }
-            }
-          }
-        }
+        const strippedRes = handleStrippedPassed(frame, filtered, ctx);
+        if (strippedRes) return strippedRes;
 
-        if (buffered.length > 0) {
-          if (filtered.phase === 'hover') return { state: 'possible' };
-          if (filtered.phase === 'cancel') {
-            clearDefer(ctx);
-            return drainDeferredTimers(ctx, holdCurrentState());
-          }
-          if (deferralMs === 0 || filtered.phase === 'up' || filtered.active.length >= 2) {
-            return flushBuffered(ctx, filtered);
-          }
-          buffered.push(filtered);
-          return { state: 'possible' };
-        }
-        if (
-          deferralMs > 0 &&
-          filtered.phase === 'down' &&
-          filtered.active.length === 1 &&
-          filtered.active[0]?.deviceKind === 'touch' &&
-          !isLive(innerState)
-        ) {
-          buffered.push(filtered);
-          deferTimer = ctx.scheduleTimer(deferralMs);
-          return { state: 'possible' };
-        }
+        const deferRes = handleDeferral(filtered, ctx);
+        if (deferRes) return deferRes;
 
         recordForwarded(filtered);
         const res = track(inner.onFrame(filtered, ctx));
@@ -499,29 +527,17 @@ function wrapPalmGuardLeaf<TPayload>(
     },
     onCancel(reason, ctx) {
       lastCtx = ctx;
-      clearDefer(ctx);
-      deferredInnerTimers = [];
-      passedEpochs.clear();
-      innerState = 'idle';
-      guard.resetActive();
+      clearInternalState(ctx);
       inner.onCancel(reason, ctx);
     },
     reset() {
-      clearDefer();
-      deferredInnerTimers = [];
-      passedEpochs.clear();
-      innerState = 'idle';
-      guard.resetActive();
+      clearInternalState();
       inner.reset();
     },
     ...(inner.onDispose
       ? {
           onDispose() {
-            clearDefer();
-            deferredInnerTimers = [];
-            passedEpochs.clear();
-            innerState = 'idle';
-            guard.resetActive();
+            clearInternalState();
             inner.onDispose?.();
           },
         }

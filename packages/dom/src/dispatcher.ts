@@ -77,9 +77,11 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
           doc.addEventListener(type, handler, { passive: true, capture, signal });
 
         const onDocumentPointer = (event: Event) => {
-          ordered.forEach((sub) => {
-            if (activeListeners.has(sub)) sub(event as PointerEvent);
-          });
+          const snapshot = ordered;
+          for (let i = 0; i < snapshot.length; i++) {
+            const sub = snapshot[i];
+            if (sub && activeListeners.has(sub)) sub(event as PointerEvent);
+          }
         };
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
         DOC_POINTER_EVENTS.forEach((t) => listen(t, onDocumentPointer, true));

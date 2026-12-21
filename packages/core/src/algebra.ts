@@ -61,6 +61,47 @@ export interface CompiledGesturePlan {
   readonly sequencePredecessors: readonly ReadonlySet<number>[];
 }
 
+function wireSequence(
+  childGroups: readonly number[][],
+  sequencePredecessors: Set<number>[],
+  hasSequenceSuccessor: Set<number>,
+): void {
+  let previousExitLeaves: number[] | undefined;
+  for (const group of childGroups) {
+    if (previousExitLeaves) {
+      for (const leafIndex of group) {
+        const predecessors = sequencePredecessors[leafIndex] as Set<number>;
+        // Only wire entry leaves of this step; leaves deeper in a nested sequence already have predecessors
+        if (predecessors.size === 0) {
+          for (const predecessorIndex of previousExitLeaves) {
+            predecessors.add(predecessorIndex);
+            hasSequenceSuccessor.add(predecessorIndex);
+          }
+        }
+      }
+    }
+    if (group.length > 0) {
+      // Only leaves with no outgoing sequence edge serve as exits into the next step
+      previousExitLeaves = group.filter((leafIndex) => !hasSequenceSuccessor.has(leafIndex));
+    }
+  }
+}
+
+function wirePairwiseGroups(
+  childGroups: readonly number[][],
+  connect: (earlierLeaf: number, laterLeaf: number) => void,
+): void {
+  for (let i = 0; i < childGroups.length; i++) {
+    const earlier = childGroups[i] as number[];
+    for (let j = i + 1; j < childGroups.length; j++) {
+      const later = childGroups[j] as number[];
+      for (const earlierIndex of earlier) {
+        for (const laterIndex of later) connect(earlierIndex, laterIndex);
+      }
+    }
+  }
+}
+
 /**
  * Compiles a declarative gesture combinator DAG into flat adjacency tables for O(leaves) dispatch.
  * Throws GestureGraphCycleError on combinator cycles and DuplicateRecognizerError on duplicate instances/IDs.
@@ -97,51 +138,17 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     activeAncestors.delete(node);
 
     if (node.combinator === 'sequence') {
-      let previousExitLeaves: number[] | undefined;
-      for (const group of childGroups) {
-        if (previousExitLeaves) {
-          for (const leafIndex of group) {
-            const predecessors = sequencePredecessors[leafIndex] as Set<number>;
-            // Only wire entry leaves of this step; leaves deeper in a nested sequence already have predecessors
-            if (predecessors.size === 0) {
-              for (const predecessorIndex of previousExitLeaves) {
-                predecessors.add(predecessorIndex);
-                hasSequenceSuccessor.add(predecessorIndex);
-              }
-            }
-          }
-        }
-        if (group.length > 0) {
-          // Only leaves with no outgoing sequence edge serve as exits into the next step
-          previousExitLeaves = group.filter((leafIndex) => !hasSequenceSuccessor.has(leafIndex));
-        }
-      }
+      wireSequence(childGroups, sequencePredecessors, hasSequenceSuccessor);
     } else if (node.combinator === 'simultaneous') {
-      for (let i = 0; i < childGroups.length; i++) {
-        const leftGroup = childGroups[i] as number[];
-        for (let j = i + 1; j < childGroups.length; j++) {
-          const rightGroup = childGroups[j] as number[];
-          for (const leftIndex of leftGroup) {
-            for (const rightIndex of rightGroup) {
-              (simultaneousWith[leftIndex] as Set<number>).add(rightIndex);
-              (simultaneousWith[rightIndex] as Set<number>).add(leftIndex);
-            }
-          }
-        }
-      }
+      wirePairwiseGroups(childGroups, (left, right) => {
+        (simultaneousWith[left] as Set<number>).add(right);
+        (simultaneousWith[right] as Set<number>).add(left);
+      });
     } else if (node.combinator === 'exclusive') {
       // Earlier children have priority over later children (later leaves are blocked by earlier leaves)
-      for (let i = 0; i < childGroups.length; i++) {
-        const higherPriorityGroup = childGroups[i] as number[];
-        for (let j = i + 1; j < childGroups.length; j++) {
-          const lowerPriorityGroup = childGroups[j] as number[];
-          for (const blockerIndex of higherPriorityGroup) {
-            for (const blockedIndex of lowerPriorityGroup) {
-              (blockedBy[blockedIndex] as Set<number>).add(blockerIndex);
-            }
-          }
-        }
-      }
+      wirePairwiseGroups(childGroups, (blocker, blocked) => {
+        (blockedBy[blocked] as Set<number>).add(blocker);
+      });
     }
     // 'race' needs no adjacency edges: unrelated leaves compete first-winner-takes-all by default.
 

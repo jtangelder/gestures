@@ -28,7 +28,6 @@ type ClickEventLike = MouseEvent & {
 
 interface CloseWatcherLike extends EventTarget {
   destroy?: () => void;
-  close?: () => void;
 }
 
 const DEG_TO_RAD = Math.PI / 180;
@@ -258,6 +257,116 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           { passive: true, signal: ac.signal },
         );
 
+        const hasActiveSession = (): boolean => {
+          if (!elState.sessions) return false;
+          for (const s of elState.sessions) {
+            if (s.isActive) return true;
+          }
+          return false;
+        };
+
+        const mapKeydown = (
+          ev: KeyboardEvent,
+          origin: EventTarget | null,
+        ): { frame: SemanticActionFrame; shouldPrevent: boolean } | null => {
+          const isSlider = target.getAttribute('role') === 'slider';
+          const isVerticalSlider = isSlider && target.getAttribute('aria-orientation') === 'vertical';
+          const isHorizSlider = isSlider && !isVerticalSlider;
+          // In RTL horizontal sliders, max is on the physical left (-X): semantic increase (ArrowUp / PageUp) moves -X,
+          // while physical ArrowLeft (-X = increase) and ArrowRight (+X = decrease) keep physical screen sign so projectLogicalAxes projects them once.
+          const increaseSign = isHorizSlider && readTextDirection(target) === 'rtl' ? -1 : 1;
+          const pageStep = stepPx * shiftMult;
+          const step = ev.shiftKey ? pageStep : stepPx;
+          const nudge = (deltaX: number, deltaY: number, boundary?: 'min' | 'max'): SemanticActionFrame => ({
+            kind: 'semantic',
+            action: 'nudge',
+            deltaX,
+            deltaY,
+            ...(boundary ? { boundary } : {}),
+            timeStamp: ev.timeStamp,
+            isTrusted: ev.isTrusted,
+          });
+          const zoom = (scaleFactor: number): SemanticActionFrame => ({
+            kind: 'semantic',
+            action: 'zoom',
+            scaleFactor,
+            timeStamp: ev.timeStamp,
+            isTrusted: ev.isTrusted,
+          });
+          const rotate = (deltaRotationRad: number): SemanticActionFrame => ({
+            kind: 'semantic',
+            action: 'rotate',
+            deltaRotationRad,
+            timeStamp: ev.timeStamp,
+            isTrusted: ev.isTrusted,
+          });
+
+          switch (ev.key) {
+            case 'ArrowLeft':
+              return {
+                frame: isVerticalSlider ? nudge(0, step) : nudge(-step, 0),
+                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanX)),
+              };
+            case 'ArrowRight':
+              return {
+                frame: isVerticalSlider ? nudge(0, -step) : nudge(step, 0),
+                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanX)),
+              };
+            case 'ArrowUp':
+              // WAI-ARIA Slider APG + iOS VoiceOver / Android TalkBack "adjustable" rotor swipes synthesize
+              // ArrowUp/ArrowDown even on horizontal sliders (`pan({ axis: 'x' })`), so route them along X.
+              return {
+                frame: isHorizSlider ? nudge(step * increaseSign, 0) : nudge(0, -step),
+                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanY)),
+              };
+            case 'ArrowDown':
+              return {
+                frame: isHorizSlider ? nudge(-step * increaseSign, 0) : nudge(0, step),
+                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanY)),
+              };
+            case 'PageUp':
+              return isSlider
+                ? { frame: nudge(isVerticalSlider ? 0 : pageStep * increaseSign, isVerticalSlider ? -pageStep : 0), shouldPrevent: true }
+                : null;
+            case 'PageDown':
+              return isSlider
+                ? { frame: nudge(isVerticalSlider ? 0 : -pageStep * increaseSign, isVerticalSlider ? pageStep : 0), shouldPrevent: true }
+                : null;
+            case 'Home':
+              return isSlider ? { frame: nudge(0, 0, 'min'), shouldPrevent: true } : null;
+            case 'End':
+              return isSlider ? { frame: nudge(0, 0, 'max'), shouldPrevent: true } : null;
+            case '+':
+            case '=':
+              return { frame: zoom(zoomFactor), shouldPrevent: sessionClaims((p) => Boolean(p.claimPinchZoom)) };
+            case '-':
+            case '_':
+              return { frame: zoom(1 / zoomFactor), shouldPrevent: sessionClaims((p) => Boolean(p.claimPinchZoom)) };
+            case '[':
+              return { frame: rotate(-rotStep), shouldPrevent: sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom)) };
+            case ']':
+              return { frame: rotate(rotStep), shouldPrevent: sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom)) };
+            case 'Enter':
+            case ' ': {
+              if (ev.repeat) return null;
+              // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
+              const originEl = origin && typeof origin === 'object' && 'tagName' in origin ? (origin as Element) : null;
+              const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);
+              return nativeTarget
+                ? null
+                : { frame: { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }, shouldPrevent: true };
+            }
+            case 'Escape':
+              // Only prevent Escape default when a gesture is actively running so dialogs/popovers still close
+              return {
+                frame: { kind: 'semantic', action: 'cancel', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted },
+                shouldPrevent: hasActiveSession(),
+              };
+            default:
+              return null;
+          }
+        };
+
         target.addEventListener(
           'keydown',
           (raw) => {
@@ -280,128 +389,10 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             const origin = eventOrigin(ev);
             if (isEditableElement(origin)) return;
 
-            const isSlider = target.getAttribute('role') === 'slider';
-            const isVerticalSlider = isSlider && target.getAttribute('aria-orientation') === 'vertical';
-            const isHorizSlider = isSlider && !isVerticalSlider;
-            // In RTL horizontal sliders, max is on the physical left (-X): semantic increase (ArrowUp / PageUp) moves -X,
-            // while physical ArrowLeft (-X = increase) and ArrowRight (+X = decrease) keep physical screen sign so projectLogicalAxes projects them once.
-            const increaseSign = isHorizSlider && readTextDirection(target) === 'rtl' ? -1 : 1;
-
-            const pageStep = stepPx * shiftMult;
-            const step = ev.shiftKey ? pageStep : stepPx;
-            let frame: SemanticActionFrame | null = null;
-            let shouldPrevent = true;
-
-            switch (ev.key) {
-              case 'ArrowLeft':
-                frame = isVerticalSlider
-                  ? { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
-                  : { kind: 'semantic', action: 'nudge', deltaX: -step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanX));
-                break;
-              case 'ArrowRight':
-                frame = isVerticalSlider
-                  ? { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
-                  : { kind: 'semantic', action: 'nudge', deltaX: step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanX));
-                break;
-              case 'ArrowUp':
-                // WAI-ARIA Slider APG + iOS VoiceOver / Android TalkBack "adjustable" rotor swipes synthesize
-                // ArrowUp/ArrowDown even on horizontal sliders (`pan({ axis: 'x' })`), so route them along X.
-                frame = isHorizSlider
-                  ? { kind: 'semantic', action: 'nudge', deltaX: step * increaseSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
-                  : { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanY));
-                break;
-              case 'ArrowDown':
-                frame = isHorizSlider
-                  ? { kind: 'semantic', action: 'nudge', deltaX: -step * increaseSign, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
-                  : { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanY));
-                break;
-              case 'PageUp':
-                if (isSlider) {
-                  frame = {
-                    kind: 'semantic',
-                    action: 'nudge',
-                    deltaX: isVerticalSlider ? 0 : pageStep * increaseSign,
-                    deltaY: isVerticalSlider ? -pageStep : 0,
-                    timeStamp: ev.timeStamp,
-                    isTrusted: ev.isTrusted,
-                  };
-                }
-                break;
-              case 'PageDown':
-                if (isSlider) {
-                  frame = {
-                    kind: 'semantic',
-                    action: 'nudge',
-                    deltaX: isVerticalSlider ? 0 : -pageStep * increaseSign,
-                    deltaY: isVerticalSlider ? pageStep : 0,
-                    timeStamp: ev.timeStamp,
-                    isTrusted: ev.isTrusted,
-                  };
-                }
-                break;
-              case 'Home':
-                if (isSlider) {
-                  frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, boundary: 'min', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                }
-                break;
-              case 'End':
-                if (isSlider) {
-                  frame = { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, boundary: 'max', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                }
-                break;
-              case '+':
-              case '=':
-                frame = { kind: 'semantic', action: 'zoom', scaleFactor: zoomFactor, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = sessionClaims((p) => Boolean(p.claimPinchZoom));
-                break;
-              case '-':
-              case '_':
-                frame = { kind: 'semantic', action: 'zoom', scaleFactor: 1 / zoomFactor, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = sessionClaims((p) => Boolean(p.claimPinchZoom));
-                break;
-              case '[':
-                frame = { kind: 'semantic', action: 'rotate', deltaRotationRad: -rotStep, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom));
-                break;
-              case ']':
-                frame = { kind: 'semantic', action: 'rotate', deltaRotationRad: rotStep, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom));
-                break;
-              case 'Enter':
-              case ' ': {
-                if (ev.repeat) break;
-                // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
-                const originEl = origin && typeof origin === 'object' && 'tagName' in origin ? (origin as Element) : null;
-                const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);
-                if (!nativeTarget) {
-                  frame = { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                }
-                break;
-              }
-              case 'Escape': {
-                frame = { kind: 'semantic', action: 'cancel', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                // Only prevent Escape default when a gesture is actively running so dialogs/popovers still close
-                let anyActive = false;
-                if (elState.sessions) {
-                  for (const s of elState.sessions) {
-                    if (s.isActive) {
-                      anyActive = true;
-                      break;
-                    }
-                  }
-                }
-                shouldPrevent = anyActive;
-                break;
-              }
-            }
-
-            if (frame) {
-              if (shouldPrevent && ev.cancelable) ev.preventDefault();
-              sink(frame);
+            const mapped = mapKeydown(ev, origin);
+            if (mapped) {
+              if (mapped.shouldPrevent && ev.cancelable) ev.preventDefault();
+              sink(mapped.frame);
             }
           },
           { passive: false, signal: ac.signal },

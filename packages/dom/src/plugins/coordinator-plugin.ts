@@ -67,33 +67,39 @@ export function coordinatorPlugin(): AttachPlugin {
       { once: true },
     );
 
+    const pruneStaleEpochs = (active: readonly { readonly epoch: ContactEpoch }[]) => {
+      const liveSet = new Set(active.map((c) => c.epoch));
+      for (const e of [...activeEpochs]) {
+        if (!liveSet.has(e)) {
+          activeEpochs.delete(e);
+          coordinator.leaveEpoch(e, surfaceId);
+        }
+      }
+    };
+
+    const observeNewEpochs = (active: readonly { readonly epoch: ContactEpoch }[]) => {
+      for (const c of active) {
+        if (activeEpochs.has(c.epoch)) continue;
+        activeEpochs.add(c.epoch);
+        coordinator.observe(c.epoch, surfaceId);
+        if (!ctx.session.isActive) continue;
+        const outcome = coordinator.claim(c.epoch, surfaceId, {
+          minContacts: Math.max(1, ctx.session.policy.minContacts ?? 1),
+        });
+        if (outcome === 'denied' || outcome === 'waiting-barrier') {
+          ctx.session.cancelAll('arbitration-denied');
+        }
+      }
+    };
+
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
       let outbound = frame;
       if (frame.kind === 'direct' && frame.phase !== 'hover') {
         lastDirectFrame = frame;
         if (frame.phase === 'down') {
-          const liveSet = new Set(frame.active.map((c) => c.epoch));
-          for (const e of [...activeEpochs]) {
-            if (!liveSet.has(e)) {
-              activeEpochs.delete(e);
-              coordinator.leaveEpoch(e, surfaceId);
-            }
-          }
-          for (const c of frame.active) {
-            if (!activeEpochs.has(c.epoch)) {
-              activeEpochs.add(c.epoch);
-              coordinator.observe(c.epoch, surfaceId);
-              if (ctx.session.isActive) {
-                const outcome = coordinator.claim(c.epoch, surfaceId, {
-                  minContacts: Math.max(1, ctx.session.policy.minContacts ?? 1),
-                });
-                if (outcome === 'denied' || outcome === 'waiting-barrier') {
-                  ctx.session.cancelAll('arbitration-denied');
-                }
-              }
-            }
-          }
+          pruneStaleEpochs(frame.active);
+          observeNewEpochs(frame.active);
           primaryEpoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
         } else if (reanchorEpoch !== null && primaryEpoch === reanchorEpoch && frame.phase === 'move' && frame.active.length > 0) {
           reanchorEpoch = null;
@@ -109,13 +115,7 @@ export function coordinatorPlugin(): AttachPlugin {
         nonDirectDispatch = prevNonDirect;
       }
       if (frame.kind === 'direct' && (frame.phase === 'up' || frame.phase === 'cancel')) {
-        const liveSet = new Set(frame.active.map((c) => c.epoch));
-        for (const e of [...activeEpochs]) {
-          if (!liveSet.has(e)) {
-            activeEpochs.delete(e);
-            coordinator.leaveEpoch(e, surfaceId);
-          }
-        }
+        pruneStaleEpochs(frame.active);
         primaryEpoch = frame.active[0]?.epoch ?? null;
         if (frame.active.length === 0) {
           lastDirectFrame = null;

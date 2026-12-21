@@ -2,7 +2,9 @@ import type {
   ActivationSeed,
   CancelReason,
   DeviceKind,
+  DirectContactFrame,
   GestureEmitState,
+  IndirectManipulationFrame,
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
@@ -10,13 +12,21 @@ import type {
   Recognizer,
   RecognizerContext,
   RecognizerResult,
+  SemanticActionFrame,
   SurfacePolicyRequirements,
   VelocityEstimate,
   VelocityStrategy,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
-import { defaultSlop, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import {
+  createVelocityEngine,
+  defaultSlop,
+  feedVelocity,
+  isDirectFrameTrusted,
+  isMouseBlocked,
+  makeRecognizerId,
+  surfaceCenter,
+} from './shared.js';
 
 export interface TransformState {
   readonly x: number;
@@ -95,9 +105,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   const { id, explicitId } = makeRecognizerId('transform', options.id);
   let cfg: TransformOptions = { ...options };
   const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
-  const makeVel = (strategy?: VelocityStrategy) =>
-    new VelocityEngine({ strategy: strategy ?? lsq2Restricted(), mouseLiftGapMs: 80 });
-  let vel = makeVel(cfg.velocityStrategy);
+  let vel = createVelocityEngine(cfg.velocityStrategy);
 
   let camX = finiteOr(cfg.initial?.x, 0);
   let camY = finiteOr(cfg.initial?.y, 0);
@@ -257,7 +265,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     },
     updateOptions(next) {
       const nextCfg: TransformOptions = { ...(next as TransformOptions) };
-      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
+      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = createVelocityEngine(nextCfg.velocityStrategy);
       cfg = nextCfg;
       geom.setMinSpanPx(cfg.minSpanPx ?? 16);
     },
@@ -283,242 +291,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
-      if (frame.kind === 'semantic') {
-        if (cfg.acceptSemantic === false) return holdState();
-        if (activeMode === 'none') syncExternalState();
-        resolveOrigin(ctx);
-        const cx = (ctx.metrics.originX ?? 0) + ctx.metrics.width * 0.5;
-        const cy = (ctx.metrics.originY ?? 0) + ctx.metrics.height * 0.5;
-        const defaultFX = typeof cfg.origin === 'object' && cfg.origin !== null ? originX : cx;
-        const defaultFY = typeof cfg.origin === 'object' && cfg.origin !== null ? originY : cy;
-        if (frame.action === 'nudge') {
-          camX += frame.deltaX;
-          camY += frame.deltaY;
-          return {
-            state: 'changed',
-            payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, defaultFX, defaultFY, 0, 'semantic', frame.timeStamp, frame.isTrusted, ZERO_VEL, frame.boundary),
-          };
-        }
-        if (frame.action === 'zoom') {
-          const fx = frame.x ?? defaultFX;
-          const fy = frame.y ?? defaultFY;
-          const s = applyStep(fx, fy, fx, fy, frame.scaleFactor, 0, originX, originY);
-          return { state: 'changed', payload: makePayload(s.dx, s.dy, s.effScale, 0, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
-        }
-        if (frame.action === 'rotate') {
-          const fx = frame.x ?? defaultFX;
-          const fy = frame.y ?? defaultFY;
-          const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, originX, originY);
-          return { state: 'changed', payload: makePayload(s.dx, s.dy, 1, s.effRot, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
-        }
-        return holdState();
-      }
-
-      if (frame.kind === 'indirect') {
-        const isPinchRotate = (frame.modality === 'pinch' || frame.modality === 'rotate') && cfg.acceptIndirect !== false;
-        const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
-        const isScroll = frame.modality === 'scroll' && wheelAllowed;
-        if (!isPinchRotate && !isScroll) return holdState();
-        if (activeMode === 'direct' || (activeMode === 'none' && geomSeeded)) return holdState();
-        const group: 'scroll' | 'pinch-rotate' = isScroll ? 'scroll' : 'pinch-rotate';
-        if (activeIndirectModality !== 'none' && activeIndirectModality !== group) return holdState();
-        lastModifiers = frame.modifiers;
-        if (frame.phase === 'cancel' || frame.phase === 'end') {
-          if (activeMode !== 'indirect') {
-            const wasPossible = indirectPossible;
-            if (wasPossible) resetGesture();
-            return { state: wasPossible ? 'failed' : 'idle' };
-          }
-          if (frame.phase === 'cancel') {
-            resetGesture();
-            return { state: 'cancelled' };
-          }
-          const v = frame.modality === 'scroll' ? vel.compute(lastWheelTime) : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
-          const fx = 'x' in frame ? frame.x : 0;
-          const fy = 'y' in frame ? frame.y : 0;
-          const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
-          resetGesture();
-          return { state: 'ended', payload };
-        }
-        const first = activeMode === 'none';
-        if (isPinchRotate) {
-          const dScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
-          const dRot = frame.deltaRotationRad ?? 0;
-          streamTrusted = streamTrusted && frame.isTrusted;
-          if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
-            indirectPossible = true;
-            activeIndirectModality = group;
-            return { state: 'possible' };
-          }
-          if (first) syncExternalState();
-          indirectPossible = false;
-          activeMode = 'indirect';
-          activeIndirectModality = group;
-          resolveOrigin(ctx);
-          const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
-          return {
-            state: first ? 'began' : 'changed',
-            payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
-          };
-        }
-        if (isScroll) {
-          if (frame.isMomentum && !cfg.acceptMomentum) {
-            if (activeMode === 'indirect') {
-              const v = vel.compute(lastWheelTime);
-              const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
-              resetGesture();
-              return { state: 'ended', payload };
-            }
-            return { state: 'idle' };
-          }
-          if (first && frame.deltaX === 0 && frame.deltaY === 0) return { state: 'idle' };
-          if (first || frame.timeStamp - lastWheelTime > 160) {
-            vel.reset();
-            indX = indY = 0;
-          }
-          lastWheelTime = frame.timeStamp;
-          if (first) syncExternalState();
-          streamTrusted = streamTrusted && frame.isTrusted;
-          activeMode = 'indirect';
-          activeIndirectModality = group;
-          const dx = -frame.deltaX;
-          const dy = -frame.deltaY;
-          camX += dx;
-          camY += dy;
-          indX += dx;
-          indY += dy;
-          vel.addSample(frame.timeStamp, indX, indY);
-          return {
-            state: first ? 'began' : 'changed',
-            payload: makePayload(dx, dy, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted, vel.compute(frame.timeStamp)),
-          };
-        }
-        return holdState();
-      }
-
-      if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
-      if (activeMode === 'indirect') return { state: 'unchanged' };
-      const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
-
-      if (frame.phase === 'down') {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          if (activeMode === 'direct') return { state: 'unchanged' };
-          resetGesture();
-          return { state: 'failed' };
-        }
-        lastModifiers = frame.modifiers;
-        if (activeMode === 'none' && frame.active.length === frame.changed.length) resetGesture();
-        if (frame.active.length < minPtrs) return holdState();
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        deviceKind = frame.active[0]?.deviceKind ?? 'touch';
-        const snap = geom.update(frame.active);
-        if (!geomSeeded) {
-          geomSeeded = true;
-          startSpan = snap.span;
-          vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
-        } else if (activeMode === 'none' && frame.active.length >= 2) {
-          startSpan = snap.span;
-        }
-        return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
-      }
-
-      if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (frame.active.length < minPtrs) return holdState();
-        lastModifiers = frame.modifiers;
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        const snap = geom.update(frame.active);
-        const p0 = frame.active[0];
-        feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
-        if (!geomSeeded) {
-          geomSeeded = true;
-          startSpan = snap.span;
-          return { state: 'possible' };
-        }
-        const minSpan = cfg.minSpanPx ?? 16;
-        if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
-
-        const first = activeMode === 'none';
-        if (first) {
-          // Gate 'possible' -> 'began' on pan/pinch/rotate slop so sub-slop touch jitter never steals sibling tap()/hold(),
-          // then emit full accumulated delta from down on 'began' (no permanent pose subtraction) to preserve INV-8 continuity.
-          if (slopBypassed || cfg.slopPx === 0) {
-            if (snap.totalX === 0 && snap.totalY === 0 && snap.span === startSpan && snap.rotationRad === 0) {
-              return { state: 'possible' };
-            }
-          } else {
-            const vis = Math.max(1, ctx.metrics.visualScale);
-            const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
-            const panReady = Math.hypot(snap.totalX, snap.totalY) >= panSlop;
-            let multiReady = false;
-            if (frame.active.length >= 2) {
-              const pinchSlop = (cfg.slopPx ?? 8) / vis;
-              const sSlop = cfg.scaleSlop ?? 0.05;
-              const pinchReady = Math.abs(snap.span - startSpan) >= pinchSlop && Math.abs(snap.rmsScale - 1) >= sSlop;
-              const radius = Math.max(snap.span * 0.5, 1);
-              const rotLimit = Math.min(45 * DEG_TO_RAD, Math.max(6 * DEG_TO_RAD, 12 / vis / radius));
-              const rotReady = cfg.allowRotate !== false && Math.abs(snap.rotationRad) >= rotLimit;
-              multiReady = pinchReady || rotReady;
-            }
-            if (!panReady && !multiReady) return { state: 'possible' };
-          }
-          syncExternalState();
-        }
-        // Derive previous focal from MultiTouchGeometry's rebase-safe total/delta so contact join/lift/chord never jumps centroid
-        const pFX = first ? snap.centroidX - snap.totalX : snap.centroidX - snap.deltaX;
-        const pFY = first ? snap.centroidY - snap.totalY : snap.centroidY - snap.deltaY;
-        const dScale = first ? snap.rmsScale : snap.deltaRmsScale;
-        const dRot = first ? snap.rotationRad : snap.deltaRotationRad;
-        resolveOrigin(ctx);
-        const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, dScale, dRot, originX, originY);
-        lastFX = snap.centroidX;
-        lastFY = snap.centroidY;
-        activeMode = 'direct';
-        if (first) {
-          for (const c of frame.active) ctx.requestCapture(c.epoch);
-        }
-        const v = vel.compute(frame.timeStamp, deviceKind === 'mouse');
-        return {
-          state: first ? 'began' : 'changed',
-          payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, snap.centroidX, snap.centroidY, frame.active.length, 'direct', frame.timeStamp, streamTrusted, v),
-        };
-      }
-
-      if (frame.phase === 'up' || frame.phase === 'cancel') {
-        if (frame.active.length >= minPtrs) {
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          const snap = geom.update(frame.active);
-          if (activeMode === 'none') startSpan = snap.span;
-          lastFX = snap.centroidX;
-          lastFY = snap.centroidY;
-          return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
-        }
-        const wasActive = activeMode === 'direct';
-        if (frame.phase === 'up' && wasActive) {
-          lastModifiers = frame.modifiers;
-          const isMouse = deviceKind === 'mouse';
-          vel.endSample(frame.timeStamp, isMouse);
-          const v = vel.compute(frame.timeStamp, isMouse);
-          const payload = makePayload(
-            0,
-            0,
-            1,
-            0,
-            lastFX,
-            lastFY,
-            frame.active.length,
-            'direct',
-            frame.timeStamp,
-            streamTrusted && isDirectFrameTrusted(frame),
-            v,
-          );
-          resetGesture();
-          return { state: 'ended', payload };
-        }
-        resetGesture();
-        if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
-        return { state: frame.active.length > 0 ? 'idle' : 'failed' };
-      }
-
+      if (frame.kind === 'semantic') return onSemantic(frame, ctx);
+      if (frame.kind === 'indirect') return onIndirect(frame, ctx);
+      if (frame.kind === 'direct') return onDirect(frame, ctx);
       return holdState();
     },
     onCancel() {
@@ -526,4 +301,246 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     },
     reset: resetGesture,
   };
+
+  function onSemantic(frame: SemanticActionFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
+    if (cfg.acceptSemantic === false) return holdState();
+    if (activeMode === 'none') syncExternalState();
+    resolveOrigin(ctx);
+    const center = surfaceCenter(ctx.metrics);
+    const defaultFX = typeof cfg.origin === 'object' && cfg.origin !== null ? originX : center.x;
+    const defaultFY = typeof cfg.origin === 'object' && cfg.origin !== null ? originY : center.y;
+    if (frame.action === 'nudge') {
+      camX += frame.deltaX;
+      camY += frame.deltaY;
+      return {
+        state: 'changed',
+        payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, defaultFX, defaultFY, 0, 'semantic', frame.timeStamp, frame.isTrusted, ZERO_VEL, frame.boundary),
+      };
+    }
+    if (frame.action === 'zoom') {
+      const fx = frame.x ?? defaultFX;
+      const fy = frame.y ?? defaultFY;
+      const s = applyStep(fx, fy, fx, fy, frame.scaleFactor, 0, originX, originY);
+      return { state: 'changed', payload: makePayload(s.dx, s.dy, s.effScale, 0, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
+    }
+    if (frame.action === 'rotate') {
+      const fx = frame.x ?? defaultFX;
+      const fy = frame.y ?? defaultFY;
+      const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, originX, originY);
+      return { state: 'changed', payload: makePayload(s.dx, s.dy, 1, s.effRot, fx, fy, 0, 'semantic', frame.timeStamp, frame.isTrusted) };
+    }
+    return holdState();
+  }
+
+  function onIndirect(frame: IndirectManipulationFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
+    const isPinchRotate = (frame.modality === 'pinch' || frame.modality === 'rotate') && cfg.acceptIndirect !== false;
+    const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
+    const isScroll = frame.modality === 'scroll' && wheelAllowed;
+    if (!isPinchRotate && !isScroll) return holdState();
+    if (activeMode === 'direct' || (activeMode === 'none' && geomSeeded)) return holdState();
+    const group: 'scroll' | 'pinch-rotate' = isScroll ? 'scroll' : 'pinch-rotate';
+    if (activeIndirectModality !== 'none' && activeIndirectModality !== group) return holdState();
+    lastModifiers = frame.modifiers;
+
+    if (frame.phase === 'cancel' || frame.phase === 'end') {
+      if (activeMode !== 'indirect') {
+        const wasPossible = indirectPossible;
+        if (wasPossible) resetGesture();
+        return { state: wasPossible ? 'failed' : 'idle' };
+      }
+      if (frame.phase === 'cancel') {
+        resetGesture();
+        return { state: 'cancelled' };
+      }
+      const v = frame.modality === 'scroll' ? vel.compute(lastWheelTime) : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
+      const fx = 'x' in frame ? frame.x : 0;
+      const fy = 'y' in frame ? frame.y : 0;
+      const payload = makePayload(0, 0, 1, 0, fx, fy, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
+      resetGesture();
+      return { state: 'ended', payload };
+    }
+
+    const first = activeMode === 'none';
+    if (isPinchRotate) {
+      const dScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
+      const dRot = frame.deltaRotationRad ?? 0;
+      streamTrusted = streamTrusted && frame.isTrusted;
+      if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
+        indirectPossible = true;
+        activeIndirectModality = group;
+        return { state: 'possible' };
+      }
+      if (first) syncExternalState();
+      indirectPossible = false;
+      activeMode = 'indirect';
+      activeIndirectModality = group;
+      resolveOrigin(ctx);
+      const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
+      return {
+        state: first ? 'began' : 'changed',
+        payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
+      };
+    }
+
+    if (isScroll) {
+      if (frame.isMomentum && !cfg.acceptMomentum) {
+        if (activeMode === 'indirect') {
+          const v = vel.compute(lastWheelTime);
+          const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted && frame.isTrusted, v);
+          resetGesture();
+          return { state: 'ended', payload };
+        }
+        return { state: 'idle' };
+      }
+      if (first && frame.deltaX === 0 && frame.deltaY === 0) return { state: 'idle' };
+      if (first || frame.timeStamp - lastWheelTime > 160) {
+        vel.reset();
+        indX = indY = 0;
+      }
+      lastWheelTime = frame.timeStamp;
+      if (first) syncExternalState();
+      streamTrusted = streamTrusted && frame.isTrusted;
+      activeMode = 'indirect';
+      activeIndirectModality = group;
+      const dx = -frame.deltaX;
+      const dy = -frame.deltaY;
+      camX += dx;
+      camY += dy;
+      indX += dx;
+      indY += dy;
+      vel.addSample(frame.timeStamp, indX, indY);
+      return {
+        state: first ? 'began' : 'changed',
+        payload: makePayload(dx, dy, 1, 0, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted, vel.compute(frame.timeStamp)),
+      };
+    }
+    return holdState();
+  }
+
+  function onDirect(frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
+    if (frame.phase === 'hover') return holdState();
+    if (activeMode === 'indirect') return { state: 'unchanged' };
+    const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
+
+    if (frame.phase === 'down') {
+      if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+        if (activeMode === 'direct') return { state: 'unchanged' };
+        resetGesture();
+        return { state: 'failed' };
+      }
+      lastModifiers = frame.modifiers;
+      if (activeMode === 'none' && frame.active.length === frame.changed.length) resetGesture();
+      if (frame.active.length < minPtrs) return holdState();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      deviceKind = frame.active[0]?.deviceKind ?? 'touch';
+      const snap = geom.update(frame.active);
+      if (!geomSeeded) {
+        geomSeeded = true;
+        startSpan = snap.span;
+        vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
+      } else if (activeMode === 'none' && frame.active.length >= 2) {
+        startSpan = snap.span;
+      }
+      return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
+    }
+
+    if (frame.phase === 'move' || frame.phase === 'chord') {
+      if (frame.active.length < minPtrs) return holdState();
+      lastModifiers = frame.modifiers;
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const snap = geom.update(frame.active);
+      const p0 = frame.active[0];
+      feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
+      if (!geomSeeded) {
+        geomSeeded = true;
+        startSpan = snap.span;
+        return { state: 'possible' };
+      }
+      const minSpan = cfg.minSpanPx ?? 16;
+      if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
+
+      const first = activeMode === 'none';
+      if (first) {
+        // Gate 'possible' -> 'began' on pan/pinch/rotate slop so sub-slop touch jitter never steals sibling tap()/hold(),
+        // then emit full accumulated delta from down on 'began' (no permanent pose subtraction) to preserve INV-8 continuity.
+        if (slopBypassed || cfg.slopPx === 0) {
+          if (snap.totalX === 0 && snap.totalY === 0 && snap.span === startSpan && snap.rotationRad === 0) {
+            return { state: 'possible' };
+          }
+        } else {
+          const vis = Math.max(1, ctx.metrics.visualScale);
+          const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
+          const panReady = Math.hypot(snap.totalX, snap.totalY) >= panSlop;
+          let multiReady = false;
+          if (frame.active.length >= 2) {
+            const pinchSlop = (cfg.slopPx ?? 8) / vis;
+            const sSlop = cfg.scaleSlop ?? 0.05;
+            const pinchReady = Math.abs(snap.span - startSpan) >= pinchSlop && Math.abs(snap.rmsScale - 1) >= sSlop;
+            const radius = Math.max(snap.span * 0.5, 1);
+            const rotLimit = Math.min(45 * DEG_TO_RAD, Math.max(6 * DEG_TO_RAD, 12 / vis / radius));
+            const rotReady = cfg.allowRotate !== false && Math.abs(snap.rotationRad) >= rotLimit;
+            multiReady = pinchReady || rotReady;
+          }
+          if (!panReady && !multiReady) return { state: 'possible' };
+        }
+        syncExternalState();
+      }
+      // Derive previous focal from MultiTouchGeometry's rebase-safe total/delta so contact join/lift/chord never jumps centroid
+      const pFX = first ? snap.centroidX - snap.totalX : snap.centroidX - snap.deltaX;
+      const pFY = first ? snap.centroidY - snap.totalY : snap.centroidY - snap.deltaY;
+      const dScale = first ? snap.rmsScale : snap.deltaRmsScale;
+      const dRot = first ? snap.rotationRad : snap.deltaRotationRad;
+      resolveOrigin(ctx);
+      const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, dScale, dRot, originX, originY);
+      lastFX = snap.centroidX;
+      lastFY = snap.centroidY;
+      activeMode = 'direct';
+      if (first) {
+        for (const c of frame.active) ctx.requestCapture(c.epoch);
+      }
+      const v = vel.compute(frame.timeStamp, deviceKind === 'mouse');
+      return {
+        state: first ? 'began' : 'changed',
+        payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, snap.centroidX, snap.centroidY, frame.active.length, 'direct', frame.timeStamp, streamTrusted, v),
+      };
+    }
+
+    if (frame.phase === 'up' || frame.phase === 'cancel') {
+      if (frame.active.length >= minPtrs) {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        const snap = geom.update(frame.active);
+        if (activeMode === 'none') startSpan = snap.span;
+        lastFX = snap.centroidX;
+        lastFY = snap.centroidY;
+        return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
+      }
+      const wasActive = activeMode === 'direct';
+      if (frame.phase === 'up' && wasActive) {
+        lastModifiers = frame.modifiers;
+        const isMouse = deviceKind === 'mouse';
+        vel.endSample(frame.timeStamp, isMouse);
+        const v = vel.compute(frame.timeStamp, isMouse);
+        const payload = makePayload(
+          0,
+          0,
+          1,
+          0,
+          lastFX,
+          lastFY,
+          frame.active.length,
+          'direct',
+          frame.timeStamp,
+          streamTrusted && isDirectFrameTrusted(frame),
+          v,
+        );
+        resetGesture();
+        return { state: 'ended', payload };
+      }
+      resetGesture();
+      if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
+      return { state: frame.active.length > 0 ? 'idle' : 'failed' };
+    }
+
+    return holdState();
+  }
 }

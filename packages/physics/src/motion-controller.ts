@@ -274,6 +274,72 @@ function resolveSnap(snap: SnapAxis, projected: number, current: number, velocit
   return best;
 }
 
+interface BoundaryImpact {
+  readonly bound: number;
+  readonly timeMs: number;
+  readonly velocity: number;
+}
+
+interface CoastFrame {
+  readonly value: number;
+  readonly velocity: number;
+  readonly done: boolean;
+  readonly rest?: number;
+}
+
+/** Analytical boundary collision time & impact velocity for both Android spline and iOS exponential decay. */
+function computeBoundaryImpact(
+  current: number,
+  v: number,
+  bounds: AxisBounds,
+  rate: number,
+  spline?: ReturnType<typeof projectAndroidSpline>,
+): BoundaryImpact | null {
+  const bound = v >= 0 ? bounds[1] : bounds[0];
+  if (spline) {
+    const delta = bound - current;
+    if (delta === 0) return { bound, timeMs: 0, velocity: v };
+    if (delta * spline.distance > 0 && Math.abs(delta) < Math.abs(spline.distance)) {
+      const remainingRatio = 1 - delta / spline.distance;
+      return {
+        bound,
+        timeMs: spline.durationMs * (1 - remainingRatio ** ANDROID_SPLINE_INFLECTION),
+        velocity: v * remainingRatio ** (1 - ANDROID_SPLINE_INFLECTION),
+      };
+    }
+    return null;
+  }
+  const hit = decayHitBoundary(current, v, bound, rate);
+  return hit.hit ? { bound, timeMs: hit.timeMs, velocity: hit.velocity } : null;
+}
+
+/** Evaluates a single coasting frame for Android OverScroller spline or iOS exponential decay. */
+function sampleCoastFrame(
+  current: number,
+  v: number,
+  elapsedMs: number,
+  rate: number,
+  spline?: ReturnType<typeof projectAndroidSpline>,
+): CoastFrame {
+  if (spline) {
+    if (elapsedMs >= spline.durationMs) {
+      const rest = current + spline.distance;
+      return { value: rest, velocity: 0, done: true, rest };
+    }
+    // Monotone power-law OverScroller curve matching initial velocity v (since distance * (1/0.35) / T ≈ v)
+    const remainingTimeRatio = 1 - elapsedMs / spline.durationMs;
+    return {
+      value: current + spline.distance * (1 - remainingTimeRatio ** ANDROID_SPLINE_EXP),
+      velocity: v * remainingTimeRatio ** (ANDROID_SPLINE_EXP - 1),
+      done: false,
+    };
+  }
+  const sample = sampleDecay(current, v, elapsedMs, rate);
+  return Math.abs(sample.velocity) < DECAY_STOP_VEL
+    ? { value: sample.value, velocity: 0, done: true }
+    : { value: sample.value, velocity: sample.velocity, done: false };
+}
+
 export function isMotionController(v: unknown): v is MotionController {
   return typeof v === 'object' && v !== null && MOTION_CONTROLLER_TAG in v;
 }
@@ -489,65 +555,34 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       return rest;
     }
 
-    // Analytical boundary collision time & impact velocity for both Android spline and iOS exponential decay
-    let hitBound = 0;
-    let hitTimeMs: number | undefined;
-    let hitVel = 0;
-    if (bounds) {
-      hitBound = v >= 0 ? bounds[1] : bounds[0];
-      if (spline) {
-        const delta = hitBound - current;
-        if (delta === 0) {
-          hitTimeMs = 0;
-          hitVel = v;
-        } else if (delta * spline.distance > 0 && Math.abs(delta) < Math.abs(spline.distance)) {
-          const remainingRatio = 1 - delta / spline.distance;
-          hitTimeMs = spline.durationMs * (1 - remainingRatio ** ANDROID_SPLINE_INFLECTION);
-          hitVel = v * remainingRatio ** (1 - ANDROID_SPLINE_INFLECTION);
-        }
-      } else {
-        const hit = decayHitBoundary(current, v, hitBound, rate);
-        if (hit.hit) {
-          hitTimeMs = hit.timeMs;
-          hitVel = hit.velocity;
-        }
-      }
-    }
-
+    const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate, spline) : null;
     const bounce = opts.bounceOnBoundary !== false;
     anims[axis] = [
       true,
       (now) => {
         const elapsedMs = Math.max(0, now - startMs);
-        if (hitTimeMs !== undefined && elapsedMs >= hitTimeMs) {
+        if (impact && elapsedMs >= impact.timeMs) {
           if (bounce) {
-            // Critically damped (bounce: 0) wall absorption starting at exact impact time (startMs + hitTimeMs)
-            // so the axis overshoots smoothly past hitBound and returns monotonically without oscillating back inside.
-            startSpring(axis, hitBound, hitBound, hitVel * WALL_IMPACT_DAMPING, startMs + hitTimeMs, 0);
+            // Critically damped (bounce: 0) wall absorption starting at exact impact time (startMs + impact.timeMs)
+            // so the axis overshoots smoothly past impact.bound and returns monotonically without oscillating back inside.
+            startSpring(axis, impact.bound, impact.bound, impact.velocity * WALL_IMPACT_DAMPING, startMs + impact.timeMs, 0);
             return Boolean(anims[axis]?.[1](now));
           }
-          setAxisRest(axis, hitBound);
+          setAxisRest(axis, impact.bound);
           return false;
         }
-        if (spline) {
-          if (elapsedMs >= spline.durationMs) {
-            setAxisRest(axis, current + spline.distance);
-            return false;
+        const frame = sampleCoastFrame(current, v, elapsedMs, rate, spline);
+        if (frame.done) {
+          if (frame.rest !== undefined) setAxisRest(axis, frame.rest);
+          else {
+            pos[axis] = raw[axis] = frame.value;
+            vel[axis] = 0;
+            anims[axis] = null;
           }
-          // Monotone power-law OverScroller curve matching initial velocity v (since distance * (1/0.35) / T ≈ v)
-          const remainingTimeRatio = 1 - elapsedMs / spline.durationMs;
-          pos[axis] = raw[axis] = current + spline.distance * (1 - remainingTimeRatio ** ANDROID_SPLINE_EXP);
-          vel[axis] = v * remainingTimeRatio ** (ANDROID_SPLINE_EXP - 1);
-          return true;
-        }
-        const sample = sampleDecay(current, v, elapsedMs, rate);
-        pos[axis] = raw[axis] = sample.value;
-        if (Math.abs(sample.velocity) < DECAY_STOP_VEL) {
-          vel[axis] = 0;
-          anims[axis] = null;
           return false;
         }
-        vel[axis] = sample.velocity;
+        pos[axis] = raw[axis] = frame.value;
+        vel[axis] = frame.velocity;
         return true;
       },
     ];

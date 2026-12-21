@@ -84,7 +84,8 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
       return cfg as unknown as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      cfg = { ...(next as unknown as AsyncRecognizerOptions<TResult>) };
+      const raw = next as Partial<AsyncRecognizerOptions<TResult>>;
+      cfg = { ...raw, classify: raw.classify ?? cfg.classify };
       if (cfg.enabled === false) {
         generation++;
         clearStroke();

@@ -194,10 +194,6 @@ export class DocumentCoordinator {
     if (rec.states.size === 0 && rec.barriers.size === 0) this.#epochs.delete(epoch);
   }
 
-  endEpoch(epoch: ContactEpoch): void {
-    this.#epochs.delete(epoch);
-  }
-
   #getEntry(id: SurfaceId): SurfaceEntry | undefined {
     const entry = this.#byId.get(id)?.deref();
     if (!entry) this.#byId.delete(id);

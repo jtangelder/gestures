@@ -7,7 +7,7 @@ export interface HoverSensorOptions {
 }
 
 const DEFAULT_HOVER_KINDS: readonly DeviceKind[] = ['mouse', 'pen'];
-const W16_POST_TOUCH_MS = 500;
+const POST_TOUCH_HOVER_SUPPRESS_MS = 500;
 const EMPTY_CONTACTS: readonly DirectContact[] = [];
 
 /** Opt-in hover pointer sensor emitting `phase: 'hover'` frames for non-pressed mouse/pen pointers. */
@@ -41,7 +41,7 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
                 : -Infinity;
             const lastTouch = Math.max(getLastDocumentTouchTime(doc), localTouch);
             const dt = event.timeStamp - lastTouch;
-            if (dt >= 0 && dt < W16_POST_TOUCH_MS) return;
+            if (dt >= 0 && dt < POST_TOUCH_HOVER_SUPPRESS_MS) return;
           } else if (deviceKind === 'pen' && (elState.activePenCount ?? 0) > 0) {
             // Suppress iPadOS Pencil split-pipeline hover events while a pen contact is active on this surface
             return;

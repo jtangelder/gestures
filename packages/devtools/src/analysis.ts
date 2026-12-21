@@ -115,96 +115,222 @@ export function parseDomTrace(jsonl: string, options: ParseTraceOptions = {}): P
   return meta !== undefined ? { version, meta, entries } : { version, entries };
 }
 
+interface ActivePointerState {
+  x: number;
+  y: number;
+  t: number;
+  trusted: boolean;
+  type: string;
+}
+
+interface AnomalyTracker {
+  readonly anomalies: TraceAnomaly[];
+  readonly active: Map<string, ActivePointerState>;
+  readonly recentTouchCancels: number[];
+  lastT: number;
+  lastTouchUp: number;
+  lastTouchUpX: number | undefined;
+  lastTouchUpY: number | undefined;
+  safariGestureOpen: boolean;
+}
+
+function checkPointerDown(
+  tr: AnomalyTracker,
+  e: DomTraceEntry,
+  key: string,
+  pointerType: string,
+  prev: ActivePointerState | undefined,
+): void {
+  if (prev) {
+    tr.anomalies.push({
+      code: 'UNMATCHED_POINTER_DOWN',
+      severity: 'error',
+      timeStamp: e.timeStamp,
+      message: `Duplicate pointerdown for ${key} without prior pointerup/cancel.`,
+    });
+  }
+  const bounceDt = e.timeStamp - tr.lastTouchUp;
+  if (
+    pointerType === 'touch' &&
+    bounceDt >= 0 &&
+    bounceDt < TOUCH_BOUNCE_WINDOW_MS &&
+    (typeof e.clientX !== 'number' ||
+      typeof e.clientY !== 'number' ||
+      tr.lastTouchUpX === undefined ||
+      tr.lastTouchUpY === undefined ||
+      Math.hypot(e.clientX - tr.lastTouchUpX, e.clientY - tr.lastTouchUpY) <= TOUCH_BOUNCE_RADIUS_PX)
+  ) {
+    tr.anomalies.push({
+      code: 'TOUCH_BOUNCE_RAPID_TAP',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: `Touch bounce detected (${bounceDt.toFixed(1)}ms < ${TOUCH_BOUNCE_WINDOW_MS}ms).`,
+    });
+  }
+  if (pointerType === 'touch' && e.pressure === 0) {
+    tr.anomalies.push({
+      code: 'PRESSURE_ZERO_TOUCH',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: 'Touch pointerdown reported pressure === 0 (non-pressure touch digitizer / Safari).',
+    });
+  }
+  if (pointerType === 'pen' && e.pressure === 0) {
+    tr.anomalies.push({
+      code: 'PRESSURE_ZERO_PEN',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: 'Pen pointerdown reported pressure === 0 (non-pressure stylus such as Apple Pencil USB-C).',
+    });
+  }
+  tr.active.set(key, {
+    x: e.clientX ?? 0,
+    y: e.clientY ?? 0,
+    t: e.timeStamp,
+    trusted: e.isTrusted,
+    type: pointerType,
+  });
+}
+
+function checkPointerCancel(
+  tr: AnomalyTracker,
+  e: DomTraceEntry,
+  pointerType: string,
+  key: string,
+  prev: ActivePointerState | undefined,
+): void {
+  if (
+    prev &&
+    typeof e.clientX === 'number' &&
+    typeof e.clientY === 'number' &&
+    e.clientX === 0 &&
+    e.clientY === 0 &&
+    Math.hypot(prev.x, prev.y) > 20
+  ) {
+    tr.anomalies.push({
+      code: 'ZERO_COORDS_ON_CANCEL',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: `${e.type} reported (0,0) while prior sample was (${prev.x},${prev.y}).`,
+    });
+  }
+  if (e.type === 'pointercancel') tr.active.delete(key);
+  if (e.type !== 'pointercancel' || pointerType !== 'touch') return;
+
+  tr.recentTouchCancels.push(e.timeStamp);
+  while (tr.recentTouchCancels.length > 0 && e.timeStamp - (tr.recentTouchCancels[0] ?? 0) > 500) {
+    tr.recentTouchCancels.shift();
+  }
+  let hasActivePen = false;
+  for (const st of tr.active.values()) {
+    if (st.type === 'pen') {
+      hasActivePen = true;
+      break;
+    }
+  }
+  // Burst of touch pointercancels while pen is active (or >=3 in 500ms) signals a resting-palm storm
+  if ((hasActivePen && tr.recentTouchCancels.length >= 2) || tr.recentTouchCancels.length >= 3) {
+    tr.anomalies.push({
+      code: 'RESTING_PALM_CANCEL_STORM',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: `Resting-palm cancellation storm detected (${tr.recentTouchCancels.length} touch cancels within 500ms).`,
+    });
+  }
+}
+
+function checkEventOrderingAndStreams(tr: AnomalyTracker, e: DomTraceEntry): boolean {
+  if (!Number.isFinite(e.timeStamp)) {
+    tr.anomalies.push({
+      code: 'NON_MONOTONIC_TIMESTAMP',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: `Non-finite timestamp (${String(e.timeStamp)}) reported on ${e.type}.`,
+    });
+    return false;
+  }
+
+  if (e.timeStamp < tr.lastT) {
+    tr.anomalies.push({
+      code: 'NON_MONOTONIC_TIMESTAMP',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: `Timestamp regressed from ${tr.lastT}ms to ${e.timeStamp}ms on ${e.type}.`,
+    });
+  } else {
+    tr.lastT = e.timeStamp;
+  }
+
+  if (e.type === 'gesturestart') tr.safariGestureOpen = true;
+  if (e.type === 'gestureend' || e.type === 'visibilitychange' || e.type === 'blur' || e.type === 'pagehide') {
+    tr.safariGestureOpen = false;
+  }
+  if (e.type === 'wheel' && e.ctrlKey && tr.safariGestureOpen) {
+    tr.anomalies.push({
+      code: 'SAFARI_DOUBLE_ZOOM',
+      severity: 'error',
+      timeStamp: e.timeStamp,
+      message: 'Paired ctrl+wheel event arrived while Safari GestureEvent is active.',
+    });
+  }
+  if (e.type === 'dragstart' && !e.defaultPrevented && tr.active.size > 0) {
+    tr.anomalies.push({
+      code: 'UNPREVENTED_DRAGSTART',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: 'Native HTML5 dragstart fired unprevented while pointers were active.',
+    });
+  }
+  if (e.type === 'selectstart' && !e.defaultPrevented && tr.active.size > 0) {
+    tr.anomalies.push({
+      code: 'UNPREVENTED_SELECTSTART',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: 'Native selectstart fired unprevented while pointers were active.',
+    });
+  }
+  if ((e.coalescedCount ?? 0) > MAX_COALESCED_SAMPLES) {
+    tr.anomalies.push({
+      code: 'COALESCED_OVERFLOW',
+      severity: 'warn',
+      timeStamp: e.timeStamp,
+      message: `getCoalescedEvents() returned ${e.coalescedCount} samples (> ${MAX_COALESCED_SAMPLES} cap).`,
+    });
+  }
+  return true;
+}
+
 /** Analyzes recorded DOM event entries for known cross-browser gesture anomalies (pure ES2022, Node-safe). */
 export function analyzeAnomalies(
   entries: readonly DomTraceEntry[],
   options: AnalyzeAnomaliesOptions = {},
 ): TraceAnomaly[] {
   const includeOpenContacts = options.includeOpenContacts !== false;
-  const anomalies: TraceAnomaly[] = [];
   // Key active contacts by `${pointerType}:${pointerId}` so concurrent mouse/touch ID collisions do not false-positive
-  const active = new Map<string, { x: number; y: number; t: number; trusted: boolean; type: string; pid: number }>();
-  let lastT = -Infinity;
-  let lastTouchUp = -Infinity;
-  let lastTouchUpX: number | undefined;
-  let lastTouchUpY: number | undefined;
-  let safariGestureOpen = false;
-  const recentTouchCancels: number[] = [];
+  const tr: AnomalyTracker = {
+    anomalies: [],
+    active: new Map(),
+    recentTouchCancels: [],
+    lastT: -Infinity,
+    lastTouchUp: -Infinity,
+    lastTouchUpX: undefined,
+    lastTouchUpY: undefined,
+    safariGestureOpen: false,
+  };
 
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
-    if (!e) continue;
-
-    if (!Number.isFinite(e.timeStamp)) {
-      anomalies.push({
-        code: 'NON_MONOTONIC_TIMESTAMP',
-        severity: 'warn',
-        timeStamp: e.timeStamp,
-        message: `Non-finite timestamp (${String(e.timeStamp)}) reported on ${e.type}.`,
-      });
-      continue;
-    }
-
-    if (e.timeStamp < lastT) {
-      anomalies.push({
-        code: 'NON_MONOTONIC_TIMESTAMP',
-        severity: 'warn',
-        timeStamp: e.timeStamp,
-        message: `Timestamp regressed from ${lastT}ms to ${e.timeStamp}ms on ${e.type}.`,
-      });
-    } else {
-      lastT = e.timeStamp;
-    }
-
-    if (e.type === 'gesturestart') safariGestureOpen = true;
-    if (e.type === 'gestureend' || e.type === 'visibilitychange' || e.type === 'blur' || e.type === 'pagehide') {
-      safariGestureOpen = false;
-    }
-    if (e.type === 'wheel' && e.ctrlKey && safariGestureOpen) {
-      anomalies.push({
-        code: 'SAFARI_DOUBLE_ZOOM',
-        severity: 'error',
-        timeStamp: e.timeStamp,
-        message: 'Paired ctrl+wheel event arrived while Safari GestureEvent is active.',
-      });
-    }
-
-    if (e.type === 'dragstart' && !e.defaultPrevented && active.size > 0) {
-      anomalies.push({
-        code: 'UNPREVENTED_DRAGSTART',
-        severity: 'warn',
-        timeStamp: e.timeStamp,
-        message: 'Native HTML5 dragstart fired unprevented while pointers were active.',
-      });
-    }
-
-    if (e.type === 'selectstart' && !e.defaultPrevented && active.size > 0) {
-      anomalies.push({
-        code: 'UNPREVENTED_SELECTSTART',
-        severity: 'warn',
-        timeStamp: e.timeStamp,
-        message: 'Native selectstart fired unprevented while pointers were active.',
-      });
-    }
-
-    if ((e.coalescedCount ?? 0) > MAX_COALESCED_SAMPLES) {
-      anomalies.push({
-        code: 'COALESCED_OVERFLOW',
-        severity: 'warn',
-        timeStamp: e.timeStamp,
-        message: `getCoalescedEvents() returned ${e.coalescedCount} samples (> ${MAX_COALESCED_SAMPLES} cap).`,
-      });
-    }
+    if (!e || !checkEventOrderingAndStreams(tr, e)) continue;
 
     const pid = e.pointerId;
     if (pid === undefined) continue;
     const pointerType = e.pointerType ?? 'unknown';
     const key = `${pointerType}:${pid}`;
-    const prev = active.get(key);
+    const prev = tr.active.get(key);
 
     // Check untrusted interference across all active-contact phases
     if (prev && prev.trusted && !e.isTrusted) {
-      anomalies.push({
+      tr.anomalies.push({
         code: 'UNTRUSTED_MUTATION',
         severity: 'error',
         timeStamp: e.timeStamp,
@@ -213,62 +339,13 @@ export function analyzeAnomalies(
     }
 
     if (e.type === 'pointerdown') {
-      if (prev) {
-        anomalies.push({
-          code: 'UNMATCHED_POINTER_DOWN',
-          severity: 'error',
-          timeStamp: e.timeStamp,
-          message: `Duplicate pointerdown for ${key} without prior pointerup/cancel.`,
-        });
-      }
-      const bounceDt = e.timeStamp - lastTouchUp;
-      if (
-        pointerType === 'touch' &&
-        bounceDt >= 0 &&
-        bounceDt < TOUCH_BOUNCE_WINDOW_MS &&
-        (typeof e.clientX !== 'number' ||
-          typeof e.clientY !== 'number' ||
-          lastTouchUpX === undefined ||
-          lastTouchUpY === undefined ||
-          Math.hypot(e.clientX - lastTouchUpX, e.clientY - lastTouchUpY) <= TOUCH_BOUNCE_RADIUS_PX)
-      ) {
-        anomalies.push({
-          code: 'TOUCH_BOUNCE_RAPID_TAP',
-          severity: 'warn',
-          timeStamp: e.timeStamp,
-          message: `Touch bounce detected (${bounceDt.toFixed(1)}ms < ${TOUCH_BOUNCE_WINDOW_MS}ms).`,
-        });
-      }
-      if (pointerType === 'touch' && e.pressure === 0) {
-        anomalies.push({
-          code: 'PRESSURE_ZERO_TOUCH',
-          severity: 'warn',
-          timeStamp: e.timeStamp,
-          message: 'Touch pointerdown reported pressure === 0 (non-pressure touch digitizer / Safari).',
-        });
-      }
-      if (pointerType === 'pen' && e.pressure === 0) {
-        anomalies.push({
-          code: 'PRESSURE_ZERO_PEN',
-          severity: 'warn',
-          timeStamp: e.timeStamp,
-          message: 'Pen pointerdown reported pressure === 0 (non-pressure stylus such as Apple Pencil USB-C).',
-        });
-      }
-      active.set(key, {
-        x: e.clientX ?? 0,
-        y: e.clientY ?? 0,
-        t: e.timeStamp,
-        trusted: e.isTrusted,
-        type: pointerType,
-        pid,
-      });
+      checkPointerDown(tr, e, key, pointerType, prev);
     } else if (e.type === 'pointermove' && prev) {
       const x = e.clientX ?? prev.x;
       const y = e.clientY ?? prev.y;
       const dt = e.timeStamp - prev.t;
       if (dt >= 0 && dt < 32 && Math.hypot(x - prev.x, y - prev.y) > 500) {
-        anomalies.push({
+        tr.anomalies.push({
           code: 'HIGH_DELTA_JUMP',
           severity: 'warn',
           timeStamp: e.timeStamp,
@@ -280,56 +357,19 @@ export function analyzeAnomalies(
       prev.t = e.timeStamp;
     } else if (e.type === 'pointerup') {
       if (prev?.type === 'touch') {
-        lastTouchUp = e.timeStamp;
-        lastTouchUpX = e.clientX ?? prev.x;
-        lastTouchUpY = e.clientY ?? prev.y;
+        tr.lastTouchUp = e.timeStamp;
+        tr.lastTouchUpX = e.clientX ?? prev.x;
+        tr.lastTouchUpY = e.clientY ?? prev.y;
       }
-      active.delete(key);
+      tr.active.delete(key);
     } else if (e.type === 'pointercancel' || e.type === 'lostpointercapture') {
-      if (
-        prev &&
-        typeof e.clientX === 'number' &&
-        typeof e.clientY === 'number' &&
-        e.clientX === 0 &&
-        e.clientY === 0 &&
-        Math.hypot(prev.x, prev.y) > 20
-      ) {
-        anomalies.push({
-          code: 'ZERO_COORDS_ON_CANCEL',
-          severity: 'warn',
-          timeStamp: e.timeStamp,
-          message: `${e.type} reported (0,0) while prior sample was (${prev.x},${prev.y}).`,
-        });
-      }
-      if (e.type === 'pointercancel') active.delete(key);
-      if (e.type === 'pointercancel' && pointerType === 'touch') {
-        recentTouchCancels.push(e.timeStamp);
-        while (recentTouchCancels.length > 0 && e.timeStamp - (recentTouchCancels[0] ?? 0) > 500) {
-          recentTouchCancels.shift();
-        }
-        let hasActivePen = false;
-        for (const st of active.values()) {
-          if (st.type === 'pen') {
-            hasActivePen = true;
-            break;
-          }
-        }
-        // Burst of touch pointercancels while pen is active (or >=3 in 500ms) signals a resting-palm storm
-        if ((hasActivePen && recentTouchCancels.length >= 2) || recentTouchCancels.length >= 3) {
-          anomalies.push({
-            code: 'RESTING_PALM_CANCEL_STORM',
-            severity: 'warn',
-            timeStamp: e.timeStamp,
-            message: `Resting-palm cancellation storm detected (${recentTouchCancels.length} touch cancels within 500ms).`,
-          });
-        }
-      }
+      checkPointerCancel(tr, e, pointerType, key, prev);
     }
   }
 
   if (includeOpenContacts) {
-    for (const [key, st] of active) {
-      anomalies.push({
+    for (const [key, st] of tr.active) {
+      tr.anomalies.push({
         code: 'UNMATCHED_POINTER_DOWN',
         severity: 'error',
         timeStamp: st.t,
@@ -338,5 +378,5 @@ export function analyzeAnomalies(
     }
   }
 
-  return anomalies;
+  return tr.anomalies;
 }
