@@ -4,7 +4,7 @@ module.exports = {
     {
       name: 'no-circular',
       severity: 'error',
-      comment: 'Acyclic capability graph required by spec/capability-map.md.',
+      comment: 'Acyclic capability graph required by CONSTRAINTS.md.',
       from: {},
       to: { circular: true },
     },

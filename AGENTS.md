@@ -1,6 +1,6 @@
 # Agent Instructions
 
-Read `CONSTRAINTS.md`, `SPEC.md`, and `docs/GLOSSARY.md` before writing code. Do not weaken `CONSTRAINTS.md` to make a change pass.
+Read `CONSTRAINTS.md` and `docs/GLOSSARY.md` before writing code. Do not weaken `CONSTRAINTS.md` to make a change pass.
 
 ## Standing Rules
 
