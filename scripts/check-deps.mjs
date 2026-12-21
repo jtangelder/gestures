@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -35,4 +36,12 @@ if (errors.length > 0) {
   console.error('Dependency constraint violations:\n' + errors.join('\n'));
   process.exit(1);
 }
-console.log('Zero external runtime dependencies verified across all packages.');
+
+try {
+  execFileSync('pnpm', ['audit', '--audit-level=high'], { stdio: 'inherit' });
+} catch {
+  console.error('Dependency vulnerability audit failed (high or critical advisories present, or audit unreachable).');
+  process.exit(1);
+}
+
+console.log('Zero external runtime dependencies and zero high/critical dev vulnerabilities verified.');

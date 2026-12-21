@@ -102,7 +102,7 @@ jobs:
             const [maj, min, pat] = ver.split(".").map(Number);
             const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
             console.log(`Detected npm ${ver} (OIDC ready: ${ok})`);
-            if (!ok) execFileSync("npm", ["install", "-g", "npm@latest"], { stdio: "inherit" });
+            if (!ok) execFileSync("npm", ["install", "-g", "npm@11.21.3"], { stdio: "inherit" });
           '
 
       - name: Install dependencies and build packages

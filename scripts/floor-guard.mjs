@@ -14,6 +14,15 @@ const FORBIDDEN_PATTERNS = [
   { name: 'empty-catch', regex: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/ },
 ];
 
+const SECRET_PATTERNS = [
+  { name: 'secret-private-key', regex: /-----BEGIN\s+(?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----/ },
+  { name: 'secret-aws-key', regex: /\bAKIA[0-9A-Z]{16}\b/ },
+  { name: 'secret-github-token', regex: /\b(?:gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,})\b/ },
+  { name: 'secret-npm-token', regex: /\bnpm_[A-Za-z0-9]{36,}\b/ },
+  { name: 'secret-google-api-key', regex: /\bAIza[0-9A-Za-z_-]{35}\b/ },
+  { name: 'secret-slack-token', regex: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/ },
+];
+
 function walk(dir, out = []) {
   let entries;
   try {
@@ -47,6 +56,11 @@ for (const root of ROOTS) {
       for (const rule of FORBIDDEN_PATTERNS) {
         if (rule.regex.test(line)) {
           findings.push(`${relative(process.cwd(), file)}:${i + 1} [${rule.name}] ${line.trim()}`);
+        }
+      }
+      for (const rule of SECRET_PATTERNS) {
+        if (rule.regex.test(line)) {
+          findings.push(`${relative(process.cwd(), file)}:${i + 1} [${rule.name}] [REDACTED]`);
         }
       }
     }
