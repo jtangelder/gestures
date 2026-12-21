@@ -1424,6 +1424,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
               expect(outcome).toBe('waiting-barrier');
             } else if (prevOwner && prevOwner.surf === s) {
               expect(outcome).toBe('claimed');
+              modelOwner.set(act.epoch, { surf: s, minC: Math.max(prevOwner.minC, act.minContacts) });
             } else if (prevOwner && !(act.minContacts >= 2 && prevOwner.minC < 2)) {
               expect(outcome).toBe('denied');
             } else {

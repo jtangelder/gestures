@@ -102,7 +102,7 @@ export function webkitGestureSensor(): Sensor<Element> {
         const isEnd = event.type === 'gestureend';
 
         if (isStart) {
-          if (hasActiveTouch() || !wantsSafariGesture()) return;
+          if ((active && sessionTrusted && !event.isTrusted) || hasActiveTouch() || !wantsSafariGesture()) return;
           elState.projector?.sync?.();
         } else {
           // Enforce isTrusted lock-in during active trusted Safari GestureEvent sessions
@@ -118,6 +118,10 @@ export function webkitGestureSensor(): Sensor<Element> {
         const clientY = event.clientY || 0;
         const projected = elState.projector?.projectPoint(clientX, clientY, !isStart);
         if (isStart && projected === null) return;
+        if (isStart && active) {
+          cancelActive(event.timeStamp);
+          if (signal.aborted) return;
+        }
         if (projected) ({ x: lastX, y: lastY } = projected);
         else if (!elState.projector) {
           lastX = clientX;
@@ -138,8 +142,8 @@ export function webkitGestureSensor(): Sensor<Element> {
           if (isEnd) endActive(event.timeStamp);
         }
 
-        const scale = event.scale > 0 ? event.scale : 1;
-        const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : 0;
+        const scale = event.scale > 0 ? event.scale : isStart ? 1 : prevScale;
+        const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : isStart ? 0 : prevRotationDeg;
         const deltaScale = isStart ? 1 : scale / prevScale;
         const deltaRotationRad = isStart ? 0 : (rotationDeg - prevRotationDeg) * DEG_TO_RAD;
         prevScale = scale;

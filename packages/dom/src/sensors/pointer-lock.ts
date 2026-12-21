@@ -120,13 +120,19 @@ export function pointerLockSensor(): Sensor<Element> {
             };
             sink(frame);
           },
-          { passive: true, signal: sig },
+          { capture: true, passive: true, signal: sig },
         );
 
         // Focus loss / pagehide / tab hide / pointerlockerror cancel active relative streams
         const onCancel = (ev: Event) => terminateLock('cancel', ev.timeStamp, ev);
         bindPageVisibilityCancel(doc, onCancel, sig);
-        doc.addEventListener('pointerlockerror', onCancel, { passive: true, signal: sig });
+        doc.addEventListener(
+          'pointerlockerror',
+          (ev) => {
+            if (!isLockedToTarget()) terminateLock('cancel', ev.timeStamp, ev);
+          },
+          { passive: true, signal: sig },
+        );
       };
 
       // Sync initial lock state if sensor connects after pointer lock was already acquired

@@ -48,12 +48,20 @@ export function observeDevicePixelRatio(
   };
 
   const subscribe = () => {
-    if (disposed) return;
+    if (disposed || signal?.aborted) return;
     detach();
-    const dpr = typeof win.devicePixelRatio === 'number' && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1;
+    const dpr =
+      typeof win.devicePixelRatio === 'number' && Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0
+        ? win.devicePixelRatio
+        : 1;
     onChange(dpr);
-    if (typeof win.matchMedia !== 'function') return;
-    const mq = win.matchMedia(`(resolution: ${dpr}dppx)`);
+    if (disposed || signal?.aborted || typeof win.matchMedia !== 'function') return;
+    // Safari 15.0–15.6 lacks standard `(resolution: Xdppx)` and requires `(-webkit-device-pixel-ratio: X)`
+    let mq = win.matchMedia(`(resolution: ${dpr}dppx)`);
+    if (!mq || !mq.matches) {
+      const webkitMq = win.matchMedia(`(-webkit-device-pixel-ratio: ${dpr})`);
+      if (webkitMq?.matches) mq = webkitMq;
+    }
     if (!mq || typeof mq.addEventListener !== 'function') return;
     activeMq = mq;
     activeListener = () => subscribe();
@@ -84,9 +92,18 @@ export function scrubAnimation(anim: Animation, progress: number): void {
   if (dur > 0 && Number.isFinite(progress)) anim.currentTime = Math.min(1, Math.max(0, progress)) * dur;
 }
 
-/** Resumes a scrubbed WAAPI animation at the specified playbackRate. */
+/** Resumes a scrubbed WAAPI animation at the specified playbackRate without triggering WAAPI boundary auto-rewind. */
 export function releaseAnimation(anim: Animation, playbackRate = 1): void {
-  anim.playbackRate = Number.isFinite(playbackRate) ? playbackRate : 1;
+  const rate = Number.isFinite(playbackRate) ? playbackRate : 1;
+  anim.playbackRate = rate;
+  const dur = durationOf(anim);
+  const ct = typeof anim.currentTime === 'number' && Number.isFinite(anim.currentTime) ? anim.currentTime : null;
+  // Per WAAPI §4.4.9, calling play() when currentTime >= duration (rate > 0) or currentTime <= 0 (rate < 0)
+  // auto-rewinds the animation to the opposite end; keep it settled at the boundary instead.
+  if (dur > 0 && ct !== null && ((rate > 0 && ct >= dur) || (rate < 0 && ct <= 0))) {
+    anim.pause();
+    return;
+  }
   anim.play();
 }
 
@@ -107,9 +124,17 @@ export function onScrollEnd(
   if (options.signal?.aborted) return () => {};
   const ac = new AbortController();
   const sig = ac.signal;
-  const win = getOwnerWindow(target) ?? (typeof window !== 'undefined' ? window : null);
-  const isVisualViewport = win !== null && target === win.visualViewport;
-  const hasNative = win !== null && (isVisualViewport ? 'onscrollend' in target : 'onscrollend' in win);
+  // Detect VisualViewport structurally so cross-realm iframe visualViewports are not misclassified as regular elements
+  const isVisualViewport =
+    target !== null &&
+    typeof target === 'object' &&
+    'offsetTop' in target &&
+    'pageTop' in target &&
+    'scale' in target;
+  const win = getOwnerWindow(target);
+  const hasNative = isVisualViewport
+    ? 'onscrollend' in target
+    : 'onscrollend' in target || (win !== null && 'onscrollend' in win);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   if (hasNative) {

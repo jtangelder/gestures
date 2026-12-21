@@ -95,30 +95,47 @@ export class DocumentCoordinator {
       }
     }
 
-    if (rec.owner === id) return 'claimed';
+    if (rec.owner === id) {
+      rec.ownerMinContacts = Math.max(rec.ownerMinContacts, minC);
+      return 'claimed';
+    }
 
+    let preemptedOwner: SurfaceId | null = null;
     if (rec.owner !== null) {
       // 1F -> 2F subtree escalation preempts existing 1F owner cleanly!
       if (minC >= 2 && rec.ownerMinContacts < 2) {
-        const prevOwner = rec.owner;
-        rec.states.set(prevOwner, 'preempted');
-        this.#getEntry(prevOwner)?.cb.onPreempt(epoch);
+        preemptedOwner = rec.owner;
+        rec.states.set(preemptedOwner, 'preempted');
       } else {
         rec.states.set(id, 'denied');
         return 'denied';
       }
     }
 
+    // Commit ownership BEFORE invoking re-entrant onPreempt/onDeny callbacks so synchronous dispose/leaveEpoch
+    // inside a callback cannot be overwritten and resurrected.
     rec.owner = id;
     rec.ownerMinContacts = minC;
     rec.states.set(id, 'claimed');
-    for (const [peerId, st] of rec.states) {
-      if (peerId !== id && (st === 'observing' || st === 'waiting-barrier')) {
-        rec.states.set(peerId, 'denied');
+    if (preemptedOwner !== null) {
+      this.#getEntry(preemptedOwner)?.cb.onPreempt(epoch);
+    }
+    if (this.#epochs.get(epoch) === rec && rec.owner === id) {
+      const peersToDeny: SurfaceId[] = [];
+      for (const [peerId, st] of rec.states) {
+        if (peerId !== id && (st === 'observing' || st === 'waiting-barrier')) {
+          rec.states.set(peerId, 'denied');
+          peersToDeny.push(peerId);
+        }
+      }
+      for (const peerId of peersToDeny) {
+        if (this.#epochs.get(epoch) !== rec || rec.owner !== id) break;
         this.#getEntry(peerId)?.cb.onDeny(epoch);
       }
     }
-    return 'claimed';
+    return this.#epochs.get(epoch) === rec && rec.owner === id
+      ? 'claimed'
+      : (rec.states.get(id) ?? 'denied');
   }
 
   yieldBoundary(
@@ -151,6 +168,8 @@ export class DocumentCoordinator {
           if (st === 'observing' || st === 'denied' || st === 'waiting-barrier') {
             rec.states.set(fromEntry.id, 'yielded');
             rec.owner = anc.id;
+            // Reset ownerMinContacts to 1 so a yielded ancestor can still be escalated by 2F gestures
+            rec.ownerMinContacts = Math.min(rec.ownerMinContacts, 1);
             rec.states.set(anc.id, 'claimed');
             anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
             return true;

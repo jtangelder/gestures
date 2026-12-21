@@ -367,10 +367,11 @@ describe('AttachPlugins and hoverSensor', () => {
     window.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
     expect(events).toEqual(['start', 'cancel:drag-start']);
 
-    // <details> toggle MUST NOT cancel an active gesture, while <dialog> toggle MUST cancel
+    // <details> toggle MUST NOT cancel an active gesture, while modal <dialog> toggle MUST cancel
     events.length = 0;
     const details = document.createElement('details');
     const dialog = document.createElement('dialog');
+    dialog.matches = (sel: string) => sel === ':modal';
     document.body.append(details, dialog);
     el.dispatchEvent(pe('pointerdown', 0, 0, 150));
     document.dispatchEvent(pe('pointermove', 20, 0, 166));

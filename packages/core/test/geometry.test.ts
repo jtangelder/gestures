@@ -203,5 +203,56 @@ describe('MultiTouchGeometry', () => {
     const perp = tiltToSpherical(0, 0);
     expect(perp.altitudeAngle).toBeCloseTo(Math.PI / 2, 6);
     expect(perp.azimuthAngle).toBe(0);
+
+    // Flat stylus with exactly one axis at ±90° must align azimuth strictly along that axis
+    expect(tiltToSpherical(90, 45)).toEqual({ altitudeAngle: 0, azimuthAngle: 0 });
+    expect(tiltToSpherical(-90, 45).azimuthAngle).toBeCloseTo(Math.PI, 6);
+    expect(tiltToSpherical(30, 90).azimuthAngle).toBeCloseTo(Math.PI / 2, 6);
+    expect(tiltToSpherical(30, -90).azimuthAngle).toBeCloseTo((Math.PI * 3) / 2, 6);
+  });
+
+  it('holds rigid scale steady under N>=3 anti-correlated reflection/shear with tiny floating-point asymmetry', () => {
+    const geom = new MultiTouchGeometry();
+    geom.update([
+      { epoch: asContactEpoch(1), x: -100, y: -100 },
+      { epoch: asContactEpoch(2), x: 100, y: -100 },
+      { epoch: asContactEpoch(3), x: -100, y: 100 },
+      { epoch: asContactEpoch(4), x: 100, y: 100 },
+    ]);
+    const reflected = geom.update([
+      { epoch: asContactEpoch(1), x: 100, y: -100 },
+      { epoch: asContactEpoch(2), x: -100, y: -100 },
+      { epoch: asContactEpoch(3), x: 100, y: 100 },
+      { epoch: asContactEpoch(4), x: -100 + 1e-6, y: 100 },
+    ]);
+    expect(reflected.scale).toBeCloseTo(1, 6);
+    expect(reflected.deltaScale).toBeCloseTo(1, 6);
+    const restored = geom.update([
+      { epoch: asContactEpoch(1), x: -100, y: -100 },
+      { epoch: asContactEpoch(2), x: 100, y: -100 },
+      { epoch: asContactEpoch(3), x: -100, y: 100 },
+      { epoch: asContactEpoch(4), x: 100, y: 100 },
+    ]);
+    expect(restored.deltaScale).toBeCloseTo(1, 6);
+  });
+
+  it('promotes coinciding initial contacts when minSpanPx is 0 once contacts spread apart', () => {
+    const geom = new MultiTouchGeometry({ minSpanPx: 0 });
+    geom.update([
+      { epoch: asContactEpoch(1), x: 100, y: 100 },
+      { epoch: asContactEpoch(2), x: 100, y: 100 },
+    ]);
+    geom.update([
+      { epoch: asContactEpoch(1), x: 50, y: 100 },
+      { epoch: asContactEpoch(2), x: 150, y: 100 },
+    ]);
+    const rotated = geom.update([
+      { epoch: asContactEpoch(1), x: 100, y: 0 },
+      { epoch: asContactEpoch(2), x: 100, y: 200 },
+    ]);
+    expect(rotated.scale).toBeCloseTo(2, 5);
+    expect(rotated.rmsScale).toBeCloseTo(2, 5);
+    expect(Math.abs(rotated.rotationRad)).toBeCloseTo(Math.PI / 2, 5);
   });
 });
+

@@ -31,6 +31,7 @@ export interface SurfaceWarning {
 const DIRECTIONAL_RE = /\bpan-(left|right|up|down)\b/;
 const DYNAMIC_VP_RE = /\b\d*\.?\d+(dvh|dvw|dvb|dvi|dvmin|dvmax)\b/i;
 const KEYBOARD_INSET_NO_FALLBACK_RE = /env\(\s*keyboard-inset-height\s*\)/i;
+const KEYBOARD_INSET_BOTTOM_RE = /env\(\s*keyboard-inset-bottom\b/i;
 const NON_TEXT_INPUT_RE = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;
 const NATIVELY_FOCUSABLE_ALWAYS = new Set(['button', 'input', 'select', 'textarea', 'summary']);
 const NATIVE_INTERACTIVE_TAGS = new Set(['a', 'button', 'input', 'select', 'textarea', 'summary', 'canvas', 'video']);
@@ -108,10 +109,11 @@ function hasAccessibleName(el: Element): boolean {
   if (el.getAttribute('aria-labelledby')?.trim()) return true;
   if (el.getAttribute('title')?.trim()) return true;
   if ((el.textContent ?? '').trim().length > 0) return true;
-  if (typeof el.querySelector === 'function') {
-    const labelled = el.querySelector('[aria-label], img[alt]');
-    if (labelled) {
-      const label = labelled.getAttribute('aria-label')?.trim() || labelled.getAttribute('alt')?.trim();
+  if (typeof el.querySelectorAll === 'function') {
+    const labelledNodes = el.querySelectorAll('[aria-label], img[alt]');
+    for (let i = 0; i < labelledNodes.length; i++) {
+      const node = labelledNodes[i];
+      const label = node?.getAttribute('aria-label')?.trim() || node?.getAttribute('alt')?.trim();
       if (label) return true;
     }
   }
@@ -241,12 +243,13 @@ export function auditSurface(el: Element): SurfaceWarning[] {
     });
   }
 
-  // env(keyboard-inset-height) without explicit fallback fails outside VirtualKeyboard overlaysContent mode
-  if (KEYBOARD_INSET_NO_FALLBACK_RE.test(cssText)) {
+  // env(keyboard-inset-bottom) is 0px for bottom-docked keyboards in Chromium, and env(keyboard-inset-height) without
+  // fallback fails outside VirtualKeyboard overlaysContent mode
+  if (KEYBOARD_INSET_NO_FALLBACK_RE.test(cssText) || KEYBOARD_INSET_BOTTOM_RE.test(cssText)) {
     warnings.push({
       code: 'KEYBOARD_INSET_BOTTOM_TRAP',
       severity: 'warn',
-      message: 'Use env(keyboard-inset-height, 0px) with an explicit fallback and progressive VirtualKeyboard feature detection.',
+      message: 'Use env(keyboard-inset-height, 0px) (not keyboard-inset-bottom) with an explicit fallback and progressive VirtualKeyboard feature detection.',
     });
   }
 

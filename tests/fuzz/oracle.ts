@@ -96,6 +96,7 @@ export class GestureOracle {
   readonly #activeContinuous = new Map<RecognizerId, string>();
   readonly #lastActiveCoords = new Map<RecognizerId, { x: number; y: number }>();
   readonly #deltaAccum = new Map<RecognizerId, DeltaAccum>();
+  readonly #preSemantic = new Map<RecognizerId, { scale: number; rot: number }>();
   readonly #plan: CompiledGesturePlan;
   readonly #indexById = new Map<RecognizerId, number>();
   readonly #allowMidEmitInterrupt: boolean;
@@ -120,6 +121,7 @@ export class GestureOracle {
     this.#activeContinuous.clear();
     this.#lastActiveCoords.clear();
     this.#deltaAccum.clear();
+    this.#preSemantic.clear();
   }
 
   /** Returns true iff `ancestor` is a direct or transitive sequence predecessor of `node`. */
@@ -354,10 +356,18 @@ export class GestureOracle {
 
     let acc = this.#deltaAccum.get(id);
     if (state === 'began') {
+      const pre = this.#preSemantic.get(id);
+      this.#preSemantic.delete(id);
       const startX = kind === 'transform' && typeof p['x'] === 'number' ? p['x'] - dx : 0;
       const startY = kind === 'transform' && typeof p['y'] === 'number' ? p['y'] - dy : 0;
-      const startScale = kind === 'transform' && typeof p['scale'] === 'number' ? p['scale'] / dScale : 1;
-      const startRot = kind === 'transform' && typeof p['rotationRad'] === 'number' ? p['rotationRad'] - dRot : 0;
+      let startScale = kind === 'transform' && typeof p['scale'] === 'number' ? p['scale'] / dScale : 1;
+      let startRot = kind === 'transform' && typeof p['rotationRad'] === 'number' ? p['rotationRad'] - dRot : 0;
+      if (kind === 'pinch' && pre && typeof p['scale'] === 'number' && Math.abs(p['scale'] / dScale - pre.scale) <= tol * Math.max(1, pre.scale)) {
+        startScale = pre.scale;
+      }
+      if (kind === 'rotate' && pre && typeof p['rotationRad'] === 'number' && Math.abs(p['rotationRad'] - dRot - pre.rot) <= tol * Math.max(1, Math.abs(pre.rot))) {
+        startRot = pre.rot;
+      }
       acc = { startX, startY, startScale, startRot, sumDx: dx, sumDy: dy, prodScale: dScale, sumDRot: dRot };
       this.#deltaAccum.set(id, acc);
     } else if (acc) {
@@ -365,6 +375,9 @@ export class GestureOracle {
       acc.sumDy += dy;
       acc.prodScale *= dScale;
       acc.sumDRot += dRot;
+    } else if (state === 'changed' && p['modality'] === 'semantic' && (kind === 'pinch' || kind === 'rotate')) {
+      const prev = this.#preSemantic.get(id) ?? { scale: 1, rot: 0 };
+      this.#preSemantic.set(id, { scale: prev.scale * dScale, rot: prev.rot + dRot });
     }
     if (!acc) return;
 
@@ -378,16 +391,18 @@ export class GestureOracle {
       }
     } else if (kind === 'pinch') {
       const s = p['scale'] as number;
-      if (Math.abs(acc.prodScale - s) > tol * Math.max(1, s)) {
+      const expS = acc.startScale * acc.prodScale;
+      if (Math.abs(expS - s) > tol * Math.max(1, s)) {
         this.violations.push(
-          `INV-8 violation (${label}): prod(deltaScale)=${acc.prodScale.toFixed(5)} != scale=${s.toFixed(5)}`,
+          `INV-8 violation (${label}): prod(deltaScale)=${expS.toFixed(5)} != scale=${s.toFixed(5)}`,
         );
       }
     } else if (kind === 'rotate') {
       const r = p['rotationRad'] as number;
-      if (Math.abs(acc.sumDRot - r) > tol * Math.max(1, Math.abs(r))) {
+      const expR = acc.startRot + acc.sumDRot;
+      if (Math.abs(expR - r) > tol * Math.max(1, Math.abs(r))) {
         this.violations.push(
-          `INV-8 violation (${label}): sum(deltaRotationRad)=${acc.sumDRot.toFixed(5)} != rotationRad=${r.toFixed(5)}`,
+          `INV-8 violation (${label}): sum(deltaRotationRad)=${expR.toFixed(5)} != rotationRad=${r.toFixed(5)}`,
         );
       }
     } else if (kind === 'quick-scale') {
@@ -460,6 +475,7 @@ export class GestureOracle {
     this.#activeContinuous.clear();
     this.#lastActiveCoords.clear();
     this.#deltaAccum.clear();
+    this.#preSemantic.clear();
   }
 
   ofKind(kind: string, state?: GestureSnapshot['state']): RecordedEmit[] {

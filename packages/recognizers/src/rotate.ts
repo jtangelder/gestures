@@ -128,13 +128,12 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> {
-      if ('modifiers' in frame) lastModifiers = frame.modifiers;
       if (frame.kind === 'semantic') {
         if (frame.action === 'rotate' && cfg.acceptSemantic !== false) {
           const dRot = frame.deltaRotationRad;
-          // Track cumulative angle across repeated semantic rotate actions and offset active geometry streams
+          // Track cumulative angle across repeated semantic rotate actions and offset possible/active geometry streams
           lastRot += dRot;
-          if (phase === 'active') {
+          if (phase !== 'idle') {
             semanticRot += dRot;
             emittedRot += dRot;
           }
@@ -161,6 +160,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         (frame.modality === 'rotate' || (frame.modality === 'pinch' && frame.deltaRotationRad !== undefined))
       ) {
         if (source === 'direct') return holdState();
+        lastModifiers = frame.modifiers;
         const indirectActive = source === 'indirect' && phase === 'active';
         const dRot = frame.deltaRotationRad ?? 0;
         if (frame.phase === 'cancel') {
@@ -189,10 +189,12 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           return { state: 'ended', payload };
         }
         streamTrusted = streamTrusted && frame.isTrusted;
-        const baseRot = indirectActive ? lastRot : 0;
+        const baseRot = indirectActive ? lastRot : semanticRot;
         const nextRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : baseRot + dRot;
-        const hasRotChange = Math.abs(dRot) > 1e-6 || Math.abs(nextRot) > 1e-6;
+        const hasRotChange =
+          Math.abs(dRot) > 1e-6 || (frame.modality === 'rotate' && Math.abs(frame.rotationRad) > 1e-6);
         if (!indirectActive && !hasRotChange) {
+          if (phase === 'idle') lastRot = 0;
           source = 'indirect';
           phase = 'possible';
           lastFocalX = frame.x;
@@ -212,8 +214,9 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         };
       }
 
-      if (frame.kind !== 'direct') return holdState();
+      if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
       if (source === 'indirect') return holdState();
+      lastModifiers = frame.modifiers;
 
       if (frame.phase === 'down') {
         if (frame.active.length >= 2) {
@@ -222,6 +225,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           if (phase === 'idle') {
             phase = 'possible';
             source = 'direct';
+            lastRot = 0;
           }
           lastFocalX = snap.centroidX;
           lastFocalY = snap.centroidY;
@@ -236,11 +240,11 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
         lastFocalX = snap.centroidX;
         lastFocalY = snap.centroidY;
         const effectiveRot = snap.rotationRad + semanticRot;
-        lastRot = effectiveRot;
 
         if (phase === 'idle') {
           phase = 'possible';
           source = 'direct';
+          lastRot = 0;
           return { state: 'possible' };
         }
         const first = phase === 'possible';
@@ -255,7 +259,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
           for (const c of frame.active) ctx.requestCapture(c.epoch);
         }
         const deltaRot = effectiveRot - emittedRot;
-        emittedRot = effectiveRot;
+        emittedRot = lastRot = effectiveRot;
         return {
           state: first ? 'began' : 'changed',
           payload: makePayload(
@@ -273,7 +277,10 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
 
       if (frame.phase === 'up' || frame.phase === 'cancel') {
         if (frame.active.length >= 2) {
-          geom.update(frame.active);
+          const snap = geom.update(frame.active);
+          lastFocalX = snap.centroidX;
+          lastFocalY = snap.centroidY;
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           return { state: phase === 'active' ? 'unchanged' : 'possible' };
         }
         const wasActive = phase === 'active';

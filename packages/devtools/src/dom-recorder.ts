@@ -138,12 +138,16 @@ export class DomTraceRecorder {
 
     const extSignal = options.signal;
     if (extSignal) {
-      const onAbort = () => this.stop();
+      const onAbort = () => {
+        if (this.#ac === ac) this.stop();
+      };
       extSignal.addEventListener('abort', onAbort, { once: true });
       this.#cleanupSignal = () => extSignal.removeEventListener('abort', onAbort);
     }
 
-    return () => this.stop();
+    return () => {
+      if (this.#ac === ac) this.stop();
+    };
   }
 
   #record(entry: DomTraceEntry): void {

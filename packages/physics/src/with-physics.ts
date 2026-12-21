@@ -2,6 +2,8 @@ import {
   createMotion,
   EXPLICIT_REDUCED_MOTION_TAG,
   isMotionController,
+  REPLACE_OPTIONS_TAG,
+  SET_AUTO_REDUCED_MOTION_TAG,
   type MotionController,
   type MotionOptions,
 } from './motion-controller.js';
@@ -43,6 +45,7 @@ interface RecognizerContextLike {
 type WrappedTuple = readonly [
   innerConfig: Readonly<Record<string, unknown>> | undefined,
   physicsOptions: MotionOptions | undefined,
+  externalMotion: MotionController | undefined,
 ];
 
 interface WrappedPhysicsConfig {
@@ -61,6 +64,11 @@ function isCombinatorNode(node: PhysicsGestureNodeLike): node is PhysicsCombinat
 
 const numOr = (v: unknown, fb = 0): number => (typeof v === 'number' ? v : fb);
 
+const unwrapLeafConfig = (cfg?: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined =>
+  cfg && 'palmGuard' in cfg && cfg['innerConfig'] && typeof cfg['innerConfig'] === 'object'
+    ? (cfg['innerConfig'] as Readonly<Record<string, unknown>>)
+    : cfg;
+
 /**
  * Composable physics wrapper matching `withPalmGuard()` and the gesture combinators.
  * Wraps any recognizer (`pan`, `pinch`, `rotate`, `transform`, `edge`, `quickScale`) or combinator
@@ -74,26 +82,35 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   node: N,
   optionsOrMotion: WithPhysicsOptions | MotionController = {},
 ): N {
-  const external = isMotionController(optionsOrMotion);
-  const motion = external ? optionsOrMotion : createMotion(optionsOrMotion);
-  const initPhysicsOpts = external ? undefined : optionsOrMotion;
+  const initExternal = isMotionController(optionsOrMotion);
+  let isExternal = initExternal;
+  let motion: MotionController = initExternal ? optionsOrMotion : createMotion(optionsOrMotion);
+  const initPhysicsOpts = initExternal ? undefined : optionsOrMotion;
   const activeLeaves = new Set<object>();
-  let explicitRm = external ? Boolean(motion[EXPLICIT_REDUCED_MOTION_TAG]) : optionsOrMotion.reducedMotion !== undefined;
-  let syncedRm = false;
+  let explicitRm = initExternal ? Boolean(motion[EXPLICIT_REDUCED_MOTION_TAG]) : optionsOrMotion.reducedMotion !== undefined;
+  let syncedRm: boolean | undefined;
   let lastVx = 0;
   let lastVy = 0;
+  let lastFrameTime = -Infinity;
+  let lastVelTime = -Infinity;
+  const VELOCITY_STALE_MS = 40;
 
   const motionGetState = Object.assign(() => motion.state, { [AUTO_GET_STATE_TAG]: true as const });
 
   const wrapLeaf = (inner: PhysicsRecognizerLike): PhysicsRecognizerLike => {
     const leafToken = {};
     const isQuickScale = inner.kind.endsWith('quick-scale');
-    const isTransform = inner.kind === 'transform';
+    const isTransform = inner.kind.endsWith('transform');
     const ensureTransformStateSync = (cfg?: Readonly<Record<string, unknown>>) => {
       if (!isTransform) return;
-      const gs = cfg?.['getState'];
+      const leafCfg = unwrapLeafConfig(cfg);
+      const gs = leafCfg?.['getState'];
       if (gs === undefined || (typeof gs === 'function' && AUTO_GET_STATE_TAG in gs)) {
-        inner.updateOptions?.({ ...(cfg ?? {}), getState: motionGetState });
+        if (cfg && 'palmGuard' in cfg) {
+          inner.updateOptions?.({ ...cfg, innerConfig: { ...(leafCfg ?? {}), getState: motionGetState } });
+        } else {
+          inner.updateOptions?.({ ...(cfg ?? {}), getState: motionGetState });
+        }
       }
     };
     ensureTransformStateSync(inner.config);
@@ -108,8 +125,11 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       const deltaY = isQuickScale ? 0 : numOr(payload['deltaY']);
       const deltaScale = numOr(payload['deltaScale'], 1);
       const deltaRotationRad = numOr(payload['deltaRotationRad']);
-      if (typeof payload['vx'] === 'number') lastVx = payload['vx'];
-      if (typeof payload['vy'] === 'number') lastVy = payload['vy'];
+      const hasVx = typeof payload['vx'] === 'number';
+      const hasVy = typeof payload['vy'] === 'number';
+      if (hasVx) lastVx = payload['vx'] as number;
+      if (hasVy) lastVy = payload['vy'] as number;
+      if (hasVx || hasVy) lastVelTime = lastFrameTime;
       if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
         motion.move({ deltaX, deltaY, deltaScale, deltaRotationRad });
       }
@@ -122,6 +142,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         activeLeaves.add(leafToken);
         if (firstActive) {
           lastVx = lastVy = 0;
+          lastVelTime = -Infinity;
           motion.grab();
         }
         applyPayload(payload);
@@ -132,7 +153,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         const boundary = payload?.['boundary'];
         if (oneShot && (boundary === 'min' || boundary === 'max')) {
           const inf = boundary === 'min' ? -Infinity : Infinity;
-          const axis = inner.config?.['axis'];
+          const axis = unwrapLeafConfig(inner.config)?.['axis'];
           motion.animateTo(axis === 'x' ? { x: inf } : axis === 'y' ? { y: inf } : { x: inf, y: inf });
         } else {
           applyPayload(payload);
@@ -140,7 +161,10 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         }
       } else if (state === 'ended' && activeLeaves.delete(leafToken)) {
         applyPayload(payload);
-        if (activeLeaves.size === 0) motion.release({ vx: lastVx, vy: lastVy });
+        if (activeLeaves.size === 0) {
+          const freshVel = lastFrameTime - lastVelTime <= VELOCITY_STALE_MS;
+          motion.release(freshVel ? { vx: lastVx, vy: lastVy } : {});
+        }
       }
       lastInnerH?.onSync?.(rawPayload, state);
     };
@@ -159,7 +183,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       const metricRm = ctx?.metrics?.reducedMotion;
       if (metricRm !== undefined && metricRm !== syncedRm) {
         syncedRm = metricRm;
-        if (!explicitRm) motion.updateOptions({ reducedMotion: metricRm });
+        if (!explicitRm) motion[SET_AUTO_REDUCED_MOTION_TAG]?.(metricRm);
       }
       return rawRes;
     };
@@ -181,17 +205,34 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       get config() {
         return {
           ...(inner.config && 'enabled' in inner.config ? { enabled: inner.config['enabled'] } : {}),
-          [PHYSICS_CONFIG_TAG]: [inner.config, optsSnapshot] as WrappedTuple,
+          [PHYSICS_CONFIG_TAG]: [inner.config, optsSnapshot, isExternal ? motion : undefined] as WrappedTuple,
         } as unknown as Readonly<Record<string, unknown>>;
       },
       updateOptions(next) {
         const wrappedNext = next as unknown as WrappedPhysicsConfig;
         if (wrappedNext && PHYSICS_CONFIG_TAG in wrappedNext) {
-          const [nextInner, nextPhys] = wrappedNext[PHYSICS_CONFIG_TAG];
-          if (nextPhys) {
+          const [nextInner, nextPhys, nextExtMotion] = wrappedNext[PHYSICS_CONFIG_TAG];
+          if (nextExtMotion) {
+            if (nextExtMotion !== motion) {
+              if (!isExternal) motion.dispose();
+              motion = nextExtMotion;
+              isExternal = true;
+              optsSnapshot = undefined;
+              explicitRm = Boolean(motion[EXPLICIT_REDUCED_MOTION_TAG]);
+              syncedRm = undefined;
+            }
+          } else if (nextPhys) {
             optsSnapshot = nextPhys;
             explicitRm = nextPhys.reducedMotion !== undefined;
-            motion.updateOptions(explicitRm ? nextPhys : { ...nextPhys, reducedMotion: syncedRm });
+            if (isExternal) {
+              motion = createMotion(nextPhys);
+              isExternal = false;
+            } else {
+              motion[REPLACE_OPTIONS_TAG]?.(nextPhys);
+            }
+            if (!explicitRm && syncedRm !== undefined) {
+              motion[SET_AUTO_REDUCED_MOTION_TAG]?.(syncedRm);
+            }
           }
           if (nextInner !== undefined) {
             inner.updateOptions?.(nextInner);
@@ -203,6 +244,8 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         }
       },
       onFrame(frame, ctx) {
+        const ts = (frame as { readonly timeStamp?: number } | null | undefined)?.timeStamp;
+        if (typeof ts === 'number' && Number.isFinite(ts)) lastFrameTime = ts;
         return syncReducedMotion(inner.onFrame(frame, ctx), ctx as unknown as RecognizerContextLike);
       },
       ...(inner.onTimer

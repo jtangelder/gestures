@@ -24,7 +24,7 @@ const BUDGETS = [
   {
     name: '@gestures/core (full)',
     stdin: `export * from '@gestures/core';`,
-    limitBytes: 3994, // 3.9 KB
+    limitBytes: 4301, // 4.2 KB
   },
   {
     name: '@gestures/physics (full)',
@@ -34,18 +34,18 @@ const BUDGETS = [
   {
     name: '@gestures/physics/motion',
     stdin: `export * from '@gestures/physics/motion';`,
-    limitBytes: 4403, // 4.3 KB
+    limitBytes: 4864, // 4.75 KB
   },
   {
     name: '@gestures/dom (base + pointerSensor)',
     stdin: `export { attach, pointerSensor } from '@gestures/dom';`,
-    limitBytes: 4096, // 4.0 KB (external core)
+    limitBytes: 4250, // 4.15 KB (external core)
     external: ['@gestures/core'],
   },
   {
     name: '@gestures/dom (base + pointer + trackpad + webkit)',
     stdin: `export { attach, pointerSensor, trackpadSensor, webkitGestureSensor } from '@gestures/dom';`,
-    limitBytes: 5939, // 5.8 KB (external core)
+    limitBytes: 6298, // 6.15 KB (external core)
     external: ['@gestures/core'],
   },
   {
@@ -57,7 +57,7 @@ const BUDGETS = [
         gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
-    limitBytes: 11981, // 11.7 KB total brotli
+    limitBytes: 12544, // 12.25 KB total brotli
   },
 ];
 

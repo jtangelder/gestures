@@ -44,8 +44,10 @@ import {
   webkitGestureSensor,
   type TouchActionMode,
 } from '@gestures/dom';
+import { DocumentCoordinator } from '../../packages/dom/src/coordinator.js';
 import { applySurfacePolicy, type PolicyLease } from '../../packages/dom/src/policy.js';
 import { computeContentRect, contentRectProjector, planarHomographyProjector } from '@gestures/dom/projectors';
+import { OneEuroFilter2D } from '@gestures/physics';
 import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics/motion';
 import {
   asyncRecognizer,
@@ -409,25 +411,35 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           const proj = contentRectProjector(el, { fit, intrinsicWidth: iw, intrinsicHeight: ih });
           const rect = computeContentRect(bw, bh, iw, ih, fit);
 
-          // Exact forward -> inverse mapping inside rendered content rect (including exact borders 0 & 1)
-          const targetIx = fracX * iw;
-          const targetIy = fracY * ih;
-          const clientX = 20 + rect.x + targetIx * rect.scaleX;
-          const clientY = 30 + rect.y + targetIy * rect.scaleY;
+          // Exact forward -> inverse mapping inside the VISIBLE rendered content rect (intersected with container for fit:cover)
+          const visLeft = Math.max(20, 20 + rect.x);
+          const visTop = Math.max(30, 30 + rect.y);
+          const visRight = Math.min(20 + bw, 20 + rect.x + rect.width);
+          const visBottom = Math.min(30 + bh, 30 + rect.y + rect.height);
+          const clientX = visLeft + fracX * (visRight - visLeft);
+          const clientY = visTop + fracY * (visBottom - visTop);
+          const expectedIx = (clientX - (20 + rect.x)) / rect.scaleX;
+          const expectedIy = (clientY - (30 + rect.y)) / rect.scaleY;
           const p = proj.projectPoint(clientX, clientY, false);
           expect(p).not.toBeNull();
-          expect(p?.x).toBeCloseTo(targetIx, 4);
-          expect(p?.y).toBeCloseTo(targetIy, 4);
+          expect(p?.x).toBeCloseTo(expectedIx, 4);
+          expect(p?.y).toBeCloseTo(expectedIy, 4);
 
-          // Exact outer corners of the rendered content rect must NEVER be rejected as gutter due to ULP rounding
-          expect(proj.projectPoint(20 + rect.x, 30 + rect.y, false)).not.toBeNull();
-          expect(proj.projectPoint(20 + rect.x + rect.width, 30 + rect.y + rect.height, false)).not.toBeNull();
+          // Exact outer corners of the visible content rect must NEVER be rejected due to ULP rounding
+          expect(proj.projectPoint(visLeft, visTop, false)).not.toBeNull();
+          expect(proj.projectPoint(visRight, visBottom, false)).not.toBeNull();
 
-          // Out-of-bounds clamped projection stays strictly within [0, iw] x [0, ih]
+          // Out-of-bounds clamped projection stays strictly within visible container intrinsic bounds
           const clampedMin = proj.projectPoint(20 + rect.x - 200, 30 + rect.y - 200, true);
           const clampedMax = proj.projectPoint(20 + rect.x + rect.width + 200, 30 + rect.y + rect.height + 200, true);
-          expect(clampedMin).toEqual({ x: 0, y: 0 });
-          expect(clampedMax).toEqual({ x: iw, y: ih });
+          const expMinX = Math.max(0, -rect.x / rect.scaleX);
+          const expMaxX = Math.min(iw, (bw - rect.x) / rect.scaleX);
+          const expMinY = Math.max(0, -rect.y / rect.scaleY);
+          const expMaxY = Math.min(ih, (bh - rect.y) / rect.scaleY);
+          expect(clampedMin?.x).toBeCloseTo(expMinX, 5);
+          expect(clampedMin?.y).toBeCloseTo(expMinY, 5);
+          expect(clampedMax?.x).toBeCloseTo(expMaxX, 5);
+          expect(clampedMax?.y).toBeCloseTo(expMaxY, 5);
 
           // Letterbox gutter rejection in contain mode when box has visible gutter
           if (fit === 'contain' && rect.x > 5) {
@@ -1566,5 +1578,403 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       fuzzOptions(60, { seedOffset: 77 }),
     );
   });
+
+  // =========================================================================
+  // 10. ROUND-3 GRANULAR INVARIANTS: OneEuro, Velocity sub-gap, Reflections,
+  //     PalmGuard ITI, ContentRect cover/NaN, Coordinator re-entrancy
+  // =========================================================================
+
+  it('fuzzes OneEuroFilter2D non-finite resilience, VelocityEngine sub-gap tails, MultiTouchGeometry N>=3 reflections & ±90° tilt, contentRect cover/NaN, and DocumentCoordinator re-entrant ownership', () => {
+    // 10a. OneEuroFilter2D with chaotic options + NaN/Infinity injections never outputs non-finite values
+    const arbMaybeBad = fc.oneof(
+      { weight: 5, arbitrary: fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }) },
+      { weight: 1, arbitrary: fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY) },
+    );
+    fc.assert(
+      fc.property(
+        arbMaybeBad,
+        arbMaybeBad,
+        arbMaybeBad,
+        fc.array(fc.tuple(arbMaybeBad, arbMaybeBad, fc.double({ min: 0, max: 500, noNaN: true, noDefaultInfinity: true })), {
+          minLength: 2,
+          maxLength: 25,
+        }),
+        (minCutoff, beta, dCutoff, samples) => {
+          const f = new OneEuroFilter2D({ minCutoff, beta, dCutoff });
+          let t = 0;
+          for (const [x, y, dt] of samples) {
+            t += dt;
+            const out = f.filter(x, y, t);
+            expect(Number.isFinite(out.x)).toBe(true);
+            expect(Number.isFinite(out.y)).toBe(true);
+          }
+        },
+      ),
+      fuzzOptions(80, { seedOffset: 78 }),
+    );
+
+    // 10b. VelocityEngine with minSampleGapMs in [0..5] and sub-gap burst samples always stays finite
+    fc.assert(
+      fc.property(
+        fc.double({ min: 0, max: 5, noNaN: true, noDefaultInfinity: true }),
+        fc.array(
+          fc.record({
+            dt: fc.double({ min: 0, max: 6, noNaN: true, noDefaultInfinity: true }),
+            dx: fc.double({ min: -50, max: 50, noNaN: true, noDefaultInfinity: true }),
+            dy: fc.double({ min: -50, max: 50, noNaN: true, noDefaultInfinity: true }),
+          }),
+          { minLength: 2, maxLength: 30 },
+        ),
+        (minSampleGapMs, steps) => {
+          const eng = new VelocityEngine({ minSampleGapMs });
+          let t = 100;
+          let x = 0;
+          let y = 0;
+          eng.addSample(t, x, y);
+          for (const s of steps) {
+            t += s.dt;
+            x += s.dx;
+            y += s.dy;
+            eng.addSample(t, x, y);
+            const v = eng.compute(t);
+            expect(Number.isFinite(v.vx)).toBe(true);
+            expect(Number.isFinite(v.vy)).toBe(true);
+            expect(Number.isFinite(v.speed)).toBe(true);
+          }
+        },
+      ),
+      fuzzOptions(80, { seedOffset: 79 }),
+    );
+
+    // 10c. MultiTouchGeometry N>=3 reflections/permutations stay finite & positive scale; tiltToSpherical(±90, *) stays valid
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 3, max: 5 }),
+        fc.constantFrom(-90, 90),
+        fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
+        (n, extremeTilt, otherTilt) => {
+          const geom = new MultiTouchGeometry({ minSpanPx: 10 });
+          const base: ContactPosition[] = [];
+          for (let i = 0; i < n; i++) {
+            const a = (i * 2 * Math.PI) / n;
+            base.push({ epoch: asContactEpoch(i + 1), x: 100 + Math.cos(a) * 50, y: 100 + Math.sin(a) * 50 });
+          }
+          geom.update(base);
+          // Mirror across X axis (improper reflection, det = -1)
+          const reflected = base.map((p) => ({ epoch: p.epoch, x: 200 - p.x, y: p.y }));
+          const st = geom.update(reflected);
+          expect(Number.isFinite(st.scale) && st.scale > 0).toBe(true);
+          expect(Number.isFinite(st.deltaScale) && st.deltaScale > 0).toBe(true);
+          expect(Number.isFinite(st.rotationRad)).toBe(true);
+
+          const s1 = tiltToSpherical(extremeTilt, otherTilt);
+          const s2 = tiltToSpherical(otherTilt, extremeTilt);
+          expect(Number.isFinite(s1.altitudeAngle) && Number.isFinite(s1.azimuthAngle)).toBe(true);
+          expect(Number.isFinite(s2.altitudeAngle) && Number.isFinite(s2.azimuthAngle)).toBe(true);
+        },
+      ),
+      fuzzOptions(60, { seedOffset: 80 }),
+    );
+
+    // 10d. contentRectProjector under contain/cover/fill rejects NaN even with clamp=true and enforces container bounds on cover
+    fc.assert(
+      fc.property(
+        fc.constantFrom<'contain' | 'cover' | 'fill'>('contain', 'cover', 'fill'),
+        fc.integer({ min: 50, max: 400 }),
+        fc.integer({ min: 50, max: 400 }),
+        fc.integer({ min: 50, max: 400 }),
+        fc.integer({ min: 50, max: 400 }),
+        arbScreenCoord,
+        arbScreenCoord,
+        (fit, bw, bh, iw, ih, cx, cy) => {
+          const el = document.createElement('div');
+          el.getBoundingClientRect = () =>
+            ({ left: 100, top: 100, width: bw, height: bh, right: 100 + bw, bottom: 100 + bh, x: 100, y: 100, toJSON() {} }) as DOMRect;
+          const proj = contentRectProjector(el, { fit, intrinsicWidth: iw, intrinsicHeight: ih });
+          expect(proj.projectPoint(Number.NaN, cy, true)).toBeNull();
+          expect(proj.projectPoint(cx, Number.POSITIVE_INFINITY, true)).toBeNull();
+          const pt = proj.projectPoint(cx, cy, false);
+          if (pt !== null) {
+            expect(cx).toBeGreaterThanOrEqual(100 - 1e-6);
+            expect(cx).toBeLessThanOrEqual(100 + bw + 1e-6);
+            expect(cy).toBeGreaterThanOrEqual(100 - 1e-6);
+            expect(cy).toBeLessThanOrEqual(100 + bh + 1e-6);
+            expect(pt.x).toBeGreaterThanOrEqual(0);
+            expect(pt.x).toBeLessThanOrEqual(iw);
+            expect(pt.y).toBeGreaterThanOrEqual(0);
+            expect(pt.y).toBeLessThanOrEqual(ih);
+          }
+        },
+      ),
+      fuzzOptions(80, { seedOffset: 81 }),
+    );
+
+    // 10e. DocumentCoordinator re-entrant onPreempt/onDeny/yieldBoundary sequences never resurrect disposed owners
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            op: fc.constantFrom<'observe' | 'claim1' | 'claim2' | 'yield' | 'leave' | 'dispose'>(
+              'observe',
+              'claim1',
+              'claim2',
+              'yield',
+              'leave',
+              'dispose',
+            ),
+            idx: fc.integer({ min: 0, max: 2 }),
+            reentrantDispose: fc.boolean(),
+          }),
+          { minLength: 5, maxLength: 25 },
+        ),
+        (ops) => {
+          const root = document.createElement('div');
+          const mid = document.createElement('div');
+          const leaf = document.createElement('div');
+          root.appendChild(mid);
+          mid.appendChild(leaf);
+          document.body.appendChild(root);
+
+          const coord = new DocumentCoordinator();
+          const els = [root, mid, leaf] as const;
+          const ids = ['c0', 'c1', 'c2'] as unknown as readonly [ReturnType<typeof asContactEpoch>, ReturnType<typeof asContactEpoch>, ReturnType<typeof asContactEpoch>];
+          const unsubs: Array<(() => void) | null> = [null, null, null];
+          const disposed = [false, false, false];
+          const epoch = asContactEpoch(1);
+          let nextReentrant = false;
+
+          for (let i = 0; i < 3; i++) {
+            const idx = i;
+            unsubs[idx] = coord.registerSurface(els[idx] as Element, ids[idx] as never, {
+              onDeny: () => {},
+              onPreempt: () => {
+                if (nextReentrant) {
+                  nextReentrant = false;
+                  const victim = (idx + 1) % 3;
+                  disposed[victim] = true;
+                  unsubs[victim]?.();
+                  unsubs[victim] = null;
+                }
+              },
+              onYieldReceive: () => {},
+            });
+          }
+
+          for (const op of ops) {
+            nextReentrant = op.reentrantDispose;
+            const id = ids[op.idx] as never;
+            if (disposed[op.idx]) continue;
+            if (op.op === 'observe') coord.observe(epoch, id);
+            else if (op.op === 'claim1') coord.claim(epoch, id, { minContacts: 1 });
+            else if (op.op === 'claim2') coord.claim(epoch, id, { minContacts: 2 });
+            else if (op.op === 'yield') coord.yieldBoundary(epoch, els[op.idx] as Element, 10, 0);
+            else if (op.op === 'leave') coord.leaveEpoch(epoch, id);
+            else if (op.op === 'dispose') {
+              disposed[op.idx] = true;
+              unsubs[op.idx]?.();
+              unsubs[op.idx] = null;
+            }
+          }
+          for (const u of unsubs) u?.();
+          expect(coord.activeEpochCount).toBe(0);
+          root.remove();
+        },
+      ),
+      fuzzOptions(80, { seedOffset: 82 }),
+    );
+  });
+
+  // =========================================================================
+  // 11. ROUND-4 INVARIANTS: MOTION FINITENESS, PALM GUARD, SESSION & COORDINATOR
+  // =========================================================================
+  describe('Round-4 invariants: MotionController finiteness, PalmGuard deferral/escalation, and Coordinator consistency', () => {
+    it('11a. MotionController stays strictly finite across non-finite deltas/velocities, overscrolled stop+move, and scale-dependent bounds', () => {
+      const arbMaybeBad = fc.oneof(
+        { weight: 5, arbitrary: fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }) },
+        { weight: 1, arbitrary: fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY) },
+      );
+      fc.assert(
+        fc.property(
+          fc.array(
+            fc.record({
+              op: fc.constantFrom<'move' | 'release' | 'stop' | 'animate'>('move', 'release', 'stop', 'animate'),
+              dx: arbMaybeBad,
+              dy: arbMaybeBad,
+              vx: arbMaybeBad,
+              vy: arbMaybeBad,
+              scale: fc.double({ min: 0.5, max: 3, noNaN: true, noDefaultInfinity: true }),
+            }),
+            { minLength: 3, maxLength: 20 },
+          ),
+          (ops) => {
+            let now = 0;
+            let rafCb: ((t: number) => void) | null = null;
+            const ticker: MotionTicker = {
+              now: () => now,
+              requestFrame: (cb: (t: number) => void) => {
+                rafCb = cb;
+                return 1;
+              },
+              cancelFrame: () => {
+                rafCb = null;
+              },
+            };
+            const motion = createMotion({
+              ticker,
+              initial: { x: 180, y: -150, scale: 1 },
+              bounds: (pose) => ({
+                minX: -100 * pose.scale,
+                maxX: 100 * pose.scale,
+                minY: -100 * pose.scale,
+                maxY: 100 * pose.scale,
+              }),
+              snap: { scale: [1, 2] },
+            });
+            for (const step of ops) {
+              if (step.op === 'move') {
+                motion.move({ dx: step.dx, dy: step.dy });
+              } else if (step.op === 'release') {
+                motion.release({ vx: step.vx, vy: step.vy, vScale: 0 });
+              } else if (step.op === 'stop') {
+                motion.stop();
+              } else {
+                motion.animateTo({ x: step.dx, y: step.dy, scale: step.scale });
+              }
+              for (let k = 0; k < 4 && rafCb; k++) {
+                now += 16;
+                const fn = rafCb;
+                rafCb = null;
+                fn(now);
+              }
+              expect(Number.isFinite(motion.state.x)).toBe(true);
+              expect(Number.isFinite(motion.state.y)).toBe(true);
+              expect(Number.isFinite(motion.state.scale)).toBe(true);
+              expect(Number.isFinite(motion.state.vx)).toBe(true);
+              expect(Number.isFinite(motion.state.vy)).toBe(true);
+            }
+            motion.dispose();
+          },
+        ),
+        fuzzOptions(100, { seedOffset: 83 }),
+      );
+    });
+
+    it('11b. withPalmGuard never leaks deferred palms on move-flatten or leaves live gestures stuck on pen arrival', () => {
+      const mkContact = (
+        id: number,
+        x: number,
+        y: number,
+        timeStamp: number,
+        extra: Partial<DirectContact> = {},
+      ): DirectContact => ({
+        pointerId: id,
+        epoch: asContactEpoch(id),
+        deviceKind: 'touch',
+        x,
+        y,
+        clientX: x,
+        clientY: y,
+        width: 12,
+        height: 12,
+        pressure: 0.5,
+        hasPressure: true,
+        tiltX: 0,
+        tiltY: 0,
+        twist: 0,
+        button: 0,
+        buttons: 1,
+        isPrimary: id === 1,
+        isTrusted: true,
+        isEraser: false,
+        timeStamp,
+        ...extra,
+      });
+      const mkFrame = (
+        phase: DirectContactFrame['phase'],
+        timeStamp: number,
+        active: readonly DirectContact[],
+        changed: readonly DirectContact[] = active,
+      ): DirectContactFrame => ({
+        kind: 'direct',
+        phase,
+        timeStamp,
+        active,
+        changed,
+        coalesced: [],
+        predicted: [],
+        isTrusted: true,
+        modifiers: 0,
+      });
+      fc.assert(
+        fc.property(
+          fc.integer({ min: 10, max: 60 }),
+          fc.double({ min: 50, max: 120, noNaN: true, noDefaultInfinity: true }),
+          fc.boolean(),
+          (deferMs, palmWidth, addPen) => {
+            const clock = createManualClock(0);
+            const gestures = withPalmGuard(
+              pan({ axis: 'both', slopPx: 0 }),
+              { touchDeferralMs: deferMs, maxTouchDiameterPx: 45 },
+            );
+            const oracle = new GestureOracle(gestures);
+            const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
+
+            const cDown = mkContact(1, 10, 10, 0);
+            session.dispatch(mkFrame('down', 0, [cDown]));
+            const cMove = mkContact(1, 25, 10, 5);
+            session.dispatch(mkFrame('move', 5, [cMove]));
+            if (addPen) {
+              const penHover = mkContact(2, 50, 50, 8, { deviceKind: 'pen', buttons: 0 });
+              session.dispatch(mkFrame('hover', 8, [cMove], [penHover]));
+            } else {
+              const cPalm = mkContact(1, 30, 10, 8, { width: palmWidth, height: palmWidth });
+              session.dispatch(mkFrame('move', 8, [cPalm]));
+            }
+            clock.advance(deferMs + 20);
+            expect(session.isActive).toBe(false);
+            oracle.assertAll({ checkQuiescence: true, session });
+            session.dispose();
+          },
+        ),
+        fuzzOptions(80, { seedOffset: 84 }),
+      );
+    });
+
+    it('11c. DocumentCoordinator same-surface 1F->2F escalation blocks rival 2F claims and claim() reflects post-callback state', () => {
+      fc.assert(
+        fc.property(fc.boolean(), (reentrantLeave) => {
+          const coord = new DocumentCoordinator();
+          const a = document.createElement('div');
+          const b = document.createElement('div');
+          const sA = 101 as never;
+          const sB = 102 as never;
+          const ep = asContactEpoch(7);
+          coord.registerSurface(a, sA, {
+            onDeny: () => {},
+            onPreempt: () => {
+              if (reentrantLeave) coord.leaveEpoch(ep, sB);
+            },
+          });
+          coord.registerSurface(b, sB, { onDeny: () => {}, onPreempt: () => {} });
+          coord.observe(ep, sA);
+          coord.observe(ep, sB);
+
+          if (!reentrantLeave) {
+            expect(coord.claim(ep, sA, { minContacts: 1 })).toBe('claimed');
+            expect(coord.claim(ep, sA, { minContacts: 2 })).toBe('claimed');
+            expect(coord.claim(ep, sB, { minContacts: 2 })).toBe('denied');
+          } else {
+            expect(coord.claim(ep, sA, { minContacts: 1 })).toBe('claimed');
+            expect(coord.claim(ep, sB, { minContacts: 2 })).not.toBe('claimed');
+          }
+          coord.leaveEpoch(ep, sA);
+          coord.leaveEpoch(ep, sB);
+        }),
+        fuzzOptions(40, { seedOffset: 85 }),
+      );
+    });
+  });
 });
+
+
 

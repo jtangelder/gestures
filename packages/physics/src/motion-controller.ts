@@ -107,10 +107,14 @@ export interface MotionOptions {
 
 export const MOTION_CONTROLLER_TAG: unique symbol = Symbol('gestures.motionController');
 export const EXPLICIT_REDUCED_MOTION_TAG: unique symbol = Symbol('gestures.explicitReducedMotion');
+export const SET_AUTO_REDUCED_MOTION_TAG: unique symbol = Symbol('gestures.setAutoReducedMotion');
+export const REPLACE_OPTIONS_TAG: unique symbol = Symbol('gestures.replaceOptions');
 
 export interface MotionController {
   readonly [MOTION_CONTROLLER_TAG]: true;
   readonly [EXPLICIT_REDUCED_MOTION_TAG]?: boolean;
+  readonly [SET_AUTO_REDUCED_MOTION_TAG]?: (value: boolean) => void;
+  readonly [REPLACE_OPTIONS_TAG]?: (options: MotionOptions) => void;
   readonly state: MotionState;
   grab(): void;
   move(delta: MotionDelta): void;
@@ -328,6 +332,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const resolveBounds = (pose: MotionPose = pos): MotionBounds | undefined =>
     typeof opts.bounds === 'function' ? opts.bounds(pose) : opts.bounds;
 
+  let autoReducedMotion = false;
+  const isReducedMotion = () => opts.reducedMotion ?? autoReducedMotion;
+
   const startSpring = (
     axis: AxisKey,
     from: number,
@@ -343,8 +350,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       ...(bounceOverride !== undefined ? { bounce: bounceOverride } : {}),
       from,
       to,
-      velocity,
-      reducedMotion: Boolean(opts.reducedMotion),
+      velocity: Number.isFinite(velocity) ? velocity : 0,
+      reducedMotion: Boolean(isReducedMotion()),
       precision: sp.precision ?? (fine ? 1e-3 : 0.1),
       velocityPrecision: sp.velocityPrecision ?? (fine ? 1e-2 : 0.5),
     });
@@ -364,7 +371,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   };
 
   const settleAxisTo = (axis: AxisKey, target: number, velocity: number, now: number) => {
-    if (opts.reducedMotion) setAxisRest(axis, target);
+    if (isReducedMotion()) setAxisRest(axis, target);
     else startSpring(axis, pos[axis], target, velocity, now);
   };
 
@@ -439,7 +446,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     if (frameId === null) frameId = ticker.requestFrame(tick);
   };
 
-  const planAxisRelease = (axis: AxisKey, v: number, startMs: number, resolvedBounds?: MotionBounds) => {
+  const planAxisRelease = (axis: AxisKey, rawV: number, startMs: number, resolvedBounds?: MotionBounds): number => {
+    const v = Number.isFinite(rawV) ? rawV : 0;
     const bounds = resolvedBounds?.[axis];
     const snap = opts.snap?.[axis];
     const current = pos[axis];
@@ -453,7 +461,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       const clampedEdge = clampToBounds(current, bounds);
       const target = snap ? clampToBounds(resolveSnap(snap, clampedEdge, current, v), bounds) : clampedEdge;
       settleAxisTo(axis, target, v * OVERSCROLL_RELEASE_DAMPING, startMs);
-      return;
+      return target;
     }
 
     // 2. Snap detents configured: project landing (when decay enabled) then spring to resolved detent
@@ -461,7 +469,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       const target = clampToBounds(resolveSnap(snap, project(), current, v), bounds);
       if (Math.abs(target - current) < 1e-4 && Math.abs(v) < 1) setAxisRest(axis, target);
       else settleAxisTo(axis, target, v, startMs);
-      return;
+      return target;
     }
 
     // 3. Free coasting with iOS exponential decay or Android OverScroller spline (x / y only)
@@ -472,12 +480,13 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     ) {
       vel[axis] = 0;
       anims[axis] = null;
-      return;
+      return current;
     }
 
-    if (opts.reducedMotion) {
-      setAxisRest(axis, clampToBounds(project(), bounds));
-      return;
+    if (isReducedMotion()) {
+      const rest = clampToBounds(project(), bounds);
+      setAxisRest(axis, rest);
+      return rest;
     }
 
     // Analytical boundary collision time & impact velocity for both Android spline and iOS exponential decay
@@ -542,6 +551,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         return true;
       },
     ];
+    return clampToBounds(project(), bounds);
   };
 
   const syncRawFromPos = () => {
@@ -570,10 +580,35 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     });
   };
 
+  const applyOptionsUpdate = (next: MotionOptions, replace: boolean) => {
+    if (disposed) return;
+    if (next.ticker && next.ticker !== ticker) {
+      if (frameId !== null) {
+        ticker.cancelFrame(frameId);
+        ticker = next.ticker;
+        frameId = ticker.requestFrame(tick);
+      } else {
+        ticker = next.ticker;
+      }
+    }
+    opts = replace ? { ...next } : { ...opts, ...next };
+    if ((replace || 'bounds' in next) && phase === 'idle') {
+      syncOverscroll();
+      const b = resolveBounds();
+      if (AXES.some((axis) => isOut(pos[axis], b?.[axis]))) controller.animateTo({});
+    }
+  };
+
   const controller: MotionController = {
     [MOTION_CONTROLLER_TAG]: true,
     get [EXPLICIT_REDUCED_MOTION_TAG]() {
       return opts.reducedMotion !== undefined;
+    },
+    [SET_AUTO_REDUCED_MOTION_TAG](value: boolean) {
+      autoReducedMotion = value;
+    },
+    [REPLACE_OPTIONS_TAG](next: MotionOptions) {
+      applyOptionsUpdate(next, true);
     },
     get state() {
       return snapshot();
@@ -586,18 +621,23 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     },
     move(delta) {
       if (disposed) return;
-      if (AXES.some((axis) => anims[axis] !== null)) {
+      if (phase !== 'dragging') {
         clearAnims();
         syncRawFromPos();
       }
       phase = 'dragging';
 
-      if (delta.deltaX) raw.x += delta.deltaX;
-      if (delta.deltaY) raw.y += delta.deltaY;
-      if (delta.deltaScale !== undefined && delta.deltaScale > 0 && delta.deltaScale !== 1) {
+      if (delta.deltaX && Number.isFinite(delta.deltaX)) raw.x += delta.deltaX;
+      if (delta.deltaY && Number.isFinite(delta.deltaY)) raw.y += delta.deltaY;
+      if (
+        delta.deltaScale !== undefined &&
+        Number.isFinite(delta.deltaScale) &&
+        delta.deltaScale > 0 &&
+        delta.deltaScale !== 1
+      ) {
         raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * delta.deltaScale);
       }
-      if (delta.deltaRotationRad) raw.rotationRad += delta.deltaRotationRad;
+      if (delta.deltaRotationRad && Number.isFinite(delta.deltaRotationRad)) raw.rotationRad += delta.deltaRotationRad;
 
       for (const axis of AXES) {
         const bounds = resolveBounds()?.[axis];
@@ -613,8 +653,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     release(velocity = {}) {
       if (disposed) return;
       clearAnims();
-      let vx = velocity.vx ?? 0;
-      let vy = velocity.vy ?? 0;
+      let vx = finiteOr(velocity.vx, 0);
+      let vy = finiteOr(velocity.vy, 0);
       // Clamp 2D fling speed Euclideanly so diagonal flings preserve their exact heading angle
       const speed = Math.hypot(vx, vy);
       if (speed > MAX_FLING_VEL) {
@@ -624,9 +664,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       }
       const now = ticker.now();
       const curBounds = resolveBounds();
-      const spatialBounds = targetBoundsFor({ scale: pos.scale });
-      planAxisRelease('scale', 0, now, curBounds);
+      const settledScale = planAxisRelease('scale', 0, now, curBounds);
       planAxisRelease('rotationRad', 0, now, curBounds);
+      // Evaluate dynamic spatial bounds at the planned resting scale (including snap.scale), not the pre-snap scale
+      const spatialBounds = targetBoundsFor({ scale: settledScale });
       planAxisRelease('x', vx, now, spatialBounds);
       planAxisRelease('y', vy, now, spatialBounds);
       ensureRunning();
@@ -644,7 +685,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       for (const axis of AXES) {
         const rawTarget = target[axis];
         const axisBounds = b?.[axis];
-        if (rawTarget !== undefined && !Number.isFinite(rawTarget) && !axisBounds) continue;
+        if (rawTarget !== undefined && (Number.isNaN(rawTarget) || (!Number.isFinite(rawTarget) && !axisBounds))) {
+          continue;
+        }
         const clamped =
           rawTarget !== undefined
             ? clampTarget(axis, rawTarget, b)
@@ -652,15 +695,15 @@ export function createMotion(options: MotionOptions = {}): MotionController {
               ? clampTarget(axis, pos[axis], b)
               : undefined;
         if (clamped === undefined) continue;
-        const initialV = axis === 'x' ? (velocity.vx ?? prevVel.x) : axis === 'y' ? (velocity.vy ?? prevVel.y) : prevVel[axis];
-        settleAxisTo(axis, clamped, initialV, now);
+        const rawV = axis === 'x' ? (velocity.vx ?? prevVel.x) : axis === 'y' ? (velocity.vy ?? prevVel.y) : prevVel[axis];
+        settleAxisTo(axis, clamped, finiteOr(rawV, 0), now);
       }
       ensureRunning();
     },
     zoomTo(scale, focal, origin) {
-      if (disposed) return;
+      if (disposed || Number.isNaN(scale) || (!Number.isFinite(scale) && !resolveBounds()?.scale)) return;
       const s = clampTarget('scale', scale, resolveBounds());
-      if (!focal) return controller.animateTo({ scale: s });
+      if (!focal || !Number.isFinite(focal.x) || !Number.isFinite(focal.y)) return controller.animateTo({ scale: s });
       const ratio = s / Math.max(MIN_SCALE_FLOOR, pos.scale);
       const fx = focal.x - (origin?.x ?? 0);
       const fy = focal.y - (origin?.y ?? 0);
@@ -672,29 +715,21 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       const b = targetBoundsFor(target);
       for (const axis of AXES) {
         const next = target[axis];
-        if (next !== undefined) setAxisRest(axis, clampTarget(axis, next, b));
-        else if (isOut(pos[axis], b?.[axis])) setAxisRest(axis, clampTarget(axis, pos[axis], b));
+        const axisBounds = b?.[axis];
+        if (next !== undefined) {
+          if (Number.isFinite(next) || (!Number.isNaN(next) && axisBounds)) {
+            setAxisRest(axis, clampTarget(axis, next, b));
+          }
+        } else if (isOut(pos[axis], axisBounds)) {
+          setAxisRest(axis, clampTarget(axis, pos[axis], b));
+        }
       }
       syncOverscroll();
       phase = 'idle';
       emitUpdate();
     },
     updateOptions(next) {
-      if (next.ticker && next.ticker !== ticker) {
-        if (frameId !== null) {
-          ticker.cancelFrame(frameId);
-          ticker = next.ticker;
-          frameId = ticker.requestFrame(tick);
-        } else {
-          ticker = next.ticker;
-        }
-      }
-      opts = { ...opts, ...next };
-      if (!disposed && 'bounds' in next && phase === 'idle') {
-        syncOverscroll();
-        const b = resolveBounds();
-        if (AXES.some((axis) => isOut(pos[axis], b?.[axis]))) controller.animateTo({});
-      }
+      applyOptionsUpdate(next, false);
     },
     stop() {
       clearAnims();

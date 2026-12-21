@@ -105,6 +105,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   let camRot = finiteOr(cfg.initial?.rotationRad, 0);
 
   let activeMode: 'none' | 'direct' | 'indirect' = 'none';
+  let activeIndirectModality: 'none' | 'scroll' | 'pinch-rotate' = 'none';
   let indirectPossible = false;
   let geomSeeded = false;
   let slopBypassed = false;
@@ -181,6 +182,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     geom.reset();
     vel.reset();
     activeMode = 'none';
+    activeIndirectModality = 'none';
     indirectPossible = false;
     geomSeeded = false;
     slopBypassed = false;
@@ -189,7 +191,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     streamTrusted = true;
   };
 
-  const holdState = (): RecognizerResult<TransformPayload> => ({ state: activeMode !== 'none' ? 'unchanged' : 'idle' });
+  const holdState = (): RecognizerResult<TransformPayload> => ({
+    state: activeMode !== 'none' ? 'unchanged' : geomSeeded || indirectPossible ? 'possible' : 'idle',
+  });
 
   const makePayload = (
     dx: number,
@@ -267,9 +271,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     },
     onActivate(seed: ActivationSeed) {
       resetGesture();
-      slopBypassed = true;
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
       if (seed.activeContacts.length >= minPtrs) {
+        slopBypassed = true;
         const snap = geom.update(seed.activeContacts);
         geomSeeded = true;
         startSpan = snap.span;
@@ -279,7 +283,6 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
-      if ('modifiers' in frame) lastModifiers = frame.modifiers;
       if (frame.kind === 'semantic') {
         if (cfg.acceptSemantic === false) return holdState();
         if (activeMode === 'none') syncExternalState();
@@ -312,7 +315,14 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       }
 
       if (frame.kind === 'indirect') {
-        if (activeMode === 'direct') return { state: 'unchanged' };
+        const isPinchRotate = (frame.modality === 'pinch' || frame.modality === 'rotate') && cfg.acceptIndirect !== false;
+        const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
+        const isScroll = frame.modality === 'scroll' && wheelAllowed;
+        if (!isPinchRotate && !isScroll) return holdState();
+        if (activeMode === 'direct' || (activeMode === 'none' && geomSeeded)) return holdState();
+        const group: 'scroll' | 'pinch-rotate' = isScroll ? 'scroll' : 'pinch-rotate';
+        if (activeIndirectModality !== 'none' && activeIndirectModality !== group) return holdState();
+        lastModifiers = frame.modifiers;
         if (frame.phase === 'cancel' || frame.phase === 'end') {
           if (activeMode !== 'indirect') {
             const wasPossible = indirectPossible;
@@ -331,17 +341,19 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           return { state: 'ended', payload };
         }
         const first = activeMode === 'none';
-        if ((frame.modality === 'pinch' || frame.modality === 'rotate') && cfg.acceptIndirect !== false) {
+        if (isPinchRotate) {
           const dScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
           const dRot = frame.deltaRotationRad ?? 0;
           streamTrusted = streamTrusted && frame.isTrusted;
           if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
             indirectPossible = true;
+            activeIndirectModality = group;
             return { state: 'possible' };
           }
           if (first) syncExternalState();
           indirectPossible = false;
           activeMode = 'indirect';
+          activeIndirectModality = group;
           resolveOrigin(ctx);
           const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
           return {
@@ -349,8 +361,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
             payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
           };
         }
-        const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
-        if (frame.modality === 'scroll' && wheelAllowed) {
+        if (isScroll) {
           if (frame.isMomentum && !cfg.acceptMomentum) {
             if (activeMode === 'indirect') {
               const v = vel.compute(lastWheelTime);
@@ -369,6 +380,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           if (first) syncExternalState();
           streamTrusted = streamTrusted && frame.isTrusted;
           activeMode = 'indirect';
+          activeIndirectModality = group;
           const dx = -frame.deltaX;
           const dy = -frame.deltaY;
           camX += dx;
@@ -384,14 +396,17 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         return holdState();
       }
 
-      if (frame.kind !== 'direct') return holdState();
+      if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
       if (activeMode === 'indirect') return { state: 'unchanged' };
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
 
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          return { state: activeMode === 'direct' ? 'unchanged' : 'failed' };
+          if (activeMode === 'direct') return { state: 'unchanged' };
+          resetGesture();
+          return { state: 'failed' };
         }
+        lastModifiers = frame.modifiers;
         if (activeMode === 'none' && frame.active.length === frame.changed.length) resetGesture();
         if (frame.active.length < minPtrs) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -401,7 +416,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           geomSeeded = true;
           startSpan = snap.span;
           vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
-        } else if (frame.active.length >= 2 && startSpan === 0) {
+        } else if (activeMode === 'none' && frame.active.length >= 2) {
           startSpan = snap.span;
         }
         return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
@@ -409,6 +424,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
         if (frame.active.length < minPtrs) return holdState();
+        lastModifiers = frame.modifiers;
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
         const p0 = frame.active[0];
@@ -425,7 +441,11 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         if (first) {
           // Gate 'possible' -> 'began' on pan/pinch/rotate slop so sub-slop touch jitter never steals sibling tap()/hold(),
           // then emit full accumulated delta from down on 'began' (no permanent pose subtraction) to preserve INV-8 continuity.
-          if (cfg.slopPx !== 0 && !slopBypassed) {
+          if (slopBypassed || cfg.slopPx === 0) {
+            if (snap.totalX === 0 && snap.totalY === 0 && snap.span === startSpan && snap.rotationRad === 0) {
+              return { state: 'possible' };
+            }
+          } else {
             const vis = Math.max(1, ctx.metrics.visualScale);
             const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
             const panReady = Math.hypot(snap.totalX, snap.totalY) >= panSlop;
@@ -465,13 +485,16 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
 
       if (frame.phase === 'up' || frame.phase === 'cancel') {
         if (frame.active.length >= minPtrs) {
+          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           const snap = geom.update(frame.active);
+          if (activeMode === 'none') startSpan = snap.span;
           lastFX = snap.centroidX;
           lastFY = snap.centroidY;
           return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
         }
         const wasActive = activeMode === 'direct';
         if (frame.phase === 'up' && wasActive) {
+          lastModifiers = frame.modifiers;
           const isMouse = deviceKind === 'mouse';
           vel.endSample(frame.timeStamp, isMouse);
           const v = vel.compute(frame.timeStamp, isMouse);

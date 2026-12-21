@@ -41,7 +41,11 @@ export interface ElementSensorState {
   lastMouseButton?: number;
   lastPointerDownTime?: number;
   lastPointerUpTime?: number;
+  lastPointerUpX?: number;
+  lastPointerUpY?: number;
   selectionYielded?: boolean;
+  emitDenied?: boolean;
+  lastFrameCommitted?: boolean;
   captureCallbacks?: Set<(epoch: ContactEpoch) => void>;
   /** Callbacks notified when attached sessions or policies change on this element (e.g. lazy Safari GestureEvent binding). */
   sync?: Set<() => void>;
@@ -115,13 +119,42 @@ export function acquireKeyModifiers(doc: Document): readonly [mask: () => number
     // Never fall back to opener globalThis on detached documents
     const win = doc.defaultView;
     const onKey = (ev: Event) => {
-      const k = (ev as KeyboardEvent).key;
-      const bit = k === 'Shift' ? SHIFT_BIT : k === 'Control' ? CTRL_BIT : k === 'Alt' ? ALT_BIT : k === 'Meta' ? META_BIT : 0;
-      if (bit) t[0] = ev.type === 'keydown' ? t[0] | bit : t[0] & ~bit;
+      const ke = ev as KeyboardEvent;
+      const k = ke.key;
+      const bit =
+        k === 'Shift'
+          ? SHIFT_BIT
+          : k === 'Control'
+            ? CTRL_BIT
+            : k === 'Alt' || k === 'AltGraph'
+              ? ALT_BIT
+              : k === 'Meta'
+                ? META_BIT
+                : 0;
+      const evMask = readModifiers(ke);
+      if (bit) {
+        if (ev.type === 'keydown') {
+          t[0] = (t[0] | evMask) | bit;
+        } else if ((evMask & bit) === 0) {
+          // Only clear when the corresponding modifier flag is released (preserves state when both Shift/Ctrl keys are held)
+          t[0] &= ~bit;
+        }
+      } else {
+        // Reconcile stuck modifier bits (e.g. macOS Meta+key swallowing keyup) on any non-modifier key event
+        t[0] &= evMask;
+      }
     };
     const opts: AddEventListenerOptions = { capture: true, passive: true, signal: ac.signal };
     win?.addEventListener?.('keydown', onKey, opts);
     win?.addEventListener?.('keyup', onKey, opts);
+    // Clear modifier bits when an unprevented native context menu steals focus/keyup
+    doc.addEventListener(
+      'contextmenu',
+      (ev) => {
+        if (!ev.defaultPrevented) t[0] = 0;
+      },
+      { passive: true, signal: ac.signal },
+    );
     bindPageVisibilityCancel(
       doc,
       () => {
@@ -249,11 +282,21 @@ export function normalizeWritingMode(raw: string | null | undefined): WritingMod
 
 /** Resolves effective text direction ('ltr' | 'rtl') across flat DOM / Shadow DOM [dir] attributes and computed CSS. */
 export function readTextDirection(el: Element): TextDirection {
-  const computed = el.ownerDocument?.defaultView?.getComputedStyle?.(el).direction;
+  const win = el.ownerDocument?.defaultView;
+  const computed = win?.getComputedStyle?.(el).direction;
   if (computed === 'rtl') return 'rtl';
   for (let cur: Element | null = el; cur; cur = flatParent(cur)) {
+    const styleDir = (cur as Partial<HTMLElement>).style?.direction?.toLowerCase();
+    if (styleDir === 'rtl' || styleDir === 'ltr') return styleDir;
     const d = cur.getAttribute?.('dir')?.toLowerCase();
-    if (d === 'rtl' || d === 'ltr') return d;
+    if (d === 'rtl' || d === 'ltr') {
+      // In real browsers where [dir="rtl"] resolves to computed direction: rtl on `cur`, computed === 'ltr' on `el`
+      // means a stylesheet rule (`direction: ltr`) explicitly overrode the ancestor [dir="rtl"].
+      if (d === 'rtl' && computed === 'ltr' && cur !== el && win?.getComputedStyle?.(cur).direction === 'rtl') {
+        return 'ltr';
+      }
+      return d;
+    }
   }
   return 'ltr';
 }

@@ -203,4 +203,25 @@ describe('VelocityEngine', () => {
       expect(v.vy).toBeCloseTo(vyTrue, 0);
     }
   });
+
+  it('preserves trailing sample within minSampleGapMs, deduplicates dt===0 when minSampleGapMs===0, and guards non-finite solveLsq', () => {
+    // 1. Trailing sample with 0 < dt < minSampleGapMs is preserved rather than discarded
+    const veTrail = new VelocityEngine({ minSampleGapMs: 4 });
+    veTrail.addSample(0, 0, 0);
+    veTrail.addSample(4, 4, 0);
+    veTrail.addSample(7.5, 100, 0);
+    expect(veTrail.compute(7.5).vx).toBeGreaterThan(2000);
+
+    // 2. minSampleGapMs: 0 still overwrites duplicate timestamps (dt === 0) in place
+    const veZeroGap = new VelocityEngine({ minSampleGapMs: 0 });
+    veZeroGap.addSample(0, 0, 0);
+    veZeroGap.addSample(0, 10, 0);
+    veZeroGap.addSample(10, 20, 0);
+    expect(veZeroGap.compute(10).vx).toBeCloseTo(1000, 1);
+
+    // 3. Direct lsq2Restricted().compute() with count <= 4 returns finite 0 on Infinity samples
+    const res = lsq2Restricted().compute(new Float64Array([0, 10]), new Float64Array([0, Infinity]), 2);
+    expect(res).toBe(0);
+  });
 });
+

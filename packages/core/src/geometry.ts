@@ -44,8 +44,20 @@ export function tiltToSpherical(
   const twoPi = Math.PI * 2;
   const tx = Math.max(-90, Math.min(90, tiltX));
   const ty = Math.max(-90, Math.min(90, tiltY));
-  if (Math.abs(tx) >= 90 || Math.abs(ty) >= 90) {
-    const az = tx === 0 && ty === 0 ? 0 : (Math.atan2(ty, tx) + twoPi) % twoPi;
+  const absTx = Math.abs(tx);
+  const absTy = Math.abs(ty);
+  if (absTx >= 90 || absTy >= 90) {
+    // tan(±90°) = ±∞ dominates any finite orthogonal tilt, aligning azimuth strictly along that axis
+    const az =
+      absTx >= 90 && absTy < 90
+        ? tx > 0
+          ? 0
+          : Math.PI
+        : absTy >= 90 && absTx < 90
+          ? ty > 0
+            ? Math.PI / 2
+            : (Math.PI * 3) / 2
+          : (Math.atan2(ty, tx) + twoPi) % twoPi;
     return { altitudeAngle: 0, azimuthAngle: az };
   }
   const tanX = Math.tan(tx * d2r);
@@ -255,8 +267,8 @@ export class MultiTouchGeometry {
 
     // Closed-form O(N) 2D Procrustes similarity fit against the current contact anchor set
     const minSpp = n * (this.#minSpan * 0.5) ** 2;
-    if (n >= 2 && this.#aSpp < minSpp && c.spp >= minSpp) {
-      // Promote anchor once closely-landed contacts spread past minSpanPx instead of staying frozen forever
+    if (n >= 2 && (this.#aSpp <= 0 || this.#aSpp < minSpp) && c.spp > 0 && c.spp >= minSpp) {
+      // Promote anchor once closely-landed or coinciding contacts spread apart instead of staying frozen forever
       this.#lx = tx;
       this.#ly = ty;
       this.#rebase(sorted, c);
@@ -284,13 +296,10 @@ export class MultiTouchGeometry {
         crossSum += px * qy - py * qx;
       }
       const norm = Math.hypot(dotSum, crossSum);
-      const stepScale = norm / this.#aSpp;
-      if (stepScale > 0) {
-        const nextScale = this.#bs * stepScale;
+      if (norm > CROSS_EPS * this.#aSpp) {
+        const nextScale = this.#bs * (norm / this.#aSpp);
         ds = this.#ls > 0 ? nextScale / this.#ls : 1;
         this.#ls = nextScale;
-      }
-      if (norm > CROSS_EPS * this.#aSpp) {
         const rawAngle = Math.atan2(crossSum, dotSum);
         const unwrappedDelta = shortestAngleDelta(rawAngle - this.#la);
         this.#la = rawAngle;

@@ -219,5 +219,19 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(smooth).toBeLessThan(20);
     f1d.reset();
     expect(f1d.filter(42, 100)).toBe(42);
+
+    // Non-finite options and samples must never poison or freeze OneEuroFilter2D
+    const euroInf = new OneEuroFilter2D({ dCutoff: Infinity, minCutoff: Infinity, beta: Infinity });
+    euroInf.filter({ x: 0, y: 0, timeStamp: 0 });
+    expect(euroInf.filter({ x: 10, y: 0, timeStamp: 16 }).x).toBeGreaterThan(0);
+
+    const euroNan = new OneEuroFilter2D();
+    euroNan.filter({ x: 0, y: 0, timeStamp: 0 });
+    expect(euroNan.filter({ x: NaN, y: 0, timeStamp: 16 })).toEqual({ x: 0, y: 0 });
+    expect(euroNan.filter({ x: 5, y: 5, timeStamp: Infinity })).toEqual({ x: 0, y: 0 });
+    const recovered = euroNan.filter({ x: 10, y: 5, timeStamp: 32 });
+    expect(Number.isFinite(recovered.x) && recovered.x > 0).toBe(true);
+    expect(Number.isFinite(recovered.y) && recovered.y > 0).toBe(true);
   });
 });
+

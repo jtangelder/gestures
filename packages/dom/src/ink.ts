@@ -27,6 +27,7 @@ export function createDelegatedInkBridge(
 ): DelegatedInkBridge {
   let presenter: DelegatedInkTrailPresenterLike | null = null;
   let disposed = false;
+  let attachGen = 0;
 
   return {
     get isActive() {
@@ -34,18 +35,26 @@ export function createDelegatedInkBridge(
     },
     async attach(): Promise<boolean> {
       if (disposed) return false;
-      const realmNav = presentationArea?.ownerDocument?.defaultView?.navigator;
-      const nav = realmNav ?? (typeof window !== 'undefined' && typeof navigator !== 'undefined' ? navigator : undefined);
+      const gen = ++attachGen;
+      // Do not fall back to opener global navigator when presentationArea belongs to a detached document
+      const nav = presentationArea
+        ? presentationArea.ownerDocument?.defaultView?.navigator
+        : typeof window !== 'undefined' && typeof navigator !== 'undefined'
+          ? navigator
+          : undefined;
       const api = options.inkApi ?? (nav as (Navigator & { readonly ink?: NavigatorInkLike }) | undefined)?.ink;
-      if (!api || typeof api.requestPresenter !== 'function') return false;
+      if (!api || typeof api.requestPresenter !== 'function') {
+        presenter = null;
+        return false;
+      }
       try {
         const next = await api.requestPresenter(presentationArea ? { presentationArea } : undefined);
-        // Prevent async resurrection if dispose() ran while requestPresenter() was in flight
-        if (disposed) return false;
+        // Prevent stale in-flight attach() or post-dispose resolution from overwriting newer state
+        if (disposed || gen !== attachGen) return false;
         presenter = next;
         return true;
       } catch {
-        presenter = null;
+        if (gen === attachGen) presenter = null;
         return false;
       }
     },
@@ -66,6 +75,7 @@ export function createDelegatedInkBridge(
     },
     dispose(): void {
       disposed = true;
+      attachGen++;
       presenter = null;
     },
   };

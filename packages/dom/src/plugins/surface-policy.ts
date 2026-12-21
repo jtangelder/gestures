@@ -1,3 +1,4 @@
+import type { GestureSession } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { tagPlugin } from '../plugin-util.js';
 import { applySurfacePolicy, type StyleableElement, type SurfacePolicyOptions } from '../policy.js';
@@ -7,6 +8,9 @@ import {
   isAssistiveClick,
   isEditableElement,
 } from '../sensor-state.js';
+import type { TouchActionMode } from '../touch-action.js';
+
+const SESSION_TOUCH_ACTION_MODES = /* @__PURE__ */ new WeakMap<GestureSession, TouchActionMode>();
 
 /**
  * Full multi-property ref-counted SurfacePolicy plugin (touch-action, user-select, -webkit-user-select,
@@ -18,7 +22,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     const target = ctx.target;
     if (!('style' in target)) return;
     const elState = getElementState(target);
-    let activeMode = options.touchActionMode ?? ctx.touchActionMode;
+    let activeMode = SESSION_TOUCH_ACTION_MODES.get(ctx.session) ?? options.touchActionMode ?? ctx.touchActionMode;
     // Claim exclusive touch-action ownership so base attach() never writes inline touch-action alongside this lease
     ctx.claimTouchActionOwnership();
     const lease = applySurfacePolicy(target as StyleableElement, ctx.session.policy, {
@@ -102,7 +106,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
-      if (frame.kind === 'direct') {
+      if (frame.kind === 'direct' && frame.phase !== 'hover') {
         const first = frame.changed[0] ?? frame.active[0];
         if (frame.phase === 'down' && frame.active.length === frame.changed.length) {
           const sel = getDocSelection(target.ownerDocument);
@@ -110,8 +114,6 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
           wasActiveNonTouch = false;
           inNonTouchStroke = Boolean(first && first.deviceKind !== 'touch');
         }
-        const activeBefore = ctx.session.isActive;
-        if (activeBefore && first && first.deviceKind !== 'touch') wasActiveNonTouch = true;
 
         const committed = nextDispatch(frame);
         syncActiveState();
@@ -135,19 +137,40 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
-      // Discrete `swipe()` recognizes on `pointerup` without entering continuous `session.isActive`; suppress the
-      // trailing mouse click after a committed non-touch swipe while leaving discrete `tap()` clicks untouched.
-      if (inNonTouchStroke && snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')) {
+      const prevDenied = Boolean(elState.emitDenied);
+      elState.emitDenied = false;
+      nextEmit(snapshot);
+      const denied = Boolean(elState.emitDenied);
+      elState.emitDenied = prevDenied;
+      // Arm post-drag click suppression only when an accepted direct gesture became active (or a discrete swipe
+      // recognized) during the current non-touch stroke — never from hover or an unrelated indirect wheel tail.
+      const p = snapshot.payload as { readonly modality?: string; readonly deviceKind?: string } | undefined;
+      const isDirectEmit =
+        (!p?.modality || p.modality === 'direct') &&
+        p?.deviceKind !== 'semantic' &&
+        p?.deviceKind !== 'indirect' &&
+        p?.deviceKind !== 'wheel' &&
+        p?.deviceKind !== 'delta';
+      if (
+        !denied &&
+        inNonTouchStroke &&
+        isDirectEmit &&
+        (snapshot.state === 'began' ||
+          snapshot.state === 'changed' ||
+          (snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')))
+      ) {
         wasActiveNonTouch = true;
       }
-      nextEmit(snapshot);
       // Also sync here for direct session.dispatch() paths (e.g. coordinator onYieldReceive) that bypass ctx.dispatch
       syncActiveState();
     };
 
     const nextUpdate = ctx.update;
     ctx.update = (patch) => {
-      if (patch.touchActionMode) activeMode = patch.touchActionMode;
+      if (patch.touchActionMode) {
+        activeMode = patch.touchActionMode;
+        SESSION_TOUCH_ACTION_MODES.set(ctx.session, activeMode);
+      }
       nextUpdate(patch);
       lease.update(ctx.session.policy, { touchActionMode: activeMode });
       syncActiveState();

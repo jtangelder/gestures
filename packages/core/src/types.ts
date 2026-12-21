@@ -347,6 +347,8 @@ export interface Recognizer<TPayload = unknown> {
   onTimer?(timerId: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<TPayload>;
   onActivate?(seed: ActivationSeed, ctx: RecognizerContext): void;
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
+  /** Optional hook invoked when surface metrics initialize or change (e.g. writingMode updates before first touch). */
+  onMetricsChange?(metrics: SurfaceMetrics): void;
   onCancel(reason: CancelReason, ctx: RecognizerContext): void;
   reset(): void;
   /** Optional teardown hook invoked when the owning GestureSession disposes or drops this recognizer. */

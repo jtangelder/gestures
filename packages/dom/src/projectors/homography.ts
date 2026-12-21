@@ -17,20 +17,21 @@ function parseCssZoom(raw: string | undefined): number {
   return Number.isFinite(z) && z > 0 ? z : 1;
 }
 
-function readEffectiveZoom(el: Element): number {
+function readEffectiveZoom(el: Element): readonly [zoom: number, rectIsZoomScaled: boolean] {
   const native = (el as Element & { readonly currentCSSZoom?: number }).currentCSSZoom;
-  if (typeof native === 'number' && Number.isFinite(native) && native > 0) return native;
+  if (typeof native === 'number' && Number.isFinite(native) && native > 0) return [native, true];
 
-  // Flat-tree ancestor fallback when currentCSSZoom is unavailable
+  // Flat-tree ancestor fallback when currentCSSZoom is unavailable (e.g. Safari < 26.4):
+  // engines without currentCSSZoom return UNSCALED getBoundingClientRect() coords while clientX/Y are zoom-scaled.
   const win = el.ownerDocument.defaultView;
-  if (!win || typeof win.getComputedStyle !== 'function') return 1;
+  if (!win || typeof win.getComputedStyle !== 'function') return [1, false];
   let zoom = 1;
   let cur: Element | null = el;
   while (cur) {
     zoom *= parseCssZoom((win.getComputedStyle(cur) as CSSStyleDeclaration & { zoom?: string }).zoom);
     cur = flatParent(cur);
   }
-  return zoom;
+  return [zoom, false];
 }
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -63,10 +64,18 @@ function parseScaleValue(token: string): number {
 function parseOrigin(raw: string | undefined, boxW: number, boxH: number): [number, number, number] {
   if (!raw) return [0, 0, 0];
   const parts = raw.trim().split(/\s+/);
-  const ox = parseLengthOrPct(parts[0], boxW);
-  const oy = parts[1] !== undefined ? parseLengthOrPct(parts[1], boxH) : 0.5 * boxH;
+  const p0 = parts[0]?.toLowerCase();
+  const p1 = parts[1]?.toLowerCase();
   const oz = Number.parseFloat(parts[2] ?? '0') || 0;
-  return [ox, oy, oz];
+  if (p1 === undefined) {
+    if (p0 === 'top' || p0 === 'bottom') return [0.5 * boxW, parseLengthOrPct(p0, boxH), oz];
+    return [parseLengthOrPct(p0, boxW), 0.5 * boxH, oz];
+  }
+  // CSS transform-origin allows vertical-first or horizontal-second keyword pairs (e.g. 'bottom left', 'center right')
+  const swapped = p0 === 'top' || p0 === 'bottom' || p1 === 'left' || p1 === 'right';
+  const xTok = swapped ? p1 : p0;
+  const yTok = swapped ? p0 : p1;
+  return [parseLengthOrPct(xTok, boxW), parseLengthOrPct(yTok, boxH), oz];
 }
 
 function applyIndividualRotate(mat: DOMMatrix, rawRotate: string): void {
@@ -97,11 +106,39 @@ function applyIndividualRotate(mat: DOMMatrix, rawRotate: string): void {
   }
 }
 
-function readElementMatrix(el: Element, zoom: number): readonly number[] {
+function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number, number] {
+  const ch = child as HTMLElement;
+  const anc = ancestor as HTMLElement;
+  if (ch.offsetParent === anc) {
+    return [(ch.offsetLeft || 0) - (anc.scrollLeft || 0), (ch.offsetTop || 0) - (anc.scrollTop || 0)];
+  }
+  if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
+    return [
+      (ch.offsetLeft || 0) - (anc.offsetLeft || 0) - (anc.clientLeft || 0) - (anc.scrollLeft || 0),
+      (ch.offsetTop || 0) - (anc.offsetTop || 0) - (anc.clientTop || 0) - (anc.scrollTop || 0),
+    ];
+  }
+  let x = 0;
+  let y = 0;
+  let cur: HTMLElement | null = ch;
+  while (cur && cur !== anc) {
+    x += cur.offsetLeft || 0;
+    y += cur.offsetTop || 0;
+    const op = cur.offsetParent as HTMLElement | null;
+    if (!op) break;
+    if (op === anc) return [x - (anc.scrollLeft || 0), y - (anc.scrollTop || 0)];
+    x += op.clientLeft || 0;
+    y += op.clientTop || 0;
+    cur = op;
+  }
+  return [ch.offsetLeft || 0, ch.offsetTop || 0];
+}
+
+function readElementMatrix(el: Element, rectZoomDivisor: number): readonly number[] {
   const win = el.ownerDocument.defaultView;
   const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
-  const rLeft = rect ? rect.left / zoom : 0;
-  const rTop = rect ? rect.top / zoom : 0;
+  const rLeft = rect ? rect.left / rectZoomDivisor : 0;
+  const rTop = rect ? rect.top / rectZoomDivisor : 0;
   const DOMMat = (win as (Window & { DOMMatrix?: typeof DOMMatrix }) | null)?.DOMMatrix ?? globalThis.DOMMatrix;
 
   if (!win || typeof win.getComputedStyle !== 'function' || typeof DOMMat !== 'function') {
@@ -174,7 +211,7 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
       acc = acc.multiply(local);
     }
 
-    // Apply ancestor perspective matrix for descendants
+    // Apply ancestor perspective matrix and descendant layout offset relative to perspective-origin
     if (i > 0) {
       if (cs.transformStyle && cs.transformStyle !== 'preserve-3d') {
         acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
@@ -189,6 +226,13 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
           acc = acc.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
         }
       }
+      const nextChild = chain[i - 1];
+      if (nextChild && (acc.m14 !== 0 || acc.m24 !== 0 || acc.m34 !== 0)) {
+        const [lx, ly] = layoutOffsetWithin(nextChild, node);
+        if (lx !== 0 || ly !== 0) {
+          acc = acc.multiply(new DOMMat().translate(lx, ly, 0));
+        }
+      }
     }
   }
 
@@ -196,8 +240,8 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
   // Under 3D perspective (`m14 != 0` or `m24 != 0`), a post-projection screen translation `(dx, dy)` MUST pre-multiply
   // `T(dx, dy, 0) * acc` so `(x/w + dx, y/w + dy) = ((x + dx*w)/w, (y + dy*w)/w)` — shifting only `m41`/`m42`
   // divides `(dx, dy)` by perspective depth `w(u, v)` and warps off-origin points by 100+ px.
-  const localW = (el as HTMLElement).offsetWidth || (rect ? rect.width / zoom : 0);
-  const localH = (el as HTMLElement).offsetHeight || (rect ? rect.height / zoom : 0);
+  const localW = (el as HTMLElement).offsetWidth || (rect ? rect.width / rectZoomDivisor : 0);
+  const localH = (el as HTMLElement).offsetHeight || (rect ? rect.height / rectZoomDivisor : 0);
   let shiftX = rLeft;
   let shiftY = rTop;
   if (rect && (localW > 0 || localH > 0)) {
@@ -211,7 +255,8 @@ function readElementMatrix(el: Element, zoom: number): readonly number[] {
     let minY = Infinity;
     for (const [u, v] of corners) {
       const w = acc.m14 * u + acc.m24 * v + acc.m44;
-      if (Math.abs(w) > W_FWD_EPS) {
+      // Ignore behind-the-camera corners (w <= W_FWD_EPS) whose inverted projection would corrupt minX/minY
+      if (w > W_FWD_EPS) {
         const sx = (acc.m11 * u + acc.m21 * v + acc.m41) / w;
         const sy = (acc.m12 * u + acc.m22 * v + acc.m42) / w;
         if (sx < minX) minX = sx;
@@ -254,9 +299,17 @@ export function planarHomographyProjector(
   const sync = () => {
     if (!dirty) return;
     dirty = false;
-    zoom = options.getZoom ? options.getZoom() : readEffectiveZoom(el);
+    let rectZoomDivisor = 1;
+    if (options.getZoom) {
+      zoom = options.getZoom();
+      rectZoomDivisor = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+    } else {
+      const [z, rectIsZoomScaled] = readEffectiveZoom(el);
+      zoom = z;
+      rectZoomDivisor = rectIsZoomScaled && Number.isFinite(z) && z > 0 ? z : 1;
+    }
     if (!Number.isFinite(zoom) || zoom <= 0) zoom = 1;
-    const m = options.getMatrix ? options.getMatrix() : readElementMatrix(el, zoom);
+    const m = options.getMatrix ? options.getMatrix() : readElementMatrix(el, rectZoomDivisor);
 
     // Drop row 3 & column 3 of 4x4 column-major DOMMatrix into 3x3 planar homography H
     const h00 = m[0] ?? 1;  // m11

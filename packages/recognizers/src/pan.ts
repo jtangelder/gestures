@@ -276,6 +276,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     if (!isWheel && !isDelta) return holdState();
     const mode = isWheel ? 'wheel' : 'delta';
     if (activeModality && activeModality !== mode) return { state: 'unchanged' };
+    if (activeModality === null && phase === 'possible') return holdState();
 
     const isActive = activeModality === mode;
     const px = isWheel ? frame.x : 0;
@@ -345,7 +346,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
 
     if (frame.phase === 'down') {
       if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-        return { state: phase === 'active' ? 'unchanged' : 'failed' };
+        if (phase === 'active') return { state: 'unchanged' };
+        reset();
+        return { state: 'failed' };
       }
       if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
       if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
@@ -536,12 +539,16 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     },
     onActivate(seed: ActivationSeed) {
       reset();
-      if (seed.activeContacts.length > 0) {
+      const count = seed.activeContacts.length;
+      const minPtrs = Math.max(1, cfg.pointers ?? 1);
+      const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
+      if (count >= minPtrs && count <= maxPtrs) {
         updateCentroid(seed.activeContacts);
         phase = 'possible';
         slopBypassed = true;
         deviceKind = seed.activeContacts[0]?.deviceKind ?? 'touch';
         streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
+        velocity.addSample(seed.timeStamp, rawX, rawY);
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PanPayload> {

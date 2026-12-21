@@ -140,8 +140,8 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
           return {
             state: 'ended',
             payload: {
-              x: frame.x ?? ctx.metrics.width * 0.5,
-              y: frame.y ?? ctx.metrics.height * 0.5,
+              x: frame.x ?? (ctx.metrics.originX ?? 0) + ctx.metrics.width * 0.5,
+              y: frame.y ?? (ctx.metrics.originY ?? 0) + ctx.metrics.height * 0.5,
               taps: 1,
               pointers: 1,
               deviceKind: 'semantic',

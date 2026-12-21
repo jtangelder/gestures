@@ -96,24 +96,29 @@ export function rafSchedulePlugin(): AttachPlugin {
       return nextDispatch(frame);
     };
 
+    const cancelledIds = new Set<RecognizerId>();
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
       if (snapshot.state === 'cancelled') {
         pendingChanges.delete(snapshot.recognizerId);
+        cancelledIds.add(snapshot.recognizerId);
         nextEmit(snapshot);
         return;
       }
-      // Run inner emit wrappers (e.g. coordinatorPlugin) BEFORE flushing queued onChange
-      // so denied arbitration clears pendingChanges before any callback fires, while accepted ends
-      // and synchronous semantic changes flush queued direct changes in strict chronological order.
-      nextEmit(snapshot);
-      if (disposed) return;
+      // Flush queued direct onChange BEFORE nextEmit so onEmit observers and onEnd both see strict chronological
+      // order (queued entries only exist after an accepted 'began', and any preemption already cleared them on 'cancelled').
       const payload = snapshot.payload as { readonly modality?: string; readonly deviceKind?: string } | undefined;
       const isSemanticChange =
         snapshot.state === 'changed' && (payload?.modality === 'semantic' || payload?.deviceKind === 'semantic');
       if (snapshot.state === 'ended' || isSemanticChange) {
+        cancelledIds.delete(snapshot.recognizerId);
         flushRecognizer(snapshot.recognizerId);
+        const rec = ctx.session.getRecognizer(snapshot.recognizerId);
+        if (disposed || ctx.session.isDisposed || cancelledIds.has(snapshot.recognizerId) || !rec || rec.config?.['enabled'] === false) {
+          return;
+        }
       }
+      nextEmit(snapshot);
     };
 
     ctx.signal.addEventListener(

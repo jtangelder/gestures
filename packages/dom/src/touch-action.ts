@@ -7,7 +7,7 @@ export function computeTouchAction(
   req: SurfacePolicyRequirements,
   mode: Exclude<TouchActionMode, 'manual'> = 'auto',
 ): string {
-  const pinch = req.preservePinchZoom ? ' pinch-zoom' : '';
+  const pinch = req.preservePinchZoom && !req.claimPinchZoom ? ' pinch-zoom' : '';
   const isAuto = mode === 'auto';
   if (req.claimPinchZoom || (req.claimPanX && req.claimPanY)) return isAuto ? 'none' : mode + pinch;
   if (req.claimPanX) return (isAuto ? 'pan-y' : mode) + pinch;

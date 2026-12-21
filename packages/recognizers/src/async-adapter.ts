@@ -85,13 +85,22 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
     },
     updateOptions(next) {
       cfg = { ...(next as unknown as AsyncRecognizerOptions<TResult>) };
+      if (cfg.enabled === false) {
+        generation++;
+        clearStroke();
+      }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TResult> {
       if (frame.kind !== 'direct') return { state: activeEpoch !== undefined ? 'possible' : 'idle' };
 
       if (frame.phase === 'down') {
+        if (activeEpoch !== undefined) {
+          const trackedStillActive =
+            frame.active.length !== frame.changed.length && frame.active.some((c) => c.epoch === activeEpoch);
+          if (trackedStillActive) return { state: 'possible' };
+          clearStroke();
+        }
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return { state: 'failed' };
-        if (activeEpoch !== undefined) return { state: 'possible' };
         generation++;
         points = [];
         const pt = frame.active[0];
@@ -130,10 +139,10 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
           }
           void pending.then(
             (res) => {
-              if (myGen === generation && res !== null) ctx.emit(res, trusted);
+              if (myGen === generation && cfg.enabled !== false && res !== null) ctx.emit(res, trusted);
             },
             (err) => {
-              if (myGen === generation) cfg.onError?.(err);
+              if (myGen === generation && cfg.enabled !== false) cfg.onError?.(err);
             },
           );
         }
@@ -156,5 +165,9 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
       clearStroke();
     },
     reset: clearStroke,
+    onDispose() {
+      generation++;
+      clearStroke();
+    },
   };
 }

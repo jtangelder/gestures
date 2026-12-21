@@ -146,7 +146,10 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
 
       if (frame.phase === 'down') {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return { state: 'failed' };
+        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+          reset();
+          return { state: 'failed' };
+        }
         if (frame.active.length > targetPtrs) {
           reset();
           return { state: 'failed' };
@@ -158,8 +161,12 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (!tracking) return { state: 'idle' };
+        if (!tracking) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        if (frame.timeStamp - startTime > maxDur) {
+          reset();
+          return { state: 'failed' };
+        }
         if (frozen || frame.active.length !== targetPtrs) return { state: 'possible' };
         const pos = centroidOf(frame.active);
         pathDist += Math.hypot(pos.x - lastX, pos.y - lastY);
@@ -167,16 +174,12 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
         lastY = pos.y;
         moved = true;
         feedVelocity(vel, frame, pos.x, pos.y);
-        if (frame.timeStamp - startTime > maxDur) {
-          reset();
-          return { state: 'failed' };
-        }
         return { state: 'possible' };
       }
 
       if (frame.phase === 'up') {
         if (!tracking) {
-          return { state: frame.active.length === 0 ? 'failed' : 'idle' };
+          return { state: frame.active.length === 0 ? 'failed' : frame.active.length < targetPtrs ? 'possible' : 'idle' };
         }
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (targetPtrs === 1) {
@@ -233,7 +236,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
           const horiz = Math.abs(v.vx) >= Math.abs(v.vy);
           const primaryVel = horiz ? v.vx : v.vy;
           const perpVel = horiz ? v.vy : v.vx;
-          if (v.speed < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) return { state: 'failed' };
+          if (v.speed <= 0 || v.speed < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) return { state: 'failed' };
           direction = horiz ? (v.vx > 0 ? 'right' : 'left') : v.vy > 0 ? 'down' : 'up';
         }
         if (!dirs.includes(direction)) return { state: 'failed' };

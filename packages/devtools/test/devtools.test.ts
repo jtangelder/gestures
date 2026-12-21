@@ -87,7 +87,7 @@ describe('@gestures/devtools', () => {
     const up: DirectContactFrame = { ...down, phase: 'up', timeStamp: 150, active: [] };
     const custom: CustomSensorFrame = {
       kind: 'custom',
-      sensorId: 'gamepad-stick',
+      sensorType: 'gamepad-stick',
       timeStamp: 175,
       data: { axis: 0.5 },
       isTrusted: false,
@@ -402,4 +402,51 @@ describe('@gestures/devtools', () => {
     stop();
     host.remove();
   });
+
+  it('auditSurface catches env(keyboard-inset-bottom) and analyzeAnomalies clears safariGestureOpen on visibility/blur & retains active tracking across lostpointercapture', () => {
+    const box = document.createElement('div');
+    box.setAttribute('tabindex', '0');
+    box.setAttribute('role', 'button');
+    box.setAttribute('aria-label', 'Sheet');
+    box.setAttribute('style', 'padding-bottom: env(keyboard-inset-bottom, 0px);');
+    expect(auditSurface(box).map((w) => w.code)).toContain('KEYBOARD_INSET_BOTTOM_TRAP');
+
+    const afterVis = analyzeAnomalies([
+      { type: 'gesturestart', timeStamp: 10, isTrusted: true, pointerId: 0, pointerType: '', clientX: 50, clientY: 50 },
+      { type: 'visibilitychange', timeStamp: 20, isTrusted: true, pointerId: 0, pointerType: '', clientX: 0, clientY: 0 },
+      { type: 'wheel', timeStamp: 5000, isTrusted: true, pointerId: 0, pointerType: '', clientX: 50, clientY: 50, ctrlKey: true },
+    ]);
+    expect(afterVis.some((a) => a.code === 'SAFARI_DOUBLE_ZOOM')).toBe(false);
+
+    const afterLostCap = analyzeAnomalies([
+      { type: 'pointerdown', timeStamp: 10, isTrusted: true, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 },
+      { type: 'lostpointercapture', timeStamp: 15, isTrusted: true, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 },
+      { type: 'pointermove', timeStamp: 20, isTrusted: false, pointerId: 1, pointerType: 'touch', clientX: 900, clientY: 10 },
+    ]);
+    expect(afterLostCap.map((a) => a.code)).toContain('UNTRUSTED_MUTATION');
+    expect(afterLostCap.map((a) => a.code)).toContain('HIGH_DELTA_JUMP');
+  });
+
+  it('Round 4: hasAccessibleName scans past decorative <img alt=""> and stale DomTraceRecorder stop() does not abort newer recording', () => {
+    // C13: decorative <img alt=""> preceding labelled <svg aria-label> must NOT warn MISSING_ACCESSIBLE_NAME
+    const btn = document.createElement('div');
+    btn.setAttribute('tabindex', '0');
+    btn.setAttribute('role', 'button');
+    btn.innerHTML = '<img alt=""><svg aria-label="Zoom in"></svg>';
+    document.body.appendChild(btn);
+    expect(auditSurface(btn).some((w) => w.code === 'MISSING_ACCESSIBLE_NAME')).toBe(false);
+    btn.remove();
+
+    // C14: stale stop1() returned by earlier start() must NOT abort newer start(el2) recording
+    const rec = new DomTraceRecorder();
+    const el1 = document.createElement('div');
+    const el2 = document.createElement('div');
+    const stop1 = rec.start(el1);
+    const stop2 = rec.start(el2);
+    stop1();
+    expect(rec.isRecording).toBe(true);
+    stop2();
+    expect(rec.isRecording).toBe(false);
+  });
 });
+

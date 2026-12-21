@@ -103,7 +103,8 @@ describe('Ref-Counted SurfacePolicy', () => {
 
   it('respects touchActionMode: manual, excludes editable inputs from user-select, and only suppresses touch contextmenu', () => {
     const input = document.createElement('input');
-    document.body.appendChild(input);
+    const div = document.createElement('div');
+    document.body.append(input, div);
 
     const lease = applySurfacePolicy(
       input,
@@ -113,19 +114,28 @@ describe('Ref-Counted SurfacePolicy', () => {
     expect(input.style.getPropertyValue('touch-action')).toBe(''); // manual mode untouched!
     expect(input.style.getPropertyValue('user-select')).toBe(''); // editable input untouched!
 
+    // Editable input preserves native touch contextmenu (Copy/Paste/Spellcheck)
+    getElementState(input).lastPointerType = 'touch';
+    const editableTouchCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    input.dispatchEvent(editableTouchCtx);
+    expect(editableTouchCtx.defaultPrevented).toBe(false);
+
+    const divLease = applySurfacePolicy(div, { suppressTouchContextMenu: true });
     // Mouse right-click MUST NOT be suppressed
-    getElementState(input).lastPointerType = 'mouse';
+    getElementState(div).lastPointerType = 'mouse';
     const mouseCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
-    input.dispatchEvent(mouseCtx);
+    div.dispatchEvent(mouseCtx);
     expect(mouseCtx.defaultPrevented).toBe(false);
 
-    // Touch long-press contextmenu IS suppressed
-    getElementState(input).lastPointerType = 'touch';
+    // Touch long-press contextmenu IS suppressed on non-editable surfaces
+    getElementState(div).lastPointerType = 'touch';
     const touchCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
-    input.dispatchEvent(touchCtx);
+    div.dispatchEvent(touchCtx);
     expect(touchCtx.defaultPrevented).toBe(true);
 
+    divLease.release();
     lease.release();
+    div.remove();
     input.remove();
   });
 
@@ -198,7 +208,8 @@ describe('Ref-Counted SurfacePolicy', () => {
     // 1. Pure computeTouchAction lattice in pan-y / pan-x modes
     expect(computeTouchAction({ claimPanX: true, claimPanY: true }, 'pan-y')).toBe('pan-y');
     expect(computeTouchAction({ claimPinchZoom: true }, 'pan-y')).toBe('pan-y');
-    expect(computeTouchAction({ claimPinchZoom: true, preservePinchZoom: true }, 'pan-y')).toBe('pan-y pinch-zoom');
+    expect(computeTouchAction({ claimPanX: true, claimPanY: true, preservePinchZoom: true }, 'pan-y')).toBe('pan-y pinch-zoom');
+    expect(computeTouchAction({ claimPinchZoom: true, preservePinchZoom: true }, 'pan-y')).toBe('pan-y');
     expect(computeTouchAction({ suppressDoubleTapZoom: true }, 'pan-y')).toBe('manipulation');
     expect(computeTouchAction({}, 'pan-y')).toBe('');
     expect(computeTouchAction({ claimPanX: true, claimPanY: true }, 'pan-x')).toBe('pan-x');

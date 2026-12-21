@@ -93,6 +93,8 @@ export function contentRectProjector(
   let dirty = true;
   let boxLeft = 0;
   let boxTop = 0;
+  let boxW = 0;
+  let boxH = 0;
   let intrinsicW = 0;
   let intrinsicH = 0;
   let geom: ContentRectGeometry = { x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
@@ -103,12 +105,16 @@ export function contentRectProjector(
     const rect = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
     if (!rect || rect.width <= 0 || rect.height <= 0) {
       geom = { x: 0, y: 0, width: 0, height: 0, scaleX: 1, scaleY: 1 };
+      boxW = 0;
+      boxH = 0;
       intrinsicW = 0;
       intrinsicH = 0;
       return;
     }
     boxLeft = rect.left;
     boxTop = rect.top;
+    boxW = rect.width;
+    boxH = rect.height;
     const [iw, ih] = readIntrinsicSize(target, options);
     intrinsicW = iw > 0 ? iw : rect.width;
     intrinsicH = ih > 0 ? ih : rect.height;
@@ -124,20 +130,48 @@ export function contentRectProjector(
     },
     sync,
     projectPoint(clientX: number, clientY: number, clamp = false): ProjectedPoint | null {
-      if (geom.width <= 0 || geom.height <= 0 || geom.scaleX <= 0 || geom.scaleY <= 0) return null;
+      if (
+        !Number.isFinite(clientX) ||
+        !Number.isFinite(clientY) ||
+        geom.width <= 0 ||
+        geom.height <= 0 ||
+        geom.scaleX <= 0 ||
+        geom.scaleY <= 0
+      ) {
+        return null;
+      }
       const localX = clientX - (boxLeft + geom.x);
       const localY = clientY - (boxTop + geom.y);
       const ix = localX / geom.scaleX;
       const iy = localY / geom.scaleY;
       const eps = 1e-9;
-      const inside = ix >= -eps && ix <= intrinsicW + eps && iy >= -eps && iy <= intrinsicH + eps;
+      const inContainer =
+        clientX >= boxLeft - eps &&
+        clientX <= boxLeft + boxW + eps &&
+        clientY >= boxTop - eps &&
+        clientY <= boxTop + boxH + eps;
+      const inside = inContainer && ix >= -eps && ix <= intrinsicW + eps && iy >= -eps && iy <= intrinsicH + eps;
       if (!inside && !clamp) return null;
+      const minIx = Math.max(0, -geom.x / geom.scaleX);
+      const maxIx = Math.min(intrinsicW, (boxW - geom.x) / geom.scaleX);
+      const minIy = Math.max(0, -geom.y / geom.scaleY);
+      const maxIy = Math.min(intrinsicH, (boxH - geom.y) / geom.scaleY);
       return {
-        x: Math.min(intrinsicW, Math.max(0, ix)),
-        y: Math.min(intrinsicH, Math.max(0, iy)),
+        x: Math.min(maxIx, Math.max(minIx, ix)),
+        y: Math.min(maxIy, Math.max(minIy, iy)),
       };
     },
     projectDelta(prevClientX: number, prevClientY: number, currClientX: number, currClientY: number): ProjectedDelta {
+      if (
+        !Number.isFinite(prevClientX) ||
+        !Number.isFinite(prevClientY) ||
+        !Number.isFinite(currClientX) ||
+        !Number.isFinite(currClientY) ||
+        geom.width <= 0 ||
+        geom.height <= 0
+      ) {
+        return { dx: 0, dy: 0 };
+      }
       return {
         dx: geom.scaleX > 0 ? (currClientX - prevClientX) / geom.scaleX : 0,
         dy: geom.scaleY > 0 ? (currClientY - prevClientY) / geom.scaleY : 0,

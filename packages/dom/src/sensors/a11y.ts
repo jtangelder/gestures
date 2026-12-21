@@ -1,5 +1,7 @@
 import type { AbortSignalLike, InputFrame, SemanticActionFrame, Sensor } from '@gestures/core';
 import {
+  bindPageVisibilityCancel,
+  claimedIndirect,
   eventOrigin,
   flatParent,
   getElementState,
@@ -124,6 +126,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       const elState = getElementState(target);
       const ac = new AbortController();
       let composing = false;
+      let composingTarget: Node | null = null;
       let lastCompEnd = -Infinity;
       let pendingClickTime: number | undefined;
       let lastConsumedUpTime = -Infinity;
@@ -143,6 +146,10 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         'pointerdown',
         (raw) => {
           pendingClickTime = undefined;
+          if (hasNativeActivatableAncestor(eventOrigin(raw), target)) {
+            pendingWasVirtual = false;
+            return;
+          }
           pendingWasVirtual = isVirtualPtr(raw as PointerEvent, true);
         },
         { capture: true, passive: true, signal: ac.signal },
@@ -151,6 +158,11 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         'pointerup',
         (raw) => {
           const ev = raw as PointerEvent;
+          if (hasNativeActivatableAncestor(eventOrigin(ev), target)) {
+            pendingClickTime = undefined;
+            pendingWasVirtual = false;
+            return;
+          }
           pendingClickTime = ev.timeStamp;
           pendingWasVirtual = pendingWasVirtual || isVirtualPtr(ev, false);
         },
@@ -171,9 +183,9 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         (raw) => {
           const ev = raw as ClickEventLike;
           const origin = eventOrigin(ev);
-          // Do not hijack clicks on nested native links/buttons (or icons inside them) inside a gesture container,
-          // but consume any pending pointerup token so a subsequent AT click on the container isn't dropped.
-          if (hasNativeActivatableAncestor(origin, target)) {
+          // Do not hijack clicks on nested native links/buttons (or icons inside them) or clicks already claimed
+          // by a descendant a11ySensor, but consume any pending pointerup token so subsequent AT clicks aren't dropped.
+          if (claimedIndirect.has(ev) || hasNativeActivatableAncestor(origin, target)) {
             pendingClickTime = undefined;
             pendingWasVirtual = false;
             if (elState.lastPointerUpTime !== undefined) lastConsumedUpTime = elState.lastPointerUpTime;
@@ -199,7 +211,11 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             timeStamp: ev.timeStamp,
             isTrusted: ev.isTrusted,
           };
+          elState.lastFrameCommitted = false;
           sink(frame);
+          if (!elState.sessions?.size || elState.lastFrameCommitted) {
+            claimedIndirect.add(ev);
+          }
         },
         { passive: true, signal: ac.signal },
       );
@@ -218,10 +234,17 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       };
 
       if (enableKb) {
+        const resetComposing = () => {
+          composing = false;
+          composingTarget = null;
+          lastCompEnd = -Infinity;
+        };
+        bindPageVisibilityCancel(target.ownerDocument, resetComposing, ac.signal);
         target.addEventListener(
           'compositionstart',
-          () => {
+          (ev) => {
             composing = true;
+            composingTarget = eventOrigin(ev) as Node | null;
           },
           { passive: true, signal: ac.signal },
         );
@@ -229,6 +252,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           'compositionend',
           (ev) => {
             composing = false;
+            composingTarget = null;
             lastCompEnd = ev.timeStamp;
           },
           { passive: true, signal: ac.signal },
@@ -238,6 +262,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           'keydown',
           (raw) => {
             const ev = raw as KeyboardEvent;
+            if (composing && composingTarget && !composingTarget.isConnected) resetComposing();
             const postImeDt = ev.timeStamp - lastCompEnd;
             // Respect prior handlers, IME composition, and browser/OS modifier shortcuts
             if (
@@ -269,12 +294,16 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
 
             switch (ev.key) {
               case 'ArrowLeft':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: -step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = isHorizSlider || sessionClaims((p) => Boolean(p.claimPanX));
+                frame = isVerticalSlider
+                  ? { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
+                  : { kind: 'semantic', action: 'nudge', deltaX: -step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanX));
                 break;
               case 'ArrowRight':
-                frame = { kind: 'semantic', action: 'nudge', deltaX: step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
-                shouldPrevent = isHorizSlider || sessionClaims((p) => Boolean(p.claimPanX));
+                frame = isVerticalSlider
+                  ? { kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: -step, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }
+                  : { kind: 'semantic', action: 'nudge', deltaX: step, deltaY: 0, timeStamp: ev.timeStamp, isTrusted: ev.isTrusted };
+                shouldPrevent = isSlider || sessionClaims((p) => Boolean(p.claimPanX));
                 break;
               case 'ArrowUp':
                 // WAI-ARIA Slider APG + iOS VoiceOver / Android TalkBack "adjustable" rotor swipes synthesize
@@ -344,6 +373,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
                 break;
               case 'Enter':
               case ' ': {
+                if (ev.repeat) break;
                 // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
                 const originEl = origin && typeof origin === 'object' && 'tagName' in origin ? (origin as Element) : null;
                 const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);

@@ -831,7 +831,9 @@ export function arbQuickScaleIntent(opts?: {
       steps: fc.integer({ min: 5, max: 8 }),
     })
     .map((cfg) => {
-      const gapMs = cfg.reason === 'gap_too_long' ? maxIti + 80 : 65;
+      const effectiveMaxIti =
+        opts?.maxIntervalMs ?? (cfg.pointerType === 'mouse' ? 500 : cfg.pointerType === 'pen' ? 400 : maxIti);
+      const gapMs = cfg.reason === 'gap_too_long' ? effectiveMaxIti + 80 : 65;
       const actions: TraceAction[] = [
         { kind: 'down', id: 1, x: cfg.anchorX, y: cfg.anchorY, pointerType: cfg.pointerType },
         { kind: 'wait', ms: 25 },

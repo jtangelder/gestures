@@ -157,7 +157,9 @@ export function analyzeAnomalies(
     }
 
     if (e.type === 'gesturestart') safariGestureOpen = true;
-    if (e.type === 'gestureend') safariGestureOpen = false;
+    if (e.type === 'gestureend' || e.type === 'visibilitychange' || e.type === 'blur' || e.type === 'pagehide') {
+      safariGestureOpen = false;
+    }
     if (e.type === 'wheel' && e.ctrlKey && safariGestureOpen) {
       anomalies.push({
         code: 'SAFARI_DOUBLE_ZOOM',
@@ -299,7 +301,7 @@ export function analyzeAnomalies(
           message: `${e.type} reported (0,0) while prior sample was (${prev.x},${prev.y}).`,
         });
       }
-      active.delete(key);
+      if (e.type === 'pointercancel') active.delete(key);
       if (e.type === 'pointercancel' && pointerType === 'touch') {
         recentTouchCancels.push(e.timeStamp);
         while (recentTouchCancels.length > 0 && e.timeStamp - (recentTouchCancels[0] ?? 0) > 500) {

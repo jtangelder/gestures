@@ -28,7 +28,8 @@ type NativeMomentumWheelEvent = WheelEvent & {
 const MOMENTUM_WINDOW = 4;
 const MOMENTUM_MASK = MOMENTUM_WINDOW - 1;
 const SAFARI_GESTURE_SUPPRESS_MS = 200;
-const DISCRETE_CTRL_WHEEL_PX = 50;
+const DISCRETE_CTRL_WHEEL_PX = 40;
+const MAX_SMOOTH_PINCH_DELTA_PX = 50;
 
 const numOr = (v: number | undefined, fallback: number, allowZero?: boolean): number =>
   v !== undefined && Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) ? v : fallback;
@@ -98,9 +99,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           scrollIntercepted ??= shouldIntercept(frame);
           if (!scrollIntercepted) return;
         }
-        // Once a scroll session is intercepted on Tick #1, keep preventDefault() latched across momentum ticks
-        // so default pan() (acceptMomentum: false) does not leak inertial ticks into macOS Safari back-swipe navigation.
-        if ((frame.modality === 'scroll' && frame.isMomentum) || shouldIntercept(frame)) {
+        // Once a scroll session is intercepted on Tick #1, keep preventDefault() and claimedIndirect latched across all
+        // subsequent ticks (including slow ticks and momentum tails) so native scroll / Safari back-swipe never leaks.
+        if ((frame.modality === 'scroll' && scrollIntercepted) || shouldIntercept(frame)) {
           claimedIndirect.add(nativeEvent);
           if (nativeEvent.cancelable) nativeEvent.preventDefault();
         }
@@ -141,8 +142,8 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         if (native && native !== 'none') return (sawNativeMomentum = true);
         if (sawNativeMomentum) return false;
 
-        // Direction flip signals fresh user input -> reset deceleration buffer
-        if (prevDx * dx + prevDy * dy < 0) {
+        // Direction flip or orthogonal axis switch signals fresh user input -> reset deceleration buffer
+        if ((prevDx !== 0 || prevDy !== 0) && prevDx * dx + prevDy * dy <= 0) {
           historyLen = 0;
           lethargyMomentum = false;
         }
@@ -192,6 +193,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           (elState.safariGestureActive ||
             event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity) < SAFARI_GESTURE_SUPPRESS_MS)
         ) {
+          claimedIndirect.add(event);
           if (event.cancelable) event.preventDefault();
           return;
         }
@@ -199,8 +201,8 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const scaleUnit = deltaMode === 1 ? pxPerLine : deltaMode === 2 ? cachedPageHeight : 1;
         let deltaX = rawX * scaleUnit;
         let deltaY = rawY * scaleUnit;
-        // Ignore zero-delta ctrl+wheel pings from macOS `smartMagnifyWithEvent` / Chromium `kGesturePinchEnd`
-        if (isCtrl && deltaX === 0 && deltaY === 0) return;
+        // Ignore zero-delta wheel pings (macOS smartMagnify / Chromium pinch-end / Tick-#0 phase-began pings) and Ctrl+horizontal wheel
+        if (isCtrl ? deltaY === 0 : deltaX === 0 && deltaY === 0) return;
 
         if (activeMode === null) elState.projector?.sync?.();
         const clientX = event.clientX || 0;
@@ -215,7 +217,10 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         }
 
         const nextMode: 'scroll' | 'pinch' = isCtrl ? 'pinch' : 'scroll';
-        if (activeMode !== null && activeMode !== nextMode) finishSession('end', event.timeStamp);
+        if (activeMode !== null && activeMode !== nextMode) {
+          finishSession('end', event.timeStamp);
+          if (signal.aborted) return;
+        }
         const isFirst = activeMode === null;
         if (isFirst) {
           sessionTrusted = event.isTrusted;
@@ -238,7 +243,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         };
 
         if (isCtrl) {
-          // Physical Ctrl key (tracked via keydown, unlike OS-synthesized trackpad pinch ctrlKey) + >=50px notch = discrete mouse wheel zoom
+          // Physical Ctrl key (tracked via keydown, unlike OS-synthesized trackpad pinch ctrlKey) + >=40px notch = discrete mouse wheel zoom
           const isDiscrete = deltaMode !== 0 || ((trackedMask & CTRL_BIT) !== 0 && Math.abs(deltaY) >= DISCRETE_CTRL_WHEEL_PX);
           const deltaScale = isDiscrete
             ? deltaY < 0
@@ -246,7 +251,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
               : deltaY > 0
                 ? 1 / discreteFactor
                 : 1
-            : Math.exp(-Math.max(-DISCRETE_CTRL_WHEEL_PX, Math.min(DISCRETE_CTRL_WHEEL_PX, deltaY)) / 100);
+            : Math.exp(-Math.max(-MAX_SMOOTH_PINCH_DELTA_PX, Math.min(MAX_SMOOTH_PINCH_DELTA_PX, deltaY)) / 100);
           cumulativeScale *= deltaScale;
           dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
         } else {
@@ -255,16 +260,16 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
             deltaX = deltaY;
             deltaY = 0;
           }
+          const isDiscrete = deltaMode !== 0;
+          // Classify trackpad momentum in CSS px BEFORE projector.projectDelta rescales into world/media coordinates
+          const isMomentum = isDiscrete ? false : classifyMomentum(event, deltaX, deltaY);
           if (elState.projector) {
             ({ dx: deltaX, dy: deltaY } = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
           }
-          const isDiscrete = deltaMode !== 0;
-          dispatchIndirect(
-            { ...base, modality: 'scroll', deltaX, deltaY, isMomentum: isDiscrete ? false : classifyMomentum(event, deltaX, deltaY), isDiscrete },
-            event,
-          );
+          dispatchIndirect({ ...base, modality: 'scroll', deltaX, deltaY, isMomentum, isDiscrete }, event);
         }
 
+        if (signal.aborted) return;
         clearIdle();
         idleTimer = setTimeout(() => finishSession('end', event.timeStamp + idleMs), idleMs);
       };

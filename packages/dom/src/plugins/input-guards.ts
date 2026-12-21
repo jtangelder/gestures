@@ -102,12 +102,16 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
         if (!el) return;
         if (el.tagName === 'DIALOG') {
           const idx = openDialogs.indexOf(el);
-          if (idx >= 0) openDialogs.splice(idx, 1);
+          const wasTracked = idx >= 0;
+          if (wasTracked) openDialogs.splice(idx, 1);
           const newState = (event as Event & { readonly newState?: string }).newState;
-          if (newState === 'open' || (newState === undefined && el.matches?.(':modal'))) {
+          const isModal = Boolean(el.matches?.(':modal'));
+          if (isModal && (newState === 'open' || newState === undefined)) {
             openDialogs.push(el);
+            onEnvironmentChange(event);
+          } else if (wasTracked) {
+            onEnvironmentChange(event);
           }
-          onEnvironmentChange(event);
         } else if (el.hasAttribute?.('popover')) {
           onEnvironmentChange(event);
         }
@@ -157,7 +161,12 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
           const d = openDialogs[i] as Element;
           if (!d.isConnected || !d.matches?.(':modal')) openDialogs.splice(i, 1);
         }
-        const topModal = (openDialogs[openDialogs.length - 1] ?? modals[modals.length - 1]) as Element;
+        // Sync any modal opened synchronously on this tick before its async `toggle` event fires
+        for (let i = 0; i < modals.length; i++) {
+          const m = modals[i] as Element;
+          if (openDialogs.indexOf(m) < 0) openDialogs.push(m);
+        }
+        const topModal = openDialogs[openDialogs.length - 1] as Element;
         return !flatContains(topModal, target) || (originNode !== null && !flatContains(topModal, originNode));
       } catch {
         return false;

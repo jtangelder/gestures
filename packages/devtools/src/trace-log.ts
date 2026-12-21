@@ -77,7 +77,7 @@ function validateInputFrame(value: unknown): string | null {
   } else if (kind === 'semantic') {
     if (typeof f['action'] !== 'string') return 'semantic frame requires string action';
   } else if (kind === 'custom') {
-    if (typeof f['sensorId'] !== 'string') return 'custom frame requires string sensorId';
+    if (typeof f['sensorType'] !== 'string') return 'custom frame requires string sensorType';
   }
   return null;
 }

@@ -1,5 +1,6 @@
 import type {
   CancelReason,
+  ContactEpoch,
   GestureEmitState,
   InputFrame,
   ModifierMask,
@@ -8,7 +9,7 @@ import type {
   RecognizerResult,
   TimerId,
 } from '@gestures/core';
-import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId, pickByDevice } from './shared.js';
 
 export interface QuickScalePayload {
   readonly scale: number;
@@ -51,6 +52,8 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   let cfg: QuickScaleOptions = { ...options };
 
   let stage: 'idle' | 'tap1-down' | 'await-tap2' | 'tap2-down' | 'scaling' = 'idle';
+  let trackedEpoch: ContactEpoch | undefined;
+  let lastCtx: RecognizerContext | null = null;
   let downTime = 0;
   let tap1UpTime = 0;
   let focalX = 0;
@@ -67,18 +70,21 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   const isArmed = () => stage === 'await-tap2' || stage === 'tap2-down' || stage === 'scaling';
 
   const clearTimer = (ctx?: RecognizerContext) => {
-    if (ctx && timer !== undefined) ctx.cancelTimer(timer);
+    const cancelCtx = ctx ?? lastCtx;
+    if (cancelCtx && timer !== undefined) cancelCtx.cancelTimer(timer);
     timer = undefined;
   };
 
   const reset = (ctx?: RecognizerContext) => {
-    clearTimer(ctx);
+    const syncCtx = ctx ?? lastCtx;
+    clearTimer(syncCtx ?? undefined);
     const wasArmed = isArmed();
     stage = 'idle';
+    trackedEpoch = undefined;
     downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastTotalY = 0;
     lastScale = 1;
     streamTrusted = true;
-    if (wasArmed) ctx?.syncPolicy?.();
+    if (wasArmed) syncCtx?.syncPolicy?.();
   };
 
   const holdState = (): RecognizerResult<QuickScalePayload> => ({
@@ -111,14 +117,16 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       cfg = { ...(next as QuickScaleOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
+      lastCtx = ctx;
       if (frame.kind !== 'direct') return holdState();
 
       const maxTapDur = cfg.maxTapDurationMs ?? 500;
-      const maxIti = cfg.maxIntervalMs ?? 300;
       const scaleFactor = Math.max(1, ctx.metrics.visualScale);
-      const interSlop = (cfg.interTapSlopPx ?? 80) / scaleFactor;
       const dragSlop = (cfg.dragSlopPx ?? 8) / scaleFactor;
       const sens = (cfg.sensitivity ?? 0.008) * (cfg.invertY ? -1 : 1);
+      const resolveMaxIti = (kind: typeof deviceKind) => cfg.maxIntervalMs ?? pickByDevice(kind, 500, 400, 300);
+      const resolveInterSlop = (kind: typeof deviceKind) =>
+        (cfg.interTapSlopPx ?? pickByDevice(kind, 5, 14, 80)) / scaleFactor;
 
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
@@ -134,8 +142,14 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         const pt = frame.active[0];
         if (!pt) return { state: 'idle' };
 
+        // W2 stale-pointer recovery: fresh single-contact down replaces stale tap1-down/tap2-down state
+        if ((stage === 'tap1-down' || stage === 'tap2-down') && frame.active.length === frame.changed.length) {
+          reset(ctx);
+        }
+
         if (stage === 'idle') {
           stage = 'tap1-down';
+          trackedEpoch = pt.epoch;
           downTime = frame.timeStamp;
           focalX = pt.x;
           focalY = pt.y;
@@ -147,6 +161,8 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         if (stage === 'await-tap2') {
           const iti = frame.timeStamp - tap1UpTime;
           const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
+          const maxIti = resolveMaxIti(deviceKind);
+          const interSlop = resolveInterSlop(deviceKind);
           clearTimer(ctx);
           if (
             pt.deviceKind !== deviceKind ||
@@ -159,6 +175,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           }
           streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
           stage = 'tap2-down';
+          trackedEpoch = pt.epoch;
           focalX = dragStartX = pt.x;
           focalY = dragStartY = dragOriginY = pt.y;
           lastTotalY = 0;
@@ -169,8 +186,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       }
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
-        const pt = frame.active[0];
-        if (!pt) return { state: 'idle' };
+        if (stage === 'idle' || stage === 'await-tap2') return holdState();
+        const pt = frame.active.find((c) => c.epoch === trackedEpoch);
+        if (!pt || frame.changed.every((c) => c.epoch !== trackedEpoch)) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (stage === 'tap1-down') {
           const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
@@ -214,10 +232,14 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       }
 
       if (frame.phase === 'up') {
+        if (stage === 'idle' || stage === 'await-tap2') return holdState();
+        const liftedTracked =
+          frame.changed.some((c) => c.epoch === trackedEpoch) || !frame.active.some((c) => c.epoch === trackedEpoch);
+        if (!liftedTracked) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         if (stage === 'tap1-down') {
           clearTimer(ctx);
-          const up = frame.changed[0];
+          const up = frame.changed.find((c) => c.epoch === trackedEpoch);
           const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
           if (
             frame.timeStamp - downTime > maxTapDur ||
@@ -227,8 +249,9 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
             return { state: 'failed' };
           }
           stage = 'await-tap2';
+          trackedEpoch = undefined;
           tap1UpTime = frame.timeStamp;
-          timer = ctx.scheduleTimer(maxIti);
+          timer = ctx.scheduleTimer(resolveMaxIti(deviceKind));
           ctx.syncPolicy?.();
           return { state: 'possible' };
         }
@@ -255,8 +278,10 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       }
 
       if (frame.phase === 'cancel') {
-        if (stage !== 'idle' && frame.active.length > 0) {
-          return { state: stage === 'scaling' ? 'unchanged' : 'possible' };
+        if (stage === 'idle') return { state: 'idle' };
+        if (stage === 'await-tap2' && frame.active.length > 0) return { state: 'possible' };
+        if (stage !== 'await-tap2' && trackedEpoch !== undefined && frame.active.some((c) => c.epoch === trackedEpoch)) {
+          return holdState();
         }
         const was = stage === 'scaling';
         reset(ctx);
@@ -266,13 +291,15 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       return holdState();
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
+      lastCtx = ctx;
       if (tid === timer) {
         reset(ctx);
         return { state: 'failed' };
       }
-      return { state: stage === 'scaling' ? 'unchanged' : 'possible' };
+      return holdState();
     },
     onCancel(_reason, ctx) {
+      lastCtx = ctx;
       reset(ctx);
     },
     reset: () => reset(),

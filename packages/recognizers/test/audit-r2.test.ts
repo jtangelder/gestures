@@ -3,6 +3,7 @@ import {
   GestureSession,
   MOD_CTRL,
   race,
+  sequence,
   simultaneous,
   type DirectContact,
   type DirectContactFrame,
@@ -714,6 +715,290 @@ describe('39 recognizer regressions', () => {
     expect(breakoutSteps.at(-1)?.totalY).toBeGreaterThanOrEqual(0);
     sPan.dispose();
   });
+
+  it('guards asyncRecognizer onDispose/swap and fixes withPalmGuard ITI deferral, passedEpochs leak, and 2F palm flatten', async () => {
+    // 1. asyncRecognizer dropped by topology swap or dispose must not emit or invoke onError
+    let resolveClassify!: (v: { label: string } | null) => void;
+    let rejectClassify!: (err: unknown) => void;
+    const events: string[] = [];
+    const sAsync = new GestureSession({
+      gestures: asyncRecognizer({
+        id: 'a1',
+        minPoints: 2,
+        classify: () => new Promise((res) => { resolveClassify = res; }),
+        onRecognize: () => events.push('a1'),
+      }),
+      onEmit: (snap) => events.push(`emit:${snap.recognizerId}`),
+    });
+    sAsync.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sAsync.dispatch(df('move', 10, [pt(30, 0, 10, 1)]));
+    sAsync.dispatch(df('up', 20, [], [pt(30, 0, 20, 1, { buttons: 0 })]));
+    sAsync.updateOptions({ gestures: tap({ id: 't1', onRecognize: () => events.push('t1') }) });
+    resolveClassify({ label: 'circle' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual([]);
+    sAsync.dispose();
+
+    let errFired = false;
+    const sAsyncErr = new GestureSession({
+      gestures: asyncRecognizer({
+        id: 'a2',
+        minPoints: 2,
+        classify: () => new Promise((_, rej) => { rejectClassify = rej; }),
+        onError: () => { errFired = true; },
+      }),
+    });
+    sAsyncErr.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sAsyncErr.dispatch(df('move', 5, [pt(30, 0, 5, 1)]));
+    sAsyncErr.dispatch(df('up', 10, [], [pt(30, 0, 10, 1, { buttons: 0 })]));
+    sAsyncErr.dispose();
+    rejectClassify(new Error('late'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(errFired).toBe(false);
+
+    // 2. withPalmGuard preserves valid double-taps landing in final touchDeferralMs of maxIntervalMs
+    const clock = createManualClock(0);
+    let dtCount = 0;
+    const sDt = new GestureSession({
+      clock,
+      gestures: withPalmGuard(tap({ taps: 2, maxIntervalMs: 300, onRecognize: () => { dtCount++; } }), {
+        touchDeferralMs: 40,
+      }),
+    });
+    sDt.dispatch(df('down', 0, [pt(50, 50, 0, 1)]));
+    clock.advance(20);
+    sDt.dispatch(df('up', 20, [], [pt(50, 50, 20, 1, { buttons: 0 })]));
+    // itiTimer scheduled at clock=20 for t=320; Tap #2 arrives at t=310 (iti=290ms <= 300ms)
+    clock.advance(290); // clock=310
+    sDt.dispatch(df('down', 310, [pt(50, 50, 310, 2)]));
+    clock.advance(45); // clock=355: inner itiTimer fires at 320 while buffered, then deferTimer flushes at 350
+    sDt.dispatch(df('up', 355, [], [pt(50, 50, 355, 2, { buttons: 0 })]));
+    expect(dtCount).toBe(1);
+    sDt.dispose();
+
+    // 3. Pen hover rejecting a buffered touch must not leak its epoch into passedEpochs & kill Tap #1 ITI
+    const clock2 = createManualClock(0);
+    let dtCount2 = 0;
+    const sPen = new GestureSession({
+      clock: clock2,
+      gestures: withPalmGuard(tap({ taps: 2, maxIntervalMs: 300, onRecognize: () => { dtCount2++; } }), {
+        touchDeferralMs: 40,
+        penCooldownMs: 20,
+      }),
+    });
+    sPen.dispatch(df('down', 0, [pt(50, 50, 0, 1)]));
+    sPen.dispatch(df('up', 20, [], [pt(50, 50, 20, 1, { buttons: 0 })]));
+    clock2.advance(40);
+    clock2.advance(20);
+    sPen.dispatch(df('down', 60, [pt(200, 200, 60, 2)]));
+    clock2.advance(15);
+    sPen.dispatch(df('hover', 75, [], [pt(220, 220, 75, 99, { deviceKind: 'pen', buttons: 0 })]));
+    clock2.advance(15);
+    sPen.dispatch(df('up', 90, [], [pt(200, 200, 90, 2, { buttons: 0 })]));
+    clock2.advance(20);
+    sPen.dispatch(df('down', 110, [pt(50, 50, 110, 3)]));
+    sPen.dispatch(df('up', 130, [], [pt(50, 50, 130, 3, { buttons: 0 })]));
+    clock2.advance(50);
+    expect(dtCount2).toBe(1);
+    sPen.dispose();
+
+    // 4. 2F pinch cancels cleanly when 1 of 2 active contacts flattens into a palm
+    let pinchCancelled = false;
+    const sPalm2F = new GestureSession({
+      gestures: withPalmGuard(
+        pinch({ minSpanPx: 10, scaleSlop: 0.05, onCancel: () => { pinchCancelled = true; } }),
+        { touchDeferralMs: 0, maxTouchAreaPx: 80 },
+      ),
+    });
+    sPalm2F.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sPalm2F.dispatch(df('down', 10, [pt(0, 0, 10, 1), pt(100, 0, 10, 2)], [pt(100, 0, 10, 2)]));
+    sPalm2F.dispatch(df('move', 20, [pt(0, 0, 20, 1), pt(150, 0, 20, 2)], [pt(150, 0, 20, 2)]));
+    expect(sPalm2F.isActive).toBe(true);
+    sPalm2F.dispatch(
+      df('move', 30, [pt(0, 0, 30, 1), pt(150, 0, 30, 2, { width: 100, height: 100 })], [pt(150, 0, 30, 2, { width: 100, height: 100 })]),
+    );
+    expect(sPalm2F.isActive).toBe(false);
+    expect(pinchCancelled).toBe(true);
+    sPalm2F.dispose();
+  });
+
+  it('fixes pinch/rotate 3F->2F focal & possible semantic offsets, hold highlight cancel, quickScale stray up/trust/mouse defaults, modifiers isolation, and transform slopPx:0', () => {
+    // 1. pinch & rotate update lastFocalX/Y on 3F -> 2F liftoff
+    let pinchEndX = 0;
+    let rotEndX = 0;
+    const sPinch = new GestureSession({
+      gestures: pinch({ minSpanPx: 10, scaleSlop: 0.05, onEnd: (p) => { pinchEndX = p.focalX; } }),
+    });
+    sPinch.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sPinch.dispatch(df('down', 10, [pt(0, 0, 10, 1), pt(100, 0, 10, 2)], [pt(100, 0, 10, 2)]));
+    sPinch.dispatch(df('move', 20, [pt(0, 0, 20, 1), pt(150, 0, 20, 2)], [pt(150, 0, 20, 2)]));
+    sPinch.dispatch(df('down', 30, [pt(0, 0, 30, 1), pt(150, 0, 30, 2), pt(1000, 0, 30, 3)], [pt(1000, 0, 30, 3)]));
+    sPinch.dispatch(df('up', 40, [pt(0, 0, 40, 1), pt(150, 0, 40, 2)], [pt(1000, 0, 40, 3, { buttons: 0 })]));
+    sPinch.dispatch(df('up', 50, [pt(0, 0, 50, 1)], [pt(150, 0, 50, 2, { buttons: 0 })]));
+    expect(pinchEndX).toBeCloseTo(75, 4);
+    sPinch.dispose();
+
+    const sRot = new GestureSession({
+      gestures: rotate({ minSpanPx: 10, angleSlopRad: 0.05, onEnd: (p) => { rotEndX = p.focalX; } }),
+    });
+    sRot.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sRot.dispatch(df('down', 10, [pt(0, 0, 10, 1), pt(100, 0, 10, 2)], [pt(100, 0, 10, 2)]));
+    sRot.dispatch(df('move', 20, [pt(0, 0, 20, 1), pt(100, 50, 20, 2)], [pt(100, 50, 20, 2)]));
+    sRot.dispatch(df('down', 30, [pt(0, 0, 30, 1), pt(100, 50, 30, 2), pt(1000, 0, 30, 3)], [pt(1000, 0, 30, 3)]));
+    sRot.dispatch(df('up', 40, [pt(0, 0, 40, 1), pt(100, 50, 40, 2)], [pt(1000, 0, 40, 3, { buttons: 0 })]));
+    sRot.dispatch(df('up', 50, [pt(0, 0, 50, 1)], [pt(100, 50, 50, 2, { buttons: 0 })]));
+    expect(rotEndX).toBeCloseTo(50, 4);
+    sRot.dispose();
+
+    // 2. Semantic zoom/rotate received while phase === 'possible' remains cumulative
+    const scales: number[] = [];
+    const sSemP = new GestureSession({
+      gestures: pinch({ minSpanPx: 10, scaleSlop: 0.05, onChange: (p) => scales.push(p.scale) }),
+    });
+    sSemP.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sSemP.dispatch(df('down', 10, [pt(0, 0, 10, 1), pt(100, 0, 10, 2)], [pt(100, 0, 10, 2)]));
+    sSemP.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 2, timeStamp: 15, isTrusted: true });
+    sSemP.dispatch(df('move', 20, [pt(0, 0, 20, 1), pt(120, 0, 20, 2)], [pt(120, 0, 20, 2)]));
+    expect(scales[0]).toBeCloseTo(2, 4);
+    expect(scales[1]).toBeCloseTo(2.4, 3);
+    sSemP.dispose();
+
+    // 3. hold() pairs stage-1 onHighlight with onCancel on blocked mouse down & ignores hover modifiers
+    const hClock = createManualClock(0);
+    const hLog: string[] = [];
+    let holdMods = -1;
+    const sHold = new GestureSession({
+      clock: hClock,
+      gestures: hold({
+        delayMs: 400,
+        highlightDelayMs: 100,
+        onHighlight: () => hLog.push('highlight'),
+        onStart: (p) => { holdMods = p.modifiers; },
+        onCancel: (p) => hLog.push(`cancel:${p.reason}`),
+      }),
+    });
+    const c1 = pt(50, 50, 0, 1);
+    sHold.dispatch(df('down', 0, [c1]));
+    hClock.advance(100);
+    sHold.dispatch(df('down', 150, [c1, pt(60, 60, 150, 2, { deviceKind: 'mouse', button: 2, buttons: 2 })]));
+    expect(hLog).toEqual(['highlight', 'cancel:platform-cancel']);
+    sHold.dispose();
+
+    const hClock2 = createManualClock(0);
+    const sHoldMod = new GestureSession({
+      clock: hClock2,
+      gestures: hold({ delayMs: 100, onStart: (p) => { holdMods = p.modifiers; } }),
+    });
+    sHoldMod.dispatch(df('down', 0, [pt(50, 50, 0, 1)]));
+    sHoldMod.dispatch(makeDirectFrame('hover', 50, [pt(50, 50, 50, 1)], [pt(10, 10, 50, 2, { deviceKind: 'mouse', buttons: 0 })], { modifiers: MOD_CTRL }));
+    hClock2.advance(100);
+    expect(holdMods).toBe(0);
+    sHoldMod.dispose();
+
+    // 4. quickScale() ignores stray up/move during await-tap2 without leaking policy or tainting trust, and supports mouse 380ms double-tap-drag
+    const qsClock = createManualClock(0);
+    let qsTrusted = false;
+    const sQs = new GestureSession({
+      clock: qsClock,
+      gestures: quickScale({ onStart: (p) => { qsTrusted = p.isTrusted; } }),
+    });
+    sQs.dispatch(df('down', 0, [pt(50, 50, 0, 1)]));
+    sQs.dispatch(df('up', 30, [], [pt(50, 50, 30, 1, { buttons: 0 })]));
+    sQs.dispatch(df('up', 40, [], [pt(10, 10, 40, 9, { buttons: 0 })]));
+    sQs.dispatch(makeDirectFrame('move', 50, [pt(10, 10, 50, 9, { isTrusted: false })], [pt(10, 10, 50, 9, { isTrusted: false })], { isTrusted: false }));
+    sQs.dispatch(df('down', 80, [pt(50, 50, 80, 2)]));
+    sQs.dispatch(df('move', 100, [pt(50, 100, 100, 2)]));
+    expect(qsTrusted).toBe(true);
+    sQs.dispose();
+
+    let mouseQs = false;
+    const sQsMouse = new GestureSession({ gestures: quickScale({ onStart: () => { mouseQs = true; } }) });
+    sQsMouse.dispatch(df('down', 0, [pt(50, 50, 0, 1, { deviceKind: 'mouse' })]));
+    sQsMouse.dispatch(df('up', 20, [], [pt(50, 50, 20, 1, { deviceKind: 'mouse', buttons: 0 })]));
+    sQsMouse.dispatch(df('down', 400, [pt(50, 50, 400, 1, { deviceKind: 'mouse' })]));
+    sQsMouse.dispatch(df('move', 420, [pt(50, 90, 420, 1, { deviceKind: 'mouse' })]));
+    expect(mouseQs).toBe(true);
+    sQsMouse.dispose();
+
+    // 5. transform({ slopPx: 0 }) ignores zero-displacement move so tap() can win race()
+    let trStarted = false;
+    let tapped = false;
+    const sTr0 = new GestureSession({
+      gestures: race(
+        tap({ onRecognize: () => { tapped = true; } }),
+        transform({ slopPx: 0, onStart: () => { trStarted = true; } }),
+      ),
+    });
+    sTr0.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
+    sTr0.dispatch(df('move', 10, [pt(100, 100, 10, 1)]));
+    sTr0.dispatch(df('up', 20, [], [pt(100, 100, 20, 1, { buttons: 0 })]));
+    expect(trStarted).toBe(false);
+    expect(tapped).toBe(true);
+    sTr0.dispose();
+  });
+
+  it('fixes edge cross-axis bounds/mid-drag latch/vertical policy, swipe zero-velocity fling & frozen timeout, and pan.onActivate minPointers', () => {
+    // 1. edge() rejects out-of-bounds cross-axis Y=-500 and latches resolvedEdge across mid-drag direction flip
+    const edgeOut: EdgePayload[] = [];
+    const sEdge = new GestureSession({
+      metrics: { width: 300, height: 300, direction: 'ltr', writingMode: 'horizontal-tb' },
+      gestures: edge({ edge: 'inline-start', edgeWidthPx: 30, slopPx: 4, onChange: (p) => edgeOut.push(p) }),
+    });
+    sEdge.dispatch(df('down', 0, [pt(10, -500, 0, 1)]));
+    sEdge.dispatch(df('move', 10, [pt(30, -500, 10, 1)]));
+    sEdge.dispatch(df('up', 20, [], [pt(30, -500, 20, 1, { buttons: 0 })]));
+    expect(edgeOut).toHaveLength(0);
+
+    sEdge.dispatch(df('down', 100, [pt(10, 100, 100, 2)]));
+    sEdge.dispatch(df('move', 110, [pt(30, 100, 110, 2)]));
+    sEdge.updateMetrics({ direction: 'rtl' });
+    sEdge.dispatch(df('move', 120, [pt(50, 100, 120, 2)]));
+    expect(edgeOut.map((e) => e.resolvedEdge)).toEqual(['left', 'left']);
+    expect(edgeOut[1]?.progress).toBeGreaterThan(edgeOut[0]?.progress ?? 0);
+    sEdge.dispose();
+
+    // 2. swipe() mode:'fling' with minVelocityPxPerSec:0 rejects zero velocity & frozen 2F enforces maxDurationMs
+    const flings: SwipePayload[] = [];
+    const sFling = new GestureSession({
+      gestures: swipe({ mode: 'fling', minVelocityPxPerSec: 0, maxAngleDeg: 45, minDistancePx: 30, onRecognize: (p) => flings.push(p) }),
+    });
+    sFling.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sFling.dispatch(df('move', 10, [pt(40, 0, 10, 1)]));
+    sFling.dispatch(df('up', 110, [], [pt(40, 0, 110, 1, { buttons: 0 })]));
+    expect(flings).toHaveLength(0);
+    sFling.dispose();
+
+    let panStarted = false;
+    const sFrozen = new GestureSession({
+      gestures: exclusive(
+        swipe({ pointers: 2, maxDurationMs: 200, minDistancePx: 20 }),
+        pan({ slopPx: 4, onStart: () => { panStarted = true; } }),
+      ),
+    });
+    sFrozen.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    sFrozen.dispatch(df('down', 10, [pt(0, 0, 10, 1), pt(0, 50, 10, 2)], [pt(0, 50, 10, 2)]));
+    sFrozen.dispatch(df('move', 30, [pt(60, 0, 30, 1), pt(60, 50, 30, 2)]));
+    sFrozen.dispatch(df('up', 50, [pt(60, 0, 50, 1)], [pt(60, 50, 50, 2, { buttons: 0 })]));
+    sFrozen.dispatch(df('move', 300, [pt(100, 0, 300, 1)]));
+    expect(panStarted).toBe(true);
+    sFrozen.dispose();
+
+    // 3. pan.onActivate() respects minPointers: 2 in sequence(hold(), pan({ minPointers: 2 }))
+    const seqClock = createManualClock(0);
+    let pan2FBeganOn1F = false;
+    const sSeq = new GestureSession({
+      clock: seqClock,
+      gestures: sequence(hold({ delayMs: 100 }), pan({ pointers: 2, slopPx: 2, onStart: () => { pan2FBeganOn1F = true; } })),
+    });
+    sSeq.dispatch(df('down', 0, [pt(50, 50, 0, 1)]));
+    seqClock.advance(100);
+    sSeq.dispatch(df('move', 120, [pt(80, 50, 120, 1)]));
+    expect(pan2FBeganOn1F).toBe(false);
+    sSeq.dispose();
+  });
 });
+
 
 

@@ -57,21 +57,46 @@ export function viewportMetricsPlugin(): AttachPlugin {
     // Upgrade GestureSession from horizontal LTR/RTL default to full 10-combo CSS writing-mode projection
     ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
 
-    // Defer projector invalidation & sync while a gesture or touch/pen contact is active; scroll ticks only mark dirty (zero layout reads)
+    // Defer projector invalidation & sync while a gesture or pointer contact is active; scroll ticks only mark dirty (zero layout reads)
+    const SCROLL_END_FALLBACK_MS = 120;
+    const vv = win?.visualViewport;
+    const hasScrollEnd = Boolean(win && ('onscrollend' in win || 'onscrollend' in doc));
+    const hasVvScrollEnd = Boolean(vv && 'onscrollend' in vv);
     let pendingSync = false;
+    let activeDirect = false;
     let syncRafId: number | null = null;
+    let scrollFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearScrollFallback = () => {
+      if (scrollFallbackTimer !== null) {
+        clearTimeout(scrollFallbackTimer);
+        scrollFallbackTimer = null;
+      }
+    };
     const cancelDeferredSync = () => {
       if (syncRafId !== null && win && typeof win.cancelAnimationFrame === 'function') {
         win.cancelAnimationFrame(syncRafId);
       }
       syncRafId = null;
+      clearScrollFallback();
     };
     const isStrokeBusy = () =>
-      ctx.session.isActive || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
-    const markScrollDirty = () => {
+      ctx.session.isActive ||
+      activeDirect ||
+      (elState.activeTouchCount ?? 0) > 0 ||
+      (elState.activePenCount ?? 0) > 0;
+    const markScrollDirty = (needsFallback: boolean) => {
       pendingSync = true;
       if (!isStrokeBusy()) elState.projector?.invalidate();
+      if (needsFallback) {
+        clearScrollFallback();
+        scrollFallbackTimer = setTimeout(() => {
+          scrollFallbackTimer = null;
+          if (pendingSync) syncWhenIdle();
+        }, SCROLL_END_FALLBACK_MS);
+      }
     };
+    const onDocScroll = () => markScrollDirty(!hasScrollEnd);
+    const onVvScroll = () => markScrollDirty(!hasVvScrollEnd);
     const syncNow = () => {
       cancelDeferredSync();
       pendingSync = false;
@@ -100,6 +125,9 @@ export function viewportMetricsPlugin(): AttachPlugin {
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
+      if (frame.kind === 'direct' && frame.phase !== 'hover') {
+        activeDirect = frame.active.length > 0;
+      }
       const committed = nextDispatch(frame);
       if (pendingSync && !isStrokeBusy()) schedulePostStrokeSync();
       return committed;
@@ -130,15 +158,16 @@ export function viewportMetricsPlugin(): AttachPlugin {
     }
 
     const onViewportChange = () => {
-      ctx.session.updateMetrics({ visualScale: win?.visualViewport?.scale ?? 1 });
+      ctx.session.updateMetrics({ visualScale: vv?.scale ?? 1 });
       syncWhenIdle();
     };
-    win?.visualViewport?.addEventListener?.('resize', onViewportChange, { passive: true, signal: ctx.signal });
-    win?.visualViewport?.addEventListener?.('scroll', markScrollDirty, { passive: true, signal: ctx.signal });
+    vv?.addEventListener?.('resize', onViewportChange, { passive: true, signal: ctx.signal });
+    vv?.addEventListener?.('scroll', onVvScroll, { passive: true, signal: ctx.signal });
+    if (hasVvScrollEnd) vv?.addEventListener?.('scrollend', syncWhenIdle, { passive: true, signal: ctx.signal });
     win?.addEventListener?.('resize', onViewportChange, { passive: true, signal: ctx.signal });
     win?.addEventListener?.('orientationchange', onViewportChange, { passive: true, signal: ctx.signal });
     // Scroll ticks only mark dirty (zero layout thrash); scrollend syncs once idle
-    doc.addEventListener('scroll', markScrollDirty, { capture: true, passive: true, signal: ctx.signal });
+    doc.addEventListener('scroll', onDocScroll, { capture: true, passive: true, signal: ctx.signal });
     doc.addEventListener('scrollend', syncWhenIdle, { capture: true, passive: true, signal: ctx.signal });
     doc.addEventListener('fullscreenchange', syncWhenIdle, { passive: true, signal: ctx.signal });
 

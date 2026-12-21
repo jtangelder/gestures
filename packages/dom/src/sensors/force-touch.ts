@@ -1,5 +1,5 @@
 import type { AbortSignalLike, IndirectForceFrame, InputFrame, Sensor } from '@gestures/core';
-import { bindPageVisibilityCancel, getElementState, readModifiers } from '../sensor-state.js';
+import { bindPageVisibilityCancel, claimedIndirect, getElementState, readModifiers } from '../sensor-state.js';
 
 interface WebKitForceEvent extends MouseEvent {
   readonly webkitForce?: number;
@@ -41,7 +41,7 @@ export function forceTouchSensor(): Sensor<Element> {
             : stage === 1
               ? Math.min(1, Math.max(0, force - FORCE_CLICK))
               : Math.min(1, Math.max(0, force));
-        if (typeof me.clientX === 'number' && typeof me.clientY === 'number') {
+        if (phase !== 'cancel' && typeof me.clientX === 'number' && typeof me.clientY === 'number') {
           const pt = elState.projector?.projectPoint(me.clientX, me.clientY, phase !== 'start');
           if (pt === null && phase === 'start') return false;
           lastX = pt ? pt.x : pt === null ? lastX : me.clientX;
@@ -78,15 +78,24 @@ export function forceTouchSensor(): Sensor<Element> {
         releaseAc = new AbortController();
         const sig = releaseAc.signal;
         if (win && typeof win.addEventListener === 'function') {
+          const isMousePointer = (ev: Event) => {
+            const pt = (ev as PointerEvent).pointerType;
+            return !pt || pt === 'mouse';
+          };
           const onEnd = (ev: Event) => {
+            if (!isMousePointer(ev)) return;
+            const me = ev as MouseEvent;
+            if (me.button !== 0 && (me.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
             if (!sessionTrusted || ev.isTrusted) finish('end', ev);
           };
           const onCancel = (ev: Event) => {
+            if (!isMousePointer(ev)) return;
             if (!sessionTrusted || ev.isTrusted) finish('cancel', ev);
           };
-          win.addEventListener('pointerup', onEnd, { passive: true, signal: sig });
-          win.addEventListener('mouseup', onEnd, { passive: true, signal: sig });
-          win.addEventListener('pointercancel', onCancel, { passive: true, signal: sig });
+          const capOpts: AddEventListenerOptions = { capture: true, passive: true, signal: sig };
+          win.addEventListener('pointerup', onEnd, capOpts);
+          win.addEventListener('mouseup', onEnd, capOpts);
+          win.addEventListener('pointercancel', onCancel, capOpts);
         }
         bindPageVisibilityCancel(doc, (ev) => finish('cancel', ev), sig);
       };
@@ -94,6 +103,7 @@ export function forceTouchSensor(): Sensor<Element> {
       target.addEventListener(
         'webkitmouseforcewillbegin',
         (ev) => {
+          if (claimedIndirect.has(ev)) return;
           const me = ev as WebKitForceEvent;
           if (!active) elState.projector?.sync?.();
           if (
@@ -103,6 +113,7 @@ export function forceTouchSensor(): Sensor<Element> {
           ) {
             return;
           }
+          claimedIndirect.add(ev);
           // Synchronous preventDefault() on webkitmouseforcewillbegin suppresses macOS Safari's native Look Up dictionary popover
           if (ev.cancelable) ev.preventDefault();
         },
@@ -113,15 +124,24 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcechanged',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          if (active && sessionTrusted && !ev.isTrusted) return;
-          // Ignore bogus zero-force spikes while primary button remains pressed
-          if ((ev.webkitForce ?? 0) === 0 && (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
+          if (claimedIndirect.has(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
+          const force = ev.webkitForce ?? 0;
+          const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
+          // Ignore zero-force hover/release when idle and bogus zero-force spikes while primary button remains pressed
+          if (force <= 0) {
+            if (!active || primaryHeld) return;
+            claimedIndirect.add(ev);
+            finish('end', ev);
+            return;
+          }
           const phase = active ? 'move' : 'start';
           if (!active) {
             elState.projector?.sync?.();
             sessionTrusted = ev.isTrusted;
           }
           if (!emit(phase, ev)) return;
+          claimedIndirect.add(ev);
+          if (signal.aborted) return;
           if (!active) {
             active = true;
             armRelease();
@@ -134,12 +154,14 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcedown',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          if (active && sessionTrusted && !ev.isTrusted) return;
+          if (claimedIndirect.has(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
           if (!active) {
             elState.projector?.sync?.();
             sessionTrusted = ev.isTrusted;
           }
           if (!emit(active ? 'move' : 'start', ev)) return;
+          claimedIndirect.add(ev);
+          if (signal.aborted) return;
           if (!active) {
             active = true;
             armRelease();
@@ -152,12 +174,13 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforceup',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          if (active && sessionTrusted && !ev.isTrusted) return;
+          if (claimedIndirect.has(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
           const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
           // WebKit WebEventConversion.cpp::forceForEvent() hardcodes webkitForce = 0 on MouseForceUp even while the
           // finger remains depressed in click stage 1 — wait for actual pointerup/mouseup before ending the session.
           if ((ev.webkitForce ?? 0) === 0 && primaryHeld) return;
           if (!active) return;
+          claimedIndirect.add(ev);
           if (primaryHeld) {
             // Stepping back from stage 2 -> stage 1 while button stays pressed is a continuous move, not end
             emit('move', ev);

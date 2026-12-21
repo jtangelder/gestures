@@ -66,6 +66,7 @@ function makeStubRecognizer(
     onTimer?: (tid: TimerId, now: number, ctx: RecognizerContext) => RecognizerResult<string>;
     onActivate?: () => void;
     onCancel?: (reason: CancelReason) => void;
+    reset?: () => void;
   } = {},
 ): Recognizer<string> {
   return {
@@ -76,7 +77,7 @@ function makeStubRecognizer(
     ...(behavior.onTimer ? { onTimer: behavior.onTimer } : {}),
     ...(behavior.onActivate ? { onActivate: behavior.onActivate } : {}),
     onCancel: behavior.onCancel ?? (() => {}),
-    reset() {},
+    reset: behavior.reset ?? (() => {}),
   };
 }
 
@@ -1159,6 +1160,299 @@ describe('Algebra & GestureSession', () => {
     s2.updateOptions({ gestures: [disabledIncoming] });
     expect(s2.isDisposed).toBe(true);
   });
+
+  it('clears #pendingStepUnlock on subsequent strokes, guards #stopAll re-entrancy, skips non-finite timers, and blocks stale ctx.emit after topology swap', () => {
+    // 1. simultaneous(sequence(tap, pan), doubleTap) must not stay stuck on step 2 after a timer defers idle reset
+    const clock = createManualClock(0);
+    let tapSeen = 0;
+    let panSeen = 0;
+    let dtTimer: TimerId | null = null;
+    const tapLike = makeStubRecognizer('tap-like', {
+      onFrame: (f) => {
+        tapSeen++;
+        return f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 't' } : { state: 'possible' };
+      },
+    });
+    const panLike = makeStubRecognizer('pan-like', {
+      onFrame: (f) => {
+        panSeen++;
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'p' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'p' };
+        return { state: 'possible' };
+      },
+    });
+    const dtLike = makeStubRecognizer('dt-like', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'up' && dtTimer === null) {
+          dtTimer = ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        if (f.kind === 'direct' && f.phase === 'down' && dtTimer !== null) {
+          ctx.cancelTimer(dtTimer);
+          dtTimer = null;
+          return { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer: () => {
+        dtTimer = null;
+        return { state: 'failed' };
+      },
+      reset: () => {
+        dtTimer = null;
+      },
+    });
+    const mkMove = (t: number, x: number, y: number): DirectContactFrame => {
+      const base = makeDownFrame(t, x, y);
+      return { ...base, phase: 'move' };
+    };
+    const mkUp = (t: number, x = 10, y = 10): DirectContactFrame => {
+      const base = makeDownFrame(t, x, y);
+      return { ...base, phase: 'up', active: [] };
+    };
+    const s1 = new GestureSession({ clock, gestures: simultaneous(sequence(tapLike, panLike), dtLike) });
+    s1.dispatch(makeDownFrame(0));
+    s1.dispatch(mkUp(50));
+    s1.dispatch(makeDownFrame(150));
+    s1.dispatch(mkMove(180, 20, 0));
+    s1.dispatch(mkUp(210, 20, 0));
+    const tapBefore = tapSeen;
+    const panBefore = panSeen;
+    s1.dispatch(makeDownFrame(500));
+    s1.dispatch(mkMove(520, 20, 0));
+    expect(tapSeen).toBeGreaterThan(tapBefore);
+    expect(panSeen).toBe(panBefore);
+    s1.dispose();
+
+    // 2. Re-entrant updateOptions() inside cancelAll() onCancel must not cancel newly bound recognizers
+    const cancels: string[] = [];
+    const rNew = makeStubRecognizer('new-rec', {
+      onFrame: () => ({ state: 'began', payload: 'new' }),
+      onCancel: (r) => cancels.push(`new:${r}`),
+    });
+    const rOldA = makeStubRecognizer('old-a', {
+      onFrame: () => ({ state: 'began', payload: 'a' }),
+      onCancel: (r) => {
+        cancels.push(`a:${r}`);
+        s2.updateOptions({ gestures: [rNew] });
+      },
+    });
+    const rOldB = makeStubRecognizer('old-b', {
+      onFrame: () => ({ state: 'began', payload: 'b' }),
+      onCancel: (r) => cancels.push(`b:${r}`),
+    });
+    const s2 = new GestureSession({ gestures: simultaneous(rOldA, rOldB) });
+    s2.dispatch(makeDownFrame(0));
+    s2.cancelAll('platform-cancel');
+    expect(cancels).toEqual(['a:platform-cancel', 'b:reconfigured']);
+    s2.dispose();
+
+    // 3. Non-finite scheduleTimer(Infinity) must not leak a phantom #activeTimers entry blocking idle resets
+    const clock3 = createManualClock(0);
+    let resets3 = 0;
+    const infRec = makeStubRecognizer('inf', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') ctx.scheduleTimer(Infinity);
+        return { state: 'possible' };
+      },
+      reset: () => {
+        resets3++;
+      },
+    });
+    const s3 = new GestureSession({ clock: clock3, gestures: [infRec] });
+    s3.dispatch(makeDownFrame(0));
+    s3.dispatch(mkUp(20));
+    expect(clock3.pendingCount).toBe(0);
+    expect(resets3).toBeGreaterThan(0);
+    s3.dispose();
+
+    // 4. Stale ctx.emit() captured before a topology swap must not fire into the replacement slot
+    let savedCtx: RecognizerContext | null = null;
+    const emitted: string[] = [];
+    const rOld = makeStubRecognizer('old-async', {
+      onFrame: (_f, ctx) => {
+        savedCtx = ctx;
+        return { state: 'possible' };
+      },
+    });
+    const rSwap = makeStubRecognizer('swapped-tap');
+    const s4 = new GestureSession({
+      gestures: [rOld],
+      onEmit: (snap) => emitted.push(`${snap.recognizerId}:${String(snap.payload)}`),
+    });
+    s4.dispatch(makeDownFrame(0));
+    s4.updateOptions({ gestures: [rSwap] });
+    (savedCtx as RecognizerContext | null)?.emit('stale-payload', true);
+    expect(emitted).toEqual([]);
+    s4.dispose();
+  });
+
+  it('Round 4: isolates idle untrusted hover, applies same-topology updateOptions before flushing, guards re-entrant updateOptions/deferred disables, gates ctx.emit on enabled, and locks all sequence predecessors', () => {
+    // C1: untrusted idle hover must NOT taint next trusted stroke
+    let lastSnap: GestureSnapshot | undefined;
+    const rTap = makeStubRecognizer('tap-r4', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'hover') return { state: 'idle' };
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'possible' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'ok' };
+        return { state: 'idle' };
+      },
+    });
+    const s1 = new GestureSession({ gestures: [rTap], onEmit: (sn) => { lastSnap = sn; } });
+    const baseHover = makeDownFrame(10);
+    const untrustedHover: DirectContactFrame = {
+      ...baseHover,
+      phase: 'hover',
+      active: [],
+      isTrusted: false,
+      changed: baseHover.changed.map((c) => ({ ...c, buttons: 0, isTrusted: false })),
+    };
+    s1.dispatch(untrustedHover);
+    s1.dispatch(makeDownFrame(20));
+    s1.dispatch({ ...makeDownFrame(40), phase: 'up', active: [] });
+    expect(lastSnap?.isTrusted).toBe(true);
+    s1.dispose();
+
+    // C2: disabling both peers in exclusive(A, B) in one updateOptions must NOT flush B
+    let bFired = false;
+    const mkExclusiveRec = (id: string, enabled: boolean, onEnd?: () => void) => {
+      let enabledFlag = enabled;
+      return {
+        ...makeStubRecognizer(id, {
+          onFrame: (f) => {
+            if (f.kind === 'direct' && f.phase === 'down') return { state: 'possible' };
+            if (f.kind === 'direct' && f.phase === 'up') return id === 'ex-b' ? { state: 'ended', payload: 'b' } : { state: 'possible' };
+            return { state: 'possible' };
+          },
+          handlers: onEnd ? { onRecognize: onEnd } : undefined,
+        }),
+        get config() {
+          return { enabled: enabledFlag };
+        },
+        updateOptions(next: Readonly<Record<string, unknown>>) {
+          if (typeof next['enabled'] === 'boolean') enabledFlag = next['enabled'];
+        },
+      };
+    };
+    const s2 = new GestureSession({
+      gestures: exclusive(mkExclusiveRec('ex-a', true), mkExclusiveRec('ex-b', true, () => { bFired = true; })),
+    });
+    s2.dispatch(makeDownFrame(0));
+    s2.dispatch({ ...makeDownFrame(20), phase: 'up', active: [] });
+    s2.updateOptions({
+      gestures: exclusive(mkExclusiveRec('ex-a', false), mkExclusiveRec('ex-b', false, () => { bFired = true; })),
+    });
+    expect(bFired).toBe(false);
+    s2.dispose();
+
+    // C3a: re-entrant updateOptions inside onCancel must NOT be overwritten by outer updateOptions
+    const rC = makeStubRecognizer('rec-c');
+    const rB = makeStubRecognizer('rec-b');
+    const rA = makeStubRecognizer('rec-a', {
+      onFrame: () => ({ state: 'began', payload: 'a' }),
+      onCancel: () => {
+        s3a.updateOptions({ gestures: [rC] });
+      },
+    });
+    const s3a = new GestureSession({ gestures: [rA] });
+    s3a.dispatch(makeDownFrame(0));
+    s3a.updateOptions({ gestures: [rB] });
+    expect(s3a.getRecognizer(rC.id)).toBe(rC);
+    expect(s3a.getRecognizer(rB.id)).toBeUndefined();
+    s3a.dispose();
+
+    // C3b: disabling slot via same-topology updateOptions inside deferred onStart must NOT commit queued changed
+    const c3bEvents: string[] = [];
+    const rBlocker = makeStubRecognizer('blk', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'failed' } : { state: 'possible' }),
+    });
+    const makeDeferredPan = (enabled: boolean) => {
+      let isEnabled = enabled;
+      return {
+        ...makeStubRecognizer('dp', {
+          onFrame: (f) => {
+            if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 1 };
+            if (f.kind === 'direct' && f.phase === 'move') return { state: 'changed', payload: 2 };
+            return { state: 'possible' };
+          },
+        }),
+        handlers: {
+          onStart: () => {
+            c3bEvents.push('start');
+            s3b.updateOptions({ gestures: exclusive(rBlocker, makeDeferredPan(false)) });
+          },
+          onChange: () => c3bEvents.push('change'),
+          onCancel: () => c3bEvents.push('cancel'),
+        },
+        get config() {
+          return { enabled: isEnabled };
+        },
+        updateOptions(next: Readonly<Record<string, unknown>>) {
+          if (typeof next['enabled'] === 'boolean') isEnabled = next['enabled'];
+        },
+      };
+    };
+    const s3b = new GestureSession({ gestures: exclusive(rBlocker, makeDeferredPan(true)) });
+    s3b.dispatch(makeDownFrame(0));
+    s3b.dispatch({ ...makeDownFrame(10), phase: 'move' });
+    s3b.dispatch({ ...makeDownFrame(20), phase: 'up', active: [] });
+    expect(c3bEvents).toEqual(['start', 'cancel']);
+    s3b.dispose();
+
+    // C4: ctx.emit() must be ignored while slot is disabled
+    let asyncCtx: RecognizerContext | null = null;
+    let asyncEmits = 0;
+    const makeAsyncStub = (enabled: boolean) => {
+      let isEnabled = enabled;
+      return {
+        ...makeStubRecognizer('async-en', {
+          onFrame: (_f, ctx) => {
+            asyncCtx = ctx;
+            return { state: 'idle' };
+          },
+        }),
+        get config() {
+          return { enabled: isEnabled };
+        },
+        updateOptions(next: Readonly<Record<string, unknown>>) {
+          if (typeof next['enabled'] === 'boolean') isEnabled = next['enabled'];
+        },
+      };
+    };
+    const s4r = new GestureSession({
+      gestures: [makeAsyncStub(true)],
+      onEmit: () => { asyncEmits++; },
+    });
+    s4r.dispatch(makeDownFrame(0));
+    s4r.updateOptions({ gestures: [makeAsyncStub(false)] });
+    (asyncCtx as RecognizerContext | null)?.emit('late-while-disabled', true);
+    expect(asyncEmits).toBe(0);
+    s4r.dispose();
+
+    // C5: sequence(race(predA, predB), step2) discrete unlock must lock BOTH predA and predB on Stroke 2
+    let predBFiredOnStroke2 = false;
+    let stroke = 1;
+    const predA = makeStubRecognizer('pred-a', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 'a' } : { state: 'possible' }),
+    });
+    const predB = makeStubRecognizer('pred-b', {
+      onFrame: () => {
+        if (stroke === 2) predBFiredOnStroke2 = true;
+        return { state: 'failed' };
+      },
+    });
+    const step2 = makeStubRecognizer('step-2', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 's2' } : { state: 'possible' }),
+    });
+    const s5 = new GestureSession({ gestures: sequence(race(predA, predB), step2) });
+    s5.dispatch(makeDownFrame(0));
+    s5.dispatch({ ...makeDownFrame(20), phase: 'up', active: [] });
+    stroke = 2;
+    s5.dispatch(makeDownFrame(50));
+    expect(predBFiredOnStroke2).toBe(false);
+    s5.dispose();
+  });
 });
+
 
 

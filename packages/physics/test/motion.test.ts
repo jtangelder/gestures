@@ -824,7 +824,7 @@ describe('withPhysics() composition integration', () => {
 
     // Reconcile options in-place to confirm auto-sync still points to the surviving motion controller
     session.updateOptions({
-      gestures: withPhysics(transform({ minScale: 0.5, maxScale: 4 }), createMotion({ ticker })),
+      gestures: withPhysics(transform({ minScale: 0.25, maxScale: 4 }), motion),
     });
 
     const a0 = makeContact(2, 250, 200, 100);
@@ -1433,5 +1433,142 @@ describe('withPhysics() composition integration', () => {
     expect(t2.pendingCount).toBe(1);
     s2.dispose();
   });
+
+  it('rejects NaN targets in animateTo/jumpTo/zoomTo, ignores updateOptions after dispose, and avoids stale shared velocity across simultaneous leaves', () => {
+    const ticker = createTestTicker(0);
+    const motion = createMotion({ bounds: { x: [0, 100], y: [0, 100], scale: [0.5, 3] }, ticker });
+    motion.jumpTo({ x: NaN, y: 20 });
+    expect(motion.state.x).toBe(0);
+    expect(motion.state.y).toBe(20);
+
+    motion.animateTo({ x: NaN });
+    expect(motion.state.phase).toBe('idle');
+    expect(ticker.pendingCount).toBe(0);
+    expect(Number.isFinite(motion.state.x)).toBe(true);
+
+    motion.zoomTo(NaN, { x: 50, y: 50 });
+    expect(motion.state.phase).toBe('idle');
+    expect(Number.isFinite(motion.state.scale)).toBe(true);
+
+    // updateOptions() after dispose must be a no-op (not re-bind ticker/callbacks)
+    let calledPostDispose = false;
+    motion.dispose();
+    motion.updateOptions({
+      ticker: { now: () => 0, requestFrame: () => { calledPostDispose = true; return 1; }, cancelFrame: () => {} },
+      onUpdate: () => { calledPostDispose = true; },
+      bounds: { x: [10, 20] },
+    });
+    expect(calledPostDispose).toBe(false);
+
+    // withPhysics(simultaneous(pan({ maxPointers: 2 }), pinch())): 3rd finger ends pan with high vx,
+    // then pinch holds stationary for 500ms before lift -> must NOT fling with 500ms-stale pan velocity
+    const t3 = createTestTicker(0);
+    const m3 = createMotion({ ticker: t3 });
+    const s3 = new GestureSession({
+      gestures: withPhysics(
+        simultaneous(pan({ slopPx: 2, maxPointers: 2 }), pinch({ minSpanPx: 10, scaleSlop: 0.05 })),
+        m3,
+      ),
+    });
+    const p1 = makeContact(1, 0, 0, 0);
+    const p2 = makeContact(2, 100, 0, 0);
+    s3.dispatch(directFrame('down', 0, [p1]));
+    s3.dispatch(directFrame('down', 0, [p1, p2], [p2]));
+    s3.dispatch(directFrame('move', 16, [makeContact(1, 50, 0, 16), makeContact(2, 200, 0, 16)]));
+    s3.dispatch(directFrame('move', 32, [makeContact(1, 100, 0, 32), makeContact(2, 280, 0, 32)]));
+    const p3 = makeContact(3, 190, 100, 40);
+    s3.dispatch(directFrame('down', 40, [makeContact(1, 100, 0, 40), makeContact(2, 280, 0, 40), p3], [p3]));
+    t3.advance(500);
+    s3.dispatch(
+      directFrame(
+        'up',
+        540,
+        [makeContact(1, 100, 0, 540)],
+        [makeContact(3, 190, 100, 540), makeContact(2, 280, 0, 540)],
+      ),
+    );
+    expect(m3.state.phase).toBe('idle');
+    expect(m3.state.vx).toBe(0);
+    s3.dispose();
+    m3.dispose();
+  });
+
+  it('Round 4: switches external MotionController in withPhysics, guards non-finite release/move velocities, preserves reducedMotion auto-sync across mounts, unwraps palmGuard configs, avoids overscroll double-rubber-band after stop, and uses post-snap scale for dynamic bounds', () => {
+    // C7: withPhysics.updateOptions switches external MotionController cleanly
+    const t7 = createTestTicker(0);
+    const mA = createMotion({ ticker: t7 });
+    const mB = createMotion({ ticker: t7 });
+    const s7 = new GestureSession({ gestures: withPhysics(pan({ id: 'sw', slopPx: 0 }), mA) });
+    s7.updateOptions({ gestures: withPhysics(pan({ id: 'sw', slopPx: 0 }), mB) });
+    s7.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+    s7.dispatch(directFrame('move', 16, [makeContact(1, 50, 0, 16)]));
+    s7.dispatch(directFrame('up', 32, [], [makeContact(1, 50, 0, 32)]));
+    expect(mA.state.x).toBe(0);
+    expect(mB.state.x).toBe(50);
+    s7.dispose();
+    mA.dispose();
+    mB.dispose();
+
+    // C8: non-finite velocities/deltas in release(), animateTo(), and move() never produce NaN or infinite rAF loop
+    const t8 = createTestTicker(0);
+    const m8 = createMotion({ ticker: t8 });
+    m8.move({ deltaX: Number.POSITIVE_INFINITY, deltaY: Number.NaN, deltaScale: Number.POSITIVE_INFINITY });
+    expect(Number.isFinite(m8.state.x) && Number.isFinite(m8.state.y) && Number.isFinite(m8.state.scale)).toBe(true);
+    m8.release({ vx: Number.POSITIVE_INFINITY, vy: Number.NaN });
+    t8.advance(16 * 30);
+    expect(Number.isFinite(m8.state.x)).toBe(true);
+    expect(m8.state.phase).toBe('idle');
+    m8.animateTo({ x: 100 }, { vx: Number.NaN });
+    t8.drain();
+    expect(m8.state.x).toBeCloseTo(100, 1);
+    m8.dispose();
+
+    // C9: auto-synced reducedMotion must NOT poison EXPLICIT_REDUCED_MOTION_TAG on shared/remounted controllers
+    const t9 = createTestTicker(0);
+    const m9 = createMotion({ ticker: t9 });
+    const s9a = new GestureSession({ gestures: withPhysics(pan(), m9), metrics: { reducedMotion: true } });
+    s9a.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+    s9a.dispose();
+    const s9b = new GestureSession({ gestures: withPhysics(pan(), m9), metrics: { reducedMotion: false } });
+    s9b.dispatch(directFrame('down', 10, [makeContact(2, 0, 0, 10)]));
+    m9.animateTo({ x: 100 });
+    expect(m9.state.phase).toBe('settling');
+    s9b.dispose();
+    m9.dispose();
+
+    // C10: withPhysics(withPalmGuard(pan({ axis: 'x' }))) clamps only X on Home/End, and withPalmGuard(transform()) syncs getState
+    const t10 = createTestTicker(0);
+    const m10 = createMotion({ bounds: { x: [0, 100], y: [0, 100] }, reducedMotion: true, ticker: t10 });
+    const s10 = new GestureSession({ gestures: withPhysics(withPalmGuard(pan({ axis: 'x' })), m10) });
+    m10.jumpTo({ x: 50, y: 50 });
+    s10.dispatch({ kind: 'semantic', action: 'nudge', deltaX: -1, deltaY: 0, boundary: 'min', timeStamp: 10, isTrusted: true });
+    expect(m10.state.x).toBe(0);
+    expect(m10.state.y).toBe(50);
+    s10.dispose();
+    m10.dispose();
+
+    // C11: move() from overscrolled initial/stop must not jump backward by double-rubber-banding
+    const m11 = createMotion({ initial: { x: 130 }, bounds: { x: [0, 100] }, rubberBand: 80 });
+    m11.move({ deltaX: 5 });
+    expect(m11.state.x).toBeGreaterThan(130);
+    m11.dispose();
+
+    // C12: release() with dynamic bounds(pose) + snap.scale evaluates spatial bounds at planned settled scale
+    const t12 = createTestTicker(0);
+    const m12 = createMotion({
+      bounds: ({ scale }) => ({ scale: [1, 4], x: [-(scale - 1) * 100, (scale - 1) * 100] }),
+      snap: { scale: [1, 2, 4] },
+      ticker: t12,
+    });
+    m12.grab();
+    m12.move({ deltaScale: 1.4, deltaX: 35 });
+    m12.release();
+    t12.drain();
+    expect(m12.state.scale).toBeCloseTo(1, 3);
+    expect(m12.state.x).toBeCloseTo(0, 1);
+    expect(m12.state.overscrollX).toBeCloseTo(0, 1);
+    m12.dispose();
+  });
 });
+
 

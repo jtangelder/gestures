@@ -3,6 +3,7 @@ import { tagPlugin } from './plugin-util.js';
 import {
   bindPageVisibilityCancel,
   eventOrigin,
+  flatParent,
   getDocSelection,
   getElementState,
   isEditableElement,
@@ -52,6 +53,23 @@ function hitRect(rect: { left: number; top: number; right: number; bottom: numbe
   return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
 }
 
+function nodeMaxOffset(node: Node): number {
+  return node.nodeType === 3 ? (node.textContent ?? '').length : node.childNodes.length;
+}
+
+function hitRange(range: Range, x: number, y: number, pad: number): boolean {
+  const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : [];
+  for (let j = 0; j < rects.length; j++) {
+    const rect = rects[j];
+    if (rect && hitRect(rect, x, y, pad)) return true;
+  }
+  if (rects.length === 0 && typeof range.getBoundingClientRect === 'function') {
+    const box = range.getBoundingClientRect();
+    if ((box.width > 0 || box.height > 0) && hitRect(box, x, y, pad)) return true;
+  }
+  return false;
+}
+
 /**
  * Cross-browser caret hit-test preferring standard `document.caretPositionFromPoint` (Firefox/Chrome 128+)
  * with WebKit/Blink `document.caretRangeFromPoint` fallback.
@@ -99,16 +117,19 @@ export function isPointDirectlyOnTextGlyph(
   if (!caret || caret.node.nodeType !== 3) return false;
   const textLen = (caret.node.textContent ?? '').length;
   if (textLen === 0 || typeof doc.createRange !== 'function') return false;
-  const start = Math.max(0, Math.min(caret.offset, textLen - 1));
-  const end = Math.min(textLen, start + 1);
-  if (end <= start) return false;
-  try {
+  const hitGlyphAt = (index: number): boolean => {
     const range = doc.createRange();
-    range.setStart(caret.node, start);
-    range.setEnd(caret.node, end);
+    range.setStart(caret.node, index);
+    range.setEnd(caret.node, index + 1);
     const rect = range.getBoundingClientRect();
-    if (rect.width <= 0 && rect.height <= 0) return false;
-    return hitRect(rect, x, y, paddingPx);
+    return (rect.width > 0 || rect.height > 0) && hitRect(rect, x, y, paddingPx);
+  };
+  try {
+    // Caret APIs snap to the nearest inter-glyph boundary, so clicking the right half of a wide glyph or end of a
+    // wrapped line returns `offset = glyphIndex + 1`; test both adjacent glyphs around the caret boundary.
+    if (caret.offset < textLen && hitGlyphAt(caret.offset)) return true;
+    if (caret.offset > 0 && hitGlyphAt(Math.min(caret.offset - 1, textLen - 1))) return true;
+    return false;
   } catch {
     return false;
   }
@@ -126,40 +147,47 @@ export function isPointInOrNearActiveSelection(
 ): boolean {
   if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return false;
   const sel = getDocSelection(doc) as SelectionWithComposed | null;
-  if (!sel || sel.isCollapsed) return false;
+  if (!sel) return false;
   const pad = options.handleZonePx ?? TOUCH_HANDLE_ZONE_PX;
 
-  // Prefer Selection.getComposedRanges() when Shadow DOM roots are supplied
+  // Prefer Selection.getComposedRanges() BEFORE checking sel.isCollapsed: when a selection is confined inside a
+  // ShadowRoot, document.getSelection().isCollapsed reports `true` while getComposedRanges({ shadowRoots }) exposes it.
   if (options.shadowRoots?.length && typeof sel.getComposedRanges === 'function' && typeof doc.createRange === 'function') {
     try {
       const composed = sel.getComposedRanges({ shadowRoots: options.shadowRoots });
+      let sawCrossRoot = false;
       for (const sr of composed) {
         if (sr.collapsed) continue;
-        const r = doc.createRange();
-        r.setStart(sr.startContainer, sr.startOffset);
-        r.setEnd(sr.endContainer, sr.endOffset);
-        for (const rect of r.getClientRects()) {
-          if (hitRect(rect, x, y, pad)) return true;
+        const sameRoot = sr.startContainer.getRootNode?.() === sr.endContainer.getRootNode?.();
+        if (sameRoot) {
+          const r = doc.createRange();
+          r.setStart(sr.startContainer, sr.startOffset);
+          r.setEnd(sr.endContainer, sr.endOffset);
+          if (hitRange(r, x, y, pad)) return true;
+        } else {
+          // Cross-shadow StaticRange collapses in doc.createRange(): test root-local start and end endpoint sub-ranges
+          sawCrossRoot = true;
+          const rStart = doc.createRange();
+          rStart.setStart(sr.startContainer, sr.startOffset);
+          rStart.setEnd(sr.startContainer, nodeMaxOffset(sr.startContainer));
+          if (hitRange(rStart, x, y, pad)) return true;
+          const rEnd = doc.createRange();
+          rEnd.setStart(sr.endContainer, 0);
+          rEnd.setEnd(sr.endContainer, sr.endOffset);
+          if (hitRange(rEnd, x, y, pad)) return true;
         }
       }
-      return false;
+      if (!sawCrossRoot) return false;
     } catch {
       // Fall through to standard getRangeAt when composed range spans disconnected shadow nodes
     }
   }
 
+  if (sel.isCollapsed) return false;
+
   for (let i = 0; i < sel.rangeCount; i++) {
     const range = sel.getRangeAt(i);
-    if (!range) continue;
-    const rects = typeof range.getClientRects === 'function' ? range.getClientRects() : [];
-    for (let j = 0; j < rects.length; j++) {
-      const rect = rects[j];
-      if (rect && hitRect(rect, x, y, pad)) return true;
-    }
-    if (rects.length === 0 && typeof range.getBoundingClientRect === 'function') {
-      const box = range.getBoundingClientRect();
-      if ((box.width > 0 || box.height > 0) && hitRect(box, x, y, pad)) return true;
-    }
+    if (range && hitRange(range, x, y, pad)) return true;
   }
   return false;
 }
@@ -180,6 +208,18 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
     const yieldedPointers = new Set<number>();
     let releaseAc: AbortController | null = null;
     let yielded = false;
+    let passedDown = false;
+
+    const inTarget = (node: Node | null | undefined): boolean => {
+      if (!node) return false;
+      if (node === target || target.contains(node)) return true;
+      let cur = resolveElement(node);
+      while (cur) {
+        if (cur === target) return true;
+        cur = flatParent(cur);
+      }
+      return false;
+    };
 
     const setYielded = (value: boolean) => {
       yielded = value;
@@ -265,15 +305,40 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
       { capture: true, passive: true, signal: ctx.signal },
     );
 
-    // Yield immediately if native selection starts expanding before a gesture commits (e.g. touch long-press selection)
+    // Yield immediately if native selection starts expanding inside `target` before a gesture commits (e.g. touch long-press selection)
     doc.addEventListener(
       'selectionchange',
       () => {
         if (ctx.session.isActive) return;
-        const sel = getDocSelection(doc);
-        if (sel && !sel.isCollapsed) {
+        const sel = getDocSelection(doc) as SelectionWithComposed | null;
+        let hasNonCollapsed = Boolean(sel && !sel.isCollapsed);
+        let touchesTarget = false;
+        if (sel && options.shadowRoots?.length && typeof sel.getComposedRanges === 'function') {
+          try {
+            const composed = sel.getComposedRanges({ shadowRoots: options.shadowRoots });
+            for (const sr of composed) {
+              if (sr.collapsed) continue;
+              hasNonCollapsed = true;
+              if (inTarget(sr.startContainer) || inTarget(sr.endContainer)) {
+                touchesTarget = true;
+                break;
+              }
+            }
+          } catch {
+            // Ignore disconnected shadow root errors
+          }
+        }
+        if (!touchesTarget && sel && !sel.isCollapsed) {
+          touchesTarget =
+            inTarget(sel.anchorNode) ||
+            inTarget(sel.focusNode) ||
+            (sel.rangeCount > 0 && Boolean(sel.getRangeAt(0)?.intersectsNode?.(target)));
+        }
+        if (hasNonCollapsed && touchesTarget) {
           setYielded(true);
           ctx.session.cancelAll('yielded');
+        } else if (yielded && yieldedPointers.size === 0 && !passedDown) {
+          clearYielded();
         }
       },
       { passive: true, signal: ctx.signal },
@@ -284,8 +349,17 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
       if (yielded && frame.kind === 'direct' && frame.phase !== 'hover') {
         if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
           clearYielded();
+          if (passedDown) {
+            passedDown = false;
+            // Forward synthetic cancel so upstream plugins (coordinator/viewportMetrics) release epoch & stroke state without firing tap/swipe
+            nextDispatch(frame.phase === 'cancel' ? frame : { ...frame, phase: 'cancel', cancelReason: 'yielded' });
+          }
         }
         return false;
+      }
+      if (frame.kind === 'direct' && frame.phase !== 'hover') {
+        if (frame.phase === 'down') passedDown = true;
+        else if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) passedDown = false;
       }
       return nextDispatch(frame);
     };

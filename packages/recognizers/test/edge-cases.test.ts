@@ -104,8 +104,9 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     s.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.2, timeStamp: 70, isTrusted: true });
     s.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.2, timeStamp: 80, isTrusted: true });
 
-    // Indirect scroll & rotate + cancel
+    // Indirect scroll -> end, then indirect rotate -> cancel
     s.dispatch({ kind: 'indirect', modality: 'scroll', phase: 'start', timeStamp: 90, x: 10, y: 10, deltaX: 5, deltaY: 5, isMomentum: false, isDiscrete: false, isTrusted: true, modifiers: 0 });
+    s.dispatch({ kind: 'indirect', modality: 'scroll', phase: 'end', timeStamp: 95, x: 10, y: 10, deltaX: 0, deltaY: 0, isMomentum: false, isDiscrete: false, isTrusted: true, modifiers: 0 });
     s.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'move', timeStamp: 100, x: 10, y: 10, deltaRotationRad: 0.1, rotationRad: 0.1, isTrusted: true, modifiers: 0 });
     s.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'cancel', timeStamp: 110, x: 10, y: 10, deltaRotationRad: 0, rotationRad: 0.1, isTrusted: true, modifiers: 0 });
 

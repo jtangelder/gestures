@@ -195,8 +195,19 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
         const doc = el.ownerDocument;
         const ac = (rightReleaseAc = new AbortController());
         const docOpts: AddEventListenerOptions = { capture: true, passive: true, signal: ac.signal };
-        doc.addEventListener('pointerup', clearRightDown, docOpts);
-        doc.addEventListener('pointercancel', clearRightDown, docOpts);
+        const onRightRelease = (releaseRaw: Event) => {
+          const releaseEv = releaseRaw as PointerEvent;
+          if (releaseEv.pointerType !== 'mouse') return;
+          if (releaseEv.type === 'pointerup' && releaseEv.button !== 2 && (releaseEv.buttons & 2) !== 0) return;
+          clearRightDown();
+        };
+        const onRightMove = (moveRaw: Event) => {
+          const moveEv = moveRaw as PointerEvent;
+          if (moveEv.pointerType === 'mouse' && (moveEv.buttons & 2) === 0) clearRightDown();
+        };
+        doc.addEventListener('pointerup', onRightRelease, docOpts);
+        doc.addEventListener('pointercancel', onRightRelease, docOpts);
+        doc.addEventListener('pointermove', onRightMove, docOpts);
         bindPageVisibilityCancel(doc, clearRightDown, ac.signal);
       }
     },
@@ -207,7 +218,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
   el.addEventListener(
     'contextmenu',
     (ev) => {
-      if (!ev.cancelable) return;
+      if (!ev.cancelable || isEditableElement(eventOrigin(ev))) return;
       const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
       if (stack.suppressTouchCtx) {
         // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType
@@ -331,6 +342,7 @@ function syncTouchScrollGuard(el: StyleableElement, stack: PolicyStack, enabled:
           stack.lastTapEnd = null;
         } else {
           stack.touchLock = false;
+          stack.lastTapEnd = null;
           stack.tap1Down = { x: pt.clientX, y: pt.clientY, t: ev.timeStamp };
         }
       }
@@ -526,24 +538,30 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
     !wasTap2Lock &&
     stack.touchNeedTap2Lock &&
     !(elState.activeTouchCount ?? 0) &&
-    !stack.lastTapEnd &&
-    elState.lastPointerUpTime !== undefined
+    elState.lastPointerType === 'touch' &&
+    elState.lastPointerUpTime !== undefined &&
+    (!stack.lastTapEnd || elState.lastPointerUpTime > stack.lastTapEnd.t)
   ) {
-    // Two-step recognizer (e.g. quickScale) armed after Tap #1 lifted: seed Tap #1 end timestamp so Tap #2 touchstart locks scroll
-    stack.lastTapEnd = {
-      x: stack.tap1Down?.x ?? Number.NaN,
-      y: stack.tap1Down?.y ?? Number.NaN,
-      t: elState.lastPointerUpTime,
-    };
+    // Two-step recognizer (e.g. quickScale) armed after Tap #1 lifted: seed Tap #1 end timestamp & coordinates
+    // so Tap #2 touchstart locks scroll within 80px without locking distant touches or mouse clicks.
+    const tapX = stack.tap1Down?.x ?? elState.lastPointerUpX;
+    const tapY = stack.tap1Down?.y ?? elState.lastPointerUpY;
+    if (tapX !== undefined && tapY !== undefined && Number.isFinite(tapX) && Number.isFinite(tapY)) {
+      stack.lastTapEnd = {
+        x: tapX,
+        y: tapY,
+        t: elState.lastPointerUpTime,
+      };
+    }
   }
 
-  // Never suppress selection inside editable fields (<input>, <textarea>, [contenteditable])
+  // Never suppress selection or iOS callout inside editable fields (<input>, <textarea>, [contenteditable])
   const selMode = merged.suppressSelection ?? 'none';
   const suppressSel = !editable && (selMode === 'surface' || (selMode === 'while-active' && anyActive));
   const selValue = suppressSel ? 'none' : '';
   applyOrRestoreProp(style, stack.saved, 'user-select', selValue);
   applyOrRestoreProp(style, stack.saved, '-webkit-user-select', selValue);
-  applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout ? 'none' : '');
+  applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout && !editable ? 'none' : '');
 
   // Hold per-Document root selection lock on the exact Document where acquired
   const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;

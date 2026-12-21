@@ -302,6 +302,8 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           if (primaryReleased) {
             if (dropContact(key)) syncCounts();
             elState.lastPointerUpTime = event.timeStamp;
+            elState.lastPointerUpX = event.clientX;
+            elState.lastPointerUpY = event.clientY;
             if (deviceKind === 'touch') recordDocumentTouchTime(doc, event.timeStamp);
             emit('up', [next], event);
             return;
@@ -342,7 +344,9 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const event = raw as ExtendedPointerEvent;
         // Silent cross-document adoption recovery if adoptNode() moved target without calling handle.adopt()
         if (target.ownerDocument && target.ownerDocument !== doc) {
-          clearAll();
+          if (contactsByKey.size > 0) cancelContacts('environment-change', event.timeStamp, event);
+          else clearAll();
+          if (signal.aborted) return;
           dispatcher = getDocumentDispatcher((doc = target.ownerDocument));
           elState.projector?.invalidate?.();
         }
@@ -397,6 +401,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             candidateKey === victimKey ||
             (event.isPrimary && candidate.deviceKind === deviceKind && canReplace(candidate)),
         );
+        if (signal.aborted) return;
 
         contactsByKey.set(key, contact);
         if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, buttons);

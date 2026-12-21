@@ -84,15 +84,15 @@ export function createViewportKeyboardStabilizer(
     options.onChange?.(state);
   };
 
-  // Tier 1: VirtualKeyboard API (Chromium Android / Windows when overlaysContent is enabled)
+  // Tier 1: VirtualKeyboard API (Chromium Android / Windows when overlaysContent or meta overlays-content is active)
   const nav = (win as Window & { readonly navigator?: Navigator & { readonly virtualKeyboard?: VirtualKeyboardLike } }).navigator;
   const vk = nav?.virtualKeyboard;
   if (vk && typeof vk.addEventListener === 'function') {
     vk.addEventListener(
       'geometrychange',
       () => {
-        if (!vk.overlaysContent) return;
         const kbH = Math.max(0, vk.boundingRect?.height ?? 0);
+        if (!vk.overlaysContent && kbH === 0 && state.tier !== 'virtual-keyboard') return;
         emit({
           offsetX: vv?.offsetLeft ?? 0,
           offsetY: vv?.offsetTop ?? 0,
@@ -111,17 +111,24 @@ export function createViewportKeyboardStabilizer(
     const effWidth = effectiveVvWidth(vv);
     const effHeight = effectiveVvHeight(vv);
     // Portrait <-> landscape rotation swaps physical axes; iOS Safari often dispatches `visualViewport.resize`
-    // before legacy `orientationchange`, so reset baselineHeight whenever width changes axis.
+    // before legacy `orientationchange`, so reset baselineHeight whenever width changes axis while recovering
+    // full rotated layout height if the keyboard remains open across rotation.
+    const layoutMatchesWidth =
+      typeof win.innerWidth === 'number' && Math.abs(win.innerWidth - effWidth) <= ORIENTATION_AXIS_CHANGE_PX;
     if (Math.abs(effWidth - baselineWidth) > ORIENTATION_AXIS_CHANGE_PX) {
       baselineWidth = effWidth;
-      baselineHeight = effHeight;
-    } else if (effHeight > baselineHeight) {
-      baselineHeight = effHeight;
+      baselineHeight =
+        layoutMatchesWidth && typeof win.innerHeight === 'number' ? Math.max(effHeight, win.innerHeight) : effHeight;
+    } else {
+      if (effHeight > baselineHeight) baselineHeight = effHeight;
+      if (layoutMatchesWidth && typeof win.innerHeight === 'number' && win.innerHeight > baselineHeight) {
+        baselineHeight = win.innerHeight;
+      }
     }
 
-    // When Tier-1 `virtualKeyboard.overlaysContent` owns keyboard geometry, `visualViewport.height` does NOT shrink;
-    // update pan offsets without overwriting Tier-1's authoritative `keyboardHeight` back to 0.
-    if (vk?.overlaysContent && state.tier === 'virtual-keyboard') {
+    // When Tier-1 `virtualKeyboard` owns keyboard geometry (overlaysContent or meta overlays-content),
+    // `visualViewport.height` does NOT shrink: update pan offsets without overwriting Tier-1's `keyboardHeight`.
+    if (state.tier === 'virtual-keyboard' && (vk?.overlaysContent || (vk?.boundingRect?.height ?? 0) > 0)) {
       emit({
         ...state,
         offsetX: vv.offsetLeft,
@@ -179,8 +186,13 @@ export function createViewportKeyboardStabilizer(
     win.addEventListener(
       'orientationchange',
       () => {
-        baselineWidth = vv ? effectiveVvWidth(vv) : win.innerWidth || 0;
-        baselineHeight = Math.max(vv ? effectiveVvHeight(vv) : 0, win.innerHeight || 0);
+        if (vv) {
+          syncVisualViewport();
+        } else {
+          baselineWidth = win.innerWidth || 0;
+          baselineHeight = win.innerHeight || 0;
+          emit({ offsetX: 0, offsetY: 0, keyboardHeight: 0, isKeyboardOpen: false, tier: 'layout-resize' });
+        }
       },
       { passive: true, signal: ac.signal },
     );
@@ -243,7 +255,7 @@ export function viewportStabilizerPlugin(options: Omit<ViewportStabilizerOptions
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
-      if (frame.kind === 'direct') {
+      if (frame.kind === 'direct' && frame.phase !== 'hover') {
         if (frame.phase === 'down' && frame.active.length === frame.changed.length) {
           tracking = true;
           baseOffsetX = stabilizer.state.offsetX;
@@ -291,11 +303,14 @@ export function focusInputSynchronously(input: HTMLElement | null | undefined): 
 
 /**
  * Blurs the active element only if it is a text-editable control that holds a software keyboard open,
- * avoiding unintended focus loss on buttons/sliders and preserving scroll offsets.
+ * descending open Shadow DOM trees, avoiding unintended focus loss on buttons/sliders, and preserving scroll offsets.
  */
 export function dismissKeyboardWithoutJump(doc: Document | null | undefined): boolean {
   if (!doc) return false;
-  const active = doc.activeElement as HTMLElement | null;
+  let active = doc.activeElement as HTMLElement | null;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement as HTMLElement;
+  }
   if (!active || !isTextEditableElement(active) || typeof active.blur !== 'function') return false;
   active.blur();
   return true;

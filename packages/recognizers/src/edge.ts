@@ -1,5 +1,6 @@
 import type {
   CancelReason,
+  ContactEpoch,
   DeviceKind,
   GestureEmitState,
   InputFrame,
@@ -84,6 +85,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   let vel = makeVel(cfg.velocityStrategy);
 
   let phase: 'idle' | 'possible' | 'active' = 'idle';
+  let trackedEpoch: ContactEpoch | undefined;
   let startX = 0;
   let startY = 0;
   let originX = 0;
@@ -93,11 +95,15 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   let deviceKind: DeviceKind = 'touch';
   let modifiers = 0;
   let streamTrusted = true;
+  let activePhys: PhysicalEdgeSide | null = null;
+  let lastWritingMode: string = 'horizontal-tb';
 
   const reset = () => {
     phase = 'idle';
+    trackedEpoch = undefined;
     startX = startY = originX = originY = lastX = lastY = modifiers = 0;
     streamTrusted = true;
+    activePhys = null;
     vel.reset();
   };
 
@@ -106,7 +112,11 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     if (w <= 0 || h <= 0) return false;
     const zone = Math.max(0, cfg.edgeWidthPx ?? 24);
     const inset = cfg.excludeSafeArea !== false ? safeInsets[phys] : 0;
-    const coord = phys === 'left' || phys === 'right' ? x - ox : y - oy;
+    const isHorizEdge = phys === 'left' || phys === 'right';
+    const coord = isHorizEdge ? x - ox : y - oy;
+    const cross = isHorizEdge ? y - oy : x - ox;
+    const crossSpan = isHorizEdge ? h : w;
+    if (cross < 0 || cross > crossSpan) return false;
     const distFromEdge = phys === 'left' || phys === 'top' ? coord : (phys === 'right' ? w : h) - coord;
     return distFromEdge >= inset && distFromEdge <= inset + zone;
   };
@@ -169,8 +179,13 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     kind: 'edge',
     get policy(): SurfacePolicyRequirements {
       const s = cfg.edge;
-      const horiz = s === 'left' || s === 'right' || s === 'inline-start' || s === 'inline-end';
-      const vert = s === 'top' || s === 'bottom' || s === 'block-start' || s === 'block-end';
+      const isVerticalMode = lastWritingMode !== 'horizontal-tb';
+      const isLogicalInline = s === 'inline-start' || s === 'inline-end';
+      const isLogicalBlock = s === 'block-start' || s === 'block-end';
+      const horiz =
+        s === 'left' || s === 'right' || (isLogicalInline && !isVerticalMode) || (isLogicalBlock && isVerticalMode);
+      const vert =
+        s === 'top' || s === 'bottom' || (isLogicalBlock && !isVerticalMode) || (isLogicalInline && isVerticalMode);
       return {
         claimPanX: horiz,
         claimPanY: vert,
@@ -190,8 +205,17 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
       cfg = nextCfg;
     },
+    onMetricsChange(metrics: SurfaceMetrics) {
+      lastWritingMode = metrics.writingMode;
+    },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<EdgePayload> {
-      const phys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
+      if (ctx.metrics.writingMode !== lastWritingMode) {
+        lastWritingMode = ctx.metrics.writingMode;
+        if (cfg.edge === 'inline-start' || cfg.edge === 'inline-end' || cfg.edge === 'block-start' || cfg.edge === 'block-end') {
+          ctx.syncPolicy?.();
+        }
+      }
+      const phys = activePhys ?? resolvePhysicalEdge(cfg.edge, ctx.metrics);
 
       if (frame.kind === 'semantic') {
         if (frame.action === 'nudge' && cfg.acceptSemantic !== false) {
@@ -226,16 +250,21 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         return holdState();
       }
 
-      if (frame.kind !== 'direct') return holdState();
-      modifiers = frame.modifiers;
+      if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
 
       if (frame.phase === 'down') {
         if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          return { state: phase === 'active' ? 'unchanged' : 'failed' };
+          if (phase === 'active') return { state: 'unchanged' };
+          reset();
+          return { state: 'failed' };
         }
         if (frame.active.length !== 1 || phase === 'active') return cancelOrFail();
         const pt = frame.active[0];
-        if (!pt || !inZone(pt.x, pt.y, phys, ctx)) return { state: 'failed' };
+        const downPhys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
+        if (!pt || !inZone(pt.x, pt.y, downPhys, ctx)) return { state: 'failed' };
+        modifiers = frame.modifiers;
+        trackedEpoch = pt.epoch;
+        activePhys = downPhys;
         phase = 'possible';
         startX = originX = lastX = pt.x;
         startY = originY = lastY = pt.y;
@@ -248,8 +277,10 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
 
       if (frame.phase === 'move' || frame.phase === 'chord') {
         if (phase === 'idle') return { state: 'idle' };
-        if (frame.active.length !== 1) return cancelOrFail();
-        const pt = frame.active[0] as NonNullable<(typeof frame.active)[0]>;
+        const pt = frame.active.find((c) => c.epoch === trackedEpoch);
+        if (!pt || (phase === 'possible' && frame.active.length !== 1)) return cancelOrFail();
+        if (frame.changed.every((c) => c.epoch !== trackedEpoch)) return holdState();
+        modifiers = frame.modifiers;
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         feedVelocity(vel, frame, pt.x, pt.y);
         const dx = pt.x - lastX;
@@ -284,7 +315,12 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       }
 
       if (frame.phase === 'up') {
+        if (phase === 'idle') return { state: 'idle' };
+        const liftedTracked =
+          frame.changed.some((c) => c.epoch === trackedEpoch) || !frame.active.some((c) => c.epoch === trackedEpoch);
+        if (!liftedTracked) return holdState();
         if (phase === 'active') {
+          modifiers = frame.modifiers;
           const trusted = streamTrusted && isDirectFrameTrusted(frame);
           vel.endSample(frame.timeStamp, deviceKind === 'mouse');
           const payload = makePayload(phys, ctx, lastX, lastY, 0, 0, frame.timeStamp, trusted);
@@ -296,9 +332,10 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       }
 
       if (frame.phase === 'cancel') {
-        if (phase !== 'idle' && frame.active.length > 0) {
-          return { state: phase === 'active' ? 'unchanged' : 'possible' };
-        }
+        if (phase === 'idle') return { state: 'idle' };
+        const cancelledTracked =
+          frame.changed.some((c) => c.epoch === trackedEpoch) || !frame.active.some((c) => c.epoch === trackedEpoch);
+        if (!cancelledTracked) return holdState();
         return cancelOrFail();
       }
 

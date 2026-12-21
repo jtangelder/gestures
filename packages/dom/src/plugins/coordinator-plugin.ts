@@ -2,7 +2,7 @@ import type { ContactEpoch, DirectContactFrame } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { getDocumentCoordinator } from '../coordinator.js';
 import { tagPlugin } from '../plugin-util.js';
-import { docNow } from '../sensor-state.js';
+import { docNow, getElementState } from '../sensor-state.js';
 
 /**
  * Pluggable per-Document transferable ownership coordinator (zero stopPropagation()):
@@ -11,15 +11,18 @@ import { docNow } from '../sensor-state.js';
 export function coordinatorPlugin(): AttachPlugin {
   return tagPlugin('coordinator', (ctx) => {
     const coordinator = getDocumentCoordinator(ctx.target.ownerDocument);
-    let currentEpoch: ContactEpoch | null = null;
+    const elState = getElementState(ctx.target);
+    const activeEpochs = new Set<ContactEpoch>();
+    let primaryEpoch: ContactEpoch | null = null;
     let lastDirectFrame: DirectContactFrame | null = null;
     let reanchorEpoch: ContactEpoch | null = null;
     let suppressDiscreteEpoch: ContactEpoch | null = null;
+    let nonDirectDispatch = false;
 
     ctx.session.updateOptions({
       onYieldBoundary: (dx, dy, timeStamp, isTrusted) =>
-        currentEpoch !== null
-          ? coordinator.yieldBoundary(currentEpoch, ctx.target, dx, dy, timeStamp, isTrusted)
+        primaryEpoch !== null
+          ? coordinator.yieldBoundary(primaryEpoch, ctx.target, dx, dy, timeStamp, isTrusted)
           : false,
     });
 
@@ -38,11 +41,11 @@ export function coordinatorPlugin(): AttachPlugin {
           isTrusted: isTrusted ?? true,
         });
         // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames flow seamlessly
-        // without double-counting the yielding frame or firing a stray discrete tap on immediate lift.
-        if (currentEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
-          suppressDiscreteEpoch = currentEpoch;
-          if (timeStamp !== undefined && lastDirectFrame.timeStamp < timeStamp) {
-            reanchorEpoch = currentEpoch;
+        // without double-counting the yielding frame (including same-ms down+move) or firing a stray discrete tap.
+        if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
+          suppressDiscreteEpoch = primaryEpoch;
+          if (timeStamp !== undefined && lastDirectFrame.timeStamp <= timeStamp) {
+            reanchorEpoch = primaryEpoch;
           } else {
             ctx.session.dispatch({
               ...lastDirectFrame,
@@ -54,58 +57,98 @@ export function coordinatorPlugin(): AttachPlugin {
         }
       },
     });
-    ctx.signal.addEventListener('abort', unsubCoordinator, { once: true });
+    ctx.signal.addEventListener(
+      'abort',
+      () => {
+        for (const e of activeEpochs) coordinator.leaveEpoch(e, surfaceId);
+        activeEpochs.clear();
+        unsubCoordinator();
+      },
+      { once: true },
+    );
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
       let outbound = frame;
-      if (frame.kind === 'direct') {
-        lastDirectFrame = frame.phase === 'hover' ? lastDirectFrame : frame;
-        const epoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
-        if (frame.phase === 'down' && epoch !== null) {
-          if (currentEpoch !== null && currentEpoch !== epoch) {
-            coordinator.leaveEpoch(currentEpoch, surfaceId);
+      if (frame.kind === 'direct' && frame.phase !== 'hover') {
+        lastDirectFrame = frame;
+        if (frame.phase === 'down') {
+          const liveSet = new Set(frame.active.map((c) => c.epoch));
+          for (const e of [...activeEpochs]) {
+            if (!liveSet.has(e)) {
+              activeEpochs.delete(e);
+              coordinator.leaveEpoch(e, surfaceId);
+            }
           }
-          currentEpoch = epoch;
-          coordinator.observe(epoch, surfaceId);
-        } else if (reanchorEpoch !== null && currentEpoch === reanchorEpoch && frame.phase === 'move' && frame.active.length > 0) {
+          for (const c of frame.active) {
+            if (!activeEpochs.has(c.epoch)) {
+              activeEpochs.add(c.epoch);
+              coordinator.observe(c.epoch, surfaceId);
+              if (ctx.session.isActive) {
+                const outcome = coordinator.claim(c.epoch, surfaceId, {
+                  minContacts: Math.max(1, ctx.session.policy.minContacts ?? 1),
+                });
+                if (outcome === 'denied' || outcome === 'waiting-barrier') {
+                  ctx.session.cancelAll('arbitration-denied');
+                }
+              }
+            }
+          }
+          primaryEpoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
+        } else if (reanchorEpoch !== null && primaryEpoch === reanchorEpoch && frame.phase === 'move' && frame.active.length > 0) {
           reanchorEpoch = null;
           outbound = { ...frame, phase: 'down', changed: frame.active, coalesced: frame.active };
         }
       }
-      const committed = nextDispatch(outbound);
-      if (
-        frame.kind === 'direct' &&
-        (frame.phase === 'up' || frame.phase === 'cancel') &&
-        frame.active.length === 0 &&
-        currentEpoch !== null
-      ) {
-        coordinator.leaveEpoch(currentEpoch, surfaceId);
-        currentEpoch = null;
-        lastDirectFrame = null;
-        reanchorEpoch = null;
-        suppressDiscreteEpoch = null;
+      const prevNonDirect = nonDirectDispatch;
+      nonDirectDispatch = frame.kind !== 'direct';
+      let committed: boolean;
+      try {
+        committed = nextDispatch(outbound);
+      } finally {
+        nonDirectDispatch = prevNonDirect;
+      }
+      if (frame.kind === 'direct' && (frame.phase === 'up' || frame.phase === 'cancel')) {
+        const liveSet = new Set(frame.active.map((c) => c.epoch));
+        for (const e of [...activeEpochs]) {
+          if (!liveSet.has(e)) {
+            activeEpochs.delete(e);
+            coordinator.leaveEpoch(e, surfaceId);
+          }
+        }
+        primaryEpoch = frame.active[0]?.epoch ?? null;
+        if (frame.active.length === 0) {
+          lastDirectFrame = null;
+          reanchorEpoch = null;
+          suppressDiscreteEpoch = null;
+        }
       }
       return committed;
     };
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
-      if (suppressDiscreteEpoch !== null && currentEpoch === suppressDiscreteEpoch) {
-        if (snapshot.state === 'began') {
-          suppressDiscreteEpoch = null;
-        } else if (snapshot.state === 'ended' && !ctx.session.isActive) {
-          ctx.session.cancelAll('arbitration-denied');
-          return;
+      if (!nonDirectDispatch) {
+        if (suppressDiscreteEpoch !== null && primaryEpoch === suppressDiscreteEpoch) {
+          if (snapshot.state === 'began') {
+            suppressDiscreteEpoch = null;
+          } else if (snapshot.state === 'ended' && !ctx.session.isActive) {
+            elState.emitDenied = true;
+            ctx.session.cancelAll('arbitration-denied');
+            return;
+          }
         }
-      }
-      // Claim ownership on continuous 'began' and discrete 'ended' (e.g. nested tap/swipe) using the winning recognizer's minContacts
-      if ((snapshot.state === 'began' || snapshot.state === 'ended') && currentEpoch !== null) {
-        const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
-        const outcome = coordinator.claim(currentEpoch, surfaceId, { minContacts });
-        if (outcome === 'denied' || outcome === 'waiting-barrier') {
-          ctx.session.cancelAll('arbitration-denied');
-          return;
+        // Claim ownership across ALL active epochs on continuous 'began' and discrete 'ended' (e.g. nested tap/swipe/pinch)
+        if ((snapshot.state === 'began' || snapshot.state === 'ended') && activeEpochs.size > 0) {
+          const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
+          for (const epoch of [...activeEpochs]) {
+            const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
+            if (outcome === 'denied' || outcome === 'waiting-barrier') {
+              elState.emitDenied = true;
+              ctx.session.cancelAll('arbitration-denied');
+              return;
+            }
+          }
         }
       }
       nextEmit(snapshot);

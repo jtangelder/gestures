@@ -175,7 +175,9 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   const baseDispatch = (frame: InputFrame): boolean => {
     if (disposed) return false;
     userOnFrame?.(frame);
-    return session.dispatch(frame);
+    const committed = session.dispatch(frame);
+    elState.lastFrameCommitted = committed;
+    return committed;
   };
 
   const baseEmit = (snapshot: GestureSnapshot): void => {
@@ -212,6 +214,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   };
 
   const bindRealm = () => {
+    if (disposed || options.signal?.aborted) return;
     bindingController = new AbortController();
     touchActionOwnedByPlugin = false;
     ctx.dispatch = baseDispatch;
@@ -220,11 +223,18 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     setProjector(activeProjector);
 
     // Run opt-in plugins before base touch-action and sensors so plugins see untouched styles and frame #1
-    plugins.forEach((plugin) => plugin(ctx));
+    for (const plugin of plugins) {
+      if (disposed || options.signal?.aborted) return;
+      plugin(ctx);
+    }
+    if (disposed || options.signal?.aborted) return;
 
     syncTouch();
 
-    sensors.forEach((sensor) => sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal));
+    for (const sensor of sensors) {
+      if (disposed || options.signal?.aborted) return;
+      sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
+    }
   };
 
   if (disposed) {
@@ -235,7 +245,11 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     sessions.add(session);
 
     bindRealm();
-    options.signal?.addEventListener('abort', dispose, { once: true });
+    if (options.signal?.aborted) {
+      dispose();
+    } else {
+      options.signal?.addEventListener('abort', dispose, { once: true });
+    }
   }
 
   function update(patch: UpdateAttachOptions): void {
