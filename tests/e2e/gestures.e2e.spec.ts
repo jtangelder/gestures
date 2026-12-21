@@ -41,7 +41,7 @@ test.beforeAll(async () => {
   bundleJs = result.outputFiles[0]?.text ?? '';
 });
 
-test('CDP multi-touch pinch recognizes real trusted 2-finger spread with touch-action: none', async ({ page }) => {
+test('CDP multi-touch pinch recognizes real trusted 2-finger spread with touch-action: none', { tag: '@cdp' }, async ({ page }) => {
   await page.setContent(`
     <div id="surface" style="width:400px;height:400px;background:#eee;"></div>
   `);
@@ -170,7 +170,9 @@ test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom an
     };
   });
 
-  expect(localPt.nativeZoom).toBe(2);
+  if (localPt.nativeZoom !== undefined) {
+    expect(localPt.nativeZoom).toBe(2);
+  }
   expect(localPt.delta.dx).toBeCloseTo(50, 3);
   expect(localPt.delta.dy).toBeCloseTo(30, 3);
   expect(localPt.center).not.toBeNull();
@@ -444,7 +446,7 @@ test('1,000-move hot-path benchmark < 0.2ms/move with standardPlugins() and zero
   expect(metrics.maxForcedLayout).toBe(0);
 });
 
-test('touchActionMode: pan-y preserves native 1F vertical page scroll while recognizing 2F pinch, Hold->Pan, and QuickScale', async ({
+test('touchActionMode: pan-y preserves native 1F vertical page scroll while recognizing 2F pinch, Hold->Pan, and QuickScale', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 600 });
@@ -572,7 +574,7 @@ test('touchActionMode: pan-y preserves native 1F vertical page scroll while reco
   await cdp.detach();
 });
 
-test('quickScale under default auto touchActionMode keeps scroll unlocked until Tap #1 lifts, locks to none for Tap #2, and restores after zoom or timeout', async ({
+test('quickScale under default auto touchActionMode keeps scroll unlocked until Tap #1 lifts, locks to none for Tap #2, and restores after zoom or timeout', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 600 });
@@ -650,7 +652,7 @@ test('quickScale under default auto touchActionMode keeps scroll unlocked until 
   await cdp.detach();
 });
 
-test('sequence(hold, pan) under default auto touchActionMode leaves vertical scroll unlocked until hold activates, then pans cleanly without scrolling', async ({
+test('sequence(hold, pan) under default auto touchActionMode leaves vertical scroll unlocked until hold activates, then pans cleanly without scrolling', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 600 });
@@ -724,7 +726,7 @@ test('sequence(hold, pan) under default auto touchActionMode leaves vertical scr
   }
 });
 
-test('mobile touch hold followed by native scrolling cancels hold cleanly in both highlight and held stages', async ({
+test('mobile touch hold followed by native scrolling cancels hold cleanly in both highlight and held stages', { tag: '@cdp' }, async ({
   browser,
 }) => {
   const context = await browser.newContext({

@@ -26,7 +26,7 @@
     "test:coverage": "vitest run --coverage --exclude 'tests/fuzz/**' --exclude 'tests/e2e/**' --exclude 'tests/node/package.test.ts'",
     "test:package": "vitest run tests/node/package.test.ts",
     "test:fuzz": "vitest run tests/fuzz",
-    "test:fuzz:cdp": "playwright test tests/e2e/cdp-fuzz.e2e.spec.ts",
+    "test:fuzz:cdp": "playwright test --project=chromium tests/e2e/cdp-fuzz.e2e.spec.ts",
     "test:e2e": "playwright test",
     "test:ios": "vitest run --config vitest.ios.config.ts",
     "check:full": "pnpm run check:fast && pnpm run check:deps && pnpm run test:coverage && pnpm run test:fuzz && pnpm run build && pnpm run check:size && pnpm run test:package && pnpm run test:e2e"

@@ -38,7 +38,7 @@ const dragActions = (
 };
 
 test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
-  test('recognizes real trusted gestures across open/closed Shadow DOM (<slot>), SVG, CSS transform, and CSS zoom', async ({ page }) => {
+  test('recognizes real trusted gestures across open/closed Shadow DOM (<slot>), SVG, CSS transform, and CSS zoom', { tag: '@cdp' }, async ({ page }) => {
     await page.setViewportSize({ width: 420, height: 680 });
     await page.setContent(`<div id="root"></div>`);
     await page.addScriptTag({ content: bundleJs });
@@ -151,7 +151,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     }
   });
 
-  test('isolates RTL horizontal scroll and root-document window.scrollY alongside orthogonal Pan', async ({ page }) => {
+  test('isolates RTL horizontal scroll and root-document window.scrollY alongside orthogonal Pan', { tag: '@cdp' }, async ({ page }) => {
     await page.setViewportSize({ width: 420, height: 500 });
     await page.setContent(`
       <div id="rtl" dir="rtl" style="width:320px;height:180px;overflow-x:auto;overflow-y:hidden;margin:16px;border:1px solid #64748b;">
@@ -223,7 +223,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     }
   });
 
-  test('handles stylus/pen barrel chords, touchCancel mid-gesture, detached targets, hidden visibilitychange, iframe crossing, native dragstart, and trackpad wheel/pinch', async ({ page }) => {
+  test('handles stylus/pen barrel chords, touchCancel mid-gesture, detached targets, hidden visibilitychange, iframe crossing, native dragstart, and trackpad wheel/pinch', { tag: '@cdp' }, async ({ page }) => {
     await page.setViewportSize({ width: 460, height: 600 });
     await page.setContent(`<div id="root"></div>`);
     await page.addScriptTag({ content: bundleJs });
@@ -500,7 +500,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     }
   });
 
-  test('hybrid touch -> immediate mouse interleaving never triggers stuck touch mute and supports CDP touch emulation + staggered release', async ({ page }) => {
+  test('hybrid touch -> immediate mouse interleaving never triggers stuck touch mute and supports CDP touch emulation + staggered release', { tag: '@cdp' }, async ({ page }) => {
     await page.setViewportSize({ width: 460, height: 420 });
     await page.setContent(`<div id="hybrid" style="width:360px;height:220px;margin:20px;background:#f1f5f9;"></div>`);
     await page.addScriptTag({ content: bundleJs });
@@ -619,7 +619,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(3);
   });
 
-  test('RootSelectionLock blocks sibling text selection during drag and selectionArbiterPlugin yields on active selection', async ({ page }) => {
+  test('RootSelectionLock blocks sibling text selection during drag and selectionArbiterPlugin yields on active selection', async ({ page, browserName }) => {
     await page.setViewportSize({ width: 500, height: 420 });
     await page.setContent(`
       <p id="sibling-text" style="margin:16px;font-size:16px;">Sibling selectable paragraph outside drag surface.</p>
@@ -644,7 +644,8 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
             slopPx: 8,
             onStart: () => { w.__panStarts++; },
             onChange: () => {
-              if (document.documentElement.style.getPropertyValue('user-select') === 'none') {
+              const s = document.documentElement.style;
+              if (s.getPropertyValue('user-select') === 'none' || s.getPropertyValue('-webkit-user-select') === 'none') {
                 w.__rootLockedDuringMove = true;
               }
             },
@@ -692,20 +693,22 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(afterGlyphDrag.panStarts).toBe(1);
     expect(afterGlyphDrag.selectedText.length).toBeGreaterThan(2);
 
-    // 3. Touch within the 44px selection-handle zone around an active selection yields, and mouse inside the selected rect yields!
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x: Math.round(tx + 20), y: Math.round(ty + 20), id: 1 }],
-    });
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ x: Math.round(tx + 140), y: Math.round(ty + 20), id: 1 }],
-    });
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchEnd',
-      touchPoints: [],
-    });
+    // 3. Touch within the 44px selection-handle zone around an active selection yields (Chromium CDP), and mouse inside the selected rect yields!
+    if (browserName === 'chromium') {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: Math.round(tx + 20), y: Math.round(ty + 20), id: 1 }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: Math.round(tx + 140), y: Math.round(ty + 20), id: 1 }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchEnd',
+        touchPoints: [],
+      });
+    }
     await page.mouse.move(tx + 20, ty);
     await page.mouse.down();
     await page.mouse.move(tx + 140, ty, { steps: 6 });
@@ -717,6 +720,12 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       window.getSelection()?.removeAllRanges();
       document.dispatchEvent(new Event('selectionchange'));
     });
+    if (browserName === 'webkit') {
+      // WebKit's native text-drag swallows the preceding mouseup; send a no-op release on whitespace to resync button state
+      await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
+      await page.mouse.down();
+      await page.mouse.up();
+    }
     await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
     await page.mouse.down();
     await page.mouse.move((sBox?.x ?? 20) + 180, (sBox?.y ?? 80) + 110, { steps: 6 });
@@ -724,7 +733,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(await page.evaluate(() => (window as unknown as { __panStarts: number }).__panStarts)).toBe(2);
   });
 
-  test('real Chromium same-origin <iframe> adoptNode() + handle.adopt() cancels active drag and resumes recognition inside iframe', async ({ page }) => {
+  test('same-origin <iframe> adoptNode() + handle.adopt() cancels active drag and resumes recognition inside iframe', async ({ page, browserName }) => {
     await page.setViewportSize({ width: 560, height: 420 });
     await page.setContent(`
       <div id="host" style="width:220px;height:140px;margin:16px;">
@@ -778,11 +787,17 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(adoptCheck.parentUserSelect).toBe('');
 
     // 3. Drag the adopted element inside the iframe using real mouse events -> pan completes cleanly!
-    await page.evaluate(() => { (window as unknown as { __alog: string[] }).__alog.length = 0; });
     const frameBox = await page.locator('#dest-frame').boundingBox();
     expect(frameBox).not.toBeNull();
     const fx = (frameBox?.x ?? 20) + 40;
     const fy = (frameBox?.y ?? 180) + 50;
+    if (browserName === 'webkit') {
+      // WebKit drops the mouseup after adoptNode() detaches a captured target; resync button state before dragging in iframe
+      await page.mouse.move(fx, fy);
+      await page.mouse.down();
+      await page.mouse.up();
+    }
+    await page.evaluate(() => { (window as unknown as { __alog: string[] }).__alog.length = 0; });
     await page.mouse.move(fx, fy);
     await page.mouse.down();
     await page.mouse.move(fx + 100, fy, { steps: 6 });

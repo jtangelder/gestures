@@ -37,7 +37,7 @@ test.beforeAll(async () => {
   bundleJs = result.outputFiles[0]?.text ?? '';
 });
 
-test('self-transforming element with elementProjector stays jump-free across 1F pan -> staggered 2F pinch/rotate in real Chromium', async ({
+test('self-transforming element with elementProjector stays jump-free across 1F pan -> staggered 2F pinch/rotate in real Chromium', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setContent(`
@@ -126,7 +126,7 @@ test('self-transforming element with elementProjector stays jump-free across 1F 
   expect(st.finalScale).toBeLessThan(2.4);
 });
 
-test('nested attachSurface parent canvas + child card arbitrate 1F tap/pan, 1F->2F escalation, and boundary yield without stopPropagation', async ({
+test('nested attachSurface parent canvas + child card arbitrate 1F tap/pan, 1F->2F escalation, and boundary yield without stopPropagation', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setContent(`
@@ -256,7 +256,7 @@ test('nested attachSurface parent canvas + child card arbitrate 1F tap/pan, 1F->
   expect(escLog).toContain('parent:pinch:end');
 });
 
-test('interactive <input> text selection and child <button> touch tap vs drag inside an attachSurface card', async ({
+test('interactive <input> text selection and child <button> touch tap vs drag inside an attachSurface card', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setContent(`
@@ -336,7 +336,7 @@ test('interactive <input> text selection and child <button> touch tap vs drag in
   expect(ctl.btnClicks).toBe(1);
 });
 
-test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclusive(triple, double, single) + pan handles double-click->drag & triple-click', async ({
+test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclusive(triple, double, single) + pan handles double-click->drag & triple-click', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setContent(`
@@ -521,26 +521,13 @@ test('3D viewport multi-button mouse routing (left/middle/right drag + contextme
   await page.mouse.click(cx, cy, { button: 'right' });
   await page.waitForTimeout(40);
 
-  // Ctrl+Wheel zoom -> release Ctrl -> normal wheel pan
-  const cdp = await page.context().newCDPSession(page);
+  // Ctrl+Wheel zoom -> release Ctrl -> normal wheel pan (cross-browser via Playwright wheel)
+  await page.mouse.move(cx, cy);
   await page.keyboard.down('Control');
-  await cdp.send('Input.dispatchMouseEvent', {
-    type: 'mouseWheel',
-    x: cx,
-    y: cy,
-    deltaX: 0,
-    deltaY: -120,
-    modifiers: 2, // Control
-  });
+  await page.mouse.wheel(0, -120);
   await page.keyboard.up('Control');
-  await cdp.send('Input.dispatchMouseEvent', {
-    type: 'mouseWheel',
-    x: cx,
-    y: cy,
-    deltaX: 0,
-    deltaY: 80,
-    modifiers: 0,
-  });
+  await page.mouse.wheel(0, 80);
+  await page.waitForTimeout(40);
 
   const vp = await page.evaluate(
     () => (window as unknown as { __VP: { log: string[]; ctxPrevented: boolean[]; wheelPans: number; wheelPinches: number } }).__VP,

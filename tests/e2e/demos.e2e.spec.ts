@@ -59,15 +59,13 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const cy = box.y + box.height / 2;
 
     // Double-click to zoom to 2.5x
-    await page.mouse.click(cx, cy);
-    await page.mouse.click(cx, cy);
+    await page.mouse.dblclick(cx, cy);
     await page.waitForTimeout(450);
     const zoomed = await getDemoState<{ scale: number; photoIdx: number }>(page);
     expect(zoomed.scale).toBeGreaterThan(2);
 
     // Double-click again to zoom back to 1x (poll: swipe is ignored until the unzoom spring settles)
-    await page.mouse.click(cx, cy);
-    await page.mouse.click(cx, cy);
+    await page.mouse.dblclick(cx, cy);
     await expect.poll(async () => (await getDemoState<{ scale: number }>(page)).scale).toBeLessThan(1.02);
 
     // Fast left swipe advances photo
@@ -127,7 +125,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('03 Kanban Board: hold+drag moves card across columns, input stays editable, and mobile horizontal scroll reaches Done', async ({ page, context }) => {
+  test('03 Kanban Board: hold+drag moves card across columns, input stays editable, and mobile horizontal scroll reaches Done', async ({ page, context, browserName }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/03-kanban-board.html`);
@@ -153,26 +151,28 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(s.moves).toBe(1);
     expect(s.layout[1]).toContain('card-1');
 
-    // On a mobile viewport (412px wide), horizontal touch swipe scrolls the inner track past -200px to reveal Done
-    await page.setViewportSize({ width: 412, height: 1400 });
-    await page.waitForTimeout(100);
-    const boardBox = await boxOf(page.locator('#kanban-board'));
-    const cdp = await context.newCDPSession(page);
-    const by = Math.round(boardBox.y + 40);
-    for (let swipe = 0; swipe < 2; swipe++) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30), y: by, id: 1 }] });
-      for (let i = 1; i <= 8; i++) {
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30 - i * 32), y: by, id: 1 }],
-        });
-        await page.waitForTimeout(16);
+    if (browserName === 'chromium') {
+      // On a mobile viewport (412px wide), horizontal touch swipe scrolls the inner track past -200px to reveal Done
+      await page.setViewportSize({ width: 412, height: 1400 });
+      await page.waitForTimeout(100);
+      const boardBox = await boxOf(page.locator('#kanban-board'));
+      const cdp = await context.newCDPSession(page);
+      const by = Math.round(boardBox.y + 40);
+      for (let swipe = 0; swipe < 2; swipe++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30), y: by, id: 1 }] });
+        for (let i = 1; i <= 8; i++) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30 - i * 32), y: by, id: 1 }],
+          });
+          await page.waitForTimeout(16);
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await page.waitForTimeout(300);
       }
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await page.waitForTimeout(300);
+      const scrolled = await getDemoState<{ boardScrollX: number }>(page);
+      expect(scrolled.boardScrollX).toBeLessThan(-220);
     }
-    const scrolled = await getDemoState<{ boardScrollX: number }>(page);
-    expect(scrolled.boardScrollX).toBeLessThan(-220);
     expect(errors).toEqual([]);
   });
 
@@ -215,7 +215,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('04 Inking Canvas: two-finger pinch still transforms after drawing', async ({ page, context }) => {
+  test('04 Inking Canvas: two-finger pinch still transforms after drawing', { tag: '@cdp' }, async ({ page, context }) => {
     await page.goto(`${baseUrl}/04-inking-canvas.html`);
     const box = await boxOf(page.locator('#ink-canvas'));
     const cdp = await context.newCDPSession(page);
@@ -338,7 +338,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('06 Inbox List: touch pull-to-refresh works and vertical touch drag still scrolls', async ({ page, context }) => {
+  test('06 Inbox List: touch pull-to-refresh works and vertical touch drag still scrolls', { tag: '@cdp' }, async ({ page, context }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/06-inbox-list.html`);
@@ -403,7 +403,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('07 CAD Viewport: mouse button routing and touch 1F orbit / 2F pan+pinch+twist / double-tap reset', async ({ page, context }) => {
+  test('07 CAD Viewport: mouse button routing and touch 1F orbit / 2F pan+pinch+twist / double-tap reset', async ({ page, context, browserName }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/07-cad-viewport.html`);
@@ -436,44 +436,46 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(s.tx).toBeGreaterThan(20);
     expect(s.roll).toBeGreaterThan(10);
 
-    // Reset via button, then test touch gestures starting directly on the cube center
+    // Reset via button, then test touch gestures starting directly on the cube center (Chromium CDP)
     await page.click('#btn-reset');
-    const cdp = await context.newCDPSession(page);
-    const midX = Math.round(box.x + box.width / 2);
-    const midY = Math.round(box.y + box.height / 2);
+    if (browserName === 'chromium') {
+      const cdp = await context.newCDPSession(page);
+      const midX = Math.round(box.x + box.width / 2);
+      const midY = Math.round(box.y + box.height / 2);
 
-    // 1-finger touch drag on cube -> orbits ONLY (tx and roll stay 0)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: midX, y: midY, id: 1 }] });
-    for (let i = 1; i <= 6; i++) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: midX + i * 12, y: midY, id: 1 }] });
-    }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    const afterTouchOrbit = await getDemoState<{ yaw: number; tx: number; roll: number }>(page);
-    expect(afterTouchOrbit.yaw).toBeGreaterThan(35);
-    expect(afterTouchOrbit.tx).toBe(0);
-    expect(afterTouchOrbit.roll).toBe(0);
+      // 1-finger touch drag on cube -> orbits ONLY (tx and roll stay 0)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: midX, y: midY, id: 1 }] });
+      for (let i = 1; i <= 6; i++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: midX + i * 12, y: midY, id: 1 }] });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const afterTouchOrbit = await getDemoState<{ yaw: number; tx: number; roll: number }>(page);
+      expect(afterTouchOrbit.yaw).toBeGreaterThan(35);
+      expect(afterTouchOrbit.tx).toBe(0);
+      expect(afterTouchOrbit.roll).toBe(0);
 
-    // 2-finger drag + spread -> pans and zooms
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [
-        { x: midX - 40, y: midY, id: 1 },
-        { x: midX + 40, y: midY, id: 2 },
-      ],
-    });
-    for (let i = 1; i <= 6; i++) {
+      // 2-finger drag + spread -> pans and zooms
       await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
+        type: 'touchStart',
         touchPoints: [
-          { x: midX - 40 + i * 6 - i * 4, y: midY + i * 4, id: 1 },
-          { x: midX + 40 + i * 6 + i * 4, y: midY + i * 4, id: 2 },
+          { x: midX - 40, y: midY, id: 1 },
+          { x: midX + 40, y: midY, id: 2 },
         ],
       });
+      for (let i = 1; i <= 6; i++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [
+            { x: midX - 40 + i * 6 - i * 4, y: midY + i * 4, id: 1 },
+            { x: midX + 40 + i * 6 + i * 4, y: midY + i * 4, id: 2 },
+          ],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const afterTwoFinger = await getDemoState<{ tx: number; zoom: number }>(page);
+      expect(afterTwoFinger.tx).toBeGreaterThan(15);
+      expect(afterTwoFinger.zoom).toBeGreaterThan(1.2);
     }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    const afterTwoFinger = await getDemoState<{ tx: number; zoom: number }>(page);
-    expect(afterTwoFinger.tx).toBeGreaterThan(15);
-    expect(afterTwoFinger.zoom).toBeGreaterThan(1.2);
     expect(errors).toEqual([]);
   });
 
@@ -577,7 +579,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(errors).toEqual([]);
   });
 
-  test('10 Audio Mixer: simultaneous 2-finger CDP touch moves two sibling faders independently and scrolls horizontally on mobile', async ({ page, context }) => {
+  test('10 Audio Mixer: simultaneous 2-finger CDP touch moves two sibling faders independently and scrolls horizontally on mobile', { tag: '@cdp' }, async ({ page, context }) => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/10-audio-mixer.html`);

@@ -28,5 +28,5 @@ jobs:
       - run: pnpm run build:site
       - run: pnpm run check:size
       - run: pnpm run test:package
-      - run: pnpm exec playwright install chromium
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
       - run: pnpm run test:e2e
