@@ -3991,6 +3991,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const opts = { passive: true, signal: releaseAc.signal };
           doc.addEventListener("pointerup", onRelease, opts);
           doc.addEventListener("pointercancel", onRelease, opts);
+          doc.addEventListener("dragend", clearYielded, opts);
           bindPageVisibilityCancel(doc, clearYielded, releaseAc.signal);
         }
       };
