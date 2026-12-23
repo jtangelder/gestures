@@ -11,8 +11,6 @@ on:
       - 'pnpm-lock.yaml'
       - 'vitest.ios.config.ts'
       - '.github/workflows/ios.yml'
-  schedule:
-    - cron: '30 4 * * *'
   workflow_dispatch:
     inputs:
       ios_fuzz_runs:
@@ -32,74 +30,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check-changes:
-    name: Check for testable changes
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      should_run: ${{ steps.detect.outputs.should_run }}
-
-    steps:
-      - name: Determine whether to run
-        id: detect
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ github.event_name }}
-          REPO: ${{ github.repository }}
-          BRANCH: ${{ github.ref_name }}
-          HEAD_SHA: ${{ github.sha }}
-          WORKFLOW_FILE: ios.yml
-        run: |
-          node -e '
-            const { execFileSync } = require("node:child_process");
-            const fs = require("node:fs");
-            const out = (val, reason) => {
-              console.log(`should_run=${val} (${reason})`);
-              fs.appendFileSync(process.env.GITHUB_OUTPUT, `should_run=${val}\n`);
-            };
-            if (process.env.EVENT_NAME !== "schedule") {
-              out("true", `event=${process.env.EVENT_NAME}`);
-              process.exit(0);
-            }
-            const relevant = (file) =>
-              file.startsWith("packages/") ||
-              file.startsWith("tests/ios/") ||
-              file.startsWith("tests/harness/") ||
-              file.startsWith("tests/fuzz/") ||
-              file === "package.json" ||
-              file === "pnpm-lock.yaml" ||
-              file === "vitest.ios.config.ts" ||
-              file === `.github/workflows/${process.env.WORKFLOW_FILE}`;
-            try {
-              const runsRaw = execFileSync("gh", [
-                "api",
-                `repos/${process.env.REPO}/actions/workflows/${process.env.WORKFLOW_FILE}/runs?branch=${encodeURIComponent(process.env.BRANCH)}&status=success&per_page=1`,
-              ], { encoding: "utf8" });
-              const lastSha = JSON.parse(runsRaw).workflow_runs?.[0]?.head_sha;
-              if (!lastSha) { out("true", "no prior successful run"); process.exit(0); }
-              if (lastSha === process.env.HEAD_SHA) { out("false", "HEAD unchanged since last green run"); process.exit(0); }
-              const cmpRaw = execFileSync("gh", [
-                "api",
-                `repos/${process.env.REPO}/compare/${lastSha}...${process.env.HEAD_SHA}`,
-              ], { encoding: "utf8" });
-              const cmp = JSON.parse(cmpRaw);
-              if (cmp.status !== "ahead") { out("true", `compare status=${cmp.status}`); process.exit(0); }
-              const files = cmp.files ?? [];
-              if (files.length >= 300) { out("true", "compare file list truncated (>=300)"); process.exit(0); }
-              const hit = files.find((f) => relevant(f.filename));
-              out(hit ? "true" : "false", hit ? `changed: ${hit.filename}` : "only non-testable files changed");
-            } catch (err) {
-              out("true", `fail-open: ${err.message}`);
-            }
-          '
-
   ios-safari:
     name: Mobile Safari (iOS Simulator / Remote WebDriver)
-    needs: check-changes
-    if: needs.check-changes.outputs.should_run == 'true'
     runs-on: macos-15
     timeout-minutes: 35
     permissions:

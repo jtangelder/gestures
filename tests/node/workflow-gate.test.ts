@@ -92,85 +92,91 @@ esac
   }
 }
 
-describe('Nightly CI workflow check-changes gate (ios.yml & fuzz.yml)', () => {
-  for (const wf of ['ios.yml', 'fuzz.yml'] as const) {
-    const siblingWf = wf === 'ios.yml' ? 'fuzz.yml' : 'ios.yml';
-    const script = extractChangeGateScript(wf);
+describe('Nightly CI workflow check-changes gate (fuzz.yml) & ios.yml triggers', () => {
+  it('ios.yml: runs on pull_request and workflow_dispatch without a nightly schedule trigger', () => {
+    const iosYml = readFileSync(path.join(rootDir, '.github', 'workflows', 'ios.yml'), 'utf8');
+    expect(iosYml).toMatch(/^\s{2}pull_request:/m);
+    expect(iosYml).toMatch(/^\s{2}workflow_dispatch:/m);
+    expect(iosYml).not.toMatch(/^\s{2}schedule:/m);
+  });
 
-    it(`${wf}: gates schedule runs accurately and fails open on diverged, truncated, or failing API calls`, () => {
-      // Non-schedule events always run
-      expect(runGate(script, wf, 'workflow_dispatch', 'aaaa111').shouldRun).toBe('true');
-      expect(runGate(script, wf, 'pull_request', 'aaaa111').shouldRun).toBe('true');
+  const wf = 'fuzz.yml';
+  const siblingWf = 'ios.yml';
+  const script = extractChangeGateScript(wf);
 
-      // First run with no prior green run triggers
-      expect(runGate(script, wf, 'schedule', 'aaaa111', { runsResponse: { workflow_runs: [] } }).shouldRun).toBe('true');
+  it(`${wf}: gates schedule runs accurately and fails open on diverged, truncated, or failing API calls`, () => {
+    // Non-schedule events always run
+    expect(runGate(script, wf, 'workflow_dispatch', 'aaaa111').shouldRun).toBe('true');
+    expect(runGate(script, wf, 'pull_request', 'aaaa111').shouldRun).toBe('true');
 
-      // Identical HEAD SHA skips
+    // First run with no prior green run triggers
+    expect(runGate(script, wf, 'schedule', 'aaaa111', { runsResponse: { workflow_runs: [] } }).shouldRun).toBe('true');
+
+    // Identical HEAD SHA skips
+    expect(
+      runGate(script, wf, 'schedule', 'aaaa111', {
+        runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
+      }).shouldRun,
+    ).toBe('false');
+
+    // Docs-only & sibling-workflow-only changes skip
+    expect(
+      runGate(script, wf, 'schedule', 'bbbb222', {
+        runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
+        compareResponse: {
+          status: 'ahead',
+          files: [
+            { filename: 'README.md' },
+            { filename: 'docs/GLOSSARY.md' },
+            { filename: `.github/workflows/${siblingWf}` },
+          ],
+        },
+      }).shouldRun,
+    ).toBe('false');
+
+    // Relevant package/test/config/workflow edits trigger
+    for (const changedFile of [
+      'packages/core/src/session.ts',
+      'tests/fuzz/oracle.ts',
+      'tests/harness/trace-ir.ts',
+      'package.json',
+      'pnpm-lock.yaml',
+      `.github/workflows/${wf}`,
+    ]) {
       expect(
-        runGate(script, wf, 'schedule', 'aaaa111', {
+        runGate(script, wf, 'schedule', 'cccc333', {
           runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
-        }).shouldRun,
-      ).toBe('false');
-
-      // Docs-only & sibling-workflow-only changes skip
-      expect(
-        runGate(script, wf, 'schedule', 'bbbb222', {
-          runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
-          compareResponse: {
-            status: 'ahead',
-            files: [
-              { filename: 'README.md' },
-              { filename: 'docs/GLOSSARY.md' },
-              { filename: `.github/workflows/${siblingWf}` },
-            ],
-          },
-        }).shouldRun,
-      ).toBe('false');
-
-      // Relevant package/test/config/workflow edits trigger
-      for (const changedFile of [
-        'packages/core/src/session.ts',
-        'tests/fuzz/oracle.ts',
-        'tests/harness/trace-ir.ts',
-        'package.json',
-        'pnpm-lock.yaml',
-        `.github/workflows/${wf}`,
-      ]) {
-        expect(
-          runGate(script, wf, 'schedule', 'cccc333', {
-            runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
-            compareResponse: { status: 'ahead', files: [{ filename: changedFile }] },
-          }).shouldRun,
-        ).toBe('true');
-      }
-
-      // Diverged history (force-push/rebase) fails open
-      expect(
-        runGate(script, wf, 'schedule', 'dddd444', {
-          runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
-          compareResponse: { status: 'diverged', files: [{ filename: 'README.md' }] },
+          compareResponse: { status: 'ahead', files: [{ filename: changedFile }] },
         }).shouldRun,
       ).toBe('true');
+    }
 
-      // Truncated compare list (>= 300 files) fails open
-      expect(
-        runGate(script, wf, 'schedule', 'eeee555', {
-          runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
-          compareResponse: {
-            status: 'ahead',
-            files: Array.from({ length: 300 }, (_, i) => ({ filename: `docs/page-${i}.md` })),
-          },
-        }).shouldRun,
-      ).toBe('true');
+    // Diverged history (force-push/rebase) fails open
+    expect(
+      runGate(script, wf, 'schedule', 'dddd444', {
+        runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
+        compareResponse: { status: 'diverged', files: [{ filename: 'README.md' }] },
+      }).shouldRun,
+    ).toBe('true');
 
-      // GitHub API failures fail open
-      expect(runGate(script, wf, 'schedule', 'ffff666', { runsExitCode: 1 }).shouldRun).toBe('true');
-      expect(
-        runGate(script, wf, 'schedule', 'ffff666', {
-          runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
-          compareExitCode: 1,
-        }).shouldRun,
-      ).toBe('true');
-    });
-  }
+    // Truncated compare list (>= 300 files) fails open
+    expect(
+      runGate(script, wf, 'schedule', 'eeee555', {
+        runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
+        compareResponse: {
+          status: 'ahead',
+          files: Array.from({ length: 300 }, (_, i) => ({ filename: `docs/page-${i}.md` })),
+        },
+      }).shouldRun,
+    ).toBe('true');
+
+    // GitHub API failures fail open
+    expect(runGate(script, wf, 'schedule', 'ffff666', { runsExitCode: 1 }).shouldRun).toBe('true');
+    expect(
+      runGate(script, wf, 'schedule', 'ffff666', {
+        runsResponse: { workflow_runs: [{ head_sha: 'aaaa111' }] },
+        compareExitCode: 1,
+      }).shouldRun,
+    ).toBe('true');
+  });
 });
