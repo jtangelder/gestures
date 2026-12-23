@@ -1,6 +1,6 @@
 {
   "name": "@gestures/react",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "React adapter for @gestures: useSurface / <GestureSurface> wrappers and @use-gesture-compatible hooks (useDrag, usePinch, useWheel, useMove, useHover, useScroll, useGesture).",
   "author": "J. Tangelder",
   "license": "MIT",

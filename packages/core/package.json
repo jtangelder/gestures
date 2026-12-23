@@ -1,6 +1,6 @@
 {
   "name": "@gestures/core",
-  "version": "0.1.0",
+  "version": "0.0.1",
   "description": "Pure ES2022, zero-DOM gesture microkernel with deterministic FSM, declarative DAG algebra, velocity engine, and Procrustes geometry.",
   "author": "J. Tangelder",
   "license": "MIT",
