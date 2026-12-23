@@ -163,7 +163,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        if: (inputs.dry_run != true) && (inputs.create_github_release != false)
+        if: github.event_name != 'workflow_dispatch' || (inputs.dry_run != true && inputs.create_github_release != false)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ needs.verify.outputs.version }}
