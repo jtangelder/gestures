@@ -863,7 +863,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     expect(listeners.has('(-webkit-device-pixel-ratio: 1)')).toBe(true);
     stop();
 
-    // Ink minor: re-attaching after detachment where navigator.ink is unavailable clears stale presenter
+    // Re-attaching after detachment when navigator.ink is unavailable clears stale presenter
     const canvas = document.createElement('canvas');
     let inkAvailable = true;
     const fakePresenter = { updateInkTrailStartPoint: vi.fn() };

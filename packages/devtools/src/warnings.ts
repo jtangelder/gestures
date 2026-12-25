@@ -268,9 +268,12 @@ function auditViewportAndSelection(
       message: 'user-select: contain is unshipped across browsers; use selectionArbiterPlugin() instead.',
     });
   }
+  const hasRawStyleAttr = rawStyle !== (style?.cssText ?? '');
   if (
     (inlineSel === 'none' && inlineWebkitSel !== 'none') ||
-    (UNPREFIXED_USER_SELECT_NONE_RE.test(rawStyle) && !WEBKIT_USER_SELECT_NONE_RE.test(rawStyle))
+    (hasRawStyleAttr &&
+      UNPREFIXED_USER_SELECT_NONE_RE.test(rawStyle) &&
+      !WEBKIT_USER_SELECT_NONE_RE.test(rawStyle))
   ) {
     warnings.push({
       code: 'USER_SELECT_MISSING_WEBKIT_PREFIX',

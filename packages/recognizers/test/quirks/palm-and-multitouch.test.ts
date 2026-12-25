@@ -67,15 +67,24 @@ describe('Recognizer palm-rejection, multi-touch, and disambiguation quirks', ()
     const f2 = (x: number) => contact(2, 2, x, 0, 'touch', false);
 
     session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, changed: [f1(0)], active: [f1(0)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
-    session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, changed: [f1(30)], active: [f1(30)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, changed: [f1(60)], active: [f1(60)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
 
     const beforeAdd = deltas.length;
-    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 32, changed: [f2(230)], active: [f1(30), f2(230)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
-    expect(deltas.slice(beforeAdd).every((d) => Math.abs(d) < 1e-6)).toBe(true);
+    expect(beforeAdd).toBeGreaterThan(0);
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 32, changed: [f2(260)], active: [f1(60), f2(260)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(deltas.length).toBe(beforeAdd);
+    // Moving both fingers +10px must emit 10px delta (not jump by +100px from the 2nd finger's x=260)
+    session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 40, changed: [f1(70), f2(270)], active: [f1(70), f2(270)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(deltas.length).toBe(beforeAdd + 1);
+    expect(deltas[deltas.length - 1]).toBeCloseTo(10, 5);
 
     const beforeLift = deltas.length;
-    session.dispatch({ kind: 'direct', phase: 'up', timeStamp: 48, changed: [f1(30)], active: [f2(230)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
-    expect(deltas.slice(beforeLift).every((d) => Math.abs(d) < 1e-6)).toBe(true);
+    session.dispatch({ kind: 'direct', phase: 'up', timeStamp: 48, changed: [f1(70)], active: [f2(270)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(deltas.length).toBe(beforeLift);
+    // Moving remaining finger +10px must emit 10px delta (not jump by +100px on finger 1 lift)
+    session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 56, changed: [f2(280)], active: [f2(280)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(deltas.length).toBe(beforeLift + 1);
+    expect(deltas[deltas.length - 1]).toBeCloseTo(10, 5);
 
     session.dispose();
   });

@@ -680,6 +680,23 @@ describe('@gestures/devtools', () => {
       getPropSpy.mockRestore();
       el.remove();
     }
+
+    // Blink/Gecko canonicalized style attribute (getAttribute('style') === style.cssText) after setting both properties must not false-positive
+    const managed = document.createElement('div');
+    managed.setAttribute('style', 'user-select: none;');
+    document.body.appendChild(managed);
+    const cssTextSpy = vi.spyOn(managed.style, 'cssText', 'get').mockReturnValue('user-select: none;');
+    const propSpy = vi.spyOn(managed.style, 'getPropertyValue').mockImplementation((prop) => {
+      if (prop === 'user-select' || prop === '-webkit-user-select') return 'none';
+      return '';
+    });
+    try {
+      expect(auditSurface(managed).some((w) => w.code === 'USER_SELECT_MISSING_WEBKIT_PREFIX')).toBe(false);
+    } finally {
+      cssTextSpy.mockRestore();
+      propSpy.mockRestore();
+      managed.remove();
+    }
   });
 
   it('replayTrace honors flushMs via clock.set() when ReplayClock omits optional advance()', () => {
