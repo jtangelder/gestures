@@ -326,38 +326,38 @@ export class GestureSession {
     const prevCommitted = this.#frameCommitted;
     this.#semanticDispatch = isSemantic;
     this.#frameCommitted = false;
+    this.#dispatchDepth++;
 
     try {
-      this.#runReentrantSafe(() => {
-        for (let slot = 0; slot < this.#leaves.length; slot++) {
-          const currentState = this.#states[slot];
-          if (
-            this.#generation !== generation ||
-            !this.#isSlotEnabled(slot) ||
-            (!isSemantic && !unlockedBefore[slot]) ||
-            isDone(currentState) ||
-            hasEnded(this.#deferredQueues[slot]) ||
-            (!isLive(currentState) && this.#isPeerBlocked(slot, contactCount, isWinning))
-          ) {
-            continue;
-          }
-          const recognizer = this.#leaves[slot] as Recognizer<unknown>;
-          const result = recognizer.onFrame(frame, this.#contexts[slot] as RecognizerContext);
-          if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
-          // Do not taint an idle slot when an untrusted hover/custom frame leaves it idle
-          if (!frameTrusted && (currentState !== 'idle' || (result.state !== 'idle' && result.state !== 'unchanged'))) {
-            this.#untrusted[slot] = true;
-          }
-          this.#applyResult(
-            slot,
-            result,
-            frame.timeStamp,
-            !this.#untrusted[slot],
-            frameCancelReason,
-          );
+      for (let slot = 0; slot < this.#leaves.length; slot++) {
+        const currentState = this.#states[slot];
+        if (
+          this.#generation !== generation ||
+          !this.#isSlotEnabled(slot) ||
+          (!isSemantic && !unlockedBefore[slot]) ||
+          isDone(currentState) ||
+          hasEnded(this.#deferredQueues[slot]) ||
+          (!isLive(currentState) && this.#isPeerBlocked(slot, contactCount, isWinning))
+        ) {
+          continue;
         }
+        const recognizer = this.#leaves[slot] as Recognizer<unknown>;
+        const result = recognizer.onFrame(frame, this.#contexts[slot] as RecognizerContext);
+        if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
+        // Do not taint an idle slot when an untrusted hover/custom frame leaves it idle
+        if (!frameTrusted && (currentState !== 'idle' || (result.state !== 'idle' && result.state !== 'unchanged'))) {
+          this.#untrusted[slot] = true;
+        }
+        this.#applyResult(
+          slot,
+          result,
+          frame.timeStamp,
+          !this.#untrusted[slot],
+          frameCancelReason,
+        );
+      }
 
-        if (this.#generation !== generation) return;
+      if (this.#generation === generation) {
         prevStates?.forEach((prev, slot) => {
           if (!isLive(prev) && isLive(this.#states[slot])) {
             this.#states[slot] = prev;
@@ -370,11 +370,12 @@ export class GestureSession {
         } else if (isEndPhase && this.#activeContacts.length === 0) {
           this.#maybeResetIdle();
         }
-      });
+      }
       return this.#frameCommitted;
     } finally {
       this.#semanticDispatch = prevSemantic;
       this.#frameCommitted = prevCommitted;
+      this.#exitDispatch();
     }
   }
 
@@ -414,14 +415,18 @@ export class GestureSession {
     return this.#lastTime;
   }
 
+  #exitDispatch(): void {
+    if (--this.#dispatchDepth === 0 && this.#pendingDispose && !this.#disposed) {
+      this.#stopAll('disposed', true);
+    }
+  }
+
   #runReentrantSafe(work: () => void): void {
     this.#dispatchDepth++;
     try {
       work();
     } finally {
-      if (--this.#dispatchDepth === 0 && this.#pendingDispose && !this.#disposed) {
-        this.#stopAll('disposed', true);
-      }
+      this.#exitDispatch();
     }
   }
 
