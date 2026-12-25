@@ -265,94 +265,99 @@ describe('AttachPlugins and hoverSensor', () => {
     document.body.appendChild(el);
 
     const origGcs = window.getComputedStyle;
-    window.getComputedStyle = vi.fn().mockReturnValue({
-      writingMode: 'vertical-rl',
-      direction: 'ltr',
-    });
-
-    let roCb: ResizeObserverCallback | null = null;
-    const disconnectSpy = vi.fn();
     const origRO = globalThis.ResizeObserver;
-    globalThis.ResizeObserver = class MockRO {
-      constructor(cb: ResizeObserverCallback) {
-        roCb = cb;
-      }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {
-        disconnectSpy();
-      }
-    } as unknown as typeof ResizeObserver;
+    let handle: ReturnType<typeof attach> | undefined;
+    try {
+      window.getComputedStyle = vi.fn().mockReturnValue({
+        writingMode: 'vertical-rl',
+        direction: 'ltr',
+      });
 
-    const invalidateSpy = vi.fn();
-    const syncSpy = vi.fn();
-    const projector: CoordinateProjector = {
-      projectPoint: (x, y) => ({ x, y }),
-      projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
-      invalidate: invalidateSpy,
-      sync: syncSpy,
-    };
+      let roCb: ResizeObserverCallback | null = null;
+      const disconnectSpy = vi.fn();
+      globalThis.ResizeObserver = class MockRO {
+        constructor(cb: ResizeObserverCallback) {
+          roCb = cb;
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {
+          disconnectSpy();
+        }
+      } as unknown as typeof ResizeObserver;
 
-    const seenSizes: Array<[number, number]> = [];
-    const inlineDeltas: number[] = [];
-    const sizeProbe = {
-      id: 'size-probe' as never,
-      kind: 'probe',
-      policy: {},
-      reset() {},
-      onCancel() {},
-      onFrame(_frame: InputFrame, ctx: { readonly metrics: { readonly width: number; readonly height: number } }) {
-        seenSizes.push([ctx.metrics.width, ctx.metrics.height]);
-        return { state: 'possible' as const };
-      },
-    };
-    const handle = attach(el, {
-      sensors: [pointerSensor()],
-      plugins: [viewportMetricsPlugin()],
-      projector,
-      gestures: [
-        sizeProbe,
-        pan({
-          axis: 'both',
-          slopPx: 5,
-          catchUpDistancePx: 0,
-          onChange: (p) => inlineDeltas.push(p.logical.inlineHandle),
-        }),
-      ],
-    });
+      const invalidateSpy = vi.fn();
+      const syncSpy = vi.fn();
+      const projector: CoordinateProjector = {
+        projectPoint: (x, y) => ({ x, y }),
+        projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
+        invalidate: invalidateSpy,
+        sync: syncSpy,
+      };
 
-    // ResizeObserver updates session dimensions and invalidates + syncs projector when idle
-    syncSpy.mockClear();
-    roCb?.(
-      [{ contentRect: { width: 320, height: 180 } } as ResizeObserverEntry],
-      {} as ResizeObserver,
-    );
-    handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: false });
-    expect(seenSizes.at(-1)).toEqual([320, 180]);
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
-    expect(syncSpy).toHaveBeenCalledTimes(1);
+      const seenSizes: Array<[number, number]> = [];
+      const inlineDeltas: number[] = [];
+      const sizeProbe = {
+        id: 'size-probe' as never,
+        kind: 'probe',
+        policy: {},
+        reset() {},
+        onCancel() {},
+        onFrame(_frame: InputFrame, ctx: { readonly metrics: { readonly width: number; readonly height: number } }) {
+          seenSizes.push([ctx.metrics.width, ctx.metrics.height]);
+          return { state: 'possible' as const };
+        },
+      };
+      handle = attach(el, {
+        sensors: [pointerSensor()],
+        plugins: [viewportMetricsPlugin()],
+        projector,
+        gestures: [
+          sizeProbe,
+          pan({
+            axis: 'both',
+            slopPx: 5,
+            catchUpDistancePx: 0,
+            onChange: (p) => inlineDeltas.push(p.logical.inlineHandle),
+          }),
+        ],
+      });
 
-    // Hot scroll ticks ONLY call cheap invalidate() (zero sync() layout reads); scrollend syncs once idle
-    syncSpy.mockClear();
-    invalidateSpy.mockClear();
-    document.dispatchEvent(new Event('scroll'));
-    expect(invalidateSpy).toHaveBeenCalledTimes(1);
-    expect(syncSpy).not.toHaveBeenCalled();
-    document.dispatchEvent(new Event('scrollend'));
-    expect(syncSpy).toHaveBeenCalledTimes(1);
+      // ResizeObserver updates session dimensions and invalidates + syncs projector when idle
+      syncSpy.mockClear();
+      roCb?.(
+        [{ contentRect: { width: 320, height: 180 } } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+      handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: false });
+      expect(seenSizes.at(-1)).toEqual([320, 180]);
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+      expect(syncSpy).toHaveBeenCalledTimes(1);
 
-    // Under vertical-rl, downward physical Y maps to positive logical inline delta
-    el.dispatchEvent(pe('pointerdown', 0, 0, 0));
-    document.dispatchEvent(pe('pointermove', 0, 20, 16));
-    document.dispatchEvent(pe('pointermove', 0, 45, 32));
-    document.dispatchEvent(pe('pointerup', 0, 45, 48));
-    expect(inlineDeltas.some((d) => d > 0)).toBe(true);
+      // Hot scroll ticks ONLY call cheap invalidate() (zero sync() layout reads); scrollend syncs once idle
+      syncSpy.mockClear();
+      invalidateSpy.mockClear();
+      document.dispatchEvent(new Event('scroll'));
+      expect(invalidateSpy).toHaveBeenCalledTimes(1);
+      expect(syncSpy).not.toHaveBeenCalled();
+      document.dispatchEvent(new Event('scrollend'));
+      expect(syncSpy).toHaveBeenCalledTimes(1);
 
-    handle.dispose();
-    expect(disconnectSpy).toHaveBeenCalledTimes(1);
-    globalThis.ResizeObserver = origRO;
-    window.getComputedStyle = origGcs;
-    el.remove();
+      // Under vertical-rl, downward physical Y maps to positive logical inline delta
+      el.dispatchEvent(pe('pointerdown', 0, 0, 0));
+      document.dispatchEvent(pe('pointermove', 0, 20, 16));
+      document.dispatchEvent(pe('pointermove', 0, 45, 32));
+      document.dispatchEvent(pe('pointerup', 0, 45, 48));
+      expect(inlineDeltas.some((d) => d > 0)).toBe(true);
+
+      handle.dispose();
+      expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      handle?.dispose();
+      globalThis.ResizeObserver = origRO;
+      window.getComputedStyle = origGcs;
+      el.remove();
+    }
   });
 
   it('inputGuardsPlugin blocks IME composition, ignores <details> toggle, and cancels on dialog/popover toggle, fullscreenchange, and unprevented dragstart', () => {

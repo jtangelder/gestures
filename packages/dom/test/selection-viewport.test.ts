@@ -98,21 +98,23 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
         throw new DOMException('cross-document node', 'WrongDocumentError');
       },
     };
-    document.getSelection = (() => ({
-      isCollapsed: false,
-      anchorNode: child,
-      focusNode: child,
-      rangeCount: 1,
-      getRangeAt: () => fakeRange,
-    })) as unknown as typeof document.getSelection;
+    try {
+      document.getSelection = (() => ({
+        isCollapsed: false,
+        anchorNode: child,
+        focusNode: child,
+        rangeCount: 1,
+        getRangeAt: () => fakeRange,
+      })) as unknown as typeof document.getSelection;
 
-    expect(() => {
-      document.dispatchEvent(new Event('selectionchange'));
-    }).not.toThrow();
-
-    document.getSelection = origGetSel;
-    handle.dispose();
-    target.remove();
+      expect(() => {
+        document.dispatchEvent(new Event('selectionchange'));
+      }).not.toThrow();
+    } finally {
+      document.getSelection = origGetSel;
+      handle.dispose();
+      target.remove();
+    }
   });
 
   it('SurfacePolicy: RootSelectionLock (-webkit-user-select + selectstart), keyboard contextmenu, pen contextmenu, dblclick, middle-click, side buttons, selectionYielded dragstart', () => {
@@ -265,30 +267,33 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     let boundToWindow = false;
     const origRaf = window.requestAnimationFrame;
     const origCaf = window.cancelAnimationFrame;
-    window.requestAnimationFrame = function (this: unknown, cb: FrameRequestCallback) {
-      boundToWindow = Object.is(this, window);
-      cb(16);
-      return 42;
-    };
-    window.cancelAnimationFrame = vi.fn();
+    let handle: ReturnType<typeof attach> | undefined;
+    try {
+      window.requestAnimationFrame = function (this: unknown, cb: FrameRequestCallback) {
+        boundToWindow = Object.is(this, window);
+        cb(16);
+        return 42;
+      };
+      window.cancelAnimationFrame = vi.fn();
 
-    const moves: number[] = [];
-    const handle = attach(el, {
-      sensors: [pointerSensor()],
-      plugins: [rafSchedulePlugin()],
-      gestures: pan({ axis: 'both', slopPx: 0, onChange: (p) => moves.push(p.deltaX) }),
-    });
+      const moves: number[] = [];
+      handle = attach(el, {
+        sensors: [pointerSensor()],
+        plugins: [rafSchedulePlugin()],
+        gestures: pan({ axis: 'both', slopPx: 0, onChange: (p) => moves.push(p.deltaX) }),
+      });
 
-    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 20 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 1, timeStamp: 30 }));
-    expect(boundToWindow).toBe(true);
-    expect(moves.length).toBeGreaterThan(0);
-
-    handle.dispose();
-    window.requestAnimationFrame = origRaf;
-    window.cancelAnimationFrame = origCaf;
-    el.remove();
+      el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 20 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 25, clientY: 0, buttons: 1, timeStamp: 30 }));
+      expect(boundToWindow).toBe(true);
+      expect(moves.length).toBeGreaterThan(0);
+    } finally {
+      handle?.dispose();
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+      el.remove();
+    }
   });
 
   it('selection.ts: selectionArbiterPlugin prioritizes handleSelector over nearby selection, uses 2px mouse vs 44px touch handle zone, & yields on Shift+Click', () => {
@@ -1101,46 +1106,49 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     const rafQueue: FrameRequestCallback[] = [];
     const origRaf = window.requestAnimationFrame;
     const origCancelRaf = window.cancelAnimationFrame;
-    window.requestAnimationFrame = (cb) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
-    };
-    window.cancelAnimationFrame = () => {};
+    let h: ReturnType<typeof attach> | undefined;
+    try {
+      window.requestAnimationFrame = (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      };
+      window.cancelAnimationFrame = () => {};
 
-    const events: string[] = [];
-    const changes: PanPayload[] = [];
-    const h = attach(el, {
-      sensors: [pointerSensor()],
-      plugins: [rafSchedulePlugin()],
-      gestures: pan({
-        axis: 'both',
-        slopPx: 0,
-        catchUpDistancePx: 0,
-        onStart: (p) => events.push(`start:${p.deltaX}`),
-        onChange: (p) => {
-          events.push(`change:${p.deltaX}`);
-          changes.push(p);
-        },
-        onEnd: () => events.push('end'),
-      }),
-    });
+      const events: string[] = [];
+      const changes: PanPayload[] = [];
+      h = attach(el, {
+        sensors: [pointerSensor()],
+        plugins: [rafSchedulePlugin()],
+        gestures: pan({
+          axis: 'both',
+          slopPx: 0,
+          catchUpDistancePx: 0,
+          onStart: (p) => events.push(`start:${p.deltaX}`),
+          onChange: (p) => {
+            events.push(`change:${p.deltaX}`);
+            changes.push(p);
+          },
+          onEnd: () => events.push('end'),
+        }),
+      });
 
-    el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 0 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 4 }));
-    // Two moves before rAF fires: +5 then +7 -> accumulated deltaX and logical.inlineHandle must be 12
-    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 15, clientY: 0, buttons: 1, timeStamp: 8 }));
-    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 1, timeStamp: 12 }));
-    // Lifting before rAF must flush pending change before onEnd
-    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 0, timeStamp: 16 }));
-    expect(changes.at(-1)?.deltaX).toBeCloseTo(12, 4);
-    expect(changes.at(-1)?.logical.inlineHandle).toBeCloseTo(12, 4);
-    expect(changes.at(-1)?.logical.inlineAdvance).toBeCloseTo(-12, 4);
-    expect(events).toEqual(['start:10', 'change:10', 'change:12', 'end']);
-
-    h.dispose();
-    window.requestAnimationFrame = origRaf;
-    window.cancelAnimationFrame = origCancelRaf;
-    el.remove();
+      el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 0 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 4 }));
+      // Two moves before rAF fires: +5 then +7 -> accumulated deltaX and logical.inlineHandle must be 12
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 15, clientY: 0, buttons: 1, timeStamp: 8 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 1, timeStamp: 12 }));
+      // Lifting before rAF must flush pending change before onEnd
+      document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 0, timeStamp: 16 }));
+      expect(changes.at(-1)?.deltaX).toBeCloseTo(12, 4);
+      expect(changes.at(-1)?.logical.inlineHandle).toBeCloseTo(12, 4);
+      expect(changes.at(-1)?.logical.inlineAdvance).toBeCloseTo(-12, 4);
+      expect(events).toEqual(['start:10', 'change:10', 'change:12', 'end']);
+    } finally {
+      h?.dispose();
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+      el.remove();
+    }
 
     // Policy: editable element (<input>) must not get touch-action narrowed, and contenteditable="false" IS not editable
     const input = document.createElement('input');
