@@ -141,42 +141,179 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     }
   };
 
-  const makePayload = (
-    phys: PhysicalEdgeSide,
-    ctx: RecognizerContext,
-    x: number,
-    y: number,
-    dx: number,
-    dy: number,
-    t: number,
-    trusted: boolean,
-  ): EdgePayload => {
-    const tx = x - originX;
-    const ty = y - originY;
-    const span = phys === 'left' || phys === 'right' ? Math.max(1, ctx.metrics.width) : Math.max(1, ctx.metrics.height);
-    const v = vel.compute(t, deviceKind === 'mouse');
+  const makePayload = (p: {
+    readonly phys: PhysicalEdgeSide;
+    readonly ctx: RecognizerContext;
+    readonly x: number;
+    readonly y: number;
+    readonly dx: number;
+    readonly dy: number;
+    readonly timeStamp: number;
+    readonly trusted: boolean;
+  }): EdgePayload => {
+    const tx = p.x - originX;
+    const ty = p.y - originY;
+    const span = p.phys === 'left' || p.phys === 'right' ? Math.max(1, p.ctx.metrics.width) : Math.max(1, p.ctx.metrics.height);
+    const v = vel.compute(p.timeStamp, deviceKind === 'mouse');
     return {
       edge: cfg.edge,
-      resolvedEdge: phys,
-      x,
-      y,
-      deltaX: dx,
-      deltaY: dy,
+      resolvedEdge: p.phys,
+      x: p.x,
+      y: p.y,
+      deltaX: p.dx,
+      deltaY: p.dy,
       totalX: tx,
       totalY: ty,
-      progress: Math.max(0, Math.min(1, inwardDelta(phys, tx, ty) / span)),
+      progress: Math.max(0, Math.min(1, inwardDelta(p.phys, tx, ty) / span)),
       vx: v.vx,
       vy: v.vy,
       speed: v.speed,
-      logical: ctx.projectLogical(dx, dy),
+      logical: p.ctx.projectLogical(p.dx, p.dy),
       deviceKind,
       modifiers,
-      timeStamp: t,
-      isTrusted: trusted,
+      timeStamp: p.timeStamp,
+      isTrusted: p.trusted,
     };
   };
 
   const holdState = (): RecognizerResult<EdgePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
+
+  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
+
+  const onSemanticEdge = (
+    frame: Extract<InputFrame, { kind: 'semantic' }>,
+    ctx: RecognizerContext,
+    phys: PhysicalEdgeSide,
+  ): RecognizerResult<EdgePayload> => {
+    if (frame.action !== 'nudge' || cfg.acceptSemantic === false) return holdState();
+    const inward = inwardDelta(phys, frame.deltaX, frame.deltaY);
+    if (inward <= 0 && frame.boundary === undefined) return holdState();
+
+    const span = phys === 'left' || phys === 'right' ? Math.max(1, ctx.metrics.width) : Math.max(1, ctx.metrics.height);
+    let progress: number;
+    if (frame.boundary === 'max') progress = 1;
+    else if (frame.boundary === 'min') progress = 0;
+    else progress = Math.max(0, Math.min(1, inward / span));
+
+    return {
+      state: 'changed',
+      payload: {
+        edge: cfg.edge,
+        resolvedEdge: phys,
+        x: 0,
+        y: 0,
+        deltaX: frame.deltaX,
+        deltaY: frame.deltaY,
+        totalX: frame.deltaX,
+        totalY: frame.deltaY,
+        progress,
+        vx: 0,
+        vy: 0,
+        speed: 0,
+        logical: ctx.projectLogical(frame.deltaX, frame.deltaY),
+        deviceKind: 'semantic',
+        modifiers: 0,
+        ...(frame.boundary !== undefined ? { boundary: frame.boundary } : {}),
+        timeStamp: frame.timeStamp,
+        isTrusted: frame.isTrusted,
+      },
+    };
+  };
+
+  const onDown = (frame: DirectFrame, ctx: RecognizerContext): RecognizerResult<EdgePayload> => {
+    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+      if (phase === 'active') return { state: 'unchanged' };
+      reset();
+      return { state: 'failed' };
+    }
+    if (frame.active.length !== 1 || phase === 'active') return cancelOrFail();
+    const pt = frame.active[0];
+    const downPhys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
+    if (!pt || !inZone(pt.x, pt.y, downPhys, ctx)) {
+      reset();
+      return { state: 'failed' };
+    }
+    modifiers = frame.modifiers;
+    trackedEpoch = pt.epoch;
+    activePhys = downPhys;
+    phase = 'possible';
+    startX = originX = lastX = pt.x;
+    startY = originY = lastY = pt.y;
+    deviceKind = pt.deviceKind;
+    streamTrusted = isDirectFrameTrusted(frame);
+    vel.reset();
+    vel.addSample(frame.timeStamp, pt.x, pt.y);
+    return { state: 'possible' };
+  };
+
+  const onMove = (frame: DirectFrame, ctx: RecognizerContext, phys: PhysicalEdgeSide): RecognizerResult<EdgePayload> => {
+    if (phase === 'idle') return { state: 'idle' };
+    const pt = frame.active.find((c) => c.epoch === trackedEpoch);
+    if (!pt || (phase === 'possible' && frame.active.length !== 1)) return cancelOrFail();
+    if (frame.changed.every((c) => c.epoch !== trackedEpoch)) return holdState();
+
+    modifiers = frame.modifiers;
+    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+    feedVelocity(vel, frame, pt.x, pt.y);
+    const dx = pt.x - lastX;
+    const dy = pt.y - lastY;
+    const tx = pt.x - startX;
+    const ty = pt.y - startY;
+
+    if (phase === 'possible') {
+      const slop = defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
+      const dist = Math.hypot(tx, ty);
+      if (dist === 0 || dist < slop) return { state: 'possible' };
+      const inward = inwardDelta(phys, tx, ty);
+      const perp = phys === 'left' || phys === 'right' ? Math.abs(ty) : Math.abs(tx);
+      if (inward <= 0 || perp > inward) {
+        reset();
+        return { state: 'failed' };
+      }
+      const ratio = dist > 0 ? slop / dist : 0;
+      originX = startX + tx * ratio;
+      originY = startY + ty * ratio;
+      phase = 'active';
+      ctx.requestCapture(pt.epoch);
+      lastX = pt.x;
+      lastY = pt.y;
+      return {
+        state: 'began',
+        payload: makePayload({
+          phys,
+          ctx,
+          x: pt.x,
+          y: pt.y,
+          dx: pt.x - originX,
+          dy: pt.y - originY,
+          timeStamp: frame.timeStamp,
+          trusted: streamTrusted,
+        }),
+      };
+    }
+
+    lastX = pt.x;
+    lastY = pt.y;
+    return {
+      state: 'changed',
+      payload: makePayload({ phys, ctx, x: pt.x, y: pt.y, dx, dy, timeStamp: frame.timeStamp, trusted: streamTrusted }),
+    };
+  };
+
+  const onUp = (frame: DirectFrame, ctx: RecognizerContext, phys: PhysicalEdgeSide): RecognizerResult<EdgePayload> => {
+    if (phase === 'idle') return { state: 'idle' };
+    if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
+    if (phase === 'active') {
+      modifiers = frame.modifiers;
+      const trusted = streamTrusted && isDirectFrameTrusted(frame);
+      vel.endSample(frame.timeStamp, deviceKind === 'mouse');
+      const payload = makePayload({ phys, ctx, x: lastX, y: lastY, dx: 0, dy: 0, timeStamp: frame.timeStamp, trusted });
+      reset();
+      return { state: 'ended', payload };
+    }
+    reset();
+    return { state: 'failed' };
+  };
 
   return {
     id,
@@ -223,127 +360,16 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
       }
       const phys = activePhys ?? resolvePhysicalEdge(cfg.edge, ctx.metrics);
 
-      if (frame.kind === 'semantic') {
-        if (frame.action === 'nudge' && cfg.acceptSemantic !== false) {
-          const inward = inwardDelta(phys, frame.deltaX, frame.deltaY);
-          if (inward > 0 || frame.boundary !== undefined) {
-            const span = phys === 'left' || phys === 'right' ? Math.max(1, ctx.metrics.width) : Math.max(1, ctx.metrics.height);
-            return {
-              state: 'changed',
-              payload: {
-                edge: cfg.edge,
-                resolvedEdge: phys,
-                x: 0,
-                y: 0,
-                deltaX: frame.deltaX,
-                deltaY: frame.deltaY,
-                totalX: frame.deltaX,
-                totalY: frame.deltaY,
-                progress: frame.boundary === 'max' ? 1 : frame.boundary === 'min' ? 0 : Math.max(0, Math.min(1, inward / span)),
-                vx: 0,
-                vy: 0,
-                speed: 0,
-                logical: ctx.projectLogical(frame.deltaX, frame.deltaY),
-                deviceKind: 'semantic',
-                modifiers: 0,
-                ...(frame.boundary !== undefined ? { boundary: frame.boundary } : {}),
-                timeStamp: frame.timeStamp,
-                isTrusted: frame.isTrusted,
-              },
-            };
-          }
-        }
-        return holdState();
-      }
-
+      if (frame.kind === 'semantic') return onSemanticEdge(frame, ctx, phys);
       if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
-
-      if (frame.phase === 'down') {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          if (phase === 'active') return { state: 'unchanged' };
-          reset();
-          return { state: 'failed' };
-        }
-        if (frame.active.length !== 1 || phase === 'active') return cancelOrFail();
-        const pt = frame.active[0];
-        const downPhys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
-        if (!pt || !inZone(pt.x, pt.y, downPhys, ctx)) {
-          reset();
-          return { state: 'failed' };
-        }
-        modifiers = frame.modifiers;
-        trackedEpoch = pt.epoch;
-        activePhys = downPhys;
-        phase = 'possible';
-        startX = originX = lastX = pt.x;
-        startY = originY = lastY = pt.y;
-        deviceKind = pt.deviceKind;
-        streamTrusted = isDirectFrameTrusted(frame);
-        vel.reset();
-        vel.addSample(frame.timeStamp, pt.x, pt.y);
-        return { state: 'possible' };
-      }
-
-      if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (phase === 'idle') return { state: 'idle' };
-        const pt = frame.active.find((c) => c.epoch === trackedEpoch);
-        if (!pt || (phase === 'possible' && frame.active.length !== 1)) return cancelOrFail();
-        if (frame.changed.every((c) => c.epoch !== trackedEpoch)) return holdState();
-        modifiers = frame.modifiers;
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        feedVelocity(vel, frame, pt.x, pt.y);
-        const dx = pt.x - lastX;
-        const dy = pt.y - lastY;
-        const tx = pt.x - startX;
-        const ty = pt.y - startY;
-        if (phase === 'possible') {
-          const slop = defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-          const dist = Math.hypot(tx, ty);
-          if (dist === 0 || dist < slop) return { state: 'possible' };
-          const inward = inwardDelta(phys, tx, ty);
-          const perp = phys === 'left' || phys === 'right' ? Math.abs(ty) : Math.abs(tx);
-          if (inward <= 0 || perp > inward) {
-            reset();
-            return { state: 'failed' };
-          }
-          const ratio = dist > 0 ? slop / dist : 0;
-          originX = startX + tx * ratio;
-          originY = startY + ty * ratio;
-          phase = 'active';
-          ctx.requestCapture(pt.epoch);
-          lastX = pt.x;
-          lastY = pt.y;
-          return {
-            state: 'began',
-            payload: makePayload(phys, ctx, pt.x, pt.y, pt.x - originX, pt.y - originY, frame.timeStamp, streamTrusted),
-          };
-        }
-        lastX = pt.x;
-        lastY = pt.y;
-        return { state: 'changed', payload: makePayload(phys, ctx, pt.x, pt.y, dx, dy, frame.timeStamp, streamTrusted) };
-      }
-
-      if (frame.phase === 'up') {
-        if (phase === 'idle') return { state: 'idle' };
-        if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
-        if (phase === 'active') {
-          modifiers = frame.modifiers;
-          const trusted = streamTrusted && isDirectFrameTrusted(frame);
-          vel.endSample(frame.timeStamp, deviceKind === 'mouse');
-          const payload = makePayload(phys, ctx, lastX, lastY, 0, 0, frame.timeStamp, trusted);
-          reset();
-          return { state: 'ended', payload };
-        }
-        reset();
-        return { state: 'failed' };
-      }
-
+      if (frame.phase === 'down') return onDown(frame, ctx);
+      if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, phys);
+      if (frame.phase === 'up') return onUp(frame, ctx, phys);
       if (frame.phase === 'cancel') {
         if (phase === 'idle') return { state: 'idle' };
         if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
         return cancelOrFail();
       }
-
       return holdState();
     },
     onCancel() {

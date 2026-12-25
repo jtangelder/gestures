@@ -119,6 +119,122 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
 
   const holdState = (): RecognizerResult<HoldPayload> => ({ state: held ? 'unchanged' : active ? 'possible' : 'idle' });
 
+  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
+
+  const hasTrackedContactEnded = (frame: DirectFrame): boolean => {
+    if (frame.changed.some((c) => trackedEpochs.has(c.epoch))) return true;
+    for (const epoch of trackedEpochs) {
+      if (!frame.active.some((c) => c.epoch === epoch)) return true;
+    }
+    return false;
+  };
+
+  const onDown = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number, hlDelay: number): RecognizerResult<HoldPayload> => {
+    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+      if (held) return { state: 'unchanged' };
+      abort(ctx, 'platform-cancel', false);
+      return { state: 'failed' };
+    }
+    if (frame.active.length > targetPtrs || held) {
+      const wasHeld = held;
+      abort(ctx, 'platform-cancel', wasHeld);
+      return { state: wasHeld ? 'cancelled' : 'failed' };
+    }
+    if (frame.active.length !== targetPtrs) {
+      modifiers = frame.modifiers;
+      return { state: 'possible' };
+    }
+
+    if (highlighted && !held) abort(ctx, 'platform-cancel', false);
+    modifiers = frame.modifiers;
+    const pos = centroidOf(frame.active);
+    const first = frame.active[0];
+    active = true;
+    highlighted = false;
+    held = false;
+    startTime = frame.timeStamp;
+    startX = curX = pos.x;
+    startY = curY = pos.y;
+    activePtrs = frame.active.length;
+    primaryEpoch = first?.epoch;
+    deviceKind = first?.deviceKind ?? 'touch';
+    trusted = isDirectFrameTrusted(frame);
+    origins.clear();
+    trackedEpochs.clear();
+    for (const c of frame.active) {
+      origins.set(c.epoch, [c.x, c.y]);
+      trackedEpochs.add(c.epoch);
+    }
+    clearTimers(ctx);
+    const delay = resolveDelay(deviceKind);
+    if (delay <= 0) {
+      held = true;
+      if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
+      return { state: 'began', payload: makePayload('held', frame.timeStamp) };
+    }
+    if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
+    holdTimer = ctx.scheduleTimer(delay);
+    return { state: 'possible' };
+  };
+
+  const onMove = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
+    if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
+    const tracked = frame.active.filter((c) => trackedEpochs.has(c.epoch));
+    if (tracked.length < targetPtrs || frame.changed.every((c) => !trackedEpochs.has(c.epoch))) {
+      return holdState();
+    }
+    modifiers = frame.modifiers;
+    const pos = centroidOf(tracked);
+    curX = pos.x;
+    curY = pos.y;
+    activePtrs = tracked.length;
+    trusted = trusted && isDirectFrameTrusted(frame);
+    const visualScale = Math.max(1, ctx.metrics.visualScale);
+    if (!held) {
+      const slop = defaultSlop(deviceKind, visualScale, cfg.slopPx);
+      if (Math.hypot(curX - startX, curY - startY) > slop || exceedsOriginLimit(origins, tracked, slop)) {
+        abort(ctx, 'platform-cancel', false);
+        return { state: 'failed' };
+      }
+      return { state: 'possible' };
+    }
+    if (cfg.allowableMovementPx !== undefined) {
+      const limit = cfg.allowableMovementPx / visualScale;
+      if (Math.hypot(curX - startX, curY - startY) > limit || exceedsOriginLimit(origins, tracked, limit)) {
+        clearTimers(ctx);
+        reset();
+        return { state: 'cancelled' };
+      }
+    }
+    return { state: 'changed', payload: makePayload('held', frame.timeStamp) };
+  };
+
+  const onUp = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
+    if (!active) {
+      if (frame.active.length === 0) return { state: 'failed' };
+      return { state: frame.active.length < targetPtrs ? 'possible' : 'idle' };
+    }
+    if (!hasTrackedContactEnded(frame)) return holdState();
+    trusted = trusted && isDirectFrameTrusted(frame);
+    if (held) {
+      modifiers = frame.modifiers;
+      clearTimers(ctx);
+      const payload = makePayload('held', frame.timeStamp);
+      reset();
+      return { state: 'ended', payload };
+    }
+    abort(ctx, 'platform-cancel', false);
+    return { state: 'failed' };
+  };
+
+  const onCancelFrame = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
+    if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'failed' };
+    if (!hasTrackedContactEnded(frame)) return holdState();
+    const wasHeld = held;
+    abort(ctx, frame.cancelReason ?? 'platform-cancel', wasHeld);
+    return { state: wasHeld ? 'cancelled' : 'failed' };
+  };
+
   return {
     id,
     explicitId,
@@ -145,116 +261,10 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const hlDelay = cfg.highlightDelayMs ?? 100;
 
-      if (frame.phase === 'down') {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          if (held) return { state: 'unchanged' };
-          abort(ctx, 'platform-cancel', false);
-          return { state: 'failed' };
-        }
-        if (frame.active.length > targetPtrs || held) {
-          const wasHeld = held;
-          abort(ctx, 'platform-cancel', wasHeld);
-          return { state: wasHeld ? 'cancelled' : 'failed' };
-        }
-        if (frame.active.length === targetPtrs) {
-          if (highlighted && !held) abort(ctx, 'platform-cancel', false);
-          modifiers = frame.modifiers;
-          const pos = centroidOf(frame.active);
-          const first = frame.active[0];
-          active = true;
-          highlighted = false;
-          held = false;
-          startTime = frame.timeStamp;
-          startX = curX = pos.x;
-          startY = curY = pos.y;
-          activePtrs = frame.active.length;
-          primaryEpoch = first?.epoch;
-          deviceKind = first?.deviceKind ?? 'touch';
-          trusted = isDirectFrameTrusted(frame);
-          origins.clear();
-          trackedEpochs.clear();
-          for (const c of frame.active) {
-            origins.set(c.epoch, [c.x, c.y]);
-            trackedEpochs.add(c.epoch);
-          }
-          clearTimers(ctx);
-          const delay = resolveDelay(deviceKind);
-          if (delay <= 0) {
-            held = true;
-            if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
-            return { state: 'began', payload: makePayload('held', frame.timeStamp) };
-          }
-          if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
-          holdTimer = ctx.scheduleTimer(delay);
-        } else {
-          modifiers = frame.modifiers;
-        }
-        return { state: 'possible' };
-      }
-
-      if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
-        const tracked = frame.active.filter((c) => trackedEpochs.has(c.epoch));
-        if (tracked.length < targetPtrs || frame.changed.every((c) => !trackedEpochs.has(c.epoch))) {
-          return holdState();
-        }
-        modifiers = frame.modifiers;
-        const pos = centroidOf(tracked);
-        curX = pos.x;
-        curY = pos.y;
-        activePtrs = tracked.length;
-        trusted = trusted && isDirectFrameTrusted(frame);
-        const visualScale = Math.max(1, ctx.metrics.visualScale);
-        if (!held) {
-          const slop = defaultSlop(deviceKind, visualScale, cfg.slopPx);
-          if (Math.hypot(curX - startX, curY - startY) > slop || exceedsOriginLimit(origins, tracked, slop)) {
-            abort(ctx, 'platform-cancel', false);
-            return { state: 'failed' };
-          }
-          return { state: 'possible' };
-        }
-        if (cfg.allowableMovementPx !== undefined) {
-          const limit = cfg.allowableMovementPx / visualScale;
-          if (Math.hypot(curX - startX, curY - startY) > limit || exceedsOriginLimit(origins, tracked, limit)) {
-            clearTimers(ctx);
-            reset();
-            return { state: 'cancelled' };
-          }
-        }
-        return { state: 'changed', payload: makePayload('held', frame.timeStamp) };
-      }
-
-      if (frame.phase === 'up') {
-        if (!active) {
-          return { state: frame.active.length === 0 ? 'failed' : frame.active.length < targetPtrs ? 'possible' : 'idle' };
-        }
-        const liftedTracked =
-          frame.changed.some((c) => trackedEpochs.has(c.epoch)) ||
-          [...trackedEpochs].some((e) => !frame.active.some((c) => c.epoch === e));
-        if (!liftedTracked) return holdState();
-        trusted = trusted && isDirectFrameTrusted(frame);
-        if (held) {
-          modifiers = frame.modifiers;
-          clearTimers(ctx);
-          const payload = makePayload('held', frame.timeStamp);
-          reset();
-          return { state: 'ended', payload };
-        }
-        abort(ctx, 'platform-cancel', false);
-        return { state: 'failed' };
-      }
-
-      if (frame.phase === 'cancel') {
-        if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'failed' };
-        const cancelledTracked =
-          frame.changed.some((c) => trackedEpochs.has(c.epoch)) ||
-          [...trackedEpochs].some((e) => !frame.active.some((c) => c.epoch === e));
-        if (!cancelledTracked) return holdState();
-        const wasHeld = held;
-        abort(ctx, frame.cancelReason ?? 'platform-cancel', wasHeld);
-        return { state: wasHeld ? 'cancelled' : 'failed' };
-      }
-
+      if (frame.phase === 'down') return onDown(frame, ctx, targetPtrs, hlDelay);
+      if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, targetPtrs);
+      if (frame.phase === 'up') return onUp(frame, ctx, targetPtrs);
+      if (frame.phase === 'cancel') return onCancelFrame(frame, ctx, targetPtrs);
       return holdState();
     },
     onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<HoldPayload> {

@@ -91,6 +91,199 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     state: stage === 'scaling' ? 'unchanged' : stage === 'idle' ? 'idle' : 'possible',
   });
 
+  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
+
+  const resolveMaxIti = (kind: typeof deviceKind) => cfg.maxIntervalMs ?? pickByDevice(kind, 500, 400, 300);
+
+  const onDown = (
+    frame: DirectFrame,
+    ctx: RecognizerContext,
+    maxTapDur: number,
+    scaleFactor: number,
+  ): RecognizerResult<QuickScalePayload> => {
+    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+      if (stage === 'scaling') return { state: 'unchanged' };
+      reset(ctx);
+      return { state: 'failed' };
+    }
+    if (frame.active.length > 1 || stage === 'scaling') {
+      const was = stage === 'scaling';
+      reset(ctx);
+      return { state: was ? 'cancelled' : 'failed' };
+    }
+    const pt = frame.active[0];
+    if (!pt) return { state: 'idle' };
+
+    // W2 stale-pointer recovery: fresh single-contact down replaces stale tap1-down/tap2-down state
+    if ((stage === 'tap1-down' || stage === 'tap2-down') && frame.active.length === frame.changed.length) {
+      reset(ctx);
+    }
+
+    if (stage === 'idle') {
+      stage = 'tap1-down';
+      trackedEpoch = pt.epoch;
+      downTime = frame.timeStamp;
+      focalX = pt.x;
+      focalY = pt.y;
+      deviceKind = pt.deviceKind;
+      streamTrusted = isDirectFrameTrusted(frame);
+      timer = ctx.scheduleTimer(maxTapDur);
+      return { state: 'possible' };
+    }
+
+    if (stage === 'await-tap2') {
+      const iti = frame.timeStamp - tap1UpTime;
+      const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
+      const maxIti = resolveMaxIti(deviceKind);
+      const interSlop = (cfg.interTapSlopPx ?? pickByDevice(deviceKind, 5, 14, 80)) / scaleFactor;
+      clearTimer(ctx);
+      if (
+        pt.deviceKind !== deviceKind ||
+        iti < minIti ||
+        iti > maxIti ||
+        Math.hypot(pt.x - focalX, pt.y - focalY) > interSlop
+      ) {
+        reset(ctx);
+        return { state: 'failed' };
+      }
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      stage = 'tap2-down';
+      trackedEpoch = pt.epoch;
+      focalX = dragStartX = pt.x;
+      focalY = dragStartY = dragOriginY = pt.y;
+      lastTotalY = 0;
+      lastScale = 1;
+      return { state: 'possible' };
+    }
+    return { state: 'possible' };
+  };
+
+  const emitScale = (
+    frame: DirectFrame,
+    ptY: number,
+    sens: number,
+    state: 'began' | 'changed',
+  ): RecognizerResult<QuickScalePayload> => {
+    const totalY = ptY - dragOriginY;
+    const deltaY = totalY - lastTotalY;
+    lastTotalY = totalY;
+    const rawExp = totalY * sens;
+    const clampedExp = Number.isFinite(rawExp) ? Math.max(-20, Math.min(20, rawExp)) : 0;
+    const scale = Math.exp(clampedExp);
+    const deltaScale = lastScale > 0 && Number.isFinite(scale) ? scale / lastScale : 1;
+    lastScale = scale;
+    return {
+      state,
+      payload: {
+        scale,
+        deltaScale,
+        focalX,
+        focalY,
+        deltaY,
+        totalY,
+        modifiers: frame.modifiers,
+        timeStamp: frame.timeStamp,
+        isTrusted: streamTrusted,
+      },
+    };
+  };
+
+  const onMove = (
+    frame: DirectFrame,
+    ctx: RecognizerContext,
+    scaleFactor: number,
+    dragSlop: number,
+    sens: number,
+  ): RecognizerResult<QuickScalePayload> => {
+    if (stage === 'idle' || stage === 'await-tap2') return holdState();
+    const pt = frame.active.find((c) => c.epoch === trackedEpoch);
+    if (!pt || frame.changed.every((c) => c.epoch !== trackedEpoch)) return holdState();
+    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+    if (stage === 'tap1-down') {
+      const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
+      if (Math.hypot(pt.x - focalX, pt.y - focalY) > slop) {
+        reset(ctx);
+        return { state: 'failed' };
+      }
+      return { state: 'possible' };
+    }
+
+    if (stage === 'tap2-down') {
+      const dx = pt.x - dragStartX;
+      const dy = pt.y - dragStartY;
+      const dist = Math.hypot(dx, dy);
+      if (dist === 0 || dist < dragSlop) return { state: 'possible' };
+      const maxAngle = cfg.maxAngleDeg ?? 45;
+      const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180);
+      if (Math.abs(dy) === 0 || Math.abs(dx) > Math.abs(dy) * tanCone) {
+        reset(ctx);
+        return { state: 'failed' };
+      }
+      dragOriginY = dragStartY + Math.sign(dy) * Math.min(Math.abs(dy), dragSlop);
+      stage = 'scaling';
+      ctx.requestCapture(pt.epoch);
+      return emitScale(frame, pt.y, sens, 'began');
+    }
+    return emitScale(frame, pt.y, sens, 'changed');
+  };
+
+  const onUp = (
+    frame: DirectFrame,
+    ctx: RecognizerContext,
+    maxTapDur: number,
+    scaleFactor: number,
+  ): RecognizerResult<QuickScalePayload> => {
+    if (stage === 'idle' || stage === 'await-tap2') return holdState();
+    if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
+    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+    if (stage === 'tap1-down') {
+      clearTimer(ctx);
+      const up = frame.changed.find((c) => c.epoch === trackedEpoch);
+      const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
+      if (
+        frame.timeStamp - downTime > maxTapDur ||
+        (up && Math.hypot(up.x - focalX, up.y - focalY) > slop)
+      ) {
+        reset(ctx);
+        return { state: 'failed' };
+      }
+      stage = 'await-tap2';
+      trackedEpoch = undefined;
+      tap1UpTime = frame.timeStamp;
+      timer = ctx.scheduleTimer(resolveMaxIti(deviceKind));
+      ctx.syncPolicy?.();
+      return { state: 'possible' };
+    }
+    if (stage === 'tap2-down') {
+      reset(ctx);
+      return { state: 'failed' };
+    }
+    const payload: QuickScalePayload = {
+      scale: lastScale,
+      deltaScale: 1,
+      focalX,
+      focalY,
+      deltaY: 0,
+      totalY: lastTotalY,
+      modifiers: frame.modifiers,
+      timeStamp: frame.timeStamp,
+      isTrusted: streamTrusted,
+    };
+    reset(ctx);
+    return { state: 'ended', payload };
+  };
+
+  const onCancelFrame = (frame: DirectFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> => {
+    if (stage === 'idle') return { state: 'idle' };
+    if (stage === 'await-tap2' && frame.active.length > 0) return { state: 'possible' };
+    if (stage !== 'await-tap2' && trackedEpoch !== undefined && frame.active.some((c) => c.epoch === trackedEpoch)) {
+      return holdState();
+    }
+    const was = stage === 'scaling';
+    reset(ctx);
+    return { state: was ? 'cancelled' : 'failed' };
+  };
+
   return {
     id,
     explicitId,
@@ -124,166 +317,11 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       const scaleFactor = Math.max(1, ctx.metrics.visualScale);
       const dragSlop = (cfg.dragSlopPx ?? 8) / scaleFactor;
       const sens = (cfg.sensitivity ?? 0.008) * (cfg.invertY ? -1 : 1);
-      const resolveMaxIti = (kind: typeof deviceKind) => cfg.maxIntervalMs ?? pickByDevice(kind, 500, 400, 300);
-      const resolveInterSlop = (kind: typeof deviceKind) =>
-        (cfg.interTapSlopPx ?? pickByDevice(kind, 5, 14, 80)) / scaleFactor;
 
-      if (frame.phase === 'down') {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          if (stage === 'scaling') return { state: 'unchanged' };
-          reset(ctx);
-          return { state: 'failed' };
-        }
-        if (frame.active.length > 1 || stage === 'scaling') {
-          const was = stage === 'scaling';
-          reset(ctx);
-          return { state: was ? 'cancelled' : 'failed' };
-        }
-        const pt = frame.active[0];
-        if (!pt) return { state: 'idle' };
-
-        // W2 stale-pointer recovery: fresh single-contact down replaces stale tap1-down/tap2-down state
-        if ((stage === 'tap1-down' || stage === 'tap2-down') && frame.active.length === frame.changed.length) {
-          reset(ctx);
-        }
-
-        if (stage === 'idle') {
-          stage = 'tap1-down';
-          trackedEpoch = pt.epoch;
-          downTime = frame.timeStamp;
-          focalX = pt.x;
-          focalY = pt.y;
-          deviceKind = pt.deviceKind;
-          streamTrusted = isDirectFrameTrusted(frame);
-          timer = ctx.scheduleTimer(maxTapDur);
-          return { state: 'possible' };
-        }
-        if (stage === 'await-tap2') {
-          const iti = frame.timeStamp - tap1UpTime;
-          const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
-          const maxIti = resolveMaxIti(deviceKind);
-          const interSlop = resolveInterSlop(deviceKind);
-          clearTimer(ctx);
-          if (
-            pt.deviceKind !== deviceKind ||
-            iti < minIti ||
-            iti > maxIti ||
-            Math.hypot(pt.x - focalX, pt.y - focalY) > interSlop
-          ) {
-            reset(ctx);
-            return { state: 'failed' };
-          }
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          stage = 'tap2-down';
-          trackedEpoch = pt.epoch;
-          focalX = dragStartX = pt.x;
-          focalY = dragStartY = dragOriginY = pt.y;
-          lastTotalY = 0;
-          lastScale = 1;
-          return { state: 'possible' };
-        }
-        return { state: 'possible' };
-      }
-
-      if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (stage === 'idle' || stage === 'await-tap2') return holdState();
-        const pt = frame.active.find((c) => c.epoch === trackedEpoch);
-        if (!pt || frame.changed.every((c) => c.epoch !== trackedEpoch)) return holdState();
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        if (stage === 'tap1-down') {
-          const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
-          if (Math.hypot(pt.x - focalX, pt.y - focalY) > slop) {
-            reset(ctx);
-            return { state: 'failed' };
-          }
-          return { state: 'possible' };
-        }
-        const emitScale = (state: 'began' | 'changed'): RecognizerResult<QuickScalePayload> => {
-          const totalY = pt.y - dragOriginY;
-          const deltaY = totalY - lastTotalY;
-          lastTotalY = totalY;
-          const rawExp = totalY * sens;
-          const clampedExp = Number.isFinite(rawExp) ? Math.max(-20, Math.min(20, rawExp)) : 0;
-          const scale = Math.exp(clampedExp);
-          const deltaScale = lastScale > 0 && Number.isFinite(scale) ? scale / lastScale : 1;
-          lastScale = scale;
-          return {
-            state,
-            payload: { scale, deltaScale, focalX, focalY, deltaY, totalY, modifiers: frame.modifiers, timeStamp: frame.timeStamp, isTrusted: streamTrusted },
-          };
-        };
-
-        if (stage === 'tap2-down') {
-          const dx = pt.x - dragStartX;
-          const dy = pt.y - dragStartY;
-          const dist = Math.hypot(dx, dy);
-          if (dist === 0 || dist < dragSlop) return { state: 'possible' };
-          const maxAngle = cfg.maxAngleDeg ?? 45;
-          const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180);
-          if (Math.abs(dy) === 0 || Math.abs(dx) > Math.abs(dy) * tanCone) {
-            reset(ctx);
-            return { state: 'failed' };
-          }
-          dragOriginY = dragStartY + Math.sign(dy) * Math.min(Math.abs(dy), dragSlop);
-          stage = 'scaling';
-          ctx.requestCapture(pt.epoch);
-          return emitScale('began');
-        }
-        return emitScale('changed');
-      }
-
-      if (frame.phase === 'up') {
-        if (stage === 'idle' || stage === 'await-tap2') return holdState();
-        if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        if (stage === 'tap1-down') {
-          clearTimer(ctx);
-          const up = frame.changed.find((c) => c.epoch === trackedEpoch);
-          const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
-          if (
-            frame.timeStamp - downTime > maxTapDur ||
-            (up && Math.hypot(up.x - focalX, up.y - focalY) > slop)
-          ) {
-            reset(ctx);
-            return { state: 'failed' };
-          }
-          stage = 'await-tap2';
-          trackedEpoch = undefined;
-          tap1UpTime = frame.timeStamp;
-          timer = ctx.scheduleTimer(resolveMaxIti(deviceKind));
-          ctx.syncPolicy?.();
-          return { state: 'possible' };
-        }
-        if (stage === 'tap2-down') {
-          reset(ctx);
-          return { state: 'failed' };
-        }
-        const payload: QuickScalePayload = {
-          scale: lastScale,
-          deltaScale: 1,
-          focalX,
-          focalY,
-          deltaY: 0,
-          totalY: lastTotalY,
-          modifiers: frame.modifiers,
-          timeStamp: frame.timeStamp,
-          isTrusted: streamTrusted,
-        };
-        reset(ctx);
-        return { state: 'ended', payload };
-      }
-
-      if (frame.phase === 'cancel') {
-        if (stage === 'idle') return { state: 'idle' };
-        if (stage === 'await-tap2' && frame.active.length > 0) return { state: 'possible' };
-        if (stage !== 'await-tap2' && trackedEpoch !== undefined && frame.active.some((c) => c.epoch === trackedEpoch)) {
-          return holdState();
-        }
-        const was = stage === 'scaling';
-        reset(ctx);
-        return { state: was ? 'cancelled' : 'failed' };
-      }
-
+      if (frame.phase === 'down') return onDown(frame, ctx, maxTapDur, scaleFactor);
+      if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, scaleFactor, dragSlop, sens);
+      if (frame.phase === 'up') return onUp(frame, ctx, maxTapDur, scaleFactor);
+      if (frame.phase === 'cancel') return onCancelFrame(frame, ctx);
       return holdState();
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {

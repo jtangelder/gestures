@@ -106,6 +106,141 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     vel.addSample(timeStamp, pos.x, pos.y);
   };
 
+  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
+
+  const resolveSwipeDirection = (x: number, y: number): SwipeDirection => {
+    if (Math.abs(x) >= Math.abs(y)) return x > 0 ? 'right' : 'left';
+    return y > 0 ? 'down' : 'up';
+  };
+
+  const evaluateSwipeRelease = (
+    frame: DirectFrame,
+    ctx: RecognizerContext,
+    targetPtrs: number,
+    isFling: boolean,
+    maxDur: number,
+  ): RecognizerResult<SwipePayload> => {
+    const dur = Math.max(0, frame.timeStamp - startTime);
+    const dx = lastX - startX;
+    const dy = lastY - startY;
+    const dist = Math.hypot(dx, dy);
+    const travelled = pathDist;
+    const trusted = streamTrusted;
+    const kind = deviceKind;
+    const evalTime = frozen ? freezeTime : frame.timeStamp;
+    vel.endSample(evalTime, kind === 'mouse');
+    const v = vel.compute(evalTime, kind === 'mouse');
+    reset();
+
+    const minDist = cfg.minDistancePx ?? 30;
+    const minVel = cfg.minVelocityPxPerSec ?? 300;
+    const maxDeg = cfg.maxAngleDeg ?? (isFling ? 45 : 35);
+    const tanMax = maxDeg >= 45 ? Infinity : Math.tan((maxDeg * Math.PI) / 180);
+    const dirs = cfg.directions ?? ['left', 'right', 'up', 'down'];
+    const alignDisplacement = cfg.requireDisplacementAlignment ?? !isFling;
+
+    if (dur > maxDur || (alignDisplacement ? dist : travelled) < minDist) return { state: 'failed' };
+
+    let direction: SwipeDirection;
+    if (alignDisplacement) {
+      const horiz = Math.abs(dx) >= Math.abs(dy);
+      const primaryDisp = horiz ? dx : dy;
+      const perpDisp = horiz ? dy : dx;
+      const primaryVel = horiz ? v.vx : v.vy;
+      const perpVel = horiz ? v.vy : v.vx;
+
+      if (Math.abs(perpDisp) > Math.abs(primaryDisp) * tanMax) return { state: 'failed' };
+      // Enforce both displacement cone and release velocity cone so orthogonal end-hooks cannot commit as straight swipes
+      if (primaryVel * primaryDisp <= 0 || Math.abs(primaryVel) < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) {
+        return { state: 'failed' };
+      }
+      direction = resolveSwipeDirection(dx, dy);
+    } else {
+      const horiz = Math.abs(v.vx) >= Math.abs(v.vy);
+      const primaryVel = horiz ? v.vx : v.vy;
+      const perpVel = horiz ? v.vy : v.vx;
+      if (v.speed <= 0 || v.speed < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) return { state: 'failed' };
+      direction = resolveSwipeDirection(v.vx, v.vy);
+    }
+    if (!dirs.includes(direction)) return { state: 'failed' };
+
+    return {
+      state: 'ended',
+      payload: {
+        direction,
+        deltaX: dx,
+        deltaY: dy,
+        vx: v.vx,
+        vy: v.vy,
+        speed: v.speed,
+        durationMs: dur,
+        pointers: targetPtrs,
+        logical: ctx.projectLogical(dx, dy),
+        deviceKind: kind,
+        modifiers: frame.modifiers,
+        timeStamp: frame.timeStamp,
+        isTrusted: trusted,
+      },
+    };
+  };
+
+  const onDown = (frame: DirectFrame, targetPtrs: number): RecognizerResult<SwipePayload> => {
+    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary) || frame.active.length > targetPtrs) {
+      reset();
+      return { state: 'failed' };
+    }
+    if (frame.active.length === targetPtrs) {
+      startTracking(frame.active, frame.timeStamp, isDirectFrameTrusted(frame));
+    }
+    return { state: 'possible' };
+  };
+
+  const onMove = (frame: DirectFrame, targetPtrs: number, maxDur: number): RecognizerResult<SwipePayload> => {
+    if (!tracking) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
+    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+    if (frame.timeStamp - startTime > maxDur) {
+      reset();
+      return { state: 'failed' };
+    }
+    if (frozen || frame.active.length !== targetPtrs) return { state: 'possible' };
+    const pos = centroidOf(frame.active);
+    pathDist += Math.hypot(pos.x - lastX, pos.y - lastY);
+    lastX = pos.x;
+    lastY = pos.y;
+    moved = true;
+    feedVelocity(vel, frame, pos.x, pos.y);
+    return { state: 'possible' };
+  };
+
+  const onUp = (
+    frame: DirectFrame,
+    ctx: RecognizerContext,
+    targetPtrs: number,
+    isFling: boolean,
+    maxDur: number,
+  ): RecognizerResult<SwipePayload> => {
+    if (!tracking) {
+      if (frame.active.length === 0) return { state: 'failed' };
+      return { state: frame.active.length < targetPtrs ? 'possible' : 'idle' };
+    }
+    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+    if (targetPtrs === 1) {
+      const up = frame.changed[0];
+      if (up) {
+        pathDist += Math.hypot(up.x - lastX, up.y - lastY);
+        lastX = up.x;
+        lastY = up.y;
+        if (!moved) vel.addSample(frame.timeStamp, up.x, up.y);
+      }
+    } else if (!frozen) {
+      // Freeze velocity clock on the FIRST finger lift of a 2+ finger swipe so >40ms inter-finger lift stagger never zeroes release velocity
+      frozen = true;
+      freezeTime = frame.timeStamp;
+    }
+    if (frame.active.length > 0) return { state: 'possible' };
+    return evaluateSwipeRelease(frame, ctx, targetPtrs, isFling, maxDur);
+  };
+
   return {
     id,
     explicitId,
@@ -145,128 +280,14 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       const isFling = cfg.mode === 'fling';
       const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
 
-      if (frame.phase === 'down') {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          reset();
-          return { state: 'failed' };
-        }
-        if (frame.active.length > targetPtrs) {
-          reset();
-          return { state: 'failed' };
-        }
-        if (frame.active.length === targetPtrs) {
-          startTracking(frame.active, frame.timeStamp, isDirectFrameTrusted(frame));
-        }
-        return { state: 'possible' };
-      }
-
-      if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (!tracking) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        if (frame.timeStamp - startTime > maxDur) {
-          reset();
-          return { state: 'failed' };
-        }
-        if (frozen || frame.active.length !== targetPtrs) return { state: 'possible' };
-        const pos = centroidOf(frame.active);
-        pathDist += Math.hypot(pos.x - lastX, pos.y - lastY);
-        lastX = pos.x;
-        lastY = pos.y;
-        moved = true;
-        feedVelocity(vel, frame, pos.x, pos.y);
-        return { state: 'possible' };
-      }
-
-      if (frame.phase === 'up') {
-        if (!tracking) {
-          return { state: frame.active.length === 0 ? 'failed' : frame.active.length < targetPtrs ? 'possible' : 'idle' };
-        }
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        if (targetPtrs === 1) {
-          const up = frame.changed[0];
-          if (up) {
-            pathDist += Math.hypot(up.x - lastX, up.y - lastY);
-            lastX = up.x;
-            lastY = up.y;
-            if (!moved) vel.addSample(frame.timeStamp, up.x, up.y);
-          }
-        } else if (!frozen) {
-          // Freeze velocity clock on the FIRST finger lift of a 2+ finger swipe so >40ms inter-finger lift stagger never zeroes release velocity
-          frozen = true;
-          freezeTime = frame.timeStamp;
-        }
-        if (frame.active.length > 0) return { state: 'possible' };
-
-        const dur = Math.max(0, frame.timeStamp - startTime);
-        const dx = lastX - startX;
-        const dy = lastY - startY;
-        const dist = Math.hypot(dx, dy);
-        const travelled = pathDist;
-        const trusted = streamTrusted;
-        const kind = deviceKind;
-        const evalTime = frozen ? freezeTime : frame.timeStamp;
-        vel.endSample(evalTime, kind === 'mouse');
-        const v = vel.compute(evalTime, kind === 'mouse');
-        reset();
-
-        const minDist = cfg.minDistancePx ?? 30;
-        const minVel = cfg.minVelocityPxPerSec ?? 300;
-        const maxDeg = cfg.maxAngleDeg ?? (isFling ? 45 : 35);
-        const tanMax = maxDeg >= 45 ? Infinity : Math.tan((maxDeg * Math.PI) / 180);
-        const dirs = cfg.directions ?? ['left', 'right', 'up', 'down'];
-        const alignDisplacement = cfg.requireDisplacementAlignment ?? !isFling;
-
-        if (dur > maxDur || (alignDisplacement ? dist : travelled) < minDist) return { state: 'failed' };
-
-        let direction: SwipeDirection;
-        if (alignDisplacement) {
-          const horiz = Math.abs(dx) >= Math.abs(dy);
-          const primaryDisp = horiz ? dx : dy;
-          const perpDisp = horiz ? dy : dx;
-          const primaryVel = horiz ? v.vx : v.vy;
-          const perpVel = horiz ? v.vy : v.vx;
-
-          if (Math.abs(perpDisp) > Math.abs(primaryDisp) * tanMax) return { state: 'failed' };
-          // Enforce both displacement cone and release velocity cone so orthogonal end-hooks cannot commit as straight swipes
-          if (primaryVel * primaryDisp <= 0 || Math.abs(primaryVel) < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) {
-            return { state: 'failed' };
-          }
-          direction = horiz ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
-        } else {
-          const horiz = Math.abs(v.vx) >= Math.abs(v.vy);
-          const primaryVel = horiz ? v.vx : v.vy;
-          const perpVel = horiz ? v.vy : v.vx;
-          if (v.speed <= 0 || v.speed < minVel || Math.abs(perpVel) > Math.abs(primaryVel) * tanMax) return { state: 'failed' };
-          direction = horiz ? (v.vx > 0 ? 'right' : 'left') : v.vy > 0 ? 'down' : 'up';
-        }
-        if (!dirs.includes(direction)) return { state: 'failed' };
-
-        return {
-          state: 'ended',
-          payload: {
-            direction,
-            deltaX: dx,
-            deltaY: dy,
-            vx: v.vx,
-            vy: v.vy,
-            speed: v.speed,
-            durationMs: dur,
-            pointers: targetPtrs,
-            logical: ctx.projectLogical(dx, dy),
-            deviceKind: kind,
-            modifiers: frame.modifiers,
-            timeStamp: frame.timeStamp,
-            isTrusted: trusted,
-          },
-        };
-      }
-
+      if (frame.phase === 'down') return onDown(frame, targetPtrs);
+      if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, targetPtrs, maxDur);
+      if (frame.phase === 'up') return onUp(frame, ctx, targetPtrs, isFling, maxDur);
       if (frame.phase === 'cancel') {
         if (tracking && frame.active.length === targetPtrs) return { state: 'possible' };
         reset();
         return { state: 'failed' };
       }
-
       return { state: tracking ? 'possible' : 'idle' };
     },
     onCancel() {
