@@ -16,8 +16,9 @@
 <li class="">
 <div class="tsd-signature tsd-anchor-link" id="standardsensors"><span class="tsd-kind-call-signature">standardSensors</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">options</span><span class="tsd-signature-symbol">?:</span> <a href="../interfaces/_gestures_dom.StandardSensorsOptions.html" class="tsd-signature-type tsd-kind-interface">StandardSensorsOptions</a><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-keyword">readonly</span> <a href="../interfaces/_gestures_core.Sensor.html" class="tsd-signature-type tsd-kind-interface">Sensor</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Element</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">[]</span><a href="#standardsensors" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
-<div class="tsd-comment tsd-typography"><p>Standard multi-device + WCAG 2.2 sensor bundle (pointer + trackpad + Safari GestureEvent + A11y).
-Pass options to configure individual sensors or toggle opt-in sensors (<code>hover</code>, <code>pointerLock</code>, <code>forceTouch</code>).</p>
+<div class="tsd-comment tsd-typography"><p>Standard multi-device + WCAG 2.2 sensor bundle (pointer + trackpad + Safari GestureEvent + A11y + lazy hover).
+Pass options to configure or disable default sensors (e.g. <code>hover: false</code>, or <code>hover: true</code> for eager hover)
+or enable opt-in sensors (<code>pointerLock</code>, <code>forceTouch</code>).</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -25,7 +26,7 @@ Pass options to configure individual sensors or toggle opt-in sensors (<code>hov
 <li><span><span class="tsd-kind-parameter">options</span>: <a href="../interfaces/_gestures_dom.StandardSensorsOptions.html" class="tsd-signature-type tsd-kind-interface">StandardSensorsOptions</a><span class="tsd-signature-symbol"> = {}</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-keyword">readonly</span> <a href="../interfaces/_gestures_core.Sensor.html" class="tsd-signature-type tsd-kind-interface">Sensor</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Element</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">[]</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/dd4d8fb193635425c184a1a6cb7261306a6d0c52/packages/dom/src/presets.ts#L26">packages/dom/src/presets.ts:26</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0646cba56adc60ec173516ee29c51db436d84ac0/packages/dom/src/presets.ts#L27">packages/dom/src/presets.ts:27</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

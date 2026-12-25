@@ -606,9 +606,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
     shouldInterceptWheel(frame) {
       if (this.#isStopped()) return "passthrough";
       const isStart = frame.phase === "start";
+      const blockPred = isStart ? isLive : isWinning;
       const hasLive = this.#hasLive();
       const wantsIntercept = this.#leaves.some(
-        (recognizer, slot) => this.#canRunSlot(slot, isStart && (!hasLive || !this.#hasLiveSequenceSuccessor(slot))) && (isLive(this.#states[slot]) || !this.#isPeerBlocked(slot, 1, isWinning)) && recognizer.shouldInterceptWheel?.(frame, this.#contexts[slot]) === "intercept"
+        (recognizer, slot) => this.#canRunSlot(slot, isStart && (!hasLive || !this.#hasLiveSequenceSuccessor(slot)), blockPred) && (isLive(this.#states[slot]) || !this.#isPeerBlocked(slot, 1, blockPred)) && recognizer.shouldInterceptWheel?.(frame, this.#contexts[slot]) === "intercept"
       );
       return wantsIntercept ? "intercept" : "passthrough";
     }
@@ -787,8 +788,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #hasBlocker(slot, predicate) {
       return hasBlockerState(this.#blockedBy, this.#states, slot, predicate);
     }
-    #canRunSlot(slot, allowDone) {
-      return this.#isSlotEnabled(slot) && Boolean(this.#unlocked[slot]) && (Boolean(allowDone) || !isDone(this.#states[slot])) && !this.#hasBlocker(slot, isWinning);
+    #canRunSlot(slot, allowDone, blockerPred = isWinning) {
+      return this.#isSlotEnabled(slot) && Boolean(this.#unlocked[slot]) && (Boolean(allowDone) || !isDone(this.#states[slot])) && !this.#hasBlocker(slot, blockerPred);
     }
     #isPeerBlocked(slot, contactCount, matchPeer) {
       return isPeerBlockedSlot(
@@ -948,11 +949,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic) {
       for (let slot = 0; slot < this.#leaves.length; slot++) {
         if (!isDone(this.#states[slot])) {
-          if (resetAllDone && this.#states[slot] === "idle") this.#untrusted[slot] = false;
+          if (resetUnblockedDone && this.#states[slot] === "idle") this.#untrusted[slot] = false;
           continue;
         }
         const minContacts = this.#minContactsOf(slot);
-        const canReviveSimultaneous = resetUnblockedDone && (this.#unlocked[slot] || isSemantic) && !this.#isPeerBlocked(slot, contactCount, isWinning) && !this.#hasLiveSequenceSuccessor(slot);
+        const canReviveSimultaneous = resetUnblockedDone && (this.#unlocked[slot] || isSemantic) && !this.#isPeerBlocked(slot, contactCount, isLive) && !this.#hasLiveSequenceSuccessor(slot);
         const canReenterMultiTouch = this.#unlocked[slot] && minContacts > 1 && contactCount >= minContacts && !this.#isPeerBlocked(slot, contactCount, isLive);
         if (resetAllDone || canReviveSimultaneous || canReenterMultiTouch) {
           this.#leaves[slot].reset();
@@ -1225,9 +1226,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const evMask = readModifiers(ke);
         if (bit) {
           if (ev.type === "keydown") {
-            t[0] = t[0] | evMask | bit;
-          } else if ((evMask & bit) === 0) {
-            t[0] &= ~bit;
+            t[0] |= k === "AltGraph" ? bit : evMask | bit;
+          } else {
+            if ((evMask & bit) === 0) t[0] &= ~bit;
+            if (k === "AltGraph" && (evMask & CTRL_BIT) === 0) t[0] &= ~CTRL_BIT;
           }
         } else {
           t[0] &= evMask;
@@ -2072,6 +2074,85 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function tagPlugin(id, fn) {
     return Object.assign(fn, { id });
   }
+  var DIRECT_TRACKERS = /* @__PURE__ */ new WeakMap();
+  function trackDirectActivity(ctx) {
+    const existing = DIRECT_TRACKERS.get(ctx.signal);
+    if (existing) return existing;
+    let nonDirectDispatch = false;
+    let lastEmitWasDirect = false;
+    const activeDirect = /* @__PURE__ */ new Set();
+    const nonDirect = /* @__PURE__ */ new Set();
+    const isDirectEmit = (snapshot) => {
+      const recId = snapshot.recognizerId;
+      return !(nonDirectDispatch || isNonDirectPayload(snapshot.payload) || snapshot.state !== "began" && nonDirect.has(recId));
+    };
+    const nextDispatch = ctx.dispatch;
+    ctx.dispatch = (frame) => {
+      const prev = nonDirectDispatch;
+      nonDirectDispatch = frame.kind !== "direct" || frame.phase === "hover";
+      try {
+        return nextDispatch(frame);
+      } finally {
+        nonDirectDispatch = prev;
+      }
+    };
+    const nextEmit = ctx.emit;
+    ctx.emit = (snapshot) => {
+      const recId = snapshot.recognizerId;
+      const direct = isDirectEmit(snapshot);
+      lastEmitWasDirect = direct;
+      if (direct) {
+        nonDirect.delete(recId);
+        if (snapshot.state === "began" || snapshot.state === "changed") activeDirect.add(recId);
+        else activeDirect.delete(recId);
+      } else if (snapshot.state === "began") {
+        nonDirect.add(recId);
+      } else if (snapshot.state === "ended" || snapshot.state === "cancelled") {
+        nonDirect.delete(recId);
+      }
+      nextEmit(snapshot);
+    };
+    ctx.signal.addEventListener(
+      "abort",
+      () => {
+        activeDirect.clear();
+        nonDirect.clear();
+      },
+      { once: true }
+    );
+    const tracker = {
+      runNonDirect(work) {
+        const prev = nonDirectDispatch;
+        nonDirectDispatch = true;
+        try {
+          return work();
+        } finally {
+          nonDirectDispatch = prev;
+        }
+      },
+      isDirectEmit,
+      get lastEmitWasDirect() {
+        return lastEmitWasDirect;
+      },
+      hasActiveDirect() {
+        if (!ctx.session.isActive) {
+          activeDirect.clear();
+          nonDirect.clear();
+        }
+        return activeDirect.size > 0;
+      },
+      activeMinContacts() {
+        let max = 1;
+        for (const recId of activeDirect) {
+          const min = ctx.session.getRecognizer(recId)?.policy.minContacts ?? 1;
+          if (min > max) max = min;
+        }
+        return max;
+      }
+    };
+    DIRECT_TRACKERS.set(ctx.signal, tracker);
+    return tracker;
+  }
 
   // packages/dom/src/coordinator.ts
   var MAX_EPOCHS = 64;
@@ -2255,14 +2336,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
     return tagPlugin("coordinator", (ctx) => {
       const coordinator = getDocumentCoordinator(ctx.target.ownerDocument);
       const elState = getElementState(ctx.target);
+      const direct = trackDirectActivity(ctx);
       const activeEpochs = /* @__PURE__ */ new Set();
-      const activeDirectRecognizers = /* @__PURE__ */ new Set();
-      const nonDirectRecognizers = /* @__PURE__ */ new Set();
       let primaryEpoch = null;
       let lastDirectFrame = null;
       let reanchorEpoch = null;
       let suppressDiscreteEpoch = null;
-      let nonDirectDispatch = false;
       ctx.session.updateOptions({
         onYieldBoundary: (dx, dy, timeStamp, isTrusted) => primaryEpoch !== null ? coordinator.yieldBoundary(primaryEpoch, ctx.target, dx, dy, timeStamp, isTrusted) : false
       });
@@ -2272,9 +2351,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         onPreempt: () => ctx.session.cancelAll("escalated"),
         onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
           const ts = timeStamp ?? docNow(ctx.target.ownerDocument);
-          const prevNonDirect = nonDirectDispatch;
-          nonDirectDispatch = true;
-          try {
+          direct.runNonDirect(() => {
             ctx.session.dispatch({
               kind: "semantic",
               action: "nudge",
@@ -2283,9 +2360,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               timeStamp: ts,
               isTrusted: isTrusted ?? true
             });
-          } finally {
-            nonDirectDispatch = prevNonDirect;
-          }
+          });
           if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
             suppressDiscreteEpoch = primaryEpoch;
             if (timeStamp !== void 0 && lastDirectFrame.timeStamp <= timeStamp) {
@@ -2306,8 +2381,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         () => {
           for (const e of activeEpochs) coordinator.leaveEpoch(e, surfaceId);
           activeEpochs.clear();
-          activeDirectRecognizers.clear();
-          nonDirectRecognizers.clear();
           unsubCoordinator();
         },
         { once: true }
@@ -2333,9 +2406,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (activeEpochs.has(c.epoch)) continue;
           activeEpochs.add(c.epoch);
           coordinator.observe(c.epoch, surfaceId);
-          if (activeDirectRecognizers.size === 0) continue;
+          if (!direct.hasActiveDirect()) continue;
           const outcome = coordinator.claim(c.epoch, surfaceId, {
-            minContacts: Math.max(1, ctx.session.policy.minContacts ?? 1)
+            minContacts: direct.activeMinContacts()
           });
           if (outcome === "denied" || outcome === "waiting-barrier") {
             ctx.session.cancelAll("arbitration-denied");
@@ -2357,14 +2430,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             outbound = { ...frame, phase: "down", changed: frame.active, coalesced: frame.active };
           }
         }
-        const prevNonDirect = nonDirectDispatch;
-        nonDirectDispatch = !isDirectContact;
-        let committed;
-        try {
-          committed = nextDispatch(outbound);
-        } finally {
-          nonDirectDispatch = prevNonDirect;
-        }
+        const committed = nextDispatch(outbound);
         if (isDirectContact && (frame.phase === "up" || frame.phase === "cancel")) {
           pruneStaleEpochs(frame.active);
           primaryEpoch = frame.active[0]?.epoch ?? null;
@@ -2378,16 +2444,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
       const nextEmit = ctx.emit;
       ctx.emit = (snapshot) => {
-        const recId = snapshot.recognizerId;
-        const isNonDirect = nonDirectDispatch || isNonDirectPayload(snapshot.payload) || nonDirectRecognizers.has(recId);
-        if (isNonDirect) {
-          if (snapshot.state === "began" || snapshot.state === "changed") nonDirectRecognizers.add(recId);
-          else nonDirectRecognizers.delete(recId);
-        } else {
+        if (direct.isDirectEmit(snapshot)) {
           if (suppressDiscreteEpoch !== null && primaryEpoch === suppressDiscreteEpoch) {
             if (snapshot.state === "began") {
               suppressDiscreteEpoch = null;
-            } else if (snapshot.state === "ended" && activeDirectRecognizers.size === 0) {
+            } else if (snapshot.state === "ended" && !direct.hasActiveDirect()) {
               elState.emitDenied = true;
               ctx.session.cancelAll("arbitration-denied");
               return;
@@ -2408,8 +2469,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
               if (outcome === "claimed") claimedEpochs.push(epoch);
             }
           }
-          if (snapshot.state === "began" || snapshot.state === "changed") activeDirectRecognizers.add(recId);
-          else activeDirectRecognizers.delete(recId);
         }
         if (!ctx.signal.aborted) nextEmit(snapshot);
       };
@@ -3206,6 +3265,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const target = ctx.target;
       if (!("style" in target)) return;
       const elState = getElementState(target);
+      const direct = trackDirectActivity(ctx);
       let activeMode = SESSION_TOUCH_ACTION_MODES.get(ctx.session) ?? options.touchActionMode ?? ctx.touchActionMode;
       ctx.claimTouchActionOwnership();
       const lease = applySurfacePolicy(target, ctx.session.policy, {
@@ -3224,9 +3284,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
       let inNonTouchStroke = false;
       let wasActive = false;
       let hadSelectionAtDown = false;
-      let nonDirectDispatch = false;
-      const activeDirectRecognizers = /* @__PURE__ */ new Set();
-      const nonDirectRecognizers = /* @__PURE__ */ new Set();
       const onDocClick = (raw) => {
         if (!armedClickSuppress) return;
         const ev = raw;
@@ -3258,18 +3315,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
         "abort",
         () => {
           disarmClickSuppress();
-          activeDirectRecognizers.clear();
-          nonDirectRecognizers.clear();
           lease.release();
         },
         { once: true }
       );
       const syncActiveState = () => {
-        if (!ctx.session.isActive) {
-          activeDirectRecognizers.clear();
-          nonDirectRecognizers.clear();
-        }
-        const active = activeDirectRecognizers.size > 0;
+        const active = direct.hasActiveDirect();
         if (active && !wasActive && !hadSelectionAtDown && !elState.selectionYielded) {
           const doc = target.ownerDocument;
           const sel = getDocSelection(doc);
@@ -3283,42 +3334,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const nextDispatch = ctx.dispatch;
       ctx.dispatch = (frame) => {
         const isDirectContact = frame.kind === "direct" && frame.phase !== "hover";
-        const prevNonDirect = nonDirectDispatch;
-        nonDirectDispatch = !isDirectContact;
-        if (isDirectContact) {
-          const first = frame.changed[0] ?? frame.active[0];
-          if (frame.phase === "down" && frame.active.length === frame.changed.length) {
-            const sel = getDocSelection(target.ownerDocument);
-            hadSelectionAtDown = Boolean(sel && !sel.isCollapsed);
-            wasActiveNonTouch = false;
-            inNonTouchStroke = Boolean(first && first.deviceKind !== "touch");
-          }
-          let committed2;
-          try {
-            committed2 = nextDispatch(frame);
-          } finally {
-            nonDirectDispatch = prevNonDirect;
-          }
-          syncActiveState();
-          if (frame.phase === "up" && frame.active.length === 0) {
+        const first = isDirectContact ? frame.changed[0] ?? frame.active[0] : void 0;
+        if (isDirectContact && frame.phase === "down" && frame.active.length === frame.changed.length) {
+          const sel = getDocSelection(target.ownerDocument);
+          hadSelectionAtDown = Boolean(sel && !sel.isCollapsed);
+          wasActiveNonTouch = false;
+          inNonTouchStroke = Boolean(first && first.deviceKind !== "touch");
+        }
+        const committed = nextDispatch(frame);
+        syncActiveState();
+        if (isDirectContact && frame.active.length === 0) {
+          if (frame.phase === "up") {
             inNonTouchStroke = false;
             if (wasActiveNonTouch && first?.button === 0) {
               wasActiveNonTouch = false;
               armClickSuppress();
             }
-          } else if (frame.phase === "cancel" && frame.active.length === 0) {
+          } else if (frame.phase === "cancel") {
             inNonTouchStroke = false;
             wasActiveNonTouch = false;
           }
-          return committed2;
         }
-        let committed;
-        try {
-          committed = nextDispatch(frame);
-        } finally {
-          nonDirectDispatch = prevNonDirect;
-        }
-        syncActiveState();
         return committed;
       };
       const nextEmit = ctx.emit;
@@ -3332,20 +3368,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         } finally {
           elState.emitDenied = prevDenied;
         }
-        const recId = snapshot.recognizerId;
-        const isNonDirect = nonDirectDispatch || isNonDirectPayload(snapshot.payload) || nonDirectRecognizers.has(recId);
-        if (isNonDirect) {
-          if (snapshot.state === "began" || snapshot.state === "changed") nonDirectRecognizers.add(recId);
-          else nonDirectRecognizers.delete(recId);
-        } else {
-          if (!denied && (snapshot.state === "began" || snapshot.state === "changed")) {
-            activeDirectRecognizers.add(recId);
-          } else {
-            activeDirectRecognizers.delete(recId);
-          }
-          if (!denied && inNonTouchStroke && (snapshot.state === "began" || snapshot.state === "changed" || snapshot.state === "ended" && snapshot.kind.endsWith("swipe"))) {
-            wasActiveNonTouch = true;
-          }
+        if (!denied && inNonTouchStroke && direct.lastEmitWasDirect && (snapshot.state === "began" || snapshot.state === "changed" || snapshot.state === "ended" && snapshot.kind.endsWith("swipe"))) {
+          wasActiveNonTouch = true;
         }
         syncActiveState();
       };
@@ -3634,6 +3658,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const onVideoSync = () => syncWhenIdle(true);
         ctx.target.addEventListener("resize", onVideoSync, { passive: true, signal: ctx.signal });
         ctx.target.addEventListener("loadedmetadata", onVideoSync, { passive: true, signal: ctx.signal });
+      } else if (ctx.target.tagName === "IMG") {
+        ctx.target.addEventListener("load", () => syncWhenIdle(true), { passive: true, signal: ctx.signal });
       }
       ctx.target.addEventListener(
         "pointerdown",
@@ -3844,10 +3870,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
         },
         { capture: true, passive: true, signal: ctx.signal }
       );
+      const direct = trackDirectActivity(ctx);
       doc.addEventListener(
         "selectionchange",
         () => {
-          if (ctx.session.isActive) return;
+          if (direct.hasActiveDirect()) return;
           const sel = getDocSelection(doc);
           let hasNonCollapsed = Boolean(sel && !sel.isCollapsed);
           let touchesTarget = false;
@@ -4216,6 +4243,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       connect(target, sink, signal) {
         if (signal.aborted) return;
         const elState = getElementState(target);
+        const ownerSession = elState.connectingSession ?? null;
         const ac = new AbortController();
         let composing = false;
         let composingTarget = null;
@@ -4294,6 +4322,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           { passive: true, signal: ac.signal }
         );
         const sessionClaims = (check) => {
+          if (ownerSession) return check(ownerSession.policy);
           if (!elState.sessions?.size) return true;
           for (const s of elState.sessions) {
             if (check(s.policy)) return true;
@@ -4335,6 +4364,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             { passive: true, signal: ac.signal }
           );
           const hasActiveSession = () => {
+            if (ownerSession) return ownerSession.isActive;
             if (!elState.sessions) return false;
             for (const s of elState.sessions) {
               if (s.isActive) return true;
@@ -4437,17 +4467,23 @@ a { color: var(--accent); text-underline-offset: 3px; }
             "keydown",
             (raw) => {
               const ev = raw;
+              const claimedBy = claimedIndirectOwner.get(ev);
+              if (claimedBy !== void 0 && claimedBy !== target) return;
               if (composing && composingTarget && !composingTarget.isConnected) resetComposing();
               const postImeDt = ev.timeStamp - lastCompEnd;
-              if (ev.defaultPrevented || ev.isComposing || ev.keyCode === 229 || composing || postImeDt >= 0 && postImeDt < IME_POST_MS || ev.ctrlKey || ev.metaKey || ev.altKey) {
+              if (ev.defaultPrevented && claimedBy !== target || ev.isComposing || ev.keyCode === 229 || composing || postImeDt >= 0 && postImeDt < IME_POST_MS || ev.ctrlKey || ev.metaKey || ev.altKey) {
                 return;
               }
               const origin = eventOrigin(ev);
               if (isEditableElement(origin)) return;
               const mapped = mapKeydown(ev, origin);
               if (mapped) {
+                elState.lastFrameCommitted = false;
                 if (mapped.shouldPrevent && ev.cancelable) ev.preventDefault();
                 sink(mapped.frame);
+                if (mapped.shouldPrevent || !elState.sessions?.size || elState.lastFrameCommitted) {
+                  claimedIndirectOwner.set(ev, target);
+                }
               }
             },
             { passive: false, signal: ac.signal }
@@ -6048,7 +6084,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       let lastInnerH;
       let cachedHandlers;
       const applyPayload = (payload) => {
-        if (!payload) return;
+        if (!payload) return false;
         const deltaX = isQuickScale ? 0 : numOr2(payload["deltaX"]);
         const deltaY = isQuickScale ? 0 : numOr2(payload["deltaY"]);
         const deltaScale = numOr2(payload["deltaScale"], 1);
@@ -6065,7 +6101,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
         if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
           motion.move({ deltaX, deltaY, deltaScale, deltaRotationRad });
+          return true;
         }
+        return false;
       };
       const onSync = (rawPayload, state) => {
         const payload = rawPayload && typeof rawPayload === "object" ? rawPayload : void 0;
@@ -6085,9 +6123,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
             const inf = boundary === "min" ? -Infinity : Infinity;
             const axis = unwrapLeafConfig(inner.config)?.["axis"];
             motion.animateTo(axis === "x" ? { x: inf } : axis === "y" ? { y: inf } : { x: inf, y: inf });
-          } else {
-            applyPayload(payload);
-            if (oneShot && activeLeaves.size === 0) motion.release();
+          } else if (applyPayload(payload) && oneShot && activeLeaves.size === 0) {
+            motion.release();
           }
         } else if (state === "ended" && activeLeaves.delete(leafToken)) {
           applyPayload(payload);
