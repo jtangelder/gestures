@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asContactEpoch, type SurfaceId } from '@gestures/core';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 import { getDocumentCoordinator } from '../src/coordinator.js';
 import { applySurfacePolicy, computeTouchAction } from '../src/policy.js';
 import { getElementState } from '../src/sensor-state.js';

@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asContactEpoch, type ContactEpoch, type InputFrame, type SurfaceId } from '@gestures/core';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 import {
   hold,
   pan,
@@ -393,44 +398,57 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     hAnc.dispose();
 
     // #34: denied discrete swipe must NOT suppress trailing mouse click
+    let swipeRecognized = false;
     const hSwipe = attach(child, {
-      gestures: swipe({ direction: 'right', minDistancePx: 10, minVelocityPxPerMs: 0.05 }),
+      gestures: swipe({
+        directions: ['right'],
+        minDistancePx: 10,
+        minVelocityPxPerSec: 50,
+        onRecognize: () => {
+          swipeRecognized = true;
+        },
+      }),
       sensors: [pointerSensor()],
       plugins: [coordinatorPlugin(), surfacePolicyPlugin()],
     });
-    // Pre-claim epoch from a different surface so hSwipe's discrete end is denied by coordinatorPlugin
+    // Register a barrier on the stroke's epoch so hSwipe's discrete swipe on pointerup actually emits 'ended'
+    // and gets denied by coordinatorPlugin (setting elState.emitDenied = true so surfacePolicyPlugin skips armClickSuppress).
     const coord = getDocumentCoordinator(document);
     const blockerId = 'blocker-surface' as ReturnType<typeof hSwipe.session.surfaceId.toString> as typeof hSwipe.session.surfaceId;
     const unsubBlocker = coord.registerSurface(parent, blockerId, {
       onDeny: () => {},
       onPreempt: () => {},
+      onYieldReceive: () => {},
     });
-    child.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', clientX: 0, clientY: 0, timeStamp: 200 }));
-    const activeEpoch = [...(getElementState(child).sessions ?? [])].length > 0;
-    expect(activeEpoch).toBe(true);
-    // Have parent claim ownership during the stroke via another attached pan
-    const hWinner = attach(parent, {
-      gestures: pan({ slopPx: 0 }),
-      sensors: [pointerSensor()],
-      plugins: [coordinatorPlugin()],
+    let observedEpoch: ContactEpoch | undefined;
+    const origClaim = coord.claim.bind(coord);
+    const claimSpy = vi.spyOn(coord, 'claim').mockImplementation((ep, sId, opts) => {
+      if (sId === hSwipe.session.surfaceId) {
+        observedEpoch = ep;
+        coord.registerBarrier(ep, blockerId);
+      }
+      return origClaim(ep, sId, opts);
     });
-    // Restart stroke cleanly with both attached
-    document.dispatchEvent(makePointer('pointercancel', { pointerType: 'mouse', timeStamp: 205 }));
-    child.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', clientX: 0, clientY: 0, timeStamp: 300 }));
-    document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 50, clientY: 0, timeStamp: 320 }));
-    document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', clientX: 80, clientY: 0, timeStamp: 340 }));
-    // Click on child should NOT be suppressed by hSwipe (whose swipe was denied by hWinner)
+    try {
+      child.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', clientX: 0, clientY: 0, timeStamp: 300 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 50, clientY: 0, timeStamp: 320 }));
+      document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', clientX: 80, clientY: 0, timeStamp: 340 }));
+    } finally {
+      claimSpy.mockRestore();
+    }
+    expect(observedEpoch).toBeDefined();
+    expect(swipeRecognized).toBe(false);
+    // Click on child should NOT be suppressed by hSwipe (whose discrete swipe was denied by the barrier)
     let clickSawDefaultPrevented = false;
     const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
     parent.addEventListener('click', (e) => {
       clickSawDefaultPrevented = e.defaultPrevented;
     });
     child.dispatchEvent(clickEv);
-    // Note: hWinner itself is on parent without surfacePolicyPlugin, so only hSwipe could suppress click
     expect(clickSawDefaultPrevented).toBe(false);
     expect(clickEv.defaultPrevented).toBe(false);
+    if (observedEpoch !== undefined) coord.releaseBarrier(observedEpoch, blockerId);
     unsubBlocker();
-    hWinner.dispose();
     hSwipe.dispose();
     parent.remove();
   });

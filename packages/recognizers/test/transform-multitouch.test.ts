@@ -322,7 +322,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     sPinch.dispose();
 
     const sRot = new GestureSession({
-      gestures: rotate({ minSpanPx: 10, angleSlopRad: 0.05, onEnd: (p) => { rotEndX = p.focalX; } }),
+      gestures: rotate({ minSpanPx: 10, minAngleDeg: 3, onEnd: (p) => { rotEndX = p.focalX; } }),
     });
     sRot.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
     sRot.dispatch(df('down', 10, [pt(0, 0, 10, 1), pt(100, 0, 10, 2)], [pt(100, 0, 10, 2)]));

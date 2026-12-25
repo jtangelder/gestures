@@ -1,6 +1,28 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type ContactEpoch, type CoordinateProjector, type DirectContactFrame } from '@gestures/core';
+
+const origRaf = window.requestAnimationFrame;
+const origCaf = window.cancelAnimationFrame;
+const origVvDesc = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+const origRoDesc = Object.getOwnPropertyDescriptor(window, 'ResizeObserver');
+const origActiveElDesc = Object.getOwnPropertyDescriptor(document, 'activeElement');
+const origVkDesc = Object.getOwnPropertyDescriptor(window.navigator, 'virtualKeyboard');
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  window.requestAnimationFrame = origRaf;
+  window.cancelAnimationFrame = origCaf;
+  if (origVvDesc) Object.defineProperty(window, 'visualViewport', origVvDesc);
+  else delete (window as unknown as Record<string, unknown>)['visualViewport'];
+  if (origRoDesc) Object.defineProperty(window, 'ResizeObserver', origRoDesc);
+  else delete (window as unknown as Record<string, unknown>)['ResizeObserver'];
+  if (origActiveElDesc) Object.defineProperty(document, 'activeElement', origActiveElDesc);
+  else delete (document as unknown as Record<string, unknown>)['activeElement'];
+  if (origVkDesc) Object.defineProperty(window.navigator, 'virtualKeyboard', origVkDesc);
+  else delete (window.navigator as unknown as Record<string, unknown>)['virtualKeyboard'];
+});
 import {
   pan,
   tap,

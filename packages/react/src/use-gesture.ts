@@ -25,12 +25,6 @@ import type { SurfaceTarget } from './surface.js';
 
 const EMPTY_ARGS: readonly unknown[] = [];
 
-interface BindSlot {
-  readonly ref: RefCallback<Element>;
-  args: readonly unknown[];
-  element: Element | null;
-}
-
 function resolveExternalTarget(target: SurfaceTarget<Element>): Element | null {
   if (!target) return null;
   if ('current' in target) return target.current;
@@ -45,12 +39,10 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
   const snapshotRef = useRef<BindingSnapshot>({ handlers, config });
   snapshotRef.current = { handlers, config };
 
-  const slotsRef = useRef<BindSlot[]>([]);
-  const renderSlotIdxRef = useRef(0);
-  renderSlotIdxRef.current = 0;
-
-  // Key live bindings by DOM Element identity so keyed list reorders preserve offsets & active gestures
+  // Key live bindings and mounted args by DOM Element identity so keyed reorders,
+  // multi-slot memoized bind(), and React 18/19 StrictMode preserve offsets & active gestures.
   const bindingsByElRef = useRef<Map<Element, ElementGestureBinding>>(new Map());
+  const mountedArgsByElRef = useRef<Map<Element, readonly unknown[]>>(new Map());
   const pendingDetachRef = useRef<Set<Element>>(new Set());
   const detachFlushScheduledRef = useRef(false);
   const targetBindingRef = useRef<ElementGestureBinding | null>(null);
@@ -112,14 +104,6 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
   // Sync updated handlers/config/args on every commit without detaching live listeners or losing offsets.
   useEffect(() => {
     const snap = snapshotRef.current;
-    const activeSlotCount = renderSlotIdxRef.current;
-    for (let i = activeSlotCount; i < slotsRef.current.length; i++) {
-      const staleSlot = slotsRef.current[i];
-      if (staleSlot && staleSlot.element === null) staleSlot.args = EMPTY_ARGS;
-    }
-    while (slotsRef.current.length > activeSlotCount && slotsRef.current[slotsRef.current.length - 1]?.element === null) {
-      slotsRef.current.pop();
-    }
 
     if (snap.config.target !== undefined) {
       // Entering target mode: dispose any ref-mode bindings so no stale listeners leak
@@ -145,11 +129,11 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
       targetBindingRef.current = null;
     }
 
-    // Dispose elements whose refs detached and did NOT re-attach to another slot during this commit
+    // Dispose elements whose refs detached and did NOT re-attach during this commit
     flushPendingDetaches();
 
-    for (const slot of slotsRef.current) {
-      if (slot.element) attachElement(slot.element, slot.args);
+    for (const [el, args] of mountedArgsByElRef.current) {
+      attachElement(el, args);
     }
   });
 
@@ -158,30 +142,23 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
 
   const bind = useCallback<ReactGestureBind>(
     (...args: readonly unknown[]): ReactBindProps => {
-      const idx = renderSlotIdxRef.current++;
-      let slot = slotsRef.current[idx];
-      if (!slot) {
-        const created: BindSlot = {
-          args,
-          element: null,
-          ref: (node: Element | null): void => {
-            const prevEl = created.element;
-            created.element = node;
-            if (prevEl && prevEl !== node) {
-              pendingDetachRef.current.add(prevEl);
-              scheduleDetachFlush();
-            }
-            if (node && snapshotRef.current.config.target === undefined) {
-              attachElement(node, created.args);
-            }
-          },
-        };
-        slotsRef.current[idx] = created;
-        slot = created;
-      } else {
-        slot.args = args;
-      }
-      return { ref: slot.ref };
+      let currentEl: Element | null = null;
+      const ref: RefCallback<Element> = (node: Element | null): void => {
+        const prevEl = currentEl;
+        currentEl = node;
+        if (prevEl && prevEl !== node) {
+          mountedArgsByElRef.current.delete(prevEl);
+          pendingDetachRef.current.add(prevEl);
+          scheduleDetachFlush();
+        }
+        if (node) {
+          mountedArgsByElRef.current.set(node, args);
+          if (snapshotRef.current.config.target === undefined) {
+            attachElement(node, args);
+          }
+        }
+      };
+      return { ref };
     },
     [attachElement, scheduleDetachFlush],
   );

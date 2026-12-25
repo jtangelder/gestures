@@ -1,6 +1,21 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { asContactEpoch, type CoordinateProjector, type DirectContact } from '@gestures/core';
+
+const origOnScrollEndDesc = Object.getOwnPropertyDescriptor(window, 'onscrollend');
+const origVisualViewportDesc = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+const origNavInkDesc = Object.getOwnPropertyDescriptor(navigator, 'ink');
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  if (origOnScrollEndDesc) Object.defineProperty(window, 'onscrollend', origOnScrollEndDesc);
+  else delete (window as unknown as Record<string, unknown>)['onscrollend'];
+  if (origVisualViewportDesc) Object.defineProperty(window, 'visualViewport', origVisualViewportDesc);
+  else delete (window as unknown as Record<string, unknown>)['visualViewport'];
+  if (origNavInkDesc) Object.defineProperty(navigator, 'ink', origNavInkDesc);
+  else delete (navigator as unknown as Record<string, unknown>)['ink'];
+});
 import { normalizeStylusContact } from '@gestures/core/geometry';
 import { pan } from '@gestures/recognizers';
 import { attach, pointerSensor, surfacePolicyPlugin } from '../src/index.js';

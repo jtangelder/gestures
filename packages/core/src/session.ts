@@ -5,6 +5,7 @@ import {
   allTrusted,
   hasBlockerState,
   hasEnded,
+  hasSequenceAncestor,
   isCompetingSlots,
   isDone,
   isLive,
@@ -153,6 +154,7 @@ export class GestureSession {
   #pendingDispose = false;
   #semanticDispatch = false;
   #frameCommitted = false;
+  #committingBeganSlot = -1;
   /** Incremented whenever the recognizer list is replaced or the session stops/disposes to invalidate stale callbacks. */
   #generation = 0;
   /** Incremented on every gesture-tree updateOptions() call to abort stale outer calls after re-entrant updates. */
@@ -204,16 +206,24 @@ export class GestureSession {
   }
 
   updateMetrics(patch: Partial<SurfaceMetrics>): void {
+    if (this.#isStopped()) return;
+    const generation = this.#generation;
     const prevWritingMode = this.#metrics.writingMode;
     this.#metrics = { ...this.#metrics, ...patch };
     let notified = false;
     for (const leaf of this.#leaves) {
+      if (this.#isStopped() || this.#generation !== generation) return;
       if (leaf.onMetricsChange) {
         leaf.onMetricsChange(this.#metrics);
         notified = true;
       }
     }
-    if (notified && this.#metrics.writingMode !== prevWritingMode) {
+    if (
+      notified &&
+      !this.#isStopped() &&
+      this.#generation === generation &&
+      this.#metrics.writingMode !== prevWritingMode
+    ) {
       this.#syncPolicy(true);
     }
   }
@@ -307,16 +317,18 @@ export class GestureSession {
 
     const contactCount = isDirect ? frame.active.length : 1;
     const freshDirect = isDirect && phase === 'down' && contactCount === frame.changed.length;
-    if (freshDirect || (phase === 'start' && this.#activeContacts.length === 0)) {
+    const isIndirectStart = !isDirect && phase === 'start';
+    if (freshDirect || (isIndirectStart && this.#activeContacts.length === 0)) {
       this.#strokeEpoch++;
       this.#pendingStepUnlock = false;
     }
 
-    // Reset finished slots on a fresh stroke, or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry
-    // (e.g. 2F pinch/rotate -> 1F pan -> 2F pinch/rotate without lifting all contacts).
-    const resetAllDone = (!phase || freshDirect || phase === 'start') && !this.#hasLive();
-    if (resetAllDone || (isDirect && phase === 'down')) {
-      this.#resetEligibleDoneSlots(resetAllDone, contactCount);
+    // Reset finished slots on a fresh stroke (even when a simultaneous hover/wheel recognizer is live),
+    // or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry.
+    const resetAllDone = (!phase || freshDirect || isIndirectStart) && !this.#hasLive();
+    const resetUnblockedDone = freshDirect || isIndirectStart;
+    if (resetAllDone || resetUnblockedDone || (isDirect && phase === 'down')) {
+      this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount);
     }
 
     const generation = this.#generation;
@@ -380,8 +392,8 @@ export class GestureSession {
     }
   }
 
-  cancelAll(reason: CancelReason): void {
-    this.#stopAll(reason);
+  cancelAll(reason: CancelReason, options?: { readonly suppressUncommittedBegan?: boolean }): void {
+    this.#stopAll(reason, false, options?.suppressUncommittedBegan ? this.#committingBeganSlot : -1);
   }
 
   dispose(): void {
@@ -431,7 +443,7 @@ export class GestureSession {
     }
   }
 
-  #stopAll(reason: CancelReason, finalizeDispose?: boolean): void {
+  #stopAll(reason: CancelReason, finalizeDispose?: boolean, suppressSlot = -1): void {
     if (this.#disposed || (!finalizeDispose && this.#pendingDispose)) return;
     const generation = ++this.#generation;
     if (finalizeDispose) this.#disposed = true;
@@ -440,7 +452,7 @@ export class GestureSession {
       for (let slot = 0; slot < this.#leaves.length; slot++) {
         if (this.#generation !== generation) return;
         if (isPendingOrLive(this.#states[slot])) {
-          this.#cancelSlot(slot, reason);
+          this.#cancelSlot(slot, reason, slot === suppressSlot);
           if (this.#generation !== generation) return;
         }
         if (finalizeDispose) {
@@ -455,6 +467,9 @@ export class GestureSession {
         this.#clearTimers();
         this.#activeContacts = [];
         if (finalizeDispose) {
+          this.#leaves = [];
+          this.#contexts = [];
+          this.#deferredQueues = [];
           this.#states = [];
           this.#callbacks = {};
           if (this.#ownsClock) this.#clock.dispose();
@@ -613,19 +628,32 @@ export class GestureSession {
     this.#deferredQueues = [];
   }
 
-  #resetEligibleDoneSlots(resetAllDone: boolean, contactCount: number): void {
+  #hasLiveSequenceSuccessor(slot: number): boolean {
+    if (!this.#hasSequence) return false;
+    for (let i = 0; i < this.#leaves.length; i++) {
+      if (isLive(this.#states[i]) && hasSequenceAncestor(this.#sequencePredecessors, i, slot)) return true;
+    }
+    return false;
+  }
+
+  #resetEligibleDoneSlots(resetAllDone: boolean, resetUnblockedDone: boolean, contactCount: number): void {
     for (let slot = 0; slot < this.#leaves.length; slot++) {
       if (!isDone(this.#states[slot])) {
         if (resetAllDone && this.#states[slot] === 'idle') this.#untrusted[slot] = false;
         continue;
       }
       const minContacts = this.#minContactsOf(slot);
+      const canReviveSimultaneous =
+        resetUnblockedDone &&
+        this.#unlocked[slot] &&
+        !this.#isPeerBlocked(slot, contactCount, isWinning) &&
+        !this.#hasLiveSequenceSuccessor(slot);
       const canReenterMultiTouch =
         this.#unlocked[slot] &&
         minContacts > 1 &&
         contactCount >= minContacts &&
         !this.#isPeerBlocked(slot, contactCount, isLive);
-      if (resetAllDone || canReenterMultiTouch) {
+      if (resetAllDone || canReviveSimultaneous || canReenterMultiTouch) {
         (this.#leaves[slot] as Recognizer<unknown>).reset();
         this.#states[slot] = 'idle';
         this.#untrusted[slot] = false;
@@ -705,14 +733,20 @@ export class GestureSession {
     if (state === 'ended') this.#clearTimers(slot);
 
     const recognizer = this.#leaves[slot] as Recognizer<unknown>;
-    this.#callbacks.onEmit?.({
-      recognizerId: recognizer.id,
-      kind: recognizer.kind,
-      state,
-      payload,
-      timeStamp,
-      isTrusted,
-    } as GestureSnapshot);
+    const prevBeganSlot = this.#committingBeganSlot;
+    if (state === 'began') this.#committingBeganSlot = slot;
+    try {
+      this.#callbacks.onEmit?.({
+        recognizerId: recognizer.id,
+        kind: recognizer.kind,
+        state,
+        payload,
+        timeStamp,
+        isTrusted,
+      } as GestureSnapshot);
+    } finally {
+      this.#committingBeganSlot = prevBeganSlot;
+    }
 
     const handlers = this.#invokeHandlers && stillCurrent() ? recognizer.handlers : undefined;
     if (handlers) {
@@ -744,13 +778,14 @@ export class GestureSession {
     }
   }
 
-  #cancelSlot(slot: number, reason: CancelReason): void {
+  #cancelSlot(slot: number, reason: CancelReason, suppressEmit?: boolean): void {
+    const generation = this.#generation;
     const previousState = this.#states[slot];
     this.#states[slot] = 'cancelled';
     this.#deferredQueues[slot] = undefined;
     this.#clearTimers(slot);
     (this.#leaves[slot] as Recognizer<unknown>).onCancel(reason, this.#contexts[slot] as RecognizerContext);
-    if (isLive(previousState)) {
+    if (isLive(previousState) && !suppressEmit && this.#generation === generation && this.#states[slot] === 'cancelled') {
       this.#commit(slot, 'cancelled', { reason }, this.#currentTime(), !this.#untrusted[slot]);
     }
   }
@@ -835,7 +870,7 @@ export class GestureSession {
         queued[queued.length < MAX_DEFERRED_EVENTS || nextState === 'ended' ? queued.length : queued.length - 1] = event;
       }
 
-      if (!isLive(prevState) && this.#hasBlocker(slot, isPossible)) {
+      if (!isLive(prevState) && !(this.#semanticDispatch && nextState === 'changed') && this.#hasBlocker(slot, isPossible)) {
         this.#states[slot] = 'possible';
         if (nextState === 'ended') this.#clearTimers(slot);
         if (!queued && nextState !== 'changed') {

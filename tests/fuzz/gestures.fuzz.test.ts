@@ -585,7 +585,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
       claimPanY: fc.boolean(),
       claimPinchZoom: fc.boolean(),
       preservePinchZoom: fc.boolean(),
-      suppressSelection: fc.constantFrom('never', 'while-active', 'surface'),
+      suppressSelection: fc.constantFrom('none', 'while-active', 'surface'),
       suppressCallout: fc.boolean(),
       suppressNativeDrag: fc.constantFrom('none', 'surface', 'all'),
       suppressTouchContextMenu: fc.boolean(),

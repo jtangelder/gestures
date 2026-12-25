@@ -10,7 +10,7 @@ import {
   SHIFT_BIT,
   acquireKeyModifiers,
   bindPageVisibilityCancel,
-  claimedIndirect,
+  claimedIndirectOwner,
   docNow,
   getElementState,
   readModifiers,
@@ -52,6 +52,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const doc = target.ownerDocument;
       const win = doc.defaultView;
       const elState = getElementState(target);
+      const ownerSession = elState.connectingSession ?? null;
 
       let listenerAc: AbortController | null = null;
       let activeAc: AbortController | null = null;
@@ -82,7 +83,11 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       };
 
       const wantsWheel = (): boolean => {
-        if (elState.shouldInterceptWheel || !elState.sessions?.size) return true;
+        if (elState.shouldInterceptWheel) return true;
+        if (ownerSession) {
+          return Boolean(ownerSession.policy.requireTick1Wheel || ownerSession.policy.requireSafariGesture);
+        }
+        if (!elState.sessions?.size) return true;
         for (const s of elState.sessions) {
           if (s.policy.requireTick1Wheel || s.policy.requireSafariGesture) return true;
         }
@@ -91,6 +96,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const shouldIntercept = (frame: IndirectPinchFrame | IndirectScrollFrame): boolean => {
         if (elState.shouldInterceptWheel?.(frame) === 'intercept') return true;
+        if (ownerSession) {
+          return ownerSession.shouldInterceptWheel(frame) === 'intercept';
+        }
         if (elState.sessions) {
           for (const s of elState.sessions) {
             if (s.shouldInterceptWheel(frame) === 'intercept') return true;
@@ -105,10 +113,10 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           scrollIntercepted ??= shouldIntercept(frame);
           if (!scrollIntercepted) return;
         }
-        // Once a scroll session is intercepted on Tick #1, keep preventDefault() and claimedIndirect latched across all
+        // Once a scroll session is intercepted on Tick #1, keep preventDefault() and claimedIndirectOwner latched across all
         // subsequent ticks (including slow ticks and momentum tails) so native scroll / Safari back-swipe never leaks.
         if ((frame.modality === 'scroll' && scrollIntercepted) || shouldIntercept(frame)) {
-          claimedIndirect.add(nativeEvent);
+          claimedIndirectOwner.set(nativeEvent, target);
           if (nativeEvent.cancelable) nativeEvent.preventDefault();
         }
         sink(frame);
@@ -260,8 +268,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const rawX = event.deltaX;
         const rawY = event.deltaY;
         if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
-        // Enforce isTrusted lock-in during active trusted wheel/pinch sessions
-        if (claimedIndirect.has(event) || (activeMode !== null && sessionTrusted && !event.isTrusted)) return;
+        // Enforce isTrusted lock-in during active trusted wheel/pinch sessions and skip events claimed by a descendant
+        const claimedOwner = claimedIndirectOwner.get(event);
+        if ((claimedOwner && claimedOwner !== target) || (activeMode !== null && sessionTrusted && !event.isTrusted)) return;
 
         const trackedMask = keyMods?.[0]() ?? 0;
         const modifiers = readModifiers(event) | trackedMask;
@@ -272,7 +281,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           (elState.safariGestureActive ||
             event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity) < SAFARI_GESTURE_SUPPRESS_MS)
         ) {
-          claimedIndirect.add(event);
+          claimedIndirectOwner.set(event, target);
           if (event.cancelable) event.preventDefault();
           return;
         }
@@ -363,8 +372,8 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
             { passive: true, signal: listenerAc.signal },
           );
         } else if (!want && listenerAc) {
-          finishSession('cancel', docNow(doc));
           unbind();
+          finishSession('cancel', docNow(doc));
         }
       };
 

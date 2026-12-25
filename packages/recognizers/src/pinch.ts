@@ -272,7 +272,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   };
 
   const onDirectUpOrCancel = (frame: DirectContactFrame): RecognizerResult<PinchPayload> => {
-    if (frame.active.length >= 2 && phase !== 'idle') {
+    if (phase === 'idle') return { state: 'idle' };
+    if (frame.active.length >= 2) {
       const snap = geom.update(frame.active);
       lastFocalX = snap.centroidX;
       lastFocalY = snap.centroidY;
@@ -299,7 +300,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     }
     reset();
     if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
-    return { state: frame.active.length > 0 ? 'idle' : 'failed' };
+    return { state: 'failed' };
   };
 
   return {

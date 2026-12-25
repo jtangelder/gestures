@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="A 4.2 KB zero-dependency TypeScript gesture engine for touch, trackpads, mice, pens, and keyboard — works in the browser or without a DOM."
+      content="A 4.4 KB zero-dependency TypeScript gesture engine for touch, trackpads, mice, pens, and keyboard — works in the browser or without a DOM."
     />
     <title>@gestures — Gestures for every input</title>
     <!-- SITE_STYLES -->
@@ -37,7 +37,7 @@
           <h1>Gestures for every input.</h1>
           <p class="lead">
             Touch, trackpads, mice, pens, and keyboard without broken Safari pinch, hijacked mobile
-            scrolling, or stolen button clicks — in one 4.2&nbsp;KB zero-dependency TypeScript engine.
+            scrolling, or stolen button clicks — in one 4.4&nbsp;KB zero-dependency TypeScript engine.
           </p>
 
           <div class="intro-actions">
@@ -348,11 +348,13 @@
             <article class="essay-point">
               <h3>Drop-in motion physics, no framework required</h3>
               <p>
-                <code>@gestures/core</code> is 4.2&nbsp;KB brotli, <code>@gestures/dom</code> is
-                4.0&nbsp;KB, and optional <code>@gestures/physics</code> adds 1.6&nbsp;KB of
-                springs, iOS/Android fling decay, snap points, and rubber-band bounds via
-                <code>withPhysics()</code>. Zero runtime dependencies and no framework lock-in —
-                works the same in plain JS, React, Vue, Svelte, or Web Components.
+                <code>@gestures/core</code> is 4.4&nbsp;KB brotli, <code>@gestures/dom</code>
+                (base + pointer sensor) is 4.1&nbsp;KB, optional <code>@gestures/physics</code> adds
+                1.6&nbsp;KB of spring, decay, and rubber-band math, and
+                <code>@gestures/physics/motion</code> adds drop-in <code>withPhysics()</code> snap
+                points and motion controllers (~5.0&nbsp;KB). Zero external runtime dependencies and
+                no framework lock-in — works the same in plain JS, React, Vue, Svelte, or Web
+                Components.
               </p>
             </article>
 

@@ -506,7 +506,7 @@ describe('@gestures/devtools', () => {
     expect(parseDomTrace(midStreamHeader).entries).toHaveLength(2);
     expect(() => parseDomTrace(`{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false}\n{"v":1,"meta":{"injected":true}}`, { mode: 'strict' })).toThrow(TraceParseError);
 
-    // 6. Strict validateInputFrame validates IndirectForceFrame (stage/stageProgress), IndirectRotateFrame, and rejects malformed fields
+    // 6. Strict validateInputFrame validates IndirectForceFrame, IndirectRotateFrame, IndirectScrollFrame, and IndirectPinchFrame fields
     const forceFrame: InputFrame = {
       kind: 'indirect',
       modality: 'force',
@@ -522,19 +522,47 @@ describe('@gestures/devtools', () => {
     expect(parseTrace(serializeTrace([forceFrame]), { mode: 'strict' })).toEqual([forceFrame]);
     const badForceStage = `{"v":1,"frame":{"kind":"indirect","modality":"force","phase":"move","stage":3,"stageProgress":0.5,"x":0,"y":0,"modifiers":0,"timeStamp":10,"isTrusted":true}}`;
     expect(() => parseTrace(badForceStage, { mode: 'strict' })).toThrow(TraceParseError);
+    const badForceProgress = `{"v":1,"frame":{"kind":"indirect","modality":"force","phase":"move","stage":1,"stageProgress":"bad","x":0,"y":0,"modifiers":0,"timeStamp":10,"isTrusted":true}}`;
+    expect(() => parseTrace(badForceProgress, { mode: 'strict' })).toThrow(TraceParseError);
+
+    const rotateFrame: InputFrame = {
+      kind: 'indirect',
+      modality: 'rotate',
+      phase: 'move',
+      rotationRad: 0.4,
+      deltaRotationRad: 0.1,
+      x: 50,
+      y: 60,
+      modifiers: 0,
+      timeStamp: 16,
+      isTrusted: true,
+    };
+    expect(parseTrace(serializeTrace([rotateFrame]), { mode: 'strict' })).toEqual([rotateFrame]);
+    const missingRotateRad = `{"v":1,"frame":{"kind":"indirect","modality":"rotate","phase":"move","deltaRotationRad":0.1,"x":50,"y":60,"modifiers":0,"timeStamp":16,"isTrusted":true}}`;
+    expect(() => parseTrace(missingRotateRad, { mode: 'strict' })).toThrow(TraceParseError);
+
+    const missingScrollFlags = `{"v":1,"frame":{"kind":"indirect","modality":"scroll","phase":"move","deltaX":1,"deltaY":2,"x":10,"y":20,"modifiers":0,"timeStamp":16,"isTrusted":true}}`;
+    expect(() => parseTrace(missingScrollFlags, { mode: 'strict' })).toThrow(TraceParseError);
+    const missingPinchDiscrete = `{"v":1,"frame":{"kind":"indirect","modality":"pinch","phase":"move","scale":1.2,"deltaScale":1.1,"x":10,"y":20,"modifiers":0,"timeStamp":16,"isTrusted":true}}`;
+    expect(() => parseTrace(missingPinchDiscrete, { mode: 'strict' })).toThrow(TraceParseError);
+
     const missingZoomFactor = `{"v":1,"frame":{"kind":"semantic","action":"zoom","timeStamp":10,"isTrusted":true}}`;
     expect(() => parseTrace(missingZoomFactor, { mode: 'strict' })).toThrow(TraceParseError);
     const missingScrollDeltas = `{"v":1,"frame":{"kind":"indirect","modality":"scroll","phase":"start","timeStamp":10,"isTrusted":true,"modifiers":0}}`;
     expect(() => parseTrace(missingScrollDeltas, { mode: 'strict' })).toThrow(TraceParseError);
 
-    // 7. DYNAMIC_VP_RE handles pathological long digit strings in linear time (no ReDoS backtracking)
+    // 7. DYNAMIC_VP_RE handles pathological 20k-digit style attributes in linear time (no ReDoS) and still flags valid 100dvh/.5dvh
     const bigDigitsEl = document.createElement('div');
-    bigDigitsEl.style.height = `${'1'.repeat(2000)}px`;
+    bigDigitsEl.setAttribute('style', `height: ${'1'.repeat(20000)}px;`);
     document.body.appendChild(bigDigitsEl);
     const t0 = performance.now();
     const bigWarnings = auditSurface(bigDigitsEl);
-    expect(performance.now() - t0).toBeLessThan(100);
-    expect(bigWarnings.some((w) => w.code === 'dynamic-viewport-unit')).toBe(false);
+    expect(performance.now() - t0).toBeLessThan(50);
+    expect(bigWarnings.some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
+    bigDigitsEl.setAttribute('style', 'height: .5dvh;');
+    expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(true);
+    bigDigitsEl.setAttribute('style', 'content: "foo100dvh";');
+    expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
     bigDigitsEl.remove();
   });
 });

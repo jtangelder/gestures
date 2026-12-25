@@ -55,7 +55,7 @@ export interface BaseHookConfig {
   readonly target?: SurfaceTarget<Element>;
   /** Enables or disables the hook (default: `true`). */
   readonly enabled?: boolean;
-  /** Override `@gestures/dom` `touch-action` policy synthesis (`'auto'`, `'none'`, `'manual'`, etc.). */
+  /** Override `@gestures/dom` `touch-action` policy synthesis (`'auto'`, `'pan-y'`, `'pan-x'`, `'manual'`). */
   readonly touchActionMode?: TouchActionMode;
   /** Custom coordinate projector (e.g. `elementProjector`, `contentRectProjector`). */
   readonly projector?: CoordinateProjector;

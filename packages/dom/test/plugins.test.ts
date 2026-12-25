@@ -1,6 +1,17 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ContactEpoch, CoordinateProjector, InputFrame, SurfaceId } from '@gestures/core';
+
+const origGetComputedStyle = window.getComputedStyle;
+const origGlobalRoDesc = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  window.getComputedStyle = origGetComputedStyle;
+  if (origGlobalRoDesc) Object.defineProperty(globalThis, 'ResizeObserver', origGlobalRoDesc);
+  else delete (globalThis as unknown as Record<string, unknown>)['ResizeObserver'];
+});
 import { edge, pan, pinch, tap } from '@gestures/recognizers';
 import {
   attach,
@@ -711,5 +722,102 @@ describe('AttachPlugins and hoverSensor', () => {
     expect(coord.activeEpochCount).toBe(1);
     unreg2();
     box.remove();
+  });
+
+  it('suppresses unpaired onCancel on coordinator denial (Cross-Pkg R1), isolates multi-handle same-element wheel events (Cross-Pkg R2), and rebinds trackpadSensor on re-entrant update (DOM R2)', () => {
+    // 1. Cross-Pkg R1: denied 'began' behind a coordinator barrier must NOT emit unpaired onCancel or cancelled snapshot
+    const el1 = document.createElement('div');
+    document.body.appendChild(el1);
+    let starts = 0;
+    let cancels = 0;
+    const emits: string[] = [];
+    const h1 = attachSurface(el1, {
+      gestures: [
+        pan({
+          slopPx: 2,
+          onStart: () => { starts++; },
+          onCancel: () => { cancels++; },
+        }),
+      ],
+      onEmit: (snap) => emits.push(snap.state),
+    });
+    const coord = getDocumentCoordinator(document);
+    const otherId = 'barrier-holder' as unknown as SurfaceId;
+    const unregOther = coord.registerSurface(document.body, otherId, { onPreempt: () => {}, onDeny: () => {}, onYieldReceive: () => {} });
+    let blockedEpoch: ContactEpoch | undefined;
+    const origClaim = coord.claim.bind(coord);
+    const spy = vi.spyOn(coord, 'claim').mockImplementation((ep, sId, opts) => {
+      if (sId === h1.session.surfaceId) {
+        blockedEpoch = ep;
+        coord.registerBarrier(ep, otherId);
+      }
+      return origClaim(ep, sId, opts);
+    });
+    try {
+      el1.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
+      document.dispatchEvent(pe('pointermove', 25, 0, 16, { pointerId: 1 }));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(blockedEpoch).toBeDefined();
+    expect(starts).toBe(0);
+    expect(cancels).toBe(0);
+    expect(emits).toEqual([]);
+    if (blockedEpoch !== undefined) coord.releaseBarrier(blockedEpoch, otherId);
+    unregOther();
+    h1.dispose();
+    el1.remove();
+
+    // 2. Cross-Pkg R2: two sibling attachSurface handles on the SAME element (pinch + vertical pan) must NOT black-hole wheel scroll
+    const el2 = document.createElement('div');
+    document.body.appendChild(el2);
+    let panWheelDeltas = 0;
+    const hPinch = attachSurface(el2, { gestures: [pinch()] });
+    const hPan = attachSurface(el2, {
+      gestures: [
+        pan({
+          axis: 'y',
+          acceptWheel: true,
+          onChange: (p) => {
+            panWheelDeltas += p.deltaY;
+          },
+        }),
+      ],
+    });
+    const wEv = new WheelEvent('wheel', { deltaX: 0, deltaY: 50, bubbles: true, cancelable: true });
+    el2.dispatchEvent(wEv);
+    expect(wEv.defaultPrevented).toBe(true);
+    expect(panWheelDeltas).not.toBe(0);
+    hPinch.dispose();
+    hPan.dispose();
+    el2.remove();
+
+    // 3. DOM R2: re-enabling pan inside onCancel during trackpadSensor syncBinding must keep wheel listener active
+    const el3 = document.createElement('div');
+    document.body.appendChild(el3);
+    let wheelAfterReenable = 0;
+    const makeReenablingPan = (onCancelCb?: () => void) =>
+      pan({
+        axis: 'both',
+        acceptWheel: true,
+        onChange: () => {
+          wheelAfterReenable++;
+        },
+        ...(onCancelCb ? { onCancel: onCancelCb } : {}),
+      });
+    const h3 = attachSurface(el3, {
+      gestures: [
+        makeReenablingPan(() => {
+          h3.session.updateOptions({ gestures: [makeReenablingPan()] });
+        }),
+      ],
+    });
+    el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
+    const beforeReconfig = wheelAfterReenable;
+    h3.session.updateOptions({ gestures: [tap()] });
+    el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
+    expect(wheelAfterReenable).toBeGreaterThan(beforeReconfig);
+    h3.dispose();
+    el3.remove();
   });
 });

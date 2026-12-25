@@ -265,7 +265,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     const validTouch = c(100, 100, 10, { epoch: asContactEpoch(11), pointerId: 11, deviceKind: 'touch', width: 10, height: 10 });
     guard.rejectEpoch(asContactEpoch(10));
     const filteredCancel = guard.filterFrame(
-      makeDirectFrame('cancel', 20, [], [latchedPalm, validTouch], [latchedPalm, validTouch]),
+      makeDirectFrame('cancel', 20, [], [latchedPalm, validTouch], { coalesced: [latchedPalm, validTouch] }),
     );
     expect(filteredCancel?.coalesced.map((pt) => pt.epoch)).toEqual([asContactEpoch(11)]);
   });

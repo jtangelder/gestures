@@ -15,7 +15,7 @@ A pluggable input adapter that translates a physical or platform event source (P
 _Avoid_: Input handler, listener, driver
 
 **Contact**:
-A single active direct-manipulation touchpoint (finger, stylus tip, pressed mouse button, or spatial ray) uniquely identified for its lifetime by a monotonic **Contact Epoch** and `(deviceKind, pointerId)`. Recognizer option bags expose user-facing pointer-count constraints as `pointers`, `minPointers`, and `maxPointers`, while engine internals and frames track **Contacts** (`DirectContact`).
+A single active direct-manipulation touchpoint (finger, stylus tip, pressed mouse button, or spatial ray) uniquely identified for its lifetime by a monotonic **Contact Epoch** and `(deviceKind, pointerId)`. Recognizer option bags expose user-facing pointer-count constraints as `pointers` and `maxPointers`, while engine internals and frames track **Contacts** (`DirectContact`).
 _Avoid_: Touch, finger
 
 **Contact Epoch**:
@@ -49,7 +49,7 @@ An orthogonal directional mapping derived from a **Surface**'s `direction` and `
 _Avoid_: RTL flag, `isRTL`
 
 **Slop**:
-The device-specific minimum spatial or multiplicative displacement (`slop`, `scaleSlop`, `angleSlopRad`) a **Contact** must exceed before leaving its initial rest zone, subtracted smoothly on activation so the **Surface** never jumps. (Spatial zone widths like `edgeWidthPx` use explicit geometric names rather than `threshold`.)
+The device-specific minimum spatial, angular, or multiplicative displacement (`slopPx`, `tapSlopPx`, `scaleSlop`, `arcSlopPx`, `minAngleDeg`) a **Contact** must exceed before leaving its initial rest zone, subtracted smoothly on activation so the **Surface** never jumps. (Spatial zone widths like `edgeWidthPx` use explicit geometric names rather than `threshold`.)
 _Avoid_: Threshold, deadzone, tolerance
 
 **Anchor Rebase**:
@@ -63,7 +63,7 @@ _Avoid_: Release jitter, touch noise
 ### Recognition & Arbitration
 
 **Recognizer**:
-A pure, composable state machine that consumes **Input Frames** and **Scheduler** timers to emit discrete or continuous **Gesture Snapshots** (`GestureSnapshot` with state `idle | possible | began | changed | ended | cancelled | failed`). Continuous recognizers dispatch `onStart` on `'began'`, `onChange` on both `'began'` and `'changed'`, `onEnd` on `'ended'`, and `onCancel` on `'cancelled'`.
+A pure, composable state machine (with internal `RecognizerState`: `idle | possible | began | changed | ended | cancelled | failed`) that consumes **Input Frames** and **Scheduler** timers to emit discrete or continuous **Gesture Snapshots** (`GestureSnapshot` with `state: 'began' | 'changed' | 'ended' | 'cancelled'`). Continuous recognizers dispatch `onStart` on `'began'`, `onChange` on both `'began'` and `'changed'`, `onEnd` on `'ended'`, and `onCancel` on `'cancelled'`.
 _Avoid_: Detector, gesture handler
 
 **Algebra**:

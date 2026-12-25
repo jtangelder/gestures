@@ -151,17 +151,20 @@ export function coordinatorPlugin(): AttachPlugin {
             return;
           }
         }
-        // Claim ownership across ALL active epochs on continuous 'began' and discrete 'ended' (e.g. nested tap/swipe/pinch)
+        // Claim ownership across ALL active epochs atomically on continuous 'began' and discrete 'ended'
         if ((snapshot.state === 'began' || snapshot.state === 'ended') && activeEpochs.size > 0) {
           const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
+          const claimedEpochs: ContactEpoch[] = [];
           for (const epoch of [...activeEpochs]) {
             if (ctx.signal.aborted) return;
             const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
             if (outcome === 'denied' || outcome === 'waiting-barrier') {
+              for (const ep of claimedEpochs) coordinator.leaveEpoch(ep, surfaceId);
               elState.emitDenied = true;
-              ctx.session.cancelAll('arbitration-denied');
+              ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
               return;
             }
+            if (outcome === 'claimed') claimedEpochs.push(epoch);
           }
         }
       }

@@ -1878,6 +1878,66 @@ describe('withPhysics() composition integration', () => {
     expect(m.state.x).toBeCloseTo(-180, 1);
     m.dispose();
   });
+
+  it('preserves pre-first-tick fling velocity across updateOptions (R1), cancels orphaned frames on idle settle (R2), avoids redundant idle dynamic bounds() calls (R3), and clamps rotationRad/Infinity in targetBoundsFor (R4)', () => {
+    // R1: synchronous updateOptions({ bounds }) right after fling() must NOT kill velocity to 0
+    const t1 = createTestTicker();
+    const m1 = createMotion({ decay: 'ios', bounds: { x: [0, 500] }, ticker: t1 });
+    m1.fling({ vx: 1500 });
+    expect(m1.state.vx).toBe(1500);
+    m1.updateOptions({ bounds: { x: [0, 400] } });
+    expect(m1.state.phase).toBe('decaying');
+    t1.drain(500);
+    expect(m1.state.x).toBeCloseTo(400, 1);
+    m1.dispose();
+
+    // R2: synchronous reducedMotion bounds settle must cancel pending frameId so onSettle fires once, not twice
+    const t2 = createTestTicker();
+    let settleCalls = 0;
+    const m2 = createMotion({
+      bounds: { x: [0, 500] },
+      ticker: t2,
+      onSettle: () => {
+        settleCalls++;
+      },
+    });
+    m2.animateTo({ x: 500 });
+    m2.updateOptions({ reducedMotion: true, bounds: { x: [0, 200] } });
+    expect(settleCalls).toBe(1);
+    t2.advance(16);
+    expect(settleCalls).toBe(1);
+    m2.dispose();
+
+    // R3: idle dynamic bounds updateOptions must call bounds() once, not redundantly via tautological !== undefined
+    const t3 = createTestTicker();
+    let calls = 0;
+    const dynIdle = () => {
+      calls++;
+      return { x: [-100, 100] as const, scale: [1, 3] as const };
+    };
+    const m3 = createMotion({ ticker: t3, bounds: dynIdle });
+    calls = 0;
+    m3.updateOptions({ bounds: dynIdle });
+    expect(calls).toBe(1);
+    m3.dispose();
+
+    // R4: targetBoundsFor clamps rotationRad and Infinity scale before querying dynamic bounds
+    const t4 = createTestTicker();
+    const m4 = createMotion({
+      ticker: t4,
+      bounds: (s) => ({
+        rotationRad: [-0.5, 0.5] as const,
+        scale: [1, 4] as const,
+        x: Math.abs(s.rotationRad) > 0.6 ? ([-50, 50] as const) : ([-100 * s.scale, 100 * s.scale] as const),
+      }),
+    });
+    m4.animateTo({ rotationRad: Math.PI, scale: Infinity, x: 350 });
+    t4.drain(500);
+    expect(m4.state.rotationRad).toBeCloseTo(0.5, 2);
+    expect(m4.state.scale).toBeCloseTo(4, 2);
+    expect(m4.state.x).toBeCloseTo(350, 1);
+    m4.dispose();
+  });
 });
 
 

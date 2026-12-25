@@ -163,7 +163,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
         ),
         simultaneous(
           pan({ axis: 'x', onEnd: () => log.push('pan:end') }),
-          swipe({ direction: 'horizontal', mode: 'fling', onRecognize: (p) => log.push(`swipe:${p.direction}`) }),
+          swipe({ directions: ['left', 'right'], mode: 'fling', onRecognize: (p) => log.push(`swipe:${p.direction}`) }),
         ),
       ],
     });
@@ -285,7 +285,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
             onStart: () => pinchStarts.push(1),
             onChange: (p) => scaleSteps.push(p.deltaScale),
           }),
-          rotate({ minArcPx: 4 }),
+          rotate({ arcSlopPx: 4 }),
         ),
       ],
     });
@@ -522,12 +522,14 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     panSession.dispatch({
       kind: 'indirect',
       modality: 'scroll',
-      phase: 'change',
+      phase: 'move',
       x: 100,
       y: 100,
       deltaX: -12,
       deltaY: 0,
       isMomentum: false,
+      isDiscrete: false,
+      modifiers: 0,
       timeStamp: 30,
       isTrusted: true,
     });

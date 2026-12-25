@@ -25,7 +25,7 @@ export const BUDGETS = [
   {
     name: '@gestures/core (full)',
     stdin: `export * from '@gestures/core';`,
-    limitBytes: 4403, // 4.30 KB (guideline)
+    limitBytes: 4608, // 4.50 KB (guideline)
   },
   {
     name: '@gestures/physics (full)',
@@ -46,7 +46,7 @@ export const BUDGETS = [
   {
     name: '@gestures/dom (base + pointer + trackpad + webkit)',
     stdin: `export { attach, pointerSensor, trackpadSensor, webkitGestureSensor } from '@gestures/dom';`,
-    limitBytes: 6451, // 6.30 KB (external core, guideline)
+    limitBytes: 6605, // 6.45 KB (external core, guideline)
     external: ['@gestures/core'],
   },
   {

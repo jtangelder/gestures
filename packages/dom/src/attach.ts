@@ -233,7 +233,12 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
 
     for (const sensor of sensors) {
       if (disposed || options.signal?.aborted) return;
-      sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
+      elState.connectingSession = session;
+      try {
+        sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
+      } finally {
+        elState.connectingSession = null;
+      }
     }
   };
 

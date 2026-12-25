@@ -765,7 +765,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(memoArgs[0]).toEqual(['card-99']);
     memoTree.unmount();
 
-    // 3. useWheel({ idleMs: 300 }) forwards idleTimeoutMs to trackpadSensor (stays active past default 150ms)
+    // 3. useWheel({ idleMs }) forwards idleTimeoutMs on mount AND dynamically on rerender (React R2)
     const wheelEvents: WheelState[] = [];
     function WheelIdleBox({ idleMs }: { readonly idleMs: number }) {
       const bind = useWheel(
@@ -783,6 +783,117 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(wheelEvents[wheelEvents.length - 1]?.last).toBe(false);
     vi.advanceTimersByTime(150);
     expect(wheelEvents[wheelEvents.length - 1]?.last).toBe(true);
+
+    // Rerender with shorter idleMs: 80 -> subsequent wheel stream must end after 80ms (< default 150ms)
+    wheelEvents.length = 0;
+    wheelTree.rerender(createElement(WheelIdleBox, { idleMs: 80 }));
+    wheelEl.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 20, timeStamp: 500 }));
+    vi.advanceTimersByTime(100);
+    expect(wheelEvents[wheelEvents.length - 1]?.last).toBe(true);
     wheelTree.unmount();
+  });
+
+  it('handles multi-slot memoized bind & remounting child (React R1), acceptMomentum:false cancel (React R3), simultaneous hover+drag (Cross-Pkg C1), drag+wheel isolation (Cross-Pkg R4), and mid-drag semantic nudge (Cross-Pkg R5)', async () => {
+    // 1. React R1: multi-slot memoized bind('A') + unmemoized bind(labelB) AND remounting memoized child
+    const multiArgs: (readonly unknown[])[] = [];
+    function MultiSlotHost({ labelB, showA }: { readonly labelB: string; readonly showA: boolean }) {
+      const bind = useDrag((s) => {
+        multiArgs.push(s.args);
+      });
+      const memoA = useMemo(() => bind('A'), [bind]);
+      const bindB = bind(labelB);
+      return createElement(
+        'div',
+        null,
+        showA ? createElement('div', { ...memoA, 'data-testid': 'slot-a' }) : null,
+        createElement('div', { ...bindB, 'data-testid': 'slot-b' }),
+      );
+    }
+    const multiTree = mountReact(createElement(MultiSlotHost, { labelB: 'B1', showA: true }));
+    multiTree.rerender(createElement(MultiSlotHost, { labelB: 'B2', showA: true }));
+    const slotA = multiTree.container.querySelector('[data-testid="slot-a"]') as HTMLElement;
+    const slotB = multiTree.container.querySelector('[data-testid="slot-b"]') as HTMLElement;
+    slotA.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 25, clientY: 0, timeStamp: 26 }));
+    document.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 42 }));
+    expect(multiArgs[0]).toEqual(['A']);
+    multiArgs.length = 0;
+    slotB.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 50 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 25, clientY: 0, timeStamp: 66 }));
+    document.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 82 }));
+    expect(multiArgs[0]).toEqual(['B2']);
+
+    // Unmount memoized child A -> parent re-renders -> remount memoized child A preserves args ['A']
+    multiTree.rerender(createElement(MultiSlotHost, { labelB: 'B3', showA: false }));
+    await Promise.resolve();
+    multiTree.rerender(createElement(MultiSlotHost, { labelB: 'B4', showA: true }));
+    multiArgs.length = 0;
+    const slotA2 = multiTree.container.querySelector('[data-testid="slot-a"]') as HTMLElement;
+    slotA2.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 100 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 25, clientY: 0, timeStamp: 116 }));
+    document.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 132 }));
+    expect(multiArgs[0]).toEqual(['A']);
+    multiTree.unmount();
+
+    // 2. React R3: acceptMomentum: false ignores momentum ticks and still cancels cleanly on blur
+    const momWheels: WheelState[] = [];
+    function NoMomWheel() {
+      const bind = useWheel((s) => momWheels.push(s), { acceptMomentum: false });
+      return createElement('div', { ...bind(), 'data-testid': 'no-mom' });
+    }
+    const noMomTree = mountReact(createElement(NoMomWheel));
+    const noMomEl = noMomTree.container.querySelector('[data-testid="no-mom"]') as HTMLElement;
+    noMomEl.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 30, timeStamp: 10 }));
+    const countBeforeMom = momWheels.length;
+    const momEv = makeWheel({ deltaX: 0, deltaY: 10, timeStamp: 26 });
+    Object.defineProperty(momEv, 'momentum', { value: true });
+    noMomEl.dispatchEvent(momEv);
+    expect(momWheels.length).toBe(countBeforeMom);
+    window.dispatchEvent(new Event('blur'));
+    expect(momWheels[momWheels.length - 1]?.canceled).toBe(true);
+    noMomTree.unmount();
+
+    // 3. Cross-Pkg C1 + R4 + R5: hover move doesn't starve repeated drags; wheel only triggers onWheel; mid-drag keyboard nudge doesn't double-count
+    const drags: DragState[] = [];
+    const wheels: WheelState[] = [];
+    function CombinedBox() {
+      const bind = useGesture({
+        onDrag: (s) => drags.push(s),
+        onWheel: (s) => wheels.push(s),
+        onMove: () => {},
+      });
+      return createElement('div', { ...bind(), tabIndex: 0, 'data-testid': 'combo' });
+    }
+    const comboTree = mountReact(createElement(CombinedBox));
+    const comboEl = comboTree.container.querySelector('[data-testid="combo"]') as HTMLElement;
+
+    // Cross-Pkg R4: wheel fires ONLY onWheel, NOT onDrag
+    comboEl.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 40, timeStamp: 5 }));
+    expect(wheels.length).toBeGreaterThan(0);
+    expect(drags.length).toBe(0);
+
+    // Cross-Pkg C1: hover moves keep onMove live while Drag #1 AND Drag #2 both succeed
+    comboEl.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 0, clientX: 5, clientY: 5, timeStamp: 10 }));
+    comboEl.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 20 }));
+    document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 30, clientY: 0, timeStamp: 36 }));
+    document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', buttons: 0, clientX: 30, clientY: 0, timeStamp: 50 }));
+    const dragsAfterFirst = drags.length;
+    expect(dragsAfterFirst).toBeGreaterThan(0);
+
+    // Slight mouse hover move resets move's idle timer -> Drag #2 must NOT be starved
+    comboEl.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 0, clientX: 32, clientY: 5, timeStamp: 60 }));
+    comboEl.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 70 }));
+    document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 50, clientY: 0, timeStamp: 86 }));
+    expect(drags.length).toBeGreaterThan(dragsAfterFirst);
+    const offsetBeforeNudge = drags[drags.length - 1]?.offset[0] ?? 0;
+
+    // Cross-Pkg R5: mid-drag ArrowRight (+24px) + 1px pointermove must NOT double-count offset, and blur cancel must still emit canceled: true
+    comboEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 51, clientY: 0, timeStamp: 102 }));
+    const offsetAfterMove = drags[drags.length - 1]?.offset[0] ?? 0;
+    expect(offsetAfterMove).toBeCloseTo(offsetBeforeNudge + 25, 0);
+    window.dispatchEvent(new Event('blur'));
+    expect(drags[drags.length - 1]?.canceled).toBe(true);
+    comboTree.unmount();
   });
 });

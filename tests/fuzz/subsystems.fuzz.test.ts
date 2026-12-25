@@ -1604,7 +1604,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           let t = 0;
           for (const [x, y, dt] of samples) {
             t += dt;
-            const out = f.filter(x, y, t);
+            const out = f.filter({ x, y, timeStamp: t });
             expect(Number.isFinite(out.x)).toBe(true);
             expect(Number.isFinite(out.y)).toBe(true);
           }
@@ -1823,18 +1823,16 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               ticker,
               initial: { x: 180, y: -150, scale: 1 },
               bounds: (pose) => ({
-                minX: -100 * pose.scale,
-                maxX: 100 * pose.scale,
-                minY: -100 * pose.scale,
-                maxY: 100 * pose.scale,
+                x: [-100 * pose.scale, 100 * pose.scale] as const,
+                y: [-100 * pose.scale, 100 * pose.scale] as const,
               }),
               snap: { scale: [1, 2] },
             });
             for (const step of ops) {
               if (step.op === 'move') {
-                motion.move({ dx: step.dx, dy: step.dy });
+                motion.move({ deltaX: step.dx, deltaY: step.dy });
               } else if (step.op === 'release') {
-                motion.release({ vx: step.vx, vy: step.vy, vScale: 0 });
+                motion.release({ vx: step.vx, vy: step.vy });
               } else if (step.op === 'stop') {
                 motion.stop();
               } else {

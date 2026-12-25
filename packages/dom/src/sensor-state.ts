@@ -50,6 +50,8 @@ export interface ElementSensorState {
   /** Callbacks notified when attached sessions or policies change on this element (e.g. lazy Safari GestureEvent binding). */
   sync?: Set<() => void>;
   sessions?: Set<GestureSession>;
+  /** Session currently connecting its sensors on this element so per-handle sensors scope to their own session. */
+  connectingSession?: GestureSession | null;
   shouldInterceptWheel?: ((frame: IndirectScrollFrame | IndirectPinchFrame) => 'intercept' | 'passthrough') | null;
   autoTouch?: [
     holders: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>,
@@ -66,6 +68,8 @@ const KEY_MOD_TRACKERS = /* @__PURE__ */ new WeakMap<Document, [mask: number, re
 
 /** Events already claimed by a descendant indirect sensor so ancestors do not double-consume them. */
 export const claimedIndirect = /* @__PURE__ */ new WeakSet<Event>();
+/** Maps a claimed indirect event to its claiming element so sibling handles on the same element are not blocked. */
+export const claimedIndirectOwner = /* @__PURE__ */ new WeakMap<Event, EventTarget>();
 
 /** Returns (or lazily initializes) the per-element shared sensor coordination state. */
 export function getElementState(el: Element): ElementSensorState {

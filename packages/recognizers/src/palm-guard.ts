@@ -362,7 +362,7 @@ function wrapPalmGuardLeaf<TPayload>(
         touchedKnown || (touchedBuffered && innerState === 'idle') ? { state: 'failed' } : holdCurrentState();
       return drainDeferredTimers(ctx, fallback);
     }
-    if (isLive(innerState)) {
+    if (isLive(innerState) && touchedKnown) {
       innerState = 'idle';
       passedEpochs.clear();
       inner.onCancel('platform-cancel', ctx);

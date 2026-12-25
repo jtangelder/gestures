@@ -649,7 +649,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   }
 
   function onDirectUpOrCancel(frame: DirectContactFrame, minPtrs: number): RecognizerResult<TransformPayload> {
-    if (frame.active.length >= minPtrs && (activeMode === 'direct' || geomSeeded)) {
+    if (activeMode !== 'direct' && !geomSeeded) return holdState();
+    if (frame.active.length >= minPtrs) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       const snap = geom.update(frame.active);
       if (activeMode === 'none') startSpan = snap.span;
@@ -681,7 +682,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     }
     resetGesture();
     if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
-    return { state: frame.active.length > 0 ? 'idle' : 'failed' };
+    return { state: 'failed' };
   }
 
   function onDirect(frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {

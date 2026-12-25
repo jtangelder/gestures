@@ -16,6 +16,7 @@ import {
   type Recognizer,
   type RecognizerContext,
   type RecognizerResult,
+  type SurfaceMetrics,
   type TimerId,
 } from '../src/index.js';
 import { isCombinatorNode, mapGestureTree } from '../src/algebra.js';
@@ -61,22 +62,33 @@ function makeDownFrame(t: number, x = 10, y = 10, epoch = 1): DirectContactFrame
 function makeStubRecognizer(
   id: string,
   behavior: {
+    kind?: string;
     policy?: Partial<Recognizer<string>['policy']>;
+    handlers?: Recognizer<string>['handlers'];
+    config?: Readonly<Record<string, unknown>>;
+    updateOptions?: (next: Readonly<Record<string, unknown>>) => void;
     onFrame?: (f: InputFrame, ctx: RecognizerContext) => RecognizerResult<string>;
     onTimer?: (tid: TimerId, now: number, ctx: RecognizerContext) => RecognizerResult<string>;
     onActivate?: () => void;
     onCancel?: (reason: CancelReason) => void;
+    onMetricsChange?: (m: SurfaceMetrics) => void;
+    onDispose?: () => void;
     reset?: () => void;
   } = {},
 ): Recognizer<string> {
   return {
     id: asRecognizerId(id),
-    kind: 'stub',
+    kind: behavior.kind ?? 'stub',
     policy: behavior.policy ?? {},
+    ...(behavior.handlers ? { handlers: behavior.handlers } : {}),
+    ...(behavior.config ? { config: behavior.config } : {}),
+    ...(behavior.updateOptions ? { updateOptions: behavior.updateOptions } : {}),
     onFrame: behavior.onFrame ?? (() => ({ state: 'possible' })),
     ...(behavior.onTimer ? { onTimer: behavior.onTimer } : {}),
     ...(behavior.onActivate ? { onActivate: behavior.onActivate } : {}),
     onCancel: behavior.onCancel ?? (() => {}),
+    ...(behavior.onMetricsChange ? { onMetricsChange: behavior.onMetricsChange } : {}),
+    ...(behavior.onDispose ? { onDispose: behavior.onDispose } : {}),
     reset: behavior.reset ?? (() => {}),
   };
 }
@@ -1605,18 +1617,28 @@ describe('Algebra & GestureSession', () => {
     for (let i = 0; i < 24; i++) {
       layers.push(
         simultaneous(
-          makeStubRecognizer(`l${i}-a`, { onFrame: () => ({ state: 'possible' }) }),
+          makeStubRecognizer(`l${i}-a`, {
+            onFrame: (f) =>
+              i === 0 && f.kind === 'direct'
+                ? f.phase === 'down'
+                  ? { state: 'began', payload: 'win' }
+                  : { state: 'unchanged' }
+                : { state: 'possible' },
+          }),
           makeStubRecognizer(`l${i}-b`, { onFrame: () => ({ state: 'possible' }) }),
         ),
       );
     }
     const [first, ...rest] = layers as [GestureNode, ...GestureNode[]];
-    const session = new GestureSession({ gestures: sequence(first, ...rest) });
+    // Include a competing exclusive peer at the root so #claimWinner and isPeerBlockedSlot traverse hasSequenceAncestor
+    const peer = makeStubRecognizer('competing-peer', { onFrame: () => ({ state: 'possible' }) });
+    const session = new GestureSession({ gestures: exclusive(sequence(first, ...rest), peer) });
     const t0 = performance.now();
     const down = makeDownFrame(0);
     session.dispatch(down);
     session.dispatch({ ...down, phase: 'move', timeStamp: 16 });
     const elapsedMs = performance.now() - t0;
+    expect(session.isActive).toBe(true);
     expect(elapsedMs).toBeLessThan(200);
     session.dispose();
   });
@@ -1776,6 +1798,111 @@ describe('Algebra & GestureSession', () => {
     clock.advance(150);
     expect(emitted).toEqual(['quick:ended']);
     session.dispose();
+  });
+
+  it('guards #cancelSlot against re-entrant updateOptions/dispose (Core C1), revives simultaneous direct strokes while hover/wheel is live (Cross-Pkg C1), checks kind in isSameTopologyPlan (Core R1), delivers semantic actions over possible exclusive blockers (Core R2), and guards updateMetrics after dispose (Core R3)', () => {
+    // 1. Core C1: shrinking #leaves inside slot-1 onCancel must not throw TypeError or corrupt rNew
+    const emitted1: string[] = [];
+    let newCancelled = false;
+    const only = makeStubRecognizer('only', {
+      handlers: { onCancel: () => { newCancelled = true; } },
+      onFrame: () => ({ state: 'possible' }),
+    });
+    const p2 = makeStubRecognizer('p2', {
+      policy: { minContacts: 2 },
+      onFrame: (f) => (f.kind === 'direct' && f.active.length >= 2 ? { state: 'began', payload: '2f' } : { state: 'idle' }),
+    });
+    const holder: { session?: GestureSession } = {};
+    const p1 = makeStubRecognizer('p1', {
+      policy: { minContacts: 1 },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: '1f' } : { state: 'unchanged' }),
+      onCancel: () => {
+        holder.session?.updateOptions({ gestures: [only] });
+      },
+    });
+    const s1 = new GestureSession({
+      gestures: race(p2, p1),
+      onEmit: (ev) => emitted1.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    holder.session = s1;
+    const d1 = makeDownFrame(0, 10, 10, 1);
+    s1.dispatch(d1);
+    const d2 = makeDownFrame(16, 40, 10, 2);
+    expect(() => s1.dispatch({ ...d2, active: [...d1.active, ...d2.active], changed: d2.active })).not.toThrow();
+    expect(s1.isActive).toBe(false);
+    expect(newCancelled).toBe(false);
+    expect(emitted1).not.toContain('only:cancelled');
+    s1.dispose();
+
+    // 2. Cross-Pkg C1: live simultaneous hover/wheel recognizer must NOT starve subsequent 1F direct strokes
+    const hits: string[] = [];
+    const hoverLive = makeStubRecognizer('hover-live', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'hover' ? { state: 'began', payload: 'h' } : { state: 'unchanged' }),
+    });
+    const clickRec = makeStubRecognizer('click', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'possible' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'tap' };
+        return { state: 'unchanged' };
+      },
+    });
+    const s2 = new GestureSession({
+      gestures: simultaneous(hoverLive, clickRec),
+      onEmit: (ev) => hits.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    const hoverFrame = { ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const };
+    s2.dispatch(hoverFrame); // hoverLive is now 'began' (live)
+    const tap1Down = makeDownFrame(10, 5, 5, 2);
+    s2.dispatch(tap1Down);
+    s2.dispatch({ ...tap1Down, phase: 'up', timeStamp: 20, active: [], changed: tap1Down.active });
+    // Second fresh 1F stroke while hoverLive is STILL live must also succeed
+    const tap2Down = makeDownFrame(30, 5, 5, 3);
+    s2.dispatch(tap2Down);
+    s2.dispatch({ ...tap2Down, phase: 'up', timeStamp: 40, active: [], changed: tap2Down.active });
+    expect(hits.filter((h) => h === 'click:ended')).toHaveLength(2);
+    s2.dispose();
+
+    // 3. Core R1: same id with different kind must NOT preserve the old recognizer
+    let oldUpdated = false;
+    const oldKind = makeStubRecognizer('main', {
+      kind: 'pan',
+      config: { a: 1 },
+      updateOptions: () => { oldUpdated = true; },
+    });
+    const newKind = makeStubRecognizer('main', { kind: 'pinch', config: { b: 2 } });
+    const s3 = new GestureSession({ gestures: [oldKind] });
+    s3.updateOptions({ gestures: [newKind] });
+    expect(oldUpdated).toBe(false);
+    expect(s3.getRecognizer('main')?.kind).toBe('pinch');
+    s3.dispose();
+
+    // 4. Core R2: one-shot semantic 'changed' action is not dropped when exclusive blocker is 'possible'
+    const semEmits: string[] = [];
+    const blocker = makeStubRecognizer('double-tap', {
+      onFrame: (f) => (f.kind === 'direct' ? { state: 'possible' } : { state: 'possible' }),
+    });
+    const nudger = makeStubRecognizer('nudger', {
+      onFrame: (f) => (f.kind === 'semantic' && f.action === 'nudge' ? { state: 'changed', payload: 'nudged' } : { state: 'failed' }),
+    });
+    const s4 = new GestureSession({
+      gestures: exclusive(blocker, nudger),
+      onEmit: (ev) => semEmits.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s4.dispatch(makeDownFrame(0));
+    s4.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 20, deltaY: 0, timeStamp: 50, isTrusted: true });
+    expect(semEmits).toEqual(['nudger:changed']);
+    s4.dispose();
+
+    // 5. Core R3: updateMetrics() after dispose() must not invoke onMetricsChange on disposed recognizers
+    let metricsCalls = 0;
+    const mRec = makeStubRecognizer('metrics', {
+      onMetricsChange: () => { metricsCalls++; },
+    });
+    const s5 = new GestureSession({ gestures: [mRec] });
+    expect(metricsCalls).toBe(1);
+    s5.dispose();
+    s5.updateMetrics({ width: 900 });
+    expect(metricsCalls).toBe(1);
   });
 });
 

@@ -120,7 +120,7 @@ export function webkitGestureSensor(): Sensor<Element> {
         if (isStart && projected === null) return;
         if (isStart && active) {
           cancelActive(event.timeStamp);
-          if (signal.aborted) return;
+          if (signal.aborted || !listenerAc) return;
         }
         if (projected) ({ x: lastX, y: lastY } = projected);
         else if (!elState.projector) {
@@ -185,8 +185,8 @@ export function webkitGestureSensor(): Sensor<Element> {
           WEBKIT_GESTURE_EVENTS.forEach((eventType) => target.addEventListener(eventType, onGesture, opts));
           bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), listenerAc.signal);
         } else if (!want && listenerAc) {
-          cancelActive(docNow(doc));
           unbind();
+          cancelActive(docNow(doc));
         }
       };
 

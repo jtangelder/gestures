@@ -69,9 +69,11 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
 
       const existing = handleRef.current;
       if (existing && !existing.isDisposed && attachedElRef.current === el) {
+        const pluginTouchMode =
+          typeof opts.pluginOptions?.surfacePolicy === 'object' ? opts.pluginOptions.surfacePolicy.touchActionMode : undefined;
         existing.update({
           gestures: opts.gestures,
-          touchActionMode: opts.touchActionMode ?? 'auto',
+          touchActionMode: opts.touchActionMode ?? pluginTouchMode ?? 'auto',
           projector: opts.projector,
           onEmit: opts.onEmit,
           onFrame: opts.onFrame,

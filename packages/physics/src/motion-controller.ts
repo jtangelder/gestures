@@ -435,6 +435,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       precision: sp.precision ?? (fine ? 1e-3 : 0.1),
       velocityPrecision: sp.velocityPrecision ?? (fine ? 1e-2 : 0.5),
     });
+    vel[axis] = finiteOr(velocity, 0);
     anims[axis] = {
       isDecay: false,
       target: to,
@@ -519,6 +520,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const ensureRunning = () => {
     const nextPhase = computeAnimPhase();
     if (nextPhase === 'idle') {
+      if (frameId !== null) {
+        ticker.cancelFrame(frameId);
+        frameId = null;
+      }
       const gen = animGen;
       phase = 'idle';
       for (const axis of AXES) vel[axis] = 0;
@@ -584,6 +589,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
     const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate, spline) : null;
     const bounce = opts.bounceOnBoundary !== false;
+    vel[axis] = v;
     anims[axis] = {
       isDecay: true,
       target: projected,
@@ -635,13 +641,13 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const targetBoundsFor = (target: Partial<MotionPose>, baseBounds?: MotionBounds): MotionBounds | undefined => {
     const base = baseBounds ?? resolveBounds();
     if (typeof opts.bounds !== 'function') return base;
-    const nextScale =
-      target.scale !== undefined && Number.isFinite(target.scale) ? clampTarget('scale', target.scale, base) : pos.scale;
+    const nextScale = resolveAxisTarget('scale', target, base) ?? pos.scale;
+    const nextRot = resolveAxisTarget('rotationRad', target, base) ?? pos.rotationRad;
     return opts.bounds({
       x: finiteOr(target.x, pos.x),
       y: finiteOr(target.y, pos.y),
       scale: nextScale,
-      rotationRad: finiteOr(target.rotationRad, pos.rotationRad),
+      rotationRad: nextRot,
     });
   };
 
@@ -674,10 +680,12 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     const now = curTime();
     let changed = false;
     // Reconcile scale and rotation first so dynamic bounds(pose) for x/y uses their planned resting targets
-    if (reconcileAxis('scale', curBounds, now)) changed = true;
-    if (reconcileAxis('rotationRad', curBounds, now)) changed = true;
+    const scaleChanged = reconcileAxis('scale', curBounds, now);
+    const rotChanged = reconcileAxis('rotationRad', curBounds, now);
+    if (scaleChanged || rotChanged) changed = true;
     const spatialBounds =
-      typeof opts.bounds === 'function' && (anims.scale !== undefined || anims.rotationRad !== undefined)
+      typeof opts.bounds === 'function' &&
+      (scaleChanged || rotChanged || anims.scale !== null || anims.rotationRad !== null)
         ? targetBoundsFor(
             {
               scale: anims.scale?.target ?? pos.scale,
@@ -784,7 +792,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       const settledScale = planAxisRelease('scale', 0, now, curBounds);
       const settledRot = planAxisRelease('rotationRad', 0, now, curBounds);
       // Evaluate dynamic spatial bounds at the planned resting scale & rotation (including snaps)
-      const spatialBounds = targetBoundsFor({ scale: settledScale, rotationRad: settledRot });
+      const spatialBounds = targetBoundsFor({ scale: settledScale, rotationRad: settledRot }, curBounds);
       planAxisRelease('x', vx, now, spatialBounds);
       planAxisRelease('y', vy, now, spatialBounds);
       ensureRunning();

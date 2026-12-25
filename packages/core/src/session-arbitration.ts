@@ -114,7 +114,8 @@ export function isSameTopologyPlan(current: CompiledGesturePlan, nextPlan: Compi
     current.leaves.every((existing, i) => {
       const incoming = nextPlan.leaves[i] as Recognizer<unknown>;
       const matchesIdentity =
-        existing.id === incoming.id || (!existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind);
+        existing.kind === incoming.kind &&
+        (existing.id === incoming.id || (!existing.explicitId && !incoming.explicitId));
       const supportsInPlaceUpdate = existing === incoming || Boolean(existing.updateOptions && incoming.config);
       return matchesIdentity && supportsInPlaceUpdate;
     })

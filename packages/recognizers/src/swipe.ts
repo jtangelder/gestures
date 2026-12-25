@@ -188,6 +188,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       reset();
       return { state: 'failed' };
     }
+    if (tracking && frame.active.length === frame.changed.length) reset();
     if (frame.active.length === targetPtrs) {
       startTracking(frame.active, frame.timeStamp, isDirectFrameTrusted(frame));
     }

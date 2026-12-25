@@ -244,4 +244,21 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(refB.current).toBeNull();
     expect(handleObjRef2.current).toBeNull();
   });
+
+  it('preserves pluginOptions.surfacePolicy.touchActionMode across mount and re-render when top-level touchActionMode is omitted (Cross-Pkg R3)', () => {
+    const ref = createRef<HTMLDivElement | null>();
+    function Host({ tick }: { readonly tick: number }) {
+      return createElement(GestureSurface, {
+        ref,
+        gestures: [pan({ axis: 'both' })],
+        pluginOptions: { surfacePolicy: { touchActionMode: 'manual' } },
+        'data-tick': tick,
+      });
+    }
+    const tree = mountReact(createElement(Host, { tick: 1 }));
+    expect(ref.current?.style.getPropertyValue('touch-action')).toBe('');
+    tree.rerender(createElement(Host, { tick: 2 }));
+    expect(ref.current?.style.getPropertyValue('touch-action')).toBe('');
+    tree.unmount();
+  });
 });

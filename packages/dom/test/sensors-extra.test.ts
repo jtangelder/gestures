@@ -1,11 +1,23 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IndirectManipulationFrame, InputFrame } from '@gestures/core';
 import { getElementState } from '../src/sensor-state.js';
 import { forceTouchSensor } from '../src/sensors/force-touch.js';
 import { pointerLockSensor, requestSmartPointerLock } from '../src/sensors/pointer-lock.js';
 import { trackpadSensor } from '../src/sensors/trackpad.js';
 import { webkitGestureSensor } from '../src/sensors/webkit-gesture.js';
+
+const origGestureEventDesc = Object.getOwnPropertyDescriptor(window, 'GestureEvent');
+const origPointerLockDesc = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  if (origGestureEventDesc) Object.defineProperty(window, 'GestureEvent', origGestureEventDesc);
+  else delete (window as unknown as Record<string, unknown>)['GestureEvent'];
+  if (origPointerLockDesc) Object.defineProperty(document, 'pointerLockElement', origPointerLockDesc);
+  else delete (document as unknown as Record<string, unknown>)['pointerLockElement'];
+});
 
 function makeWheel(init: WheelEventInit): WheelEvent {
   const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });

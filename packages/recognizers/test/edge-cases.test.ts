@@ -3,6 +3,7 @@ import {
   GestureSession,
   exclusive,
   sequence,
+  simultaneous,
   type DirectContact,
   type IndirectDeltaFrame,
   type IndirectScrollFrame,
@@ -593,5 +594,117 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     s2.dispatch(df('move', 36, [c(30, 10, 36, 3)]));
     expect(panBegan).toBe(true);
     s2.dispose();
+  });
+
+  it('protects live indirect gestures from rejected palms (R1), pairs deferred hold highlight with onCancel (R2), resets stale 2F hold/swipe on fresh 1F down (R3), and flushes deferred exclusive pan on 2F->1F lift (R4)', () => {
+    // R1: rejected palm touch must NOT cancel a live indirect trackpad pan inside withPalmGuard
+    let indirectCancelled = false;
+    const s1 = new GestureSession({
+      clock: createManualClock(0),
+      gestures: withPalmGuard(
+        pan({
+          acceptWheel: true,
+          onCancel: () => {
+            indirectCancelled = true;
+          },
+        }),
+        { maxTouchDiameterPx: 80 },
+      ),
+    });
+    s1.dispatch({
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'start',
+      x: 50,
+      y: 50,
+      deltaX: 30,
+      deltaY: 0,
+      isMomentum: false,
+      isDiscrete: false,
+      modifiers: 0,
+      timeStamp: 10,
+      isTrusted: true,
+    });
+    expect(s1.isActive).toBe(true);
+    const palmContact = { ...c(200, 200, 20, 1, 'touch'), width: 120, height: 120 };
+    s1.dispatch(df('down', 20, [palmContact]));
+    expect(indirectCancelled).toBe(false);
+    expect(s1.isActive).toBe(true);
+    s1.dispose();
+
+    // R2: hold() deferred 'began' inside exclusive(pan, hold) must pair onHighlight with onCancel when pan wins
+    const clk2 = createManualClock(0);
+    let hlCount = 0;
+    let startCount = 0;
+    let cancelCount = 0;
+    const s2 = new GestureSession({
+      clock: clk2,
+      gestures: exclusive(
+        pan({ slopPx: 10 }),
+        hold({
+          highlightDelayMs: 100,
+          delayMs: 400,
+          onHighlight: () => {
+            hlCount++;
+          },
+          onStart: () => {
+            startCount++;
+          },
+          onCancel: () => {
+            cancelCount++;
+          },
+        }),
+      ),
+    });
+    s2.dispatch(df('down', 0, [c(0, 0, 0, 1)]));
+    clk2.advance(100);
+    expect(hlCount).toBe(1);
+    clk2.advance(300); // holdTimer fires -> 'began' deferred behind possible pan
+    expect(startCount).toBe(0);
+    s2.dispatch(df('move', 450, [c(25, 0, 450, 1)])); // pan wins and cancels hold
+    expect(startCount).toBe(0);
+    expect(cancelCount).toBe(1);
+    s2.dispose();
+
+    // R3: stale 2F hold & swipe reset on fresh 1F down after dropped up/cancel
+    const clk3 = createManualClock(0);
+    let hold2Began = false;
+    let swipe2Fired = false;
+    const s3 = new GestureSession({
+      clock: clk3,
+      gestures: simultaneous(
+        hold({ pointers: 2, delayMs: 200, onStart: () => { hold2Began = true; } }),
+        swipe({ pointers: 2, onRecognize: () => { swipe2Fired = true; } }),
+      ),
+    });
+    s3.dispatch(df('down', 0, [c(0, 0, 0, 1), c(0, 40, 0, 2)]));
+    s3.dispatch(df('move', 16, [c(120, 0, 16, 1), c(120, 40, 16, 2)]));
+    // Platform drops up/cancel; fresh 1F down + up arrives
+    s3.dispatch(df('down', 30, [c(50, 50, 30, 3)]));
+    s3.dispatch(df('up', 35, [], [c(50, 50, 35, 3)]));
+    clk3.advance(250);
+    expect(hold2Began).toBe(false);
+    expect(swipe2Fired).toBe(false);
+    s3.dispose();
+
+    // R4: 2F->1F lift while pinch/rotate/transform(allowSinglePointerPan:false) is possible flushes deferred exclusive pan immediately
+    let panStarted = false;
+    const s4 = new GestureSession({
+      clock: createManualClock(0),
+      gestures: exclusive(
+        pinch({ slopPx: 8 }),
+        pan({ slopPx: 8, onStart: () => { panStarted = true; } }),
+      ),
+    });
+    const f1 = c(0, 0, 0, 1);
+    const f2 = c(100, 0, 0, 2);
+    s4.dispatch(df('down', 0, [f1, f2]));
+    const f1m = c(25, 0, 16, 1);
+    const f2m = c(125, 0, 16, 2);
+    s4.dispatch(df('move', 16, [f1m, f2m])); // span unchanged -> pinch possible, pan deferred
+    expect(panStarted).toBe(false);
+    s4.dispatch(df('up', 32, [f1m], [f2m])); // 2nd finger lifts -> pinch fails -> deferred pan flushes immediately
+    expect(panStarted).toBe(true);
+    s4.dispose();
   });
 });

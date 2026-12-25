@@ -29,7 +29,7 @@ export interface SurfaceWarning {
 }
 
 const DIRECTIONAL_RE = /\bpan-(left|right|up|down)\b/;
-const DYNAMIC_VP_RE = /(?:\d+(?:\.\d*)?|\.\d+)(dvh|dvw|dvb|dvi|dvmin|dvmax)\b/i;
+const DYNAMIC_VP_RE = /(?:^|[^\w.])(?:\d+(?:\.\d+)?|\.\d+)(?:dvh|dvw|dvb|dvi|dvmin|dvmax)\b/i;
 const KEYBOARD_INSET_NO_FALLBACK_RE = /env\(\s*keyboard-inset-height\s*\)/i;
 const KEYBOARD_INSET_BOTTOM_RE = /env\(\s*keyboard-inset-bottom\b/i;
 const NON_TEXT_INPUT_RE = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;

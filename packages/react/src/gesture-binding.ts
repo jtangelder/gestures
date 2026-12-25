@@ -271,9 +271,11 @@ export class ElementGestureBinding {
     } else if (!initial && (nextMask !== this.#lastSurfaceMask || !surfaceConfigEqual(this.#lastSurfaceConfig, config))) {
       const gestureTree = this.#buildGestureTree();
       if (gestureTree) {
+        const pluginTouchMode =
+          typeof config.pluginOptions?.surfacePolicy === 'object' ? config.pluginOptions.surfacePolicy.touchActionMode : undefined;
         this.#handle.update({
           gestures: gestureTree,
-          touchActionMode: config.touchActionMode ?? 'auto',
+          touchActionMode: config.touchActionMode ?? pluginTouchMode ?? 'auto',
           projector: config.projector,
         });
       }
@@ -325,7 +327,7 @@ export class ElementGestureBinding {
         ...(dragCfg.maxPointers !== undefined ? { maxPointers: dragCfg.maxPointers } : {}),
         ...(dragCfg.buttons !== undefined ? { buttons: dragCfg.buttons } : {}),
         ...(dragCfg.allowCtrlPrimary !== undefined ? { allowCtrlPrimary: dragCfg.allowCtrlPrimary } : {}),
-        ...(dragCfg.acceptWheel !== undefined ? { acceptWheel: dragCfg.acceptWheel } : {}),
+        acceptWheel: dragCfg.acceptWheel ?? false,
         ...(dragCfg.acceptMomentum !== undefined ? { acceptMomentum: dragCfg.acceptMomentum } : {}),
         ...(dragCfg.acceptDelta !== undefined ? { acceptDelta: dragCfg.acceptDelta } : {}),
         ...(dragCfg.acceptSemantic !== undefined ? { acceptSemantic: dragCfg.acceptSemantic } : {}),
@@ -476,7 +478,7 @@ export class ElementGestureBinding {
   #emitDrag(p: PanPayload, phase: StreamPhase): void {
     const dragCfg = this.#snapshot.config.drag;
     const h = this.#snapshot.handlers;
-    if (p.modality === 'semantic') {
+    if (p.modality === 'semantic' && this.#drag.lastPayload === null) {
       const base = resolveFrom(dragCfg?.from, this.#drag.offset);
       const offset = clampVector(base[0] + p.deltaX, base[1] + p.deltaY, dragCfg?.bounds);
       this.#drag.base = offset;
@@ -580,7 +582,7 @@ export class ElementGestureBinding {
   #emitPinch(p: PinchPayload, phase: StreamPhase): void {
     const pinchCfg = this.#snapshot.config.pinch;
     const h = this.#snapshot.handlers;
-    if (p.modality === 'semantic') {
+    if (p.modality === 'semantic' && this.#pinch.lastPayload === null) {
       const base = resolveFrom(pinchCfg?.from, this.#pinch.offset);
       const nextScale = clamp(base[0] * p.deltaScale, pinchCfg?.scaleBounds?.min, pinchCfg?.scaleBounds?.max);
       const offset: Vector2 = [nextScale, 0];
