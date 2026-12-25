@@ -488,6 +488,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #unlocked = [];
     #untrusted = [];
     #deferredQueues = [];
+    #pendingCaptures = [];
     #deferredEpoch = [];
     #activeTimers = /* @__PURE__ */ new Map();
     // Stroke & lifecycle bookkeeping
@@ -863,7 +864,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
         },
         cancelTimer: (timerId) => this.#cancelTimer(timerId),
         yieldBoundary: (dx, dy) => this.#callbacks.onYieldBoundary?.(dx, dy, this.#lastTime, this.#lastTrusted) ?? false,
-        requestCapture: (epoch) => this.#callbacks.onRequestCapture?.(epoch),
+        requestCapture: (epoch) => {
+          if (isLive(this.#states[slot])) {
+            this.#callbacks.onRequestCapture?.(epoch);
+          } else {
+            (this.#pendingCaptures[slot] ??= []).push(epoch);
+          }
+        },
         projectLogical: (dx, dy) => (this.#callbacks.projectLogical ?? projectLogicalAxes)(
           dx,
           dy,
@@ -893,6 +900,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       this.#pendingStepUnlock = false;
       this.#deferredQueues = [];
+      this.#pendingCaptures = [];
     }
     #relockIdleSequences() {
       if (this.#pendingStepUnlock) {
@@ -1035,6 +1043,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
       } finally {
         this.#committingBeganSlot = prevBeganSlot;
       }
+      if (stillCurrent() && isLive(state)) {
+        const pending = this.#pendingCaptures[slot];
+        if (pending) {
+          this.#pendingCaptures[slot] = void 0;
+          for (const epoch of pending) {
+            if (!stillCurrent()) break;
+            this.#callbacks.onRequestCapture?.(epoch);
+          }
+        }
+      }
       const handlers = this.#invokeHandlers && stillCurrent() ? recognizer.handlers : void 0;
       if (handlers) {
         if (state !== "cancelled") handlers.onSync?.(payload, state);
@@ -1062,6 +1080,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const previousState = this.#states[slot];
       this.#states[slot] = "cancelled";
       this.#deferredQueues[slot] = void 0;
+      this.#pendingCaptures[slot] = void 0;
       this.#clearTimers(slot);
       this.#leaves[slot].onCancel(reason, this.#contexts[slot]);
       if (isLive(previousState) && !suppressEmit && this.#generation === generation && this.#states[slot] === "cancelled") {
@@ -1155,6 +1174,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return;
       }
       this.#states[slot] = nextState;
+      if (nextState !== "possible") this.#pendingCaptures[slot] = void 0;
       if (isTerminal(nextState)) {
         this.#deferredQueues[slot] = void 0;
         this.#clearTimers(slot);
@@ -1831,7 +1851,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (disposed) return;
       if ("onEmit" in patch) userOnEmit = patch.onEmit;
       if ("onFrame" in patch) userOnFrame = patch.onFrame;
-      if ("projector" in patch) setProjector(patch.projector);
+      if ("projector" in patch && patch.projector !== activeProjector) setProjector(patch.projector);
       if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
       if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
       if (disposed) return;
@@ -2107,9 +2127,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (snapshot.state === "began" || snapshot.state === "changed") activeDirect.add(recId);
         else activeDirect.delete(recId);
       } else if (snapshot.state === "began") {
+        activeDirect.delete(recId);
         nonDirect.add(recId);
       } else if (snapshot.state === "ended" || snapshot.state === "cancelled") {
         nonDirect.delete(recId);
+        activeDirect.delete(recId);
       }
       nextEmit(snapshot);
     };
@@ -3616,8 +3638,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
       const nextUpdate = ctx.update;
       ctx.update = (patch) => {
+        const prevProjector = elState.projector;
         nextUpdate(patch);
-        if (!ctx.signal.aborted && "projector" in patch) syncBoundsOrigin();
+        if (!ctx.signal.aborted && elState.projector !== prevProjector) syncWhenIdle(true);
       };
       observeElementResize(
         ctx.target,
