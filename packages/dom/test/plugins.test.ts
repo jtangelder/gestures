@@ -1166,5 +1166,31 @@ describe('AttachPlugins and hoverSensor', () => {
     hP1f.dispose();
     hC2f.dispose();
     p1f.remove();
+
+    // 9. Cross-Pkg R1 (Round 7): idle Escape keydown must NOT preventDefault() or block ancestor active gesture cancellation
+    const escAnc = document.createElement('div');
+    const escChildIdle = document.createElement('div');
+    escChildIdle.tabIndex = 0;
+    escAnc.appendChild(escChildIdle);
+    document.body.appendChild(escAnc);
+    let ancCancelled = false;
+    const hAncActive = attachSurface(escAnc, {
+      gestures: [pan({ axis: 'x', slopPx: 4, onCancel: () => { ancCancelled = true; } })],
+    });
+    const hChildIdle = attachSurface(escChildIdle, { gestures: [pan({ axis: 'x' })] });
+    // Idle surface alone: Escape must NOT be prevented (preserves native <dialog>/[popover]/bindDismiss)
+    const idleEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    escChildIdle.dispatchEvent(idleEsc);
+    expect(idleEsc.defaultPrevented).toBe(false);
+    // Start active drag on ancestor, then press Escape on idle child: must bubble to ancestor and cancel it
+    escAnc.dispatchEvent(pe('pointerdown', 0, 0, 600));
+    document.dispatchEvent(pe('pointermove', 30, 0, 616));
+    const activeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    escChildIdle.dispatchEvent(activeEsc);
+    expect(ancCancelled).toBe(true);
+    expect(activeEsc.defaultPrevented).toBe(true);
+    hAncActive.dispose();
+    hChildIdle.dispose();
+    escAnc.remove();
   });
 });

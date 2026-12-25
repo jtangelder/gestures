@@ -310,8 +310,9 @@ export class GestureSession {
     this.#lastTrusted = frameTrusted;
 
     if (isSemantic && frame.action === 'cancel') {
+      const hadActive = this.#hasLive();
       this.#stopAll('platform-cancel');
-      return true;
+      return hadActive;
     }
 
     if (isDirect && phase !== 'hover') {

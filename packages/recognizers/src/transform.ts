@@ -606,6 +606,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     if (!geomSeeded) {
       geomSeeded = true;
       startSpan = snap.span;
+      deviceKind = p0?.deviceKind ?? 'touch';
       return { state: 'possible' };
     }
     const minSpan = cfg.minSpanPx ?? 16;

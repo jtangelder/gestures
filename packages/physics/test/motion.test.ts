@@ -2012,6 +2012,24 @@ describe('withPhysics() composition integration', () => {
     sSwap.dispose();
     mA.dispose();
     mB.dispose();
+
+    // Swapping external MotionController mid-drag releases outgoing controller and grabs incoming controller
+    const tMid = createTestTicker(0);
+    const mOld = createMotion({ ticker: tMid, bounds: { x: [0, 100] } });
+    const mNew = createMotion({ ticker: tMid, bounds: { x: [0, 100] } });
+    const sMid = new GestureSession({ gestures: withPhysics(pan({ id: 'mid', slopPx: 4 }), mOld) });
+    sMid.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+    sMid.dispatch(directFrame('move', 16, [makeContact(1, 150, 0, 16)]));
+    expect(mOld.state.phase).toBe('dragging');
+    sMid.updateOptions({ gestures: withPhysics(pan({ id: 'mid', slopPx: 4 }), mNew) });
+    // Outgoing mOld must have been released (not stuck in 'dragging') and incoming mNew grabbed
+    expect(mOld.state.phase).not.toBe('dragging');
+    expect(mNew.state.phase).toBe('dragging');
+    sMid.dispatch(directFrame('up', 32, [], [makeContact(1, 150, 0, 32)]));
+    expect(mNew.state.phase).not.toBe('dragging');
+    sMid.dispose();
+    mOld.dispose();
+    mNew.dispose();
   });
 });
 

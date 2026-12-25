@@ -221,20 +221,30 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           nextInner = innerCfg;
           if (nextExtMotion) {
             if (nextExtMotion !== motion) {
-              if (sharedOpts) motion.dispose();
+              const prevMotion = motion;
+              const wasOwned = sharedOpts !== undefined;
+              if (wasOwned) prevMotion.dispose();
+              else if (activeLeaves.size > 0) prevMotion.release();
               motion = nextExtMotion;
               sharedOpts = undefined;
               explicitRm = motion[MOTION_INTERNAL_TAG].hasExplicitReducedMotion();
               if (!explicitRm && syncedRm !== undefined) {
                 motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
               }
+              if (activeLeaves.size > 0) motion.grab();
             }
           } else if (nextPhys && nextPhys !== sharedOpts) {
             const wasOwned = sharedOpts !== undefined;
+            const prevMotion = motion;
             sharedOpts = nextPhys;
             explicitRm = nextPhys.reducedMotion !== undefined;
-            if (wasOwned) motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
-            else motion = createMotion(nextPhys);
+            if (wasOwned) {
+              motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
+            } else {
+              if (activeLeaves.size > 0) prevMotion.release();
+              motion = createMotion(nextPhys);
+              if (activeLeaves.size > 0) motion.grab();
+            }
             if (!explicitRm && syncedRm !== undefined) {
               motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
             }
