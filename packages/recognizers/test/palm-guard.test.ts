@@ -505,7 +505,7 @@ describe('PalmGuard & withPalmGuard', () => {
     session.dispose();
   });
 
-  describe('coalesced direct frame behavior', () => {
+  describe('palm guard and multi-finger edge cases', () => {
     const pt = makeContact;
     const df = makeDirectFrame;
 
@@ -557,8 +557,7 @@ describe('PalmGuard & withPalmGuard', () => {
       expect((caughtErr as Error)?.message).toBe('sync boom');
     });
 
-    it('completes staggered 2F lift-off under penOnly + allowMultiTouchDuringCooldown, seeds filtered tap origins, and preserves 1D fling across capacitive peel', () => {
-      // 1. Staggered 2F lift-off under penOnly + allowMultiTouchDuringCooldown: tap(2F) recognizes and pan ends cleanly
+    it('recognizes a two-finger tap with staggered lift-off under penOnly and allowMultiTouchDuringCooldown', () => {
       let tap2Count = 0;
       const sTap2 = new GestureSession({
         gestures: withPalmGuard(tap({ pointers: 2, onRecognize: () => { tap2Count++; } }), {
@@ -580,8 +579,9 @@ describe('PalmGuard & withPalmGuard', () => {
       sTap2.dispatch(df('up', 120, [], [f3]));
       expect(tap2Count).toBe(1);
       sTap2.dispose();
+    });
 
-      // 2. Filtered finger-1 origin is still seeded into tap's downByEpoch so dragging finger 1 beyond slop fails the tap
+    it('seeds filtered first-finger tap origins so dragging beyond slop fails a two-finger tap', () => {
       let falseTap2 = 0;
       const sTapSlop = new GestureSession({
         gestures: withPalmGuard(tap({ pointers: 2, slopPx: 10, onRecognize: () => { falseTap2++; } }), {
@@ -599,8 +599,9 @@ describe('PalmGuard & withPalmGuard', () => {
       sTapSlop.dispatch(df('up', 45, [], [g1Moved]));
       expect(falseTap2).toBe(0);
       sTapSlop.dispose();
+    });
 
-      // 3. Staggered 2F lift-off on pan() under penOnly + allowMultiTouchDuringCooldown emits onEnd instead of onCancel
+    it('ends pan cleanly on staggered two-finger lift-off under penOnly and allowMultiTouchDuringCooldown', () => {
       const panEvents: string[] = [];
       const sPan2 = new GestureSession({
         gestures: withPalmGuard(
@@ -624,8 +625,9 @@ describe('PalmGuard & withPalmGuard', () => {
       sPan2.dispatch(df('up', 52, [], [p1m]));
       expect(panEvents).toEqual(['start', 'end']);
       sPan2.dispose();
+    });
 
-      // 4. 1D pan({ axis: 'x' }) preserves fling velocity across a 1px capacitive lift-off peel frame
+    it('preserves 1D pan fling velocity across a 1px capacitive lift-off peel frame', () => {
       let endVx = 0;
       const sPeel = new GestureSession({
         gestures: [
@@ -648,8 +650,9 @@ describe('PalmGuard & withPalmGuard', () => {
       sPeel.dispatch(df('up', 42, [], [pt(124, 0, 42, 31)]));
       expect(endVx).toBeGreaterThan(500);
       sPeel.dispose();
+    });
 
-      // 5. hold allowableMovementPx breach while deferred in exclusive() still pairs onHighlight with onCancel
+    it('pairs onHighlight with onCancel when hold exceeds allowableMovementPx while deferred in exclusive()', () => {
       const holdLog: string[] = [];
       const hClock = createManualClock(0);
       const sHold = new GestureSession({
@@ -673,8 +676,9 @@ describe('PalmGuard & withPalmGuard', () => {
       sHold.dispatch(df('move', 420, [pt(20, 0, 420, 41)]));
       expect(holdLog).toEqual(['highlight', 'cancel:platform-cancel']);
       sHold.dispose();
+    });
 
-      // 6. withPalmGuard cancel while touchDeferralMs buffered & innerState === 'idle' returns 'failed' and flushes deferred exclusive sibling
+    it('fails buffered touch deferral on cancel and flushes a deferred exclusive sibling', () => {
       let semTapHits = 0;
       const pClock = createManualClock(0);
       const sDef = new GestureSession({
@@ -690,8 +694,9 @@ describe('PalmGuard & withPalmGuard', () => {
       sDef.dispatch(df('cancel', 20, [], [palm]));
       expect(semTapHits).toBe(1);
       sDef.dispose();
+    });
 
-      // 7. Multi-pointer hold(2) and swipe(2) stay 'possible' across interleaved hover frames during 1F stagger
+    it('keeps multi-pointer hold and swipe possible across interleaved hover frames during 1F stagger', () => {
       const h2 = hold({ pointers: 2 });
       const sw2 = swipe({ pointers: 2 });
       const stubCtx = {

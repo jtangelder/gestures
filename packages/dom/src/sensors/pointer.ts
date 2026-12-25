@@ -223,17 +223,18 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const mapped: DirectContact[] = [];
         let lastSample = prev;
         let lastT = -Infinity;
-        raw.forEach((sample, i) => {
+        for (let i = 0; i < raw.length; i++) {
+          const sample = raw[i] as ExtendedPointerEvent;
           if (
             raw.length > MAX_COALESCED_PER_FRAME &&
             i > 0 &&
             i < raw.length - 1 &&
             sample.timeStamp - lastT < COALESCED_BUCKET_MS
           ) {
-            return;
+            continue;
           }
           const s = normalize(
-            sample as ExtendedPointerEvent,
+            sample,
             prev.epoch,
             lastSample,
             event.isTrusted && sample.isTrusted,
@@ -243,7 +244,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             mapped.push((lastSample = s));
             lastT = sample.timeStamp;
           }
-        });
+        }
         if (mapped.length > MAX_COALESCED_PER_FRAME) mapped.splice(1, mapped.length - MAX_COALESCED_PER_FRAME);
         return mapped.length ? mapped : [next];
       };

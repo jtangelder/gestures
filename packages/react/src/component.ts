@@ -13,7 +13,7 @@ import {
 import type { GestureHandle } from '@gestures/dom';
 import { useSurface, type UseSurfaceOptions } from './surface.js';
 
-type SurfaceTagMap = HTMLElementTagNameMap & SVGElementTagNameMap;
+type SurfaceTagMap = HTMLElementTagNameMap & Omit<SVGElementTagNameMap, keyof HTMLElementTagNameMap>;
 type SurfaceTagName = keyof SurfaceTagMap;
 
 type SurfaceOnlyProps = Omit<UseSurfaceOptions<Element>, 'target'> & {
@@ -158,14 +158,6 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagNam
         surfaceRef(node);
         const curForwarded = forwardedRefRef.current;
         if (curForwarded) attachSlot(syncedForwardedRef, curForwarded, node);
-        if (syncedForwardedRef.current.cleanup) {
-          return () => {
-            mountedNodeRef.current = null;
-            surfaceRef(null);
-            detachSlot(syncedForwardedRef);
-          };
-        }
-        return undefined;
       },
       [surfaceRef],
     );

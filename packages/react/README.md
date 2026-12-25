@@ -1,4 +1,4 @@
-# `@gestures/react`
+# @gestures/react
 
 React 18/19 adapter for [`@gestures`](https://jorik.dev/gestures/), offering two ergonomic layers on top of `@gestures/dom` and `@gestures/recognizers`:
 
@@ -73,6 +73,12 @@ export function InteractiveCanvas() {
   return <div {...bind()} className="canvas" />;
 }
 ```
+
+## Links
+
+- [Documentation & live playground](https://jorik.dev/gestures/)
+- [API Reference](https://jorik.dev/gestures/api/)
+- [GitHub repository](https://github.com/jtangelder/gestures)
 
 ## License
 

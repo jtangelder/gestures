@@ -16,9 +16,10 @@ import {
   type ScrollState,
   type WheelState,
 } from '@gestures/react';
-import { makePointer, makeWheel, mountReact } from './react-test-helpers.js';
+import { cleanupMountedTrees, makePointer, makeWheel, mountReact } from './react-test-helpers.js';
 
 afterEach(() => {
+  cleanupMountedTrees();
   vi.useRealTimers();
 });
 
@@ -793,8 +794,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     wheelTree.unmount();
   });
 
-  it('handles multi-slot memoized bind & remounting child, acceptMomentum:false cancel, simultaneous hover+drag, drag+wheel isolation, and mid-drag semantic nudge', async () => {
-    // 1. React R1: multi-slot memoized bind('A') + unmemoized bind(labelB) AND remounting memoized child
+  it('preserves per-slot args across memoized and unmemoized bind calls and remounting children', async () => {
     const multiArgs: (readonly unknown[])[] = [];
     function MultiSlotHost({ labelB, showA }: { readonly labelB: string; readonly showA: boolean }) {
       const bind = useDrag((s) => {
@@ -834,8 +834,9 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     document.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 132 }));
     expect(multiArgs[0]).toEqual(['A']);
     multiTree.unmount();
+  });
 
-    // 2. React R3: acceptMomentum: false ignores momentum ticks and still cancels cleanly on blur
+  it('ignores momentum wheel ticks when acceptMomentum is false and cancels cleanly on blur', () => {
     const momWheels: WheelState[] = [];
     function NoMomWheel() {
       const bind = useWheel((s) => momWheels.push(s), { acceptMomentum: false });
@@ -852,8 +853,9 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     window.dispatchEvent(new Event('blur'));
     expect(momWheels[momWheels.length - 1]?.canceled).toBe(true);
     noMomTree.unmount();
+  });
 
-    // 3. Cross-Pkg C1 + R4 + R5: hover move doesn't starve repeated drags; wheel only triggers onWheel; mid-drag keyboard nudge doesn't double-count
+  it('isolates drag and wheel, keeps repeated drags alive alongside hover moves, and avoids double-counting mid-drag keyboard nudges', () => {
     const drags: DragState[] = [];
     const wheels: WheelState[] = [];
     function CombinedBox() {
@@ -867,12 +869,12 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     const comboTree = mountReact(createElement(CombinedBox));
     const comboEl = comboTree.container.querySelector('[data-testid="combo"]') as HTMLElement;
 
-    // Cross-Pkg R4: wheel fires ONLY onWheel, not onDrag
+    // wheel fires ONLY onWheel, not onDrag
     comboEl.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 40, timeStamp: 5 }));
     expect(wheels.length).toBeGreaterThan(0);
     expect(drags.length).toBe(0);
 
-    // Cross-Pkg C1: hover moves keep onMove live while Drag #1 AND Drag #2 both succeed
+    // hover moves keep onMove live while Drag #1 AND Drag #2 both succeed
     comboEl.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 0, clientX: 5, clientY: 5, timeStamp: 10 }));
     comboEl.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 20 }));
     document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 30, clientY: 0, timeStamp: 36 }));
@@ -887,7 +889,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(drags.length).toBeGreaterThan(dragsAfterFirst);
     const offsetBeforeNudge = drags[drags.length - 1]?.offset[0] ?? 0;
 
-    // Cross-Pkg R5: mid-drag ArrowRight (+24px) + 1px pointermove must not double-count offset, and blur cancel must still emit canceled: true
+    // mid-drag ArrowRight (+24px) + 1px pointermove must not double-count offset, and blur cancel must still emit canceled: true
     comboEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 51, clientY: 0, timeStamp: 102 }));
     const offsetAfterMove = drags[drags.length - 1]?.offset[0] ?? 0;

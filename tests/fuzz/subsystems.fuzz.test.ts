@@ -445,7 +445,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // 4. DOM SENSORS, RAF SCHEDULE PLUGIN, & MULTI-LEASE SURFACE POLICY
+  // 4. Dom sensors, raf schedule plugin, & multi-lease surface policy
 
   describe('DOM sensors, rafSchedulePlugin, and multi-lease SurfacePolicy fuzzing', () => {
     beforeEach(() => {
@@ -1561,7 +1561,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // 10. ROUND-3 GRANULAR INVARIANTS: OneEuro, Velocity sub-gap, Reflections,
+  // 10.
   //     PalmGuard ITI, ContentRect cover/NaN, Coordinator re-entrancy
 
   it('fuzzes OneEuroFilter2D non-finite resilience, VelocityEngine sub-gap tails, MultiTouchGeometry N>=3 reflections & ±90° tilt, contentRect cover/NaN, and DocumentCoordinator re-entrant ownership', () => {
@@ -1764,9 +1764,9 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // 11. ROUND-4 INVARIANTS: MOTION FINITENESS, PALM GUARD, SESSION & COORDINATOR
-  describe('Round-4 invariants: MotionController finiteness, PalmGuard deferral/escalation, and Coordinator consistency', () => {
-  it('11a. MotionController stays strictly finite across non-finite deltas/velocities, overscrolled stop+move, and scale-dependent bounds', () => {
+  // 11.
+  describe('Subsystem invariants: MotionController finiteness, PalmGuard deferral/escalation, and Coordinator consistency', () => {
+  it('MotionController stays strictly finite across non-finite deltas/velocities, overscrolled stop+move, and scale-dependent bounds', () => {
       const arbMaybeBad = fc.oneof(
         { weight: 5, arbitrary: fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }) },
         { weight: 1, arbitrary: fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY) },
@@ -1835,7 +1835,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       );
     });
 
-  it('11b. withPalmGuard never leaks deferred palms on move-flatten or leaves live gestures stuck on pen arrival', () => {
+  it('withPalmGuard never leaks deferred palms on move-flatten or leaves live gestures stuck on pen arrival', () => {
       const mkContact = (
         id: number,
         x: number,
@@ -1916,7 +1916,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       );
     });
 
-  it('11c. DocumentCoordinator same-surface 1F->2F escalation blocks rival 2F claims and claim() reflects post-callback state', () => {
+  it('DocumentCoordinator same-surface 1F->2F escalation blocks rival 2F claims and claim() reflects post-callback state', () => {
       fc.assert(
         fc.property(fc.boolean(), (reentrantLeave) => {
           const coord = new DocumentCoordinator();

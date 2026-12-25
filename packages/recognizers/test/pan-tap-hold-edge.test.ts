@@ -494,7 +494,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     session.dispose();
   });
 
-  describe('coalesced direct frame behavior', () => {
+  describe('pan, tap, and hold edge cases', () => {
     const pt = makeContact;
     const df = makeDirectFrame;
 

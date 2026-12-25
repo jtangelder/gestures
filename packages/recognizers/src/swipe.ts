@@ -261,13 +261,15 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       const dirs = cfg.directions ?? ['left', 'right', 'up', 'down'];
       const hasX = dirs.includes('left') || dirs.includes('right');
       const hasY = dirs.includes('up') || dirs.includes('down');
+      const ptrs = cfg.pointers ?? 1;
       return {
         claimPanX: hasX,
         claimPanY: hasY,
+        claimPinchZoom: ptrs > 1,
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
         suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
-        minContacts: cfg.pointers ?? 1,
+        minContacts: ptrs,
       };
     },
     get handlers() {

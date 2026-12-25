@@ -99,6 +99,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   let epochs: number[] = [];
   let anchorX = 0;
   let anchorY = 0;
+  let lastCenterX = 0;
+  let lastCenterY = 0;
   let baseX = 0;
   let baseY = 0;
   let rawX = 0;
@@ -131,6 +133,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
 
   const updateCentroid = (contacts: readonly DirectContact[]) => {
     const center = centroidOf(contacts);
+    lastCenterX = center.x;
+    lastCenterY = center.y;
     if (contacts.length !== epochs.length || !contacts.every((c) => epochs.includes(c.epoch))) {
       epochs = contacts.map((c) => c.epoch);
       baseX = rawX;
@@ -147,6 +151,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   const reset = () => {
     velocity.reset();
     epochs = [];
+    lastCenterX = lastCenterY = 0;
     phase = 'idle';
     lockedAxis = null;
     activeModality = null;
@@ -556,7 +561,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     const isMouse = deviceKind === 'mouse';
     velocity.endSample(frame.timeStamp, isMouse);
     const endCenter =
-      frame.active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
+      frame.active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: lastCenterX, y: lastCenterY };
     const result = buildResult({
       state: 'ended',
       ctx,

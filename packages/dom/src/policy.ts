@@ -54,6 +54,7 @@ interface PolicyStack extends RootLockHolder, TouchGuardState {
   rightDragged: boolean;
   rightDragTimer: ReturnType<typeof setTimeout> | null;
   touchGuardAc: AbortController | null;
+  wantsTouchGuard: boolean;
   anyActive: boolean;
   touchLock: boolean;
   touchNeedMultiLock: boolean;
@@ -406,6 +407,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
       (cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
       (cssMode === 'pan-x' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
   // Keep an already-armed conditional touch guard attached until the active touch lifts (mid-touch CSS touch-action narrowing doesn't take effect until next touchstart)
+  stack.wantsTouchGuard = wantsGuard;
   const needTouchGuard =
     wantsGuard || (Boolean(stack.touchGuardAc) && (anyActive || (elState.activeTouchCount ?? 0) > 0));
   stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
@@ -462,6 +464,7 @@ export function applySurfacePolicy(
       rightDragged: false,
       rightDragTimer: null,
       touchGuardAc: null,
+      wantsTouchGuard: false,
       anyActive: false,
       touchLock: false,
       touchNeedMultiLock: false,

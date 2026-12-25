@@ -85,6 +85,9 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
     },
     broadcastCancel,
     setActive(listener, active, target) {
+      if (active ? activeListeners.has(listener) && activeListeners.get(listener) === target : !activeListeners.has(listener)) {
+        return;
+      }
       if (active) activeListeners.set(listener, target);
       else activeListeners.delete(listener);
       ordered = sortListeners(activeListeners);

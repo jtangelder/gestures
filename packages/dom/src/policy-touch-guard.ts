@@ -8,6 +8,7 @@ export interface TouchPointSnap {
 
 export interface TouchGuardState {
   touchGuardAc: AbortController | null;
+  wantsTouchGuard: boolean;
   anyActive: boolean;
   touchLock: boolean;
   touchNeedMultiLock: boolean;
@@ -113,6 +114,9 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
         stack.tap1Down = null;
         stack.touchLock = false;
         strokeEditable = null;
+        if (!stack.wantsTouchGuard && !stack.anyActive) {
+          syncTouchScrollGuard(el, stack, false);
+        }
       }
     },
     passive,
@@ -127,6 +131,9 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
         stack.lastTapEnd = null;
         stack.touchLock = false;
         strokeEditable = null;
+        if (!stack.wantsTouchGuard && !stack.anyActive) {
+          syncTouchScrollGuard(el, stack, false);
+        }
       }
     },
     passive,

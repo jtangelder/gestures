@@ -920,6 +920,7 @@ export class ElementGestureBinding {
         const ret = this.#snapshot.handlers.onScroll?.({ ...state, memo: this.#scroll.memo });
         if (ret !== undefined) this.#scroll.memo = ret;
 
+        if (signal.aborted) return;
         if (this.#scroll.timer !== undefined) clearTimeout(this.#scroll.timer);
         const idleMs = this.#snapshot.config.scroll?.idleMs ?? DEFAULT_IDLE_MS;
         this.#scroll.timer = setTimeout(() => endScroll(now + idleMs), idleMs);

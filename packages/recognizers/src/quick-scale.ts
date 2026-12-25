@@ -190,6 +190,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   const onMove = (
     frame: DirectContactFrame,
     ctx: RecognizerContext,
+    maxTapDur: number,
     scaleFactor: number,
     dragSlop: number,
     sens: number,
@@ -201,7 +202,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     if (stage === 'tap1-down') {
       const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
       if (
-        frame.timeStamp - downTime > (cfg.maxTapDurationMs ?? 300) ||
+        frame.timeStamp - downTime > maxTapDur ||
         Math.hypot(pt.x - focalX, pt.y - focalY) > slop
       ) {
         reset(ctx);
@@ -322,7 +323,8 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       const sens = (cfg.sensitivity ?? 0.008) * (cfg.invertY ? -1 : 1);
 
       if (frame.phase === 'down') return onDown(frame, ctx, maxTapDur, scaleFactor);
-      if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, scaleFactor, dragSlop, sens);
+      if (frame.phase === 'move' || frame.phase === 'chord')
+        return onMove(frame, ctx, maxTapDur, scaleFactor, dragSlop, sens);
       if (frame.phase === 'up') return onUp(frame, ctx, maxTapDur, scaleFactor);
       if (frame.phase === 'cancel') return onCancelFrame(frame, ctx);
       return holdState();

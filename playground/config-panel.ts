@@ -149,6 +149,8 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
           cfg.touchActionMode,
           [
             ['auto', 'auto (SurfacePolicy)'],
+            ['pan-y', 'pan-y (preserve vertical scroll)'],
+            ['pan-x', 'pan-x (preserve horizontal scroll)'],
             ['manual', 'manual (untouched)'],
           ],
           (v) => onPatch({ touchActionMode: v }),

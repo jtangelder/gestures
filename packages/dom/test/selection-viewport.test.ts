@@ -606,7 +606,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     const box = document.createElement('div');
     document.body.appendChild(box);
 
-    // #35a: non-modal <dialog> toggle must not cancel active drag
+    // non-modal <dialog> toggle must not cancel active drag
     let cancelled = false;
     const hBox = attach(box, {
       gestures: pan({ slopPx: 0, onCancel: () => { cancelled = true; } }),
@@ -748,7 +748,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', clientX: 5, clientY: 5, timeStamp: 220 }));
     expect(taps).toBe(2);
 
-    // #50b: cross-shadow StaticRange checks root-local sub-ranges instead of collapsing in doc.createRange()
+    // cross-shadow StaticRange checks root-local sub-ranges instead of collapsing in doc.createRange()
     const host = document.createElement('div');
     const sr = host.attachShadow({ mode: 'open' });
     const shadowSpan = document.createElement('span');

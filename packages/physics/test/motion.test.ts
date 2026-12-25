@@ -1879,19 +1879,22 @@ describe('withPhysics() composition integration', () => {
     m.dispose();
   });
 
-  it('preserves pre-first-tick fling velocity across updateOptions, cancels orphaned frames on idle settle, avoids redundant idle dynamic bounds() calls, and clamps rotationRad/Infinity in targetBoundsFor', () => {
-    // synchronous updateOptions({ bounds }) right after fling() must not kill velocity to 0
+  it('preserves pre-first-tick fling velocity across synchronous updateOptions({ bounds })', () => {
     const t1 = createTestTicker();
     const m1 = createMotion({ decay: 'ios', bounds: { x: [0, 500] }, ticker: t1 });
-    m1.fling({ vx: 1500 });
-    expect(m1.state.vx).toBe(1500);
-    m1.updateOptions({ bounds: { x: [0, 400] } });
-    expect(m1.state.phase).toBe('decaying');
-    t1.drain(500);
-    expect(m1.state.x).toBeCloseTo(400, 1);
-    m1.dispose();
+    try {
+      m1.fling({ vx: 1500 });
+      expect(m1.state.vx).toBe(1500);
+      m1.updateOptions({ bounds: { x: [0, 400] } });
+      expect(m1.state.phase).toBe('decaying');
+      t1.drain(500);
+      expect(m1.state.x).toBeCloseTo(400, 1);
+    } finally {
+      m1.dispose();
+    }
+  });
 
-    // synchronous reducedMotion bounds settle must cancel pending frameId so onSettle fires once, not twice
+  it('cancels pending frame on synchronous reducedMotion bounds settle so onSettle fires once', () => {
     const t2 = createTestTicker();
     let settleCalls = 0;
     const m2 = createMotion({
@@ -1901,14 +1904,18 @@ describe('withPhysics() composition integration', () => {
         settleCalls++;
       },
     });
-    m2.animateTo({ x: 500 });
-    m2.updateOptions({ reducedMotion: true, bounds: { x: [0, 200] } });
-    expect(settleCalls).toBe(1);
-    t2.advance(16);
-    expect(settleCalls).toBe(1);
-    m2.dispose();
+    try {
+      m2.animateTo({ x: 500 });
+      m2.updateOptions({ reducedMotion: true, bounds: { x: [0, 200] } });
+      expect(settleCalls).toBe(1);
+      t2.advance(16);
+      expect(settleCalls).toBe(1);
+    } finally {
+      m2.dispose();
+    }
+  });
 
-    // idle dynamic bounds updateOptions must call bounds() once, not redundantly via tautological !== undefined
+  it('evaluates dynamic bounds() once on idle updateOptions without redundant calls', () => {
     const t3 = createTestTicker();
     let calls = 0;
     const dynIdle = () => {
@@ -1916,12 +1923,16 @@ describe('withPhysics() composition integration', () => {
       return { x: [-100, 100] as const, scale: [1, 3] as const };
     };
     const m3 = createMotion({ ticker: t3, bounds: dynIdle });
-    calls = 0;
-    m3.updateOptions({ bounds: dynIdle });
-    expect(calls).toBe(1);
-    m3.dispose();
+    try {
+      calls = 0;
+      m3.updateOptions({ bounds: dynIdle });
+      expect(calls).toBe(1);
+    } finally {
+      m3.dispose();
+    }
+  });
 
-    // targetBoundsFor clamps rotationRad and Infinity scale before querying dynamic bounds
+  it('clamps rotationRad and Infinity scale before querying dynamic bounds in targetBoundsFor', () => {
     const t4 = createTestTicker();
     const m4 = createMotion({
       ticker: t4,
@@ -1931,13 +1942,18 @@ describe('withPhysics() composition integration', () => {
         x: Math.abs(s.rotationRad) > 0.6 ? ([-50, 50] as const) : ([-100 * s.scale, 100 * s.scale] as const),
       }),
     });
-    m4.animateTo({ rotationRad: Math.PI, scale: Infinity, x: 350 });
-    t4.drain(500);
-    expect(m4.state.rotationRad).toBeCloseTo(0.5, 2);
-    expect(m4.state.scale).toBeCloseTo(4, 2);
-    expect(m4.state.x).toBeCloseTo(350, 1);
-    m4.dispose();
+    try {
+      m4.animateTo({ rotationRad: Math.PI, scale: Infinity, x: 350 });
+      t4.drain(500);
+      expect(m4.state.rotationRad).toBeCloseTo(0.5, 2);
+      expect(m4.state.scale).toBeCloseTo(4, 2);
+      expect(m4.state.x).toBeCloseTo(350, 1);
+    } finally {
+      m4.dispose();
+    }
+  });
 
+  it('invokes setTimeout and clearTimeout as methods on globalThis in default ticker when rAF is unavailable', () => {
     // Default ticker invokes setTimeout/clearTimeout as methods on globalThis (no Illegal invocation in Web Workers without rAF)
     const host = globalThis as unknown as Record<string, unknown>;
     const origRaf = host['requestAnimationFrame'];
@@ -1946,6 +1962,7 @@ describe('withPhysics() composition integration', () => {
     const origClearTimeout = host['clearTimeout'];
     let setCalled = false;
     let clearCalled = false;
+    let mWorker: ReturnType<typeof createMotion> | undefined;
     try {
       host['requestAnimationFrame'] = undefined;
       host['cancelAnimationFrame'] = undefined;
@@ -1958,20 +1975,22 @@ describe('withPhysics() composition integration', () => {
         if (this !== globalThis) throw new TypeError('Illegal invocation');
         clearCalled = true;
       };
-      const mWorker = createMotion();
-      expect(() => mWorker.animateTo({ x: 100 })).not.toThrow();
+      const motion = createMotion();
+      mWorker = motion;
+      expect(() => motion.animateTo({ x: 100 })).not.toThrow();
       expect(setCalled).toBe(true);
-      expect(() => mWorker.stop()).not.toThrow();
+      expect(() => motion.stop()).not.toThrow();
       expect(clearCalled).toBe(true);
-      mWorker.dispose();
     } finally {
+      mWorker?.dispose();
       host['requestAnimationFrame'] = origRaf;
       host['cancelAnimationFrame'] = origCaf;
       host['setTimeout'] = origSetTimeout;
       host['clearTimeout'] = origClearTimeout;
     }
+  });
 
-    // No-op clamped one-shot semantic zoom must not abort active x animation or emit spurious onSettle when idle
+  it('ignores no-op clamped one-shot semantic zoom without aborting active x animation or emitting spurious onSettle', () => {
     const tSem = createTestTicker(0);
     let settles = 0;
     const mSem = createMotion({
@@ -1983,21 +2002,25 @@ describe('withPhysics() composition integration', () => {
       },
     });
     const sSem = new GestureSession({ gestures: withPhysics(transform({ minScale: 1, maxScale: 4 }), mSem) });
-    mSem.animateTo({ x: 200 });
-    expect(mSem.state.phase).toBe('settling');
-    sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: 16, isTrusted: true });
-    // Active x animation must still be running, not frozen by a no-op clamped zoom
-    expect(mSem.state.phase).toBe('settling');
-    tSem.drain(500);
-    expect(mSem.state.x).toBeCloseTo(200, 1);
-    const settlesAfterAnim = settles;
-    // Repeating clamped zoom while idle must not trigger spurious onSettle
-    sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: 600, isTrusted: true });
-    expect(settles).toBe(settlesAfterAnim);
-    sSem.dispose();
-    mSem.dispose();
+    try {
+      mSem.animateTo({ x: 200 });
+      expect(mSem.state.phase).toBe('settling');
+      sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: 16, isTrusted: true });
+      // Active x animation must still be running, not frozen by a no-op clamped zoom
+      expect(mSem.state.phase).toBe('settling');
+      tSem.drain(500);
+      expect(mSem.state.x).toBeCloseTo(200, 1);
+      const settlesAfterAnim = settles;
+      // Repeating clamped zoom while idle must not trigger spurious onSettle
+      sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: 600, isTrusted: true });
+      expect(settles).toBe(settlesAfterAnim);
+    } finally {
+      sSem.dispose();
+      mSem.dispose();
+    }
+  });
 
-    // External MotionController swap in withPhysics().updateOptions() preserves cached reducedMotion immediately
+  it('preserves cached reducedMotion immediately when swapping external MotionController via updateOptions', () => {
     const tSwap = createTestTicker(0);
     const mA = createMotion({ ticker: tSwap });
     const mB = createMotion({ ticker: tSwap });
@@ -2005,31 +2028,38 @@ describe('withPhysics() composition integration', () => {
       gestures: withPhysics(pan({ id: 'sw' }), mA),
       metrics: { reducedMotion: true },
     });
-    sSwap.updateOptions({ gestures: withPhysics(pan({ id: 'sw' }), mB) });
-    mB.animateTo({ x: 100 });
-    expect(mB.state.phase).toBe('idle');
-    expect(mB.state.x).toBe(100);
-    sSwap.dispose();
-    mA.dispose();
-    mB.dispose();
+    try {
+      sSwap.updateOptions({ gestures: withPhysics(pan({ id: 'sw' }), mB) });
+      mB.animateTo({ x: 100 });
+      expect(mB.state.phase).toBe('idle');
+      expect(mB.state.x).toBe(100);
+    } finally {
+      sSwap.dispose();
+      mA.dispose();
+      mB.dispose();
+    }
+  });
 
-    // Swapping external MotionController mid-drag releases outgoing controller and grabs incoming controller
+  it('releases outgoing MotionController and grabs incoming controller when swapping mid-drag', () => {
     const tMid = createTestTicker(0);
     const mOld = createMotion({ ticker: tMid, bounds: { x: [0, 100] } });
     const mNew = createMotion({ ticker: tMid, bounds: { x: [0, 100] } });
     const sMid = new GestureSession({ gestures: withPhysics(pan({ id: 'mid', slopPx: 4 }), mOld) });
-    sMid.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
-    sMid.dispatch(directFrame('move', 16, [makeContact(1, 150, 0, 16)]));
-    expect(mOld.state.phase).toBe('dragging');
-    sMid.updateOptions({ gestures: withPhysics(pan({ id: 'mid', slopPx: 4 }), mNew) });
-    // Outgoing mOld must have been released (not stuck in 'dragging') and incoming mNew grabbed
-    expect(mOld.state.phase).not.toBe('dragging');
-    expect(mNew.state.phase).toBe('dragging');
-    sMid.dispatch(directFrame('up', 32, [], [makeContact(1, 150, 0, 32)]));
-    expect(mNew.state.phase).not.toBe('dragging');
-    sMid.dispose();
-    mOld.dispose();
-    mNew.dispose();
+    try {
+      sMid.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+      sMid.dispatch(directFrame('move', 16, [makeContact(1, 150, 0, 16)]));
+      expect(mOld.state.phase).toBe('dragging');
+      sMid.updateOptions({ gestures: withPhysics(pan({ id: 'mid', slopPx: 4 }), mNew) });
+      // Outgoing mOld must have been released (not stuck in 'dragging') and incoming mNew grabbed
+      expect(mOld.state.phase).not.toBe('dragging');
+      expect(mNew.state.phase).toBe('dragging');
+      sMid.dispatch(directFrame('up', 32, [], [makeContact(1, 150, 0, 32)]));
+      expect(mNew.state.phase).not.toBe('dragging');
+    } finally {
+      sMid.dispose();
+      mOld.dispose();
+      mNew.dispose();
+    }
   });
 });
 

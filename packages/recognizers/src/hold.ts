@@ -61,7 +61,6 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   let curX = 0;
   let curY = 0;
   let activePtrs = 0;
-  let primaryEpoch: ContactEpoch | undefined;
   let deviceKind: DeviceKind = 'touch';
   let modifiers = 0;
   let trusted = true;
@@ -90,7 +89,6 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     held = false;
     committedHeld = false;
     startTime = startX = startY = curX = curY = activePtrs = modifiers = 0;
-    primaryEpoch = undefined;
     trusted = true;
     origins.clear();
     trackedEpochs.clear();
@@ -171,7 +169,6 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     startX = curX = pos.x;
     startY = curY = pos.y;
     activePtrs = frame.active.length;
-    primaryEpoch = first?.epoch;
     deviceKind = first?.deviceKind ?? 'touch';
     trusted = isDirectFrameTrusted(frame);
     origins.clear();
@@ -184,7 +181,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     const delay = resolveDelay(deviceKind);
     if (delay <= 0) {
       held = true;
-      if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
+      for (const epoch of trackedEpochs) ctx.requestCapture(epoch);
       return { state: 'began', payload: makePayload('held', frame.timeStamp) };
     }
     if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
@@ -273,8 +270,10 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     explicitId,
     kind: 'hold',
     get policy() {
+      const ptrs = cfg.pointers ?? 1;
       return {
-        minContacts: cfg.pointers ?? 1,
+        minContacts: ptrs,
+        claimPinchZoom: ptrs > 1,
         suppressCallout: true,
         suppressSelection: cfg.suppressSelection ?? ('surface' as const),
         suppressTouchContextMenu: cfg.suppressTouchContextMenu ?? true,
@@ -316,7 +315,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       if (tid === holdTimer && active && !held) {
         holdTimer = undefined;
         held = true;
-        if (primaryEpoch !== undefined) ctx.requestCapture(primaryEpoch);
+        for (const epoch of trackedEpochs) ctx.requestCapture(epoch);
         return { state: 'began', payload: makePayload('held', now) };
       }
       return holdState();

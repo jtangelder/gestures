@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
 import { createElement, createRef, StrictMode, useRef, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GestureHandle } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
 import { GestureSurface, useSurface } from '@gestures/react';
-import { makePointer, mountReact } from './react-test-helpers.js';
+import { cleanupMountedTrees, makePointer, mountReact } from './react-test-helpers.js';
+
+afterEach(() => {
+  cleanupMountedTrees();
+});
 
 describe('@gestures/react — useSurface and <GestureSurface>', () => {
   it('attaches via callback ref, preserves live gesture across re-renders, and disposes on unmount', () => {
@@ -416,4 +420,57 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     tree.unmount();
     expect(strictHandleRef.current).toBeNull();
   });
+
+  it('detaches cleanly on an aborted signal without re-attaching or looping with handleRef={setState}', async () => {
+    const { act } = await import('react');
+    const controller = new AbortController();
+    let renders = 0;
+    const seenHandles: Array<GestureHandle | null> = [];
+
+    function Host({ tick }: { readonly tick: number }) {
+      renders++;
+      const [, setHandle] = useState<GestureHandle | null>(null);
+      return createElement(GestureSurface, {
+        'data-tick': String(tick),
+        signal: controller.signal,
+        handleRef: (h) => {
+          seenHandles.push(h);
+          setHandle(h);
+        },
+        gestures: [pan({ axis: 'x' })],
+      });
+    }
+
+    const tree = mountReact(createElement(Host, { tick: 0 }));
+    expect(seenHandles.at(-1)?.isDisposed).toBe(false);
+
+    act(() => {
+      controller.abort();
+    });
+    const rendersBefore = renders;
+    tree.rerender(createElement(Host, { tick: 1 }));
+    tree.rerender(createElement(Host, { tick: 2 }));
+    // Must not trigger an infinite render loop or allocate new disposed handles
+    expect(renders - rendersBefore).toBeLessThan(6);
+    expect(seenHandles.at(-1)).toBeNull();
+    tree.unmount();
+  });
+
+  it('gives HTML tag names precedence over overlapping SVG tag names in GestureSurface ref typing', () => {
+    function AnchorHost() {
+      const anchorRef = useRef<HTMLAnchorElement>(null);
+      return createElement(GestureSurface<'a'>, {
+        as: 'a',
+        ref: anchorRef,
+        href: '#top',
+        gestures: [tap()],
+      });
+    }
+    const tree = mountReact(createElement(AnchorHost));
+    const anchor = tree.container.querySelector('a');
+    expect(anchor?.tagName).toBe('A');
+    expect(anchor?.getAttribute('href')).toBe('#top');
+    tree.unmount();
+  });
 });
+

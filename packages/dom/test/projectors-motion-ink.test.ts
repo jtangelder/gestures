@@ -421,7 +421,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     expect(sp?.x).toBeCloseTo(0, 3);
     expect(sp?.y).toBeCloseTo(0, 3);
 
-    // #51a: parseOrigin handles swapped keyword order ('bottom left') and single vertical keyword ('top')
+    // parseOrigin handles swapped keyword order ('bottom left') and single vertical keyword ('top')
     const rotEl = document.createElement('div');
     document.body.appendChild(rotEl);
     Object.defineProperty(rotEl, 'offsetWidth', { value: 100, configurable: true });
@@ -471,8 +471,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     expect(proj.projectPoint(150, 150, false)).not.toBeNull();
   });
 
-  it('viewportStabilizer handles meta overlays-content (overlaysContent:false with height>0) and preserves keyboard on rotation; attach handles mid-bind abort and adopt() touchActionMode; motion & ink edge cases', async () => {
-    // #53a: VirtualKeyboard geometrychange with overlaysContent:false but boundingRect.height > 0 (meta interactive-widget=overlays-content)
+  it('viewportStabilizer detects VirtualKeyboard geometrychange when overlaysContent is false and height is positive', () => {
     const vv = Object.assign(new EventTarget(), {
       width: 390,
       height: 844,
@@ -490,74 +489,100 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     Object.defineProperty(window.navigator, 'virtualKeyboard', { value: vk, configurable: true });
 
     const stab = createViewportKeyboardStabilizer(window);
-    vk.dispatchEvent(new Event('geometrychange'));
-    expect(stab.state.isKeyboardOpen).toBe(true);
-    expect(stab.state.keyboardHeight).toBe(260);
-    expect(stab.state.tier).toBe('virtual-keyboard');
-    // Closing keyboard (height -> 0) clears back to closed
-    vk.boundingRect = { height: 0 };
-    vk.dispatchEvent(new Event('geometrychange'));
-    expect(stab.state.isKeyboardOpen).toBe(false);
-    expect(stab.state.keyboardHeight).toBe(0);
-    stab.dispose();
+    try {
+      // VirtualKeyboard geometrychange with overlaysContent:false but boundingRect.height > 0 (meta interactive-widget=overlays-content)
+      vk.dispatchEvent(new Event('geometrychange'));
+      expect(stab.state.isKeyboardOpen).toBe(true);
+      expect(stab.state.keyboardHeight).toBe(260);
+      expect(stab.state.tier).toBe('virtual-keyboard');
+      // Closing keyboard (height -> 0) clears back to closed
+      vk.boundingRect = { height: 0 };
+      vk.dispatchEvent(new Event('geometrychange'));
+      expect(stab.state.isKeyboardOpen).toBe(false);
+      expect(stab.state.keyboardHeight).toBe(0);
+    } finally {
+      stab.dispose();
+      if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
+      else delete (window as { visualViewport?: unknown }).visualViewport;
+      if (origVK) Object.defineProperty(window.navigator, 'virtualKeyboard', origVK);
+      else delete (window.navigator as { virtualKeyboard?: unknown }).virtualKeyboard;
+    }
+  });
 
-    // #53b: Rotating while keyboard is open (win.innerWidth matches rotated effWidth, win.innerHeight is full rotated height) preserves keyboardHeight
+  it('viewportStabilizer preserves keyboard height across rotation while the keyboard is open', () => {
+    const vv = Object.assign(new EventTarget(), {
+      width: 390,
+      height: 844,
+      offsetLeft: 0,
+      offsetTop: 0,
+      scale: 1,
+    });
+    const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
     const origIW = Object.getOwnPropertyDescriptor(window, 'innerWidth');
     const origIH = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
     Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
-    vv.width = 390;
-    vv.height = 844;
+
     const stabRot = createViewportKeyboardStabilizer(window);
-    // Rotate to landscape (844x390) with keyboard open (effHeight = 190, win.innerWidth = 844, win.innerHeight = 390)
-    Object.defineProperty(window, 'innerWidth', { value: 844, configurable: true });
-    Object.defineProperty(window, 'innerHeight', { value: 390, configurable: true });
-    vv.width = 844;
-    vv.height = 190;
-    vv.dispatchEvent(new Event('resize'));
-    expect(stabRot.state.isKeyboardOpen).toBe(true);
-    expect(stabRot.state.keyboardHeight).toBe(200);
-    stabRot.dispose();
+    try {
+      // Rotate to landscape (844x390) with keyboard open (effHeight = 190, win.innerWidth = 844, win.innerHeight = 390)
+      Object.defineProperty(window, 'innerWidth', { value: 844, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: 390, configurable: true });
+      vv.width = 844;
+      vv.height = 190;
+      vv.dispatchEvent(new Event('resize'));
+      expect(stabRot.state.isKeyboardOpen).toBe(true);
+      expect(stabRot.state.keyboardHeight).toBe(200);
+    } finally {
+      stabRot.dispose();
+      if (origIW) Object.defineProperty(window, 'innerWidth', origIW);
+      if (origIH) Object.defineProperty(window, 'innerHeight', origIH);
+      if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
+      else delete (window as { visualViewport?: unknown }).visualViewport;
+    }
+  });
 
-    if (origIW) Object.defineProperty(window, 'innerWidth', origIW);
-    if (origIH) Object.defineProperty(window, 'innerHeight', origIH);
-    if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
-    else delete (window as { visualViewport?: unknown }).visualViewport;
-    if (origVK) Object.defineProperty(window.navigator, 'virtualKeyboard', origVK);
-    else delete (window.navigator as { virtualKeyboard?: unknown }).virtualKeyboard;
-
-    // #54a: aborting options.signal synchronously inside a plugin during bindRealm() must dispose immediately
+  it('attach disposes immediately when options.signal aborts synchronously inside a plugin during bindRealm', () => {
     const abEl = document.createElement('div');
     document.body.appendChild(abEl);
-    const ac = new AbortController();
-    const hAbort = attach(abEl, {
-      gestures: pan(),
-      signal: ac.signal,
-      plugins: [
-        () => {
-          ac.abort();
-        },
-      ],
-    });
-    expect(hAbort.isDisposed).toBe(true);
+    try {
+      const ac = new AbortController();
+      const hAbort = attach(abEl, {
+        gestures: pan(),
+        signal: ac.signal,
+        plugins: [
+          () => {
+            ac.abort();
+          },
+        ],
+      });
+      expect(hAbort.isDisposed).toBe(true);
+    } finally {
+      abEl.remove();
+    }
+  });
 
-    // #54b: handle.update({ touchActionMode: 'manual' }) survives handle.adopt() even when surfacePolicyPlugin received initial touchActionMode
+  it('attach preserves updated touchActionMode manual across handle.adopt()', () => {
     const adoptEl = document.createElement('div');
     document.body.appendChild(adoptEl);
     const hAdopt = attach(adoptEl, {
       gestures: pan({ axis: 'x' }),
       plugins: [surfacePolicyPlugin({ touchActionMode: 'pan-y' })],
     });
-    expect(adoptEl.style.getPropertyValue('touch-action')).toBe('pan-y');
-    hAdopt.update({ touchActionMode: 'manual' });
-    expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
-    hAdopt.adopt();
-    expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
-    hAdopt.dispose();
-    abEl.remove();
-    adoptEl.remove();
+    try {
+      expect(adoptEl.style.getPropertyValue('touch-action')).toBe('pan-y');
+      hAdopt.update({ touchActionMode: 'manual' });
+      expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
+      hAdopt.adopt();
+      expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
+    } finally {
+      hAdopt.dispose();
+      adoptEl.remove();
+    }
+  });
 
-    // #55a: observeDevicePixelRatio checks disposed/aborted after synchronous onChange(dpr) before subscribing matchMedia
+  it('observeDevicePixelRatio skips matchMedia subscription when aborted synchronously in initial callback', () => {
     let mqAdded = 0;
     const dprAc = new AbortController();
     const fakeWin = {
@@ -577,21 +602,26 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
       { signal: dprAc.signal },
     );
     expect(mqAdded).toBe(0);
+  });
 
-    // #55b: onScrollEnd detects cross-realm VisualViewport structurally (does not falsely treat as window with onscrollend)
+  it('onScrollEnd detects cross-realm VisualViewport structurally and uses fallback timer', () => {
     vi.useFakeTimers();
     const crossRealmVV = Object.assign(new EventTarget(), { offsetTop: 0, pageTop: 0, scale: 1 });
     let scrollEnded = 0;
     const stopSe = onScrollEnd(crossRealmVV, () => {
       scrollEnded++;
     }, { fallbackMs: 50 });
-    crossRealmVV.dispatchEvent(new Event('scroll'));
-    vi.advanceTimersByTime(60);
-    expect(scrollEnded).toBe(1);
-    stopSe();
-    vi.useRealTimers();
+    try {
+      crossRealmVV.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(60);
+      expect(scrollEnded).toBe(1);
+    } finally {
+      stopSe();
+      vi.useRealTimers();
+    }
+  });
 
-    // #56a: createDelegatedInkBridge returns false for detached element (defaultView === null) instead of falling back to global navigator
+  it('createDelegatedInkBridge returns false for detached element without falling back to global navigator.ink', async () => {
     const detachedDoc = document.implementation.createHTMLDocument('detached');
     const detachedEl = detachedDoc.createElement('canvas');
     const prevInk = (navigator as Navigator & { ink?: unknown }).ink;
@@ -605,13 +635,17 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
       },
       configurable: true,
     });
-    const detBridge = createDelegatedInkBridge(detachedEl);
-    expect(await detBridge.attach()).toBe(false);
-    expect(globalInkCalled).toBe(false);
-    if (prevInk === undefined) delete (navigator as { ink?: unknown }).ink;
-    else Object.defineProperty(navigator, 'ink', { value: prevInk, configurable: true });
+    try {
+      const detBridge = createDelegatedInkBridge(detachedEl);
+      expect(await detBridge.attach()).toBe(false);
+      expect(globalInkCalled).toBe(false);
+    } finally {
+      if (prevInk === undefined) delete (navigator as { ink?: unknown }).ink;
+      else Object.defineProperty(navigator, 'ink', { value: prevInk, configurable: true });
+    }
+  });
 
-    // #56b: older in-flight attach() must not overwrite a newer attach() presenter
+  it('createDelegatedInkBridge ignores older in-flight attach() after a newer attach() resolves', async () => {
     let resolveFirst!: (p: { updateInkTrailStartPoint: () => void }) => void;
     let resolveSecond!: (p: { updateInkTrailStartPoint: () => void }) => void;
     let callIdx = 0;
@@ -625,15 +659,18 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
           }),
       },
     });
-    const p1 = bridge.attach();
-    const p2 = bridge.attach();
-    resolveSecond({ updateInkTrailStartPoint: () => { used = 'second'; } });
-    expect(await p2).toBe(true);
-    resolveFirst({ updateInkTrailStartPoint: () => { used = 'first'; } });
-    expect(await p1).toBe(false);
-    bridge.update(makePointer('pointermove', { isTrusted: true }), '#000', 4);
-    expect(used).toBe('second');
-    bridge.dispose();
+    try {
+      const p1 = bridge.attach();
+      const p2 = bridge.attach();
+      resolveSecond({ updateInkTrailStartPoint: () => { used = 'second'; } });
+      expect(await p2).toBe(true);
+      resolveFirst({ updateInkTrailStartPoint: () => { used = 'first'; } });
+      expect(await p1).toBe(false);
+      bridge.update(makePointer('pointermove', { isTrusted: true }), '#000', 4);
+      expect(used).toBe('second');
+    } finally {
+      bridge.dispose();
+    }
   });
 
   it('planarHomographyProjector accounts for descendant layout offset under CSS perspective ancestor', () => {

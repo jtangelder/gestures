@@ -726,8 +726,7 @@ describe('AttachPlugins and hoverSensor', () => {
     box.remove();
   });
 
-  it('suppresses unpaired onCancel on coordinator denial, isolates multi-handle same-element wheel events, and rebinds trackpadSensor on re-entrant update', () => {
-    // 1. Cross-Pkg R1: denied 'began' behind a coordinator barrier must not emit unpaired onCancel or cancelled snapshot
+  it('suppresses unpaired onCancel when a coordinator barrier denies began', () => {
     const el1 = document.createElement('div');
     document.body.appendChild(el1);
     let starts = 0;
@@ -758,19 +757,20 @@ describe('AttachPlugins and hoverSensor', () => {
     try {
       el1.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
       document.dispatchEvent(pe('pointermove', 25, 0, 16, { pointerId: 1 }));
+      expect(blockedEpoch).toBeDefined();
+      expect(starts).toBe(0);
+      expect(cancels).toBe(0);
+      expect(emits).toEqual([]);
     } finally {
       spy.mockRestore();
+      if (blockedEpoch !== undefined) coord.releaseBarrier(blockedEpoch, otherId);
+      unregOther();
+      h1.dispose();
+      el1.remove();
     }
-    expect(blockedEpoch).toBeDefined();
-    expect(starts).toBe(0);
-    expect(cancels).toBe(0);
-    expect(emits).toEqual([]);
-    if (blockedEpoch !== undefined) coord.releaseBarrier(blockedEpoch, otherId);
-    unregOther();
-    h1.dispose();
-    el1.remove();
+  });
 
-    // 2. Cross-Pkg R2: two sibling attachSurface handles on the SAME element (pinch + vertical pan) must not black-hole wheel scroll
+  it('isolates wheel scroll events across sibling attachSurface handles on the same element', () => {
     const el2 = document.createElement('div');
     document.body.appendChild(el2);
     let panWheelDeltas = 0;
@@ -786,15 +786,19 @@ describe('AttachPlugins and hoverSensor', () => {
         }),
       ],
     });
-    const wEv = new WheelEvent('wheel', { deltaX: 0, deltaY: 50, bubbles: true, cancelable: true });
-    el2.dispatchEvent(wEv);
-    expect(wEv.defaultPrevented).toBe(true);
-    expect(panWheelDeltas).not.toBe(0);
-    hPinch.dispose();
-    hPan.dispose();
-    el2.remove();
+    try {
+      const wEv = new WheelEvent('wheel', { deltaX: 0, deltaY: 50, bubbles: true, cancelable: true });
+      el2.dispatchEvent(wEv);
+      expect(wEv.defaultPrevented).toBe(true);
+      expect(panWheelDeltas).not.toBe(0);
+    } finally {
+      hPinch.dispose();
+      hPan.dispose();
+      el2.remove();
+    }
+  });
 
-    // 3. DOM R2: re-enabling pan inside onCancel during trackpadSensor syncBinding must keep wheel listener active
+  it('keeps trackpadSensor wheel listener active when pan is re-enabled inside onCancel during updateOptions', () => {
     const el3 = document.createElement('div');
     document.body.appendChild(el3);
     let wheelAfterReenable = 0;
@@ -814,20 +818,20 @@ describe('AttachPlugins and hoverSensor', () => {
         }),
       ],
     });
-    el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
-    const beforeReconfig = wheelAfterReenable;
-    h3.session.updateOptions({ gestures: [tap()] });
-    el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
-    expect(wheelAfterReenable).toBeGreaterThan(beforeReconfig);
-    h3.dispose();
-    el3.remove();
+    try {
+      el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
+      const beforeReconfig = wheelAfterReenable;
+      h3.session.updateOptions({ gestures: [tap()] });
+      el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
+      expect(wheelAfterReenable).toBeGreaterThan(beforeReconfig);
+    } finally {
+      h3.dispose();
+      el3.remove();
+    }
   });
 
-  it('prevents hover/wheel recognizers from claiming child epochs or wiping text selection, auto-binds lazy hover for withPalmGuard, and shares webkitGesture/a11y/forceTouch across sibling handles', async () => {
-    const { withPalmGuard } = await import('@gestures/recognizers');
-    const { forceTouchSensor, simultaneous, webkitGestureSensor } = await import('../src/index.js');
-
-    // 1. Cross-Pkg C1: live hover/wheel recognizer on parent does not claim child direct ContactEpoch
+  it('prevents a live hover recognizer on a parent from claiming a child direct contact epoch', async () => {
+    const { simultaneous } = await import('../src/index.js');
     const parent = document.createElement('div');
     const child = document.createElement('button');
     parent.appendChild(child);
@@ -850,25 +854,41 @@ describe('AttachPlugins and hoverSensor', () => {
     const hChild = attachSurface(child, {
       gestures: [tap({ onRecognize: () => { childTaps++; } })],
     });
-    // Hover on parent makes hoverLive active (session.isActive === true)
-    const hoverEv1 = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 5, clientY: 5, bubbles: true });
-    Object.defineProperty(hoverEv1, 'timeStamp', { value: 100_000 });
-    parent.dispatchEvent(hoverEv1);
-    expect(hParent.session.isActive).toBe(true);
-    // Clicking child must not be denied by parent's live hover recognizer
-    child.dispatchEvent(pe('pointerdown', 10, 10, 100_020));
-    document.dispatchEvent(pe('pointerup', 10, 10, 100_030));
-    expect(childTaps).toBe(1);
-    hParent.dispose();
-    hChild.dispose();
-    parent.remove();
+    try {
+      // Hover on parent makes hoverLive active (session.isActive === true)
+      const hoverEv1 = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 5, clientY: 5, bubbles: true });
+      Object.defineProperty(hoverEv1, 'timeStamp', { value: 100_000 });
+      parent.dispatchEvent(hoverEv1);
+      expect(hParent.session.isActive).toBe(true);
+      // Clicking child must not be denied by parent's live hover recognizer
+      child.dispatchEvent(pe('pointerdown', 10, 10, 100_020));
+      document.dispatchEvent(pe('pointerup', 10, 10, 100_030));
+      expect(childTaps).toBe(1);
+    } finally {
+      hParent.dispose();
+      hChild.dispose();
+      parent.remove();
+    }
+  });
 
-    // 2. Cross-Pkg R2: live hover/wheel recognizer must not wipe active user text selection or lock document user-select
+  it('prevents live hover and wheel recognizers from wiping active text selection or locking document user-select', async () => {
+    const { simultaneous } = await import('../src/index.js');
     const selEl = document.createElement('div');
     document.body.appendChild(selEl);
     const removeAllRanges = vi.fn();
     const origGetSel = document.getSelection;
     document.getSelection = (() => ({ isCollapsed: false, removeAllRanges })) as unknown as typeof document.getSelection;
+    const hoverLive = {
+      id: 'hover-live' as never,
+      kind: 'move',
+      policy: { requireHoverFrames: true },
+      reset() {},
+      onCancel() {},
+      onFrame(frame: InputFrame) {
+        if (frame.kind === 'direct' && frame.phase === 'hover') return { state: 'began' as const, payload: { x: 0, y: 0 } };
+        return { state: 'unchanged' as const };
+      },
+    };
     const hSel = attachSurface(selEl, {
       gestures: [simultaneous(hoverLive, pan({ axis: 'both', acceptWheel: true }))],
     });
@@ -884,14 +904,19 @@ describe('AttachPlugins and hoverSensor', () => {
       hSel.dispose();
       selEl.remove();
     }
+  });
 
-    // 3. Cross-Pkg R6: attachSurface with withPalmGuard(pan()) automatically receives pen hover frames (while plain surface binds no hover listener)
+  it('auto-binds lazy hover listener for withPalmGuard while plain pan surfaces bind no hover listener', async () => {
+    const { withPalmGuard } = await import('@gestures/recognizers');
     const plainEl = document.createElement('div');
     const addSpy = vi.spyOn(plainEl, 'addEventListener');
     const hPlain = attachSurface(plainEl, { gestures: [pan()] });
-    expect(addSpy.mock.calls.some(([type]) => type === 'pointermove')).toBe(false);
-    hPlain.dispose();
-    addSpy.mockRestore();
+    try {
+      expect(addSpy.mock.calls.some(([type]) => type === 'pointermove')).toBe(false);
+    } finally {
+      hPlain.dispose();
+      addSpy.mockRestore();
+    }
 
     const inkEl = document.createElement('div');
     document.body.appendChild(inkEl);
@@ -899,74 +924,78 @@ describe('AttachPlugins and hoverSensor', () => {
     const hInk = attachSurface(inkEl, {
       gestures: [withPalmGuard(pan({ slopPx: 4, onStart: () => { touchPanStarts++; } }), { penCooldownMs: 300 })],
     });
-    // Pen hover at t=100 activates PalmGuard cooldown automatically via lazy hoverSensor
-    const penHover = new PointerEvent('pointermove', { pointerId: 9, pointerType: 'pen', buttons: 0, clientX: 10, clientY: 10, bubbles: true });
-    Object.defineProperty(penHover, 'timeStamp', { value: 100 });
-    inkEl.dispatchEvent(penHover);
-    // Touch drag 50ms later must be rejected by pen hover cooldown
-    const td = new PointerEvent('pointerdown', { pointerId: 10, pointerType: 'touch', buttons: 1, clientX: 10, clientY: 10, bubbles: true, isPrimary: true });
-    Object.defineProperty(td, 'timeStamp', { value: 150 });
-    const tm = new PointerEvent('pointermove', { pointerId: 10, pointerType: 'touch', buttons: 1, clientX: 60, clientY: 10, bubbles: true, isPrimary: true });
-    Object.defineProperty(tm, 'timeStamp', { value: 166 });
-    inkEl.dispatchEvent(td);
-    document.dispatchEvent(tm);
-    expect(touchPanStarts).toBe(0);
-    hInk.dispose();
-    inkEl.remove();
+    try {
+      // Pen hover at t=100 activates PalmGuard cooldown automatically via lazy hoverSensor
+      const penHover = new PointerEvent('pointermove', { pointerId: 9, pointerType: 'pen', buttons: 0, clientX: 10, clientY: 10, bubbles: true });
+      Object.defineProperty(penHover, 'timeStamp', { value: 100 });
+      inkEl.dispatchEvent(penHover);
+      // Touch drag 50ms later must be rejected by pen hover cooldown
+      const td = new PointerEvent('pointerdown', { pointerId: 10, pointerType: 'touch', buttons: 1, clientX: 10, clientY: 10, bubbles: true, isPrimary: true });
+      Object.defineProperty(td, 'timeStamp', { value: 150 });
+      const tm = new PointerEvent('pointermove', { pointerId: 10, pointerType: 'touch', buttons: 1, clientX: 60, clientY: 10, bubbles: true, isPrimary: true });
+      Object.defineProperty(tm, 'timeStamp', { value: 166 });
+      inkEl.dispatchEvent(td);
+      document.dispatchEvent(tm);
+      expect(touchPanStarts).toBe(0);
+    } finally {
+      hInk.dispose();
+      inkEl.remove();
+    }
+  });
 
-    // 4. DOM R1 & R2: sibling handles on the same element share webkitGestureSensor, a11ySensor, and forceTouchSensor
+  it('shares webkitGestureSensor, a11ySensor, and forceTouchSensor across sibling handles on the same element', async () => {
+    const { forceTouchSensor, webkitGestureSensor } = await import('../src/index.js');
     const sibEl = document.createElement('div');
     document.body.appendChild(sibEl);
     const origGestureEvent = (window as unknown as Record<string, unknown>)['GestureEvent'];
     (window as unknown as Record<string, unknown>)['GestureEvent'] = function GestureEvent() {};
+    let sibPinches = 0;
+    let sibTapsA = 0;
+    let sibTapsB = 0;
+    let sibForcesA = 0;
+    let sibForcesB = 0;
+    const hSibA = attachSurface(sibEl, {
+      sensors: [webkitGestureSensor(), forceTouchSensor()],
+      gestures: [
+        tap({ onRecognize: () => { sibTapsA++; } }),
+        {
+          id: 'fA' as never,
+          kind: 'force',
+          policy: {},
+          reset() {},
+          onCancel() {},
+          onFrame(f: InputFrame) {
+            if (f.kind === 'indirect' && f.modality === 'force') {
+              sibForcesA++;
+              return { state: 'began' as const, payload: f.force };
+            }
+            return { state: 'idle' as const };
+          },
+        },
+      ],
+    });
+    const hSibB = attachSurface(sibEl, {
+      sensors: [webkitGestureSensor(), forceTouchSensor()],
+      gestures: [
+        pinch({ scaleSlop: 0.01, onChange: () => { sibPinches++; } }),
+        tap({ onRecognize: () => { sibTapsB++; } }),
+        {
+          id: 'fB' as never,
+          kind: 'force',
+          policy: {},
+          reset() {},
+          onCancel() {},
+          onFrame(f: InputFrame) {
+            if (f.kind === 'indirect' && f.modality === 'force') {
+              sibForcesB++;
+              return { state: 'began' as const, payload: f.force };
+            }
+            return { state: 'idle' as const };
+          },
+        },
+      ],
+    });
     try {
-      let sibPinches = 0;
-      let sibTapsA = 0;
-      let sibTapsB = 0;
-      let sibForcesA = 0;
-      let sibForcesB = 0;
-      const hSibA = attachSurface(sibEl, {
-        sensors: [webkitGestureSensor(), forceTouchSensor()],
-        gestures: [
-          tap({ onRecognize: () => { sibTapsA++; } }),
-          {
-            id: 'fA' as never,
-            kind: 'force',
-            policy: {},
-            reset() {},
-            onCancel() {},
-            onFrame(f: InputFrame) {
-              if (f.kind === 'indirect' && f.modality === 'force') {
-                sibForcesA++;
-                return { state: 'began' as const, payload: f.force };
-              }
-              return { state: 'idle' as const };
-            },
-          },
-        ],
-      });
-      const hSibB = attachSurface(sibEl, {
-        sensors: [webkitGestureSensor(), forceTouchSensor()],
-        gestures: [
-          pinch({ scaleSlop: 0.01, onChange: () => { sibPinches++; } }),
-          tap({ onRecognize: () => { sibTapsB++; } }),
-          {
-            id: 'fB' as never,
-            kind: 'force',
-            policy: {},
-            reset() {},
-            onCancel() {},
-            onFrame(f: InputFrame) {
-              if (f.kind === 'indirect' && f.modality === 'force') {
-                sibForcesB++;
-                return { state: 'began' as const, payload: f.force };
-              }
-              return { state: 'idle' as const };
-            },
-          },
-        ],
-      });
-
       const gs = new Event('gesturestart', { bubbles: true, cancelable: true });
       Object.assign(gs, { scale: 1, rotation: 0, clientX: 50, clientY: 50 });
       const gc = new Event('gesturechange', { bubbles: true, cancelable: true });
@@ -990,10 +1019,9 @@ describe('AttachPlugins and hoverSensor', () => {
       sibEl.dispatchEvent(fc);
       expect(sibForcesA).toBeGreaterThan(0);
       expect(sibForcesB).toBeGreaterThan(0);
-
+    } finally {
       hSibA.dispose();
       hSibB.dispose();
-    } finally {
       if (origGestureEvent === undefined) delete (window as unknown as Record<string, unknown>)['GestureEvent'];
       else (window as unknown as Record<string, unknown>)['GestureEvent'] = origGestureEvent;
       sibEl.remove();

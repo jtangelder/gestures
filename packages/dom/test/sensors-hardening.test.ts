@@ -584,11 +584,11 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     else delete (window as { GestureEvent?: unknown }).GestureEvent;
   });
 
-  it('key-tracked modifiers & momentum latch, detached child multi-touch reap & untrusted indirect lock-in, barrier cancel, and Shadow DOM RTL slider', () => {
+  it('trackpadSensor and webkitGestureSensor apply key-tracked Shift modifiers and keep momentum wheel ticks default-prevented', () => {
     const origGE = Object.getOwnPropertyDescriptor(window, 'GestureEvent');
     Object.defineProperty(window, 'GestureEvent', { value: function GestureEvent() {}, configurable: true });
 
-    // 1. iPadOS Shift+Wheel with event.shiftKey === false (via window keydown) swaps vertical wheel to horizontal,
+    // iPadOS Shift+Wheel with event.shiftKey === false (via window keydown) swaps vertical wheel to horizontal,
     // quantized +1px tail [24, 18, 19, 14, 15] classifies momentum, and momentum ticks stay preventDefault()-ed after pan intercepts
     const wheelEl = document.createElement('div');
     document.body.appendChild(wheelEl);
@@ -599,44 +599,49 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       onFrame: (f) => wheelFrames.push(f),
     });
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
-    const shiftWheel = new WheelEvent('wheel', { deltaX: 0, deltaY: 24, deltaMode: 0, shiftKey: false, bubbles: true, cancelable: true });
-    Object.defineProperty(shiftWheel, 'timeStamp', { value: 10 });
-    wheelEl.dispatchEvent(shiftWheel);
-    expect(shiftWheel.defaultPrevented).toBe(true);
-    expect(wheelFrames[0]).toMatchObject({ kind: 'indirect', modality: 'scroll', deltaX: 24, deltaY: 0, modifiers: 1 });
+    try {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      const shiftWheel = new WheelEvent('wheel', { deltaX: 0, deltaY: 24, deltaMode: 0, shiftKey: false, bubbles: true, cancelable: true });
+      Object.defineProperty(shiftWheel, 'timeStamp', { value: 10 });
+      wheelEl.dispatchEvent(shiftWheel);
+      expect(shiftWheel.defaultPrevented).toBe(true);
+      expect(wheelFrames[0]).toMatchObject({ kind: 'indirect', modality: 'scroll', deltaX: 24, deltaY: 0, modifiers: 1 });
 
-    // Quantized +1px tail on horizontal wheel -> classifies isMomentum: true AND still calls preventDefault() even with default acceptMomentum: false
-    const tailDeltas = [18, 19, 14, 15];
-    let lastMomEv!: WheelEvent;
-    for (const [idx, dx] of tailDeltas.entries()) {
-      const w = new WheelEvent('wheel', { deltaX: dx, deltaY: 0, deltaMode: 0, bubbles: true, cancelable: true });
-      Object.defineProperty(w, 'timeStamp', { value: 26 + idx * 16 });
-      wheelEl.dispatchEvent(w);
-      lastMomEv = w;
+      // Quantized +1px tail on horizontal wheel -> classifies isMomentum: true AND still calls preventDefault() even with default acceptMomentum: false
+      const tailDeltas = [18, 19, 14, 15];
+      let lastMomEv!: WheelEvent;
+      for (const [idx, dx] of tailDeltas.entries()) {
+        const w = new WheelEvent('wheel', { deltaX: dx, deltaY: 0, deltaMode: 0, bubbles: true, cancelable: true });
+        Object.defineProperty(w, 'timeStamp', { value: 26 + idx * 16 });
+        wheelEl.dispatchEvent(w);
+        lastMomEv = w;
+      }
+      const lastWheelFrame = wheelFrames.at(-1);
+      expect(lastWheelFrame).toMatchObject({ kind: 'indirect', modality: 'scroll', isMomentum: true });
+      expect(lastMomEv.defaultPrevented).toBe(true);
+
+      // Safari GestureEvent also inherits tracked Shift modifier bitmask (MOD_SHIFT = 1)
+      const gStart = new Event('gesturestart', { bubbles: true, cancelable: true });
+      Object.defineProperty(gStart, 'scale', { value: 1 });
+      Object.defineProperty(gStart, 'rotation', { value: 0 });
+      Object.defineProperty(gStart, 'timeStamp', { value: 200 });
+      wheelEl.dispatchEvent(gStart);
+      expect(wheelFrames.at(-1)).toMatchObject({ kind: 'indirect', modality: 'pinch', modifiers: 1 });
+      const gEnd = new Event('gestureend', { bubbles: true, cancelable: true });
+      Object.defineProperty(gEnd, 'scale', { value: 1 });
+      Object.defineProperty(gEnd, 'rotation', { value: 0 });
+      Object.defineProperty(gEnd, 'timeStamp', { value: 220 });
+      wheelEl.dispatchEvent(gEnd);
+    } finally {
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
+      hWheel.dispose();
+      wheelEl.remove();
+      if (origGE) Object.defineProperty(window, 'GestureEvent', origGE);
+      else delete (window as { GestureEvent?: unknown }).GestureEvent;
     }
-    const lastWheelFrame = wheelFrames.at(-1);
-    expect(lastWheelFrame).toMatchObject({ kind: 'indirect', modality: 'scroll', isMomentum: true });
-    expect(lastMomEv.defaultPrevented).toBe(true);
+  });
 
-    // Safari GestureEvent also inherits tracked Shift modifier bitmask (MOD_SHIFT = 1)
-    const gStart = new Event('gesturestart', { bubbles: true, cancelable: true });
-    Object.defineProperty(gStart, 'scale', { value: 1 });
-    Object.defineProperty(gStart, 'rotation', { value: 0 });
-    Object.defineProperty(gStart, 'timeStamp', { value: 200 });
-    wheelEl.dispatchEvent(gStart);
-    expect(wheelFrames.at(-1)).toMatchObject({ kind: 'indirect', modality: 'pinch', modifiers: 1 });
-    const gEnd = new Event('gestureend', { bubbles: true, cancelable: true });
-    Object.defineProperty(gEnd, 'scale', { value: 1 });
-    Object.defineProperty(gEnd, 'rotation', { value: 0 });
-    Object.defineProperty(gEnd, 'timeStamp', { value: 220 });
-    wheelEl.dispatchEvent(gEnd);
-    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
-    hWheel.dispose();
-    wheelEl.remove();
-
-    // 2. Rejected null-projected pointerdown does not mutate lastPointerType; detached child lostpointercapture reaps all multi-touch contacts;
-    // trusted force-touch ignores untrusted window mouseup
+  it('pointerSensor preserves lastPointerType on null-projected pointerdown and reaps all multi-touch contacts on detached child lostpointercapture', () => {
     const surface = document.createElement('div');
     const childCard = document.createElement('div');
     surface.appendChild(childCard);
@@ -655,44 +660,56 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
         if (f.kind === 'direct') directFrames.push(f);
       },
     });
-    surface.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 10 }));
-    expect(getElementState(surface).lastPointerType).toBe('pen');
+    try {
+      surface.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 10 }));
+      expect(getElementState(surface).lastPointerType).toBe('pen');
 
-    allowProject = true;
-    childCard.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 20 }));
-    childCard.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 60, clientY: 10, buttons: 1, timeStamp: 24 }));
-    expect(directFrames.at(-1)?.active).toHaveLength(2);
-    // Unmount childCard while surface stays connected; WebKit fires lostpointercapture only for pointerId 1
-    childCard.remove();
-    const lostEv = pe('lostpointercapture', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 0, timeStamp: 32 });
-    Object.defineProperty(lostEv, 'target', { value: document });
-    document.dispatchEvent(lostEv);
-    expect(directFrames.at(-1)?.phase).toBe('cancel');
-    expect(directFrames.at(-1)?.active).toHaveLength(0);
-    hPtr.dispose();
+      allowProject = true;
+      childCard.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 20 }));
+      childCard.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 60, clientY: 10, buttons: 1, timeStamp: 24 }));
+      expect(directFrames.at(-1)?.active).toHaveLength(2);
+      // Unmount childCard while surface stays connected; WebKit fires lostpointercapture only for pointerId 1
+      childCard.remove();
+      const lostEv = pe('lostpointercapture', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 0, timeStamp: 32 });
+      Object.defineProperty(lostEv, 'target', { value: document });
+      document.dispatchEvent(lostEv);
+      expect(directFrames.at(-1)?.phase).toBe('cancel');
+      expect(directFrames.at(-1)?.active).toHaveLength(0);
+    } finally {
+      hPtr.dispose();
+      surface.remove();
+    }
+  });
 
+  it('forceTouchSensor ignores untrusted window mouseup while a trusted force-touch session is active', () => {
+    const surface = document.createElement('div');
+    document.body.appendChild(surface);
     const forceFrames: InputFrame[] = [];
     const hForce = attach(surface, {
       sensors: [forceTouchSensor()],
       gestures: tap(),
       onFrame: (f) => forceFrames.push(f),
     });
-    const fDown = new MouseEvent('webkitmouseforcedown', { bubbles: true, buttons: 1, clientX: 20, clientY: 20 });
-    Object.defineProperty(fDown, 'webkitForce', { value: 2 });
-    Object.defineProperty(fDown, 'isTrusted', { value: true });
-    surface.dispatchEvent(fDown);
-    expect(forceFrames).toHaveLength(1);
-    // Untrusted synthetic mouseup on window must not kill active trusted Force Touch
-    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    expect(forceFrames).toHaveLength(1);
-    const trustedUp = new MouseEvent('mouseup', { bubbles: true });
-    Object.defineProperty(trustedUp, 'isTrusted', { value: true });
-    window.dispatchEvent(trustedUp);
-    expect(forceFrames.at(-1)).toMatchObject({ kind: 'indirect', modality: 'force', phase: 'end' });
-    hForce.dispose();
-    surface.remove();
+    try {
+      const fDown = new MouseEvent('webkitmouseforcedown', { bubbles: true, buttons: 1, clientX: 20, clientY: 20 });
+      Object.defineProperty(fDown, 'webkitForce', { value: 2 });
+      Object.defineProperty(fDown, 'isTrusted', { value: true });
+      surface.dispatchEvent(fDown);
+      expect(forceFrames).toHaveLength(1);
+      // Untrusted synthetic mouseup on window must not kill active trusted Force Touch
+      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      expect(forceFrames).toHaveLength(1);
+      const trustedUp = new MouseEvent('mouseup', { bubbles: true });
+      Object.defineProperty(trustedUp, 'isTrusted', { value: true });
+      window.dispatchEvent(trustedUp);
+      expect(forceFrames.at(-1)).toMatchObject({ kind: 'indirect', modality: 'force', phase: 'end' });
+    } finally {
+      hForce.dispose();
+      surface.remove();
+    }
+  });
 
-    // 3. DocumentCoordinator active barrier cancels blocked surface cleanly without firing onStart/onChange split-brain
+  it('DocumentCoordinator active barrier cancels blocked inner surface without firing onStart or onChange', () => {
     const outer = document.createElement('div');
     const inner = document.createElement('div');
     outer.appendChild(inner);
@@ -716,18 +733,22 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
         if (f.kind === 'direct' && f.phase === 'down') capturedEpoch = f.changed[0]?.epoch ?? null;
       },
     });
-    inner.dispatchEvent(pe('pointerdown', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50, buttons: 1, timeStamp: 10 }));
-    if (capturedEpoch !== null) coord.registerBarrier(capturedEpoch, hOuter.session.surfaceId);
-    document.dispatchEvent(pe('pointermove', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 70, clientY: 50, buttons: 1, timeStamp: 26 }));
-    expect(innerStarts).toBe(0);
-    expect(innerChanges).toBe(0);
-    if (capturedEpoch !== null) coord.releaseBarrier(capturedEpoch, hOuter.session.surfaceId);
-    hSpy.dispose();
-    hInner.dispose();
-    hOuter.dispose();
-    outer.remove();
+    try {
+      inner.dispatchEvent(pe('pointerdown', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50, buttons: 1, timeStamp: 10 }));
+      if (capturedEpoch !== null) coord.registerBarrier(capturedEpoch, hOuter.session.surfaceId);
+      document.dispatchEvent(pe('pointermove', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 70, clientY: 50, buttons: 1, timeStamp: 26 }));
+      expect(innerStarts).toBe(0);
+      expect(innerChanges).toBe(0);
+    } finally {
+      if (capturedEpoch !== null) coord.releaseBarrier(capturedEpoch, hOuter.session.surfaceId);
+      hSpy.dispose();
+      hInner.dispose();
+      hOuter.dispose();
+      outer.remove();
+    }
+  });
 
-    // 4. Shadow DOM host dir="rtl" is detected by inner role="slider" and horizontal pan({ axis: 'x' }) responds to ArrowUp
+  it('detects Shadow DOM host dir="rtl" for inner role="slider" and handles ArrowUp on horizontal pan', () => {
     const host = document.createElement('div');
     host.setAttribute('dir', 'rtl');
     document.body.appendChild(host);
@@ -743,13 +764,13 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
         onChange: (p) => { logicalStep += p.logical.inlineHandle; },
       }),
     });
-    shadowSlider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
-    expect(logicalStep).toBe(24);
-    hShadow.dispose();
-    host.remove();
-
-    if (origGE) Object.defineProperty(window, 'GestureEvent', origGE);
-    else delete (window as { GestureEvent?: unknown }).GestureEvent;
+    try {
+      shadowSlider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+      expect(logicalStep).toBe(24);
+    } finally {
+      hShadow.dispose();
+      host.remove();
+    }
   });
 
   it('pointerSensor purges stale mouse/pen pointerdown instead of emitting a bogus chord while preserving genuine secondary-button chords', () => {
@@ -1079,13 +1100,13 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
     expect(frames.length).toBe(1);
 
-    // #36a: repeat Enter/Space must not fire repeated semantic tap
+    // repeat Enter/Space must not fire repeated semantic tap
     const lenBeforeRep = frames.length;
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }));
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true, cancelable: true }));
     expect(frames.length).toBe(lenBeforeRep);
 
-    // #36b: ArrowRight/ArrowLeft on vertical slider move along Y (-step / +step matching ArrowUp/ArrowDown)
+    // ArrowRight/ArrowLeft on vertical slider move along Y (-step / +step matching ArrowUp/ArrowDown)
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     const rightFrame = frames.at(-1);
     expect(rightFrame?.kind === 'semantic' && rightFrame.action === 'nudge' && rightFrame.deltaX).toBe(0);
@@ -1096,7 +1117,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     expect(leftFrame?.kind === 'semantic' && leftFrame.action === 'nudge' && leftFrame.deltaX).toBe(0);
     expect(leftFrame?.kind === 'semantic' && leftFrame.action === 'nudge' && leftFrame.deltaY).toBe(10);
 
-    // #36c: virtual pointerup on nested <button> without click must not swallow subsequent orphan AT click on container
+    // virtual pointerup on nested <button> without click must not swallow subsequent orphan AT click on container
     const vDown = makePointer('pointerdown', { pointerId: -1, pointerType: '', timeStamp: 100, isTrusted: true });
     nestedBtn.dispatchEvent(vDown);
     const vUp = makePointer('pointerup', { pointerId: -1, pointerType: '', timeStamp: 110, isTrusted: true });

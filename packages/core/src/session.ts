@@ -462,7 +462,7 @@ export class GestureSession {
         if (isPendingOrLive(slotState)) {
           this.#cancelSlot(slot, reason, slot === suppressSlot);
           if (this.#generation !== generation) return;
-        } else if (!finalizeDispose && isTerminal(slotState)) {
+        } else if (!finalizeDispose && isDone(slotState)) {
           (this.#leaves[slot] as Recognizer<unknown>).reset();
         }
         if (finalizeDispose) {
@@ -630,7 +630,13 @@ export class GestureSession {
         ),
       emit: (payload, isTrusted = true) => {
         if (!this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot)) {
-          this.#runReentrantSafe(() => this.#commit(slot, 'ended', payload, this.#currentTime(), isTrusted));
+          const generation = this.#generation;
+          this.#runReentrantSafe(() => {
+            this.#commit(slot, 'ended', payload, this.#currentTime(), isTrusted);
+            if (this.#generation === generation && this.#activeContacts.length === 0) {
+              this.#maybeResetIdle();
+            }
+          });
         }
       },
       syncPolicy: () => this.#syncPolicy(true),
@@ -792,6 +798,10 @@ export class GestureSession {
     }
   }
 
+  #isStillCurrent(slot: number, generation: number, state: GestureEmitState | 'cancelled'): boolean {
+    return this.#generation === generation && this.#states[slot] === state;
+  }
+
   #commit(
     slot: number,
     state: GestureEmitState | 'cancelled',
@@ -800,7 +810,6 @@ export class GestureSession {
     isTrusted: boolean,
   ): void {
     const generation = this.#generation;
-    const stillCurrent = () => this.#generation === generation && this.#states[slot] === state;
     this.#frameCommitted = true;
     this.#states[slot] = state;
     if (state === 'ended') {
@@ -824,26 +833,26 @@ export class GestureSession {
       this.#committingBeganSlot = prevBeganSlot;
     }
 
-    if (stillCurrent() && isLive(state)) {
+    if (this.#isStillCurrent(slot, generation, state) && isLive(state)) {
       const pending = this.#pendingCaptures[slot];
       if (pending) {
         this.#pendingCaptures[slot] = undefined;
         for (const epoch of pending) {
-          if (!stillCurrent()) break;
+          if (!this.#isStillCurrent(slot, generation, state)) break;
           this.#callbacks.onRequestCapture?.(epoch);
         }
       }
     }
 
-    const handlers = this.#invokeHandlers && stillCurrent() ? recognizer.handlers : undefined;
+    const handlers = this.#invokeHandlers && this.#isStillCurrent(slot, generation, state) ? recognizer.handlers : undefined;
     if (handlers) {
       if (state !== 'cancelled') handlers.onSync?.(payload, state);
-      if (stillCurrent()) {
+      if (this.#isStillCurrent(slot, generation, state)) {
         if (isLive(state)) {
           if (state === 'began') handlers.onStart?.(payload);
           const onChange = handlers.onChange;
           if (
-            stillCurrent() &&
+            this.#isStillCurrent(slot, generation, state) &&
             onChange &&
             (state === 'began' ||
               this.#semanticDispatch ||
@@ -853,7 +862,7 @@ export class GestureSession {
           }
         } else if (state === 'ended') {
           handlers.onEnd?.(payload);
-          if (stillCurrent()) handlers.onRecognize?.(payload);
+          if (this.#isStillCurrent(slot, generation, state)) handlers.onRecognize?.(payload);
         } else {
           handlers.onCancel?.(payload as { readonly reason: CancelReason });
         }

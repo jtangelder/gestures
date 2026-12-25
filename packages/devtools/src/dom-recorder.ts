@@ -138,13 +138,17 @@ export class DomTraceRecorder {
     const win = resolveOwnerWindow(target, doc);
     // Reconcile defaultPrevented after target & document bubble handlers (e.g. attachSurface registered after start())
     const syncBubbleTarget = win ?? doc;
-    if (syncBubbleTarget && syncBubbleTarget !== target) {
-      const syncPrevented = (raw: Event) => {
-        const entry = pendingBubbleEntries.get(raw);
-        if (entry && raw.defaultPrevented) entry.defaultPrevented = true;
-      };
-      for (const type of TARGET_BUBBLE_EVENTS) {
-        syncBubbleTarget.addEventListener(type, syncPrevented, bubbleOpts);
+    const rootNode = 'getRootNode' in target ? (target as Node).getRootNode() : null;
+    const shadowRoot = rootNode?.nodeType === 11 ? rootNode : null;
+    const syncPrevented = (raw: Event) => {
+      const entry = pendingBubbleEntries.get(raw);
+      if (entry && raw.defaultPrevented) entry.defaultPrevented = true;
+    };
+    for (const type of TARGET_BUBBLE_EVENTS) {
+      // selectstart is non-composed so it stops at the ShadowRoot boundary; dragstart is composed.
+      const bubbleTarget = type === 'selectstart' ? (shadowRoot ?? syncBubbleTarget) : syncBubbleTarget;
+      if (bubbleTarget && bubbleTarget !== target) {
+        bubbleTarget.addEventListener(type, syncPrevented, bubbleOpts);
       }
     }
     doc?.addEventListener('visibilitychange', onEvent, bubbleOpts);

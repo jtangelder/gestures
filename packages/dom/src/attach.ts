@@ -327,14 +327,14 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     disposed = true;
     options.signal?.removeEventListener('abort', dispose);
     bindingController.abort();
+    ctx.dispatch = baseDispatch;
+    ctx.emit = baseEmit;
+    ctx.update = baseUpdate;
     sessions.delete(session);
     syncAutoTouchAction(false);
     notifySensors();
     setProjector();
     session.dispose();
-    ctx.dispatch = baseDispatch;
-    ctx.emit = baseEmit;
-    ctx.update = baseUpdate;
   }
 
   return {

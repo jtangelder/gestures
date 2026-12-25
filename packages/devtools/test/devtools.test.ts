@@ -550,22 +550,27 @@ describe('@gestures/devtools', () => {
     expect(() => parseTrace(missingZoomFactor, { mode: 'strict' })).toThrow(TraceParseError);
     const missingScrollDeltas = `{"v":1,"frame":{"kind":"indirect","modality":"scroll","phase":"start","timeStamp":10,"isTrusted":true,"modifiers":0}}`;
     expect(() => parseTrace(missingScrollDeltas, { mode: 'strict' })).toThrow(TraceParseError);
+  });
 
-    // 7. DYNAMIC_VP_RE handles pathological 20k-digit style attributes in linear time (no ReDoS) and still flags valid 100dvh/.5dvh
+  it('handles pathological style attributes in linear time during auditSurface viewport-unit checks', () => {
     const bigDigitsEl = document.createElement('div');
     bigDigitsEl.setAttribute('style', `height: ${'1'.repeat(20000)}px;`);
     document.body.appendChild(bigDigitsEl);
-    const t0 = performance.now();
-    const bigWarnings = auditSurface(bigDigitsEl);
-    expect(performance.now() - t0).toBeLessThan(250);
-    expect(bigWarnings.some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
-    bigDigitsEl.setAttribute('style', 'height: .5dvh;');
-    expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(true);
-    bigDigitsEl.setAttribute('style', 'content: "foo100dvh";');
-    expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
-    bigDigitsEl.remove();
+    try {
+      const t0 = performance.now();
+      const bigWarnings = auditSurface(bigDigitsEl);
+      expect(performance.now() - t0).toBeLessThan(250);
+      expect(bigWarnings.some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
+      bigDigitsEl.setAttribute('style', 'height: .5dvh;');
+      expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(true);
+      bigDigitsEl.setAttribute('style', 'content: "foo100dvh";');
+      expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
+    } finally {
+      bigDigitsEl.remove();
+    }
+  });
 
-    // 8. DomTraceRecorder started before surface policy accurately records defaultPrevented on dragstart & selectstart
+  it('records defaultPrevented on dragstart and selectstart when DomTraceRecorder starts before surface policy', () => {
     const targetEl = document.createElement('div');
     document.body.appendChild(targetEl);
     const rec = new DomTraceRecorder();
@@ -590,5 +595,57 @@ describe('@gestures/devtools', () => {
       targetEl.remove();
     }
   });
-});
 
+  it('auditSurface flags USER_SELECT_NONE_ON_EDITABLE when only -webkit-user-select: none is set', () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    const csSpy = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+      userSelect: '',
+      touchAction: '',
+      overflowX: 'visible',
+      overflowY: 'visible',
+      overscrollBehaviorX: 'auto',
+      overscrollBehaviorY: 'auto',
+      transform: 'none',
+      getPropertyValue: (prop: string) => (prop === '-webkit-user-select' ? 'none' : ''),
+    } as unknown as CSSStyleDeclaration);
+    try {
+      const warnings = auditSurface(input);
+      expect(warnings.some((w) => w.code === 'USER_SELECT_NONE_ON_EDITABLE')).toBe(true);
+    } finally {
+      csSpy.mockRestore();
+      input.remove();
+    }
+  });
+
+  it('DomTraceRecorder reconciles non-composed selectstart defaultPrevented inside Shadow DOM', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const shadow = host.attachShadow({ mode: 'open' });
+    const inner = document.createElement('div');
+    shadow.appendChild(inner);
+
+    const rec = new DomTraceRecorder();
+    rec.start(inner);
+    const preventSelect = (ev: Event) => ev.preventDefault();
+    inner.addEventListener('selectstart', preventSelect);
+    try {
+      inner.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true, composed: false }));
+      const entry = rec.entries().find((e) => e.type === 'selectstart');
+      expect(entry?.defaultPrevented).toBe(true);
+      expect(rec.analyze().some((a) => a.code === 'UNPREVENTED_SELECTSTART')).toBe(false);
+    } finally {
+      rec.stop();
+      inner.removeEventListener('selectstart', preventSelect);
+      host.remove();
+    }
+  });
+
+  it('analyzeAnomalies detects TOUCH_BOUNCE_RAPID_TAP even when the prior pointerdown was evicted', () => {
+    const anomalies = analyzeAnomalies([
+      { type: 'pointerup', timeStamp: 100, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50 },
+      { type: 'pointerdown', timeStamp: 112, pointerId: 2, pointerType: 'touch', clientX: 52, clientY: 51 },
+    ]);
+    expect(anomalies.some((a) => a.code === 'TOUCH_BOUNCE_RAPID_TAP')).toBe(true);
+  });
+});

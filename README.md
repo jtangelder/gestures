@@ -15,7 +15,7 @@ A zero-dependency TypeScript gesture library for touch, trackpads, styluses, mic
 | [`@gestures/core`](packages/core) | Pure ES2022 (no DOM) | `InputFrame` types, `GestureSession` FSM, combinators (`simultaneous`, `exclusive`, `sequence`, `race`), plus subpaths `/algebra`, `/velocity`, `/geometry`, and `/testing` |
 | [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (no DOM) | `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard` / `withPalmGuard`, and `asyncRecognizer` |
 | [`@gestures/physics`](packages/physics) | Pure ES2022 (no DOM) | Analytical iOS decay, Android `OverScroller` spline, hyperbolic rubber-band clamping, focal camera math, `(durationMs, bounce)` `Spring`, 1D/2D `OneEuroFilter`, plus `/motion` (`createMotion`, `withPhysics`) |
-| [`@gestures/dom`](packages/dom) | Browser DOM | `attach()`, `attachSurface()`, `DocumentDispatcher`, `DocumentCoordinator`, `SurfacePolicy` (`touch-action`), sensors, opt-in plugins, plus `/projectors` and `/helpers` |
+| [`@gestures/dom`](packages/dom) | Browser DOM | `attach()`, `attachSurface()`, `coordinatorPlugin()`, `surfacePolicyPlugin()` (`touch-action`), sensors, opt-in plugins, plus `/projectors` and `/helpers` |
 | [`@gestures/react`](packages/react) | React ≥ 18 | `useSurface()`, `<GestureSurface>`, and `@use-gesture`-compatible hooks (`useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, `useGesture`) |
 | [`@gestures/devtools`](packages/devtools) | Browser / Node | `DomTraceRecorder`, `auditSurface()` warnings, and pure-Node `/trace` JSONL replay & anomaly analysis |
 

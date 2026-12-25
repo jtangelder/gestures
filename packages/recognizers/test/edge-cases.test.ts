@@ -707,4 +707,62 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(panStarted).toBe(true);
     s4.dispose();
   });
+
+  it('quickScale uses the 500ms default maxTapDurationMs consistently during sub-slop tap1 move jitter', () => {
+    const scales: number[] = [];
+    const session = new GestureSession({
+      clock: createManualClock(0),
+      gestures: quickScale({ onChange: (e) => scales.push(e.scale) }),
+    });
+    // Tap #1 held for 380ms with sub-slop jitter at 350ms (within default 500ms maxTapDurationMs)
+    session.dispatch(df('down', 0, [c(100, 100, 0, 1)]));
+    session.dispatch(df('move', 350, [c(101, 101, 350, 1)]));
+    session.dispatch(df('up', 380, [], [c(101, 101, 380, 1)]));
+    // Tap #2 down at 460ms (80ms ITI) + vertical drag
+    session.dispatch(df('down', 460, [c(100, 100, 460, 2)]));
+    session.dispatch(df('move', 480, [c(100, 140, 480, 2)]));
+    expect(scales.length).toBeGreaterThan(0);
+    expect(scales[0]).toBeGreaterThan(1);
+    session.dispose();
+  });
+
+  it('multi-finger pan emits the final drag centroid on ended when one finger lifts first', () => {
+    let endPos: { x: number; y: number } | null = null;
+    const session = new GestureSession({
+      clock: createManualClock(0),
+      gestures: pan({
+        pointers: 2,
+        slopPx: 4,
+        onEnd: (e) => {
+          endPos = { x: e.x, y: e.y };
+        },
+      }),
+    });
+    session.dispatch(df('down', 0, [c(0, 0, 0, 1), c(20, 0, 0, 2)])); // initial centroid (10, 0)
+    session.dispatch(df('move', 16, [c(200, 100, 16, 1), c(220, 100, 16, 2)])); // moved centroid (210, 100)
+    // Lift finger 2 while finger 1 stays down -> 2F pan ends
+    session.dispatch(df('up', 32, [c(200, 100, 32, 1)], [c(220, 100, 32, 2)]));
+    expect(endPos).toEqual({ x: 210, y: 100 });
+    session.dispose();
+  });
+
+  it('multi-pointer hold captures all tracked contacts and declares claimPinchZoom (alongside multi-pointer swipe)', () => {
+    const captured: number[] = [];
+    const clock = createManualClock(0);
+    const h2 = hold({ pointers: 2, delayMs: 100 });
+    const sw2 = swipe({ pointers: 2, directions: ['left', 'right'] });
+    expect(h2.policy.claimPinchZoom).toBe(true);
+    expect(sw2.policy.claimPinchZoom).toBe(true);
+
+    const session = new GestureSession({
+      clock,
+      gestures: h2,
+      onRequestCapture: (ep) => captured.push(ep),
+    });
+    session.dispatch(df('down', 0, [c(10, 10, 0, 1), c(50, 10, 0, 2)]));
+    clock.advance(100);
+    expect(captured).toEqual([1, 2]);
+    session.dispose();
+  });
 });
+

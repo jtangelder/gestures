@@ -252,7 +252,8 @@ function auditViewportAndSelection(
   // user-select hazards
   const inlineSel = style ? style.getPropertyValue('user-select').trim() : '';
   const inlineWebkitSel = style ? style.getPropertyValue('-webkit-user-select').trim() : '';
-  const selVal = inlineSel || (cs?.userSelect ?? '').trim();
+  const selVal =
+    inlineSel || inlineWebkitSel || (cs?.userSelect || cs?.getPropertyValue('-webkit-user-select') || '').trim();
   if (selVal === 'contain') {
     warnings.push({
       code: 'USER_SELECT_CONTAIN_UNSHIPPED',

@@ -381,10 +381,10 @@ export function analyzeAnomalies(
       prev.y = y;
       prev.t = e.timeStamp;
     } else if (e.type === 'pointerup') {
-      if (prev?.type === 'touch') {
+      if (pointerType === 'touch' || prev?.type === 'touch') {
         tr.lastTouchUp = e.timeStamp;
-        tr.lastTouchUpX = e.clientX ?? prev.x;
-        tr.lastTouchUpY = e.clientY ?? prev.y;
+        tr.lastTouchUpX = e.clientX ?? prev?.x;
+        tr.lastTouchUpY = e.clientY ?? prev?.y;
       }
       tr.active.delete(key);
     } else if (e.type === 'pointercancel' || e.type === 'lostpointercapture') {

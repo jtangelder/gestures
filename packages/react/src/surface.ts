@@ -66,7 +66,7 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
   const sync = useCallback(
     (el: Element | null) => {
       const opts = optionsRef.current;
-      if (!el || opts.enabled === false) {
+      if (!el || opts.enabled === false || opts.signal?.aborted) {
         detach();
         return;
       }

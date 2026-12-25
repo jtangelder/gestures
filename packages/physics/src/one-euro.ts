@@ -68,9 +68,9 @@ export class OneEuroFilter {
 
 /** Vector-coupled isotropic 2D 1-Euro low-pass filter with dt <= 0 and division-free high-rate stability. */
 export class OneEuroFilter2D {
-  #minC: number;
-  #beta: number;
-  #dC: number;
+  readonly #minC: number;
+  readonly #beta: number;
+  readonly #dC: number;
   #init = false;
   #t = 0;
   #x = 0;

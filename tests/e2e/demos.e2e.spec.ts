@@ -111,7 +111,9 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 200, box.y + box.height / 2, { steps: 8 });
     await page.mouse.up();
-    await page.waitForTimeout(550);
+    await expect
+      .poll(async () => (await getDemoState<{ topIdx: number }>(page)).topIdx, { timeout: 5000 })
+      .toBe(1);
 
     const s1 = await getDemoState<{ topIdx: number; decisions: Array<{ choice: string }> }>(page);
     expect(s1.topIdx).toBe(1);
@@ -285,9 +287,9 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
 
     // Drag sheet up toward half detent
     await page.click('#btn-open-sheet');
-    await page.waitForTimeout(800);
-    const s3 = await getDemoState<{ sheetY: number }>(page);
-    expect(s3.sheetY).toBeCloseTo(140, 0);
+    await expect
+      .poll(async () => (await getDemoState<{ sheetY: number }>(page)).sheetY, { timeout: 5000 })
+      .toBeCloseTo(140, 0);
     expect(errors).toEqual([]);
   });
 
@@ -303,10 +305,10 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.down();
     await page.mouse.move(b0.x + b0.width - 230, b0.y + b0.height / 2, { steps: 8 });
     await page.mouse.up();
-    await page.waitForTimeout(900);
+    await expect
+      .poll(async () => (await getDemoState<{ archived: number[] }>(page)).archived, { timeout: 5000 })
+      .toContain(0);
 
-    const s1 = await getDemoState<{ archived: number[] }>(page);
-    expect(s1.archived).toContain(0);
     await expect(page.locator('#row-0')).toHaveCount(0);
 
     // Swipe row 2 right partially to reveal Delete, then click Delete to remove it
@@ -316,8 +318,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.down();
     await page.mouse.move(b2.x + 130, b2.y + b2.height / 2, { steps: 6 });
     await page.mouse.up();
-    await page.waitForTimeout(450);
-    await page.click('#row-delete-2');
+    await page.locator('#row-delete-2').click();
     await expect(page.locator('#row-2')).toHaveCount(0);
     const sDel = await getDemoState<{ deleted: number[] }>(page);
     expect(sDel.deleted).toContain(2);

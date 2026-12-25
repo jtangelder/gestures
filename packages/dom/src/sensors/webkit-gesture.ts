@@ -85,7 +85,10 @@ export function webkitGestureSensor(): Sensor<Element> {
           ...(p.nativeEvent ? { nativeEvent: p.nativeEvent } : {}),
         });
 
+      let activeAc: AbortController | null = null;
       const endActive = (timeStamp: number) => {
+        activeAc?.abort();
+        activeAc = null;
         if (active) {
           active = false;
           elState.safariGestureCount = Math.max(0, (elState.safariGestureCount ?? 1) - 1);
@@ -140,6 +143,9 @@ export function webkitGestureSensor(): Sensor<Element> {
 
         if (isStart) {
           active = true;
+          activeAc?.abort();
+          activeAc = new AbortController();
+          bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), activeAc.signal);
           elState.safariGestureCount = (elState.safariGestureCount ?? 0) + 1;
           elState.safariGestureActive = true;
           prevScale = 1;
@@ -175,6 +181,8 @@ export function webkitGestureSensor(): Sensor<Element> {
       };
 
       const unbind = () => {
+        activeAc?.abort();
+        activeAc = null;
         listenerAc?.abort();
         listenerAc = null;
         keyMods?.[1]();
@@ -191,7 +199,6 @@ export function webkitGestureSensor(): Sensor<Element> {
           keyMods = acquireKeyModifiers(doc);
           const opts: AddEventListenerOptions = { passive: false, signal: listenerAc.signal };
           WEBKIT_GESTURE_EVENTS.forEach((eventType) => target.addEventListener(eventType, onGesture, opts));
-          bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), listenerAc.signal);
         } else if (!want && listenerAc) {
           unbind();
           cancelActive(docNow(doc));

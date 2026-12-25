@@ -459,7 +459,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     parent.appendChild(child);
     document.body.appendChild(parent);
 
-    // #48a: re-entrant leaveEpoch/dispose inside onPreempt must not resurrect disposed claimer
+    // re-entrant leaveEpoch/dispose inside onPreempt must not resurrect disposed claimer
     const coord = new DocumentCoordinator();
     const epoch = 1 as ContactEpoch;
     const s1 = 's1' as SurfaceId;
@@ -501,7 +501,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     unsub1();
     unsub3();
 
-    // #48b: yieldBoundary from 2F owner to ancestor resets ownerMinContacts so subsequent 2F escalation works
+    // yieldBoundary from 2F owner to ancestor resets ownerMinContacts so subsequent 2F escalation works
     const epoch2 = 2 as ContactEpoch;
     const childId = 'child-2f' as SurfaceId;
     const ancId = 'anc-1f' as SurfaceId;
@@ -528,14 +528,14 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     surface.appendChild(input);
     document.body.appendChild(surface);
 
-    // #49a: contextmenu inside nested editable control must not be prevented
+    // contextmenu inside nested editable control must not be prevented
     const lease = applySurfacePolicy(surface, { suppressTouchContextMenu: true }, { suppressRightDragContextMenu: true });
     const ctxEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     Object.defineProperty(ctxEv, 'pointerType', { value: 'touch' });
     input.dispatchEvent(ctxEv);
     expect(ctxEv.defaultPrevented).toBe(false);
 
-    // #49c: stray touch or left-button pointerup while right button (buttons & 2) is held must not clear rightButtonDown
+    // stray touch or left-button pointerup while right button (buttons & 2) is held must not clear rightButtonDown
     surface.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', button: 2, buttons: 2 }));
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', button: 0, buttons: 0 }));
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', button: 0, buttons: 2 }));
@@ -546,7 +546,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', button: 2, buttons: 0 }));
     lease.release();
 
-    // #49b: editable element must not receive -webkit-touch-callout: none
+    // editable element must not receive -webkit-touch-callout: none
     const edLease = applySurfacePolicy(input, { suppressCallout: true });
     expect(input.style.getPropertyValue('-webkit-touch-callout')).toBe('');
     edLease.release();

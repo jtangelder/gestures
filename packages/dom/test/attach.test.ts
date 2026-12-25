@@ -614,5 +614,67 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     handle.dispose();
     el.remove();
   });
-});
 
+  it('delivers terminal cancelled snapshot to onEmit when handle.dispose() runs during an active gesture with coordinatorPlugin', async () => {
+    const { attachSurface } = await import('../src/index.js');
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const states: string[] = [];
+    const handle = attachSurface(el, {
+      gestures: [pan({ axis: 'x', slopPx: 4 })],
+      onEmit: (snap) => states.push(snap.state),
+    });
+
+    const down = new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, button: 0, clientX: 10, clientY: 10, bubbles: true });
+    const move = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, button: 0, clientX: 40, clientY: 10, bubbles: true });
+    Object.defineProperty(down, 'timeStamp', { value: 10 });
+    Object.defineProperty(move, 'timeStamp', { value: 26 });
+    el.dispatchEvent(down);
+    document.dispatchEvent(move);
+    expect(states).toContain('began');
+
+    handle.dispose();
+    expect(states[states.length - 1]).toBe('cancelled');
+    el.remove();
+  });
+
+  it('tears down deferred touchGuard listeners after a mid-touch update removes deferTouch and the touch lifts', async () => {
+    const { attachSurface, sequence } = await import('../src/index.js');
+    const { hold, tap } = await import('@gestures/recognizers');
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const removeSpy = vi.spyOn(el, 'removeEventListener');
+
+    const handle = attachSurface(el, {
+      gestures: [sequence(hold({ delayMs: 250 }), pan({ axis: 'both' }))],
+    });
+    const ts = new Event('touchstart', { bubbles: true, cancelable: true });
+    Object.defineProperty(ts, 'touches', { value: [{ clientX: 10, clientY: 10 }] });
+    Object.defineProperty(ts, 'timeStamp', { value: 10 });
+    el.dispatchEvent(ts);
+
+    const pd = new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 10, clientY: 10, bubbles: true });
+    Object.defineProperty(pd, 'timeStamp', { value: 10 });
+    el.dispatchEvent(pd);
+
+    // Mid-touch update drops deferTouch while touch is still active
+    handle.update({ gestures: [tap()] });
+    removeSpy.mockClear();
+
+    // Lifting the touch must tear down the conditional touchGuard listeners
+    const te = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperty(te, 'touches', { value: [] });
+    Object.defineProperty(te, 'timeStamp', { value: 40 });
+    el.dispatchEvent(te);
+
+    // Dispatching another touchmove after lift should not call preventDefault
+    const tm = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperty(tm, 'touches', { value: [{ clientX: 10, clientY: 50 }] });
+    el.dispatchEvent(tm);
+    expect(tm.defaultPrevented).toBe(false);
+
+    removeSpy.mockRestore();
+    handle.dispose();
+    el.remove();
+  });
+});

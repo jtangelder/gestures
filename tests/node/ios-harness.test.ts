@@ -177,7 +177,7 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     }
   });
 
-  it('serves esbuild-bundled harness_client.ts and bridges queued HTTP long-poll RPCs & browser errors cleanly', async () => {
+  it('serves esbuild-bundled harness-client.ts and bridges queued HTTP long-poll RPCs & browser errors cleanly', async () => {
     const srv = await HarnessServer.start('127.0.0.1', 0);
     try {
       // 1. HTML and bundled ESM client serve cleanly

@@ -240,7 +240,7 @@ export const PRESETS: readonly PresetDef[] = [
     id: 'stylus-palm',
     label: 'Stylus + PalmGuard Surface',
     shortLabel: 'Stylus + PalmGuard',
-    description: 'Wraps pan + swipe with PalmGuard: rejects >45px palm touches and touch contacts during pen + 300ms cooldown.',
+    description: 'Wraps pan + swipe with PalmGuard: rejects >90px palm touches and touch contacts during pen + 300ms cooldown.',
     patch: {
       enablePalmGuard: true,
       enableDoubleTap: false,

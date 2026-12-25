@@ -10,6 +10,15 @@ export interface MountedTree {
   unmount(): void;
 }
 
+const activeTrees = new Set<MountedTree>();
+
+export function cleanupMountedTrees(): void {
+  for (const tree of [...activeTrees]) {
+    tree.unmount();
+  }
+  activeTrees.clear();
+}
+
 export function mountReact(node: ReactNode): MountedTree {
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -17,7 +26,8 @@ export function mountReact(node: ReactNode): MountedTree {
   act(() => {
     root.render(node);
   });
-  return {
+  let unmounted = false;
+  const tree: MountedTree = {
     container,
     rerender(next: ReactNode) {
       act(() => {
@@ -25,12 +35,17 @@ export function mountReact(node: ReactNode): MountedTree {
       });
     },
     unmount() {
+      if (unmounted) return;
+      unmounted = true;
+      activeTrees.delete(tree);
       act(() => {
         root.unmount();
       });
       container.remove();
     },
   };
+  activeTrees.add(tree);
+  return tree;
 }
 
 export function makePointer(
