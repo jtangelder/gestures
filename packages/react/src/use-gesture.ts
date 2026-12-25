@@ -333,7 +333,14 @@ interface BindingSnapshot {
   readonly config: UseGestureConfig;
 }
 
-function shallowEqual(a: unknown, b: unknown): boolean {
+const MAX_SHALLOW_EQUAL_DEPTH = 4;
+
+function isPlainObject(value: object): boolean {
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function shallowEqual(a: unknown, b: unknown, depth = 0): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -343,6 +350,8 @@ function shallowEqual(a: unknown, b: unknown): boolean {
     }
     return true;
   }
+  // Never walk non-plain objects (DOM nodes, class instances, Refs' DOM targets) or unbounded/cyclic graphs
+  if (depth >= MAX_SHALLOW_EQUAL_DEPTH || !isPlainObject(a) || !isPlainObject(b)) return false;
   const recA = a as Record<string, unknown>;
   const recB = b as Record<string, unknown>;
   const keysA = Object.keys(recA);
@@ -351,7 +360,7 @@ function shallowEqual(a: unknown, b: unknown): boolean {
   for (let i = 0; i < keysA.length; i++) {
     const key = keysA[i] as string;
     if (!Object.prototype.hasOwnProperty.call(recB, key)) return false;
-    if (!shallowEqual(recA[key], recB[key])) return false;
+    if (!shallowEqual(recA[key], recB[key], depth + 1)) return false;
   }
   return true;
 }

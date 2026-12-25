@@ -545,4 +545,51 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(dynLog).toContain('drag:end:true');
     dynTree.unmount();
   });
+
+  it('guards config comparison against cyclic plain objects and distinct DOM element instances', () => {
+    let buildReads = 0;
+    function makeDragCfg(targetHint: HTMLElement): Record<string, unknown> {
+      const cfg: Record<string, unknown> = { bounds: { left: -50, right: 50 }, targetHint };
+      Object.defineProperty(cfg, 'slopPx', {
+        enumerable: false,
+        get() {
+          buildReads++;
+          return 4;
+        },
+      });
+      return cfg;
+    }
+
+    function DragBox({ dragCfg }: { readonly dragCfg: Record<string, unknown> }) {
+      const bind = useGesture({ onDrag: () => {} }, { drag: dragCfg as Parameters<typeof useDrag>[1] });
+      return createElement('div', { ...bind(), 'data-testid': 'bounded-el' });
+    }
+
+    // 1. Cyclic plain object in config must not stack-overflow shallowEqual on re-render
+    const cyclicA: Record<string, unknown> = { slopPx: 4 };
+    cyclicA['self'] = cyclicA;
+    const cyclicB: Record<string, unknown> = { slopPx: 4 };
+    cyclicB['self'] = cyclicB;
+
+    const cyclicTree = mountReact(createElement(DragBox, { dragCfg: cyclicA }));
+    expect(() => cyclicTree.rerender(createElement(DragBox, { dragCfg: cyclicB }))).not.toThrow();
+    cyclicTree.unmount();
+
+    // 2. Structurally equal plain nested config + same DOM element reference must NOT trigger surface rebuild
+    const boxA = document.createElement('div');
+    const boxB = document.createElement('div');
+    buildReads = 0;
+    const tree = mountReact(createElement(DragBox, { dragCfg: makeDragCfg(boxA) }));
+    const afterMountReads = buildReads;
+    expect(afterMountReads).toBeGreaterThan(0);
+
+    tree.rerender(createElement(DragBox, { dragCfg: makeDragCfg(boxA) }));
+    expect(buildReads).toBe(afterMountReads);
+
+    // 3. Switching to a distinct DOM element (0 own enumerable keys) must NOT be treated as equal -> triggers rebuild
+    tree.rerender(createElement(DragBox, { dragCfg: makeDragCfg(boxB) }));
+    expect(buildReads).toBeGreaterThan(afterMountReads);
+
+    tree.unmount();
+  });
 });
