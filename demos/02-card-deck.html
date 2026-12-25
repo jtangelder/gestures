@@ -1161,7 +1161,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (queued) {
           queued[queued.length < MAX_DEFERRED_EVENTS || nextState === "ended" ? queued.length : queued.length - 1] = event;
         }
-        if (!isLive(prevState) && !(this.#semanticDispatch && nextState === "changed") && this.#hasBlocker(slot, isPossible)) {
+        if (!isLive(prevState) && !(this.#semanticDispatch && nextState === "changed" && !queued) && this.#hasBlocker(slot, isPossible)) {
           this.#states[slot] = "possible";
           if (nextState === "ended") {
             this.#clearTimers(slot);
