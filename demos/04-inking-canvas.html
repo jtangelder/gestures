@@ -1149,7 +1149,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         emit: (payload, isTrusted = true) => {
           if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isWinning)) {
             const generation = this.#generation;
-            const outOfBand = this.#activeContacts.length > 0 || !this.#unlocked[slot] || this.#hasBlocker(slot, isPossible);
+            const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
             this.#runReentrantSafe(() => {
               if (outOfBand) {
                 this.#callbacks.onEmit?.({
@@ -1160,11 +1160,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
                   timeStamp: this.#currentTime(),
                   isTrusted
                 });
-                const handlers = this.#invokeHandlers && !this.#isStopped() && this.#generation === generation ? boundRecognizer.handlers : void 0;
+                const canInvoke = () => this.#invokeHandlers && !this.#isStopped() && this.#generation === generation && this.#isSlotEnabled(slot);
+                const handlers = canInvoke() ? boundRecognizer.handlers : void 0;
                 if (handlers) {
                   handlers.onSync?.(payload, "ended");
-                  if (!this.#isStopped() && this.#generation === generation) handlers.onEnd?.(payload);
-                  if (!this.#isStopped() && this.#generation === generation) handlers.onRecognize?.(payload);
+                  if (canInvoke()) handlers.onEnd?.(payload);
+                  if (canInvoke()) handlers.onRecognize?.(payload);
                 }
                 return;
               }
@@ -1358,7 +1359,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #commit(slot, state, payload, timeStamp, isTrusted) {
       const generation = this.#generation;
       this.#frameCommitted = true;
-      this.#pendingStepUnlock = false;
+      if (this.#sequencePredecessors[slot].size > 0) {
+        this.#pendingStepUnlock = false;
+      }
       this.#states[slot] = state;
       if (state === "ended") {
         this.#clearTimers(slot);
@@ -1834,7 +1837,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
         let trackedTouches = 0;
         let trackedPens = 0;
         const normalize = (event, epoch, prev, trustedOverride = event.isTrusted, forceEraser) => {
-          const projected = elState.projector?.projectPoint(event.clientX, event.clientY, !!prev);
+          const shift = elState.viewportShift;
+          const cx = shift ? event.clientX + shift.x : event.clientX;
+          const cy = shift ? event.clientY + shift.y : event.clientY;
+          const projected = elState.projector?.projectPoint(cx, cy, !!prev);
           if (projected === null && !prev) return null;
           const pt = projected === null ? prev : projected;
           const rawPressure = Number.isFinite(event.pressure) ? Math.max(0, Math.min(1, event.pressure)) : 0;
@@ -1845,8 +1851,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
             pointerId: event.pointerId,
             deviceKind: deviceKindOf(event),
             isPrimary: event.isPrimary,
-            x: pt ? pt.x : event.clientX,
-            y: pt ? pt.y : event.clientY,
+            x: pt ? pt.x : cx,
+            y: pt ? pt.y : cy,
             width: event.width > 0 ? event.width : 1,
             height: event.height > 0 ? event.height : 1,
             // Apple Pencil (USB-C) & non-pressure iOS touch report pressure===0 during active contact -> 0.5 fallback
@@ -4529,12 +4535,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function viewportStabilizerPlugin(options = {}) {
     return tagPlugin("viewport-stabilizer", (ctx) => {
       const win = ctx.target.ownerDocument.defaultView;
+      const elState = getElementState(ctx.target);
       let baseOffsetX = 0;
       let baseOffsetY = 0;
       let activeShiftX = 0;
       let activeShiftY = 0;
       let shiftDirty = false;
       let tracking = false;
+      const syncShift = () => {
+        elState.viewportShift = tracking && (activeShiftX !== 0 || activeShiftY !== 0) ? { x: activeShiftX, y: activeShiftY } : null;
+      };
+      ctx.signal.addEventListener(
+        "abort",
+        () => {
+          tracking = false;
+          activeShiftX = 0;
+          activeShiftY = 0;
+          shiftDirty = false;
+          elState.viewportShift = null;
+        },
+        { once: true }
+      );
       const stabilizer = createViewportKeyboardStabilizer(win, {
         ...options,
         signal: ctx.signal,
@@ -4546,6 +4567,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               activeShiftX = nextShiftX;
               activeShiftY = nextShiftY;
               shiftDirty = true;
+              syncShift();
             }
           }
           options.onChange?.(next);
@@ -4561,27 +4583,21 @@ a { color: var(--accent); text-underline-offset: 3px; }
             activeShiftX = 0;
             activeShiftY = 0;
             shiftDirty = false;
+            syncShift();
           }
           let outgoing = frame;
           if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
-            const projector = getElementState(ctx.target).projector;
-            let sx = activeShiftX;
-            let sy = activeShiftY;
-            if (projector && projector.id !== "viewport" && projector.id !== "element" && (sx !== 0 || sy !== 0)) {
-              const ev = frame.nativeEvent;
-              const refX = typeof ev?.clientX === "number" ? ev.clientX : 0;
-              const refY = typeof ev?.clientY === "number" ? ev.clientY : 0;
-              const delta = projector.projectDelta(refX, refY, refX + sx, refY + sy);
-              sx = delta.dx;
-              sy = delta.dy;
+            if (frame.nativeEvent) {
+              if (shiftDirty) outgoing = { ...frame, suppressVelocity: true };
+            } else {
+              outgoing = {
+                ...frame,
+                changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
+                active: shiftContacts(frame.active, activeShiftX, activeShiftY),
+                coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
+                ...shiftDirty ? { suppressVelocity: true } : {}
+              };
             }
-            outgoing = {
-              ...frame,
-              changed: shiftContacts(frame.changed, sx, sy),
-              active: shiftContacts(frame.active, sx, sy),
-              coalesced: shiftContacts(frame.coalesced, sx, sy),
-              ...shiftDirty ? { suppressVelocity: true } : {}
-            };
             shiftDirty = false;
           }
           if ((frame.phase === "up" || frame.phase === "cancel") && frame.active.length === 0) {
@@ -4589,6 +4605,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             activeShiftX = 0;
             activeShiftY = 0;
             shiftDirty = false;
+            syncShift();
           }
           return nextDispatch(outgoing);
         }
@@ -7741,6 +7758,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
         activeStroke = [];
         drawing = false;
+        drawingEpoch = null;
         lastPt = null;
         redraw();
         sync();
@@ -7752,6 +7770,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
         activeStroke = [];
       } else if (drawing) {
         strokes = Math.max(0, strokes - 1);
+        drawing = false;
+        drawingEpoch = null;
+        lastPt = null;
+        sync();
+        return;
       }
       drawing = false;
       drawingEpoch = null;
