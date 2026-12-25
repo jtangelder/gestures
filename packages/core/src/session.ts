@@ -144,6 +144,7 @@ export class GestureSession {
   #unlocked: boolean[] = [];
   #untrusted: boolean[] = [];
   #deferredQueues: (QueuedEvent[] | undefined)[] = [];
+  #pendingCaptures: (ContactEpoch[] | undefined)[] = [];
   readonly #deferredEpoch: number[] = [];
   readonly #activeTimers = new Map<TimerId, number>();
 
@@ -604,7 +605,13 @@ export class GestureSession {
       },
       cancelTimer: (timerId) => this.#cancelTimer(timerId),
       yieldBoundary: (dx, dy) => this.#callbacks.onYieldBoundary?.(dx, dy, this.#lastTime, this.#lastTrusted) ?? false,
-      requestCapture: (epoch) => this.#callbacks.onRequestCapture?.(epoch),
+      requestCapture: (epoch) => {
+        if (isLive(this.#states[slot])) {
+          this.#callbacks.onRequestCapture?.(epoch);
+        } else {
+          (this.#pendingCaptures[slot] ??= []).push(epoch);
+        }
+      },
       projectLogical: (dx, dy) =>
         (this.#callbacks.projectLogical ?? projectLogicalAxes)(
           dx,
@@ -636,6 +643,7 @@ export class GestureSession {
     }
     this.#pendingStepUnlock = false;
     this.#deferredQueues = [];
+    this.#pendingCaptures = [];
   }
 
   #relockIdleSequences(): void {
@@ -804,6 +812,17 @@ export class GestureSession {
       this.#committingBeganSlot = prevBeganSlot;
     }
 
+    if (stillCurrent() && isLive(state)) {
+      const pending = this.#pendingCaptures[slot];
+      if (pending) {
+        this.#pendingCaptures[slot] = undefined;
+        for (const epoch of pending) {
+          if (!stillCurrent()) break;
+          this.#callbacks.onRequestCapture?.(epoch);
+        }
+      }
+    }
+
     const handlers = this.#invokeHandlers && stillCurrent() ? recognizer.handlers : undefined;
     if (handlers) {
       if (state !== 'cancelled') handlers.onSync?.(payload, state);
@@ -839,6 +858,7 @@ export class GestureSession {
     const previousState = this.#states[slot];
     this.#states[slot] = 'cancelled';
     this.#deferredQueues[slot] = undefined;
+    this.#pendingCaptures[slot] = undefined;
     this.#clearTimers(slot);
     (this.#leaves[slot] as Recognizer<unknown>).onCancel(reason, this.#contexts[slot] as RecognizerContext);
     if (isLive(previousState) && !suppressEmit && this.#generation === generation && this.#states[slot] === 'cancelled') {
@@ -956,6 +976,7 @@ export class GestureSession {
     }
 
     this.#states[slot] = nextState;
+    if (nextState !== 'possible') this.#pendingCaptures[slot] = undefined;
     if (isTerminal(nextState)) {
       this.#deferredQueues[slot] = undefined;
       this.#clearTimers(slot);

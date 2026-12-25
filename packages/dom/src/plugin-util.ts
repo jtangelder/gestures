@@ -66,9 +66,11 @@ export function trackDirectActivity(ctx: AttachPluginContext): DirectActivityTra
       if (snapshot.state === 'began' || snapshot.state === 'changed') activeDirect.add(recId);
       else activeDirect.delete(recId);
     } else if (snapshot.state === 'began') {
+      activeDirect.delete(recId);
       nonDirect.add(recId);
     } else if (snapshot.state === 'ended' || snapshot.state === 'cancelled') {
       nonDirect.delete(recId);
+      activeDirect.delete(recId);
     }
     nextEmit(snapshot);
   };

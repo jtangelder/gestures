@@ -300,8 +300,9 @@ export function viewportMetricsPlugin(): AttachPlugin {
     };
     const nextUpdate = ctx.update;
     ctx.update = (patch) => {
+      const prevProjector = elState.projector;
       nextUpdate(patch);
-      if (!ctx.signal.aborted && 'projector' in patch) syncBoundsOrigin();
+      if (!ctx.signal.aborted && elState.projector !== prevProjector) syncWhenIdle(true);
     };
 
     observeElementResize(

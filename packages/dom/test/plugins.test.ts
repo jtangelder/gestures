@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ContactEpoch, CoordinateProjector, InputFrame, SurfaceId } from '@gestures/core';
+import type { ContactEpoch, CoordinateProjector, InputFrame, Recognizer, SurfaceId } from '@gestures/core';
 
 const origGetComputedStyle = window.getComputedStyle;
 const origGlobalRoDesc = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
@@ -1223,5 +1223,92 @@ describe('AttachPlugins and hoverSensor', () => {
     expect(arrowEv.defaultPrevented).toBe(false);
     hNoSemPan.dispose();
     noSemPanEl.remove();
+
+    // 11. Cross-Pkg Critical (Round 9): denied nested 2F parent must NOT call setPointerCapture()
+    // before DocumentCoordinator approves the claim (prevents stealing capture & lostpointercapture on child).
+    const capParent = document.createElement('div');
+    const capChild = document.createElement('div');
+    capParent.appendChild(capChild);
+    document.body.appendChild(capParent);
+    let parentCaptures = 0;
+    capParent.setPointerCapture = () => { parentCaptures++; };
+    capChild.setPointerCapture = () => {};
+    let childPinchChanges = 0;
+    const hCapP = attachSurface(capParent, { gestures: [pinch({ scaleSlop: 0.05 })] });
+    const hCapC = attachSurface(capChild, { gestures: [pinch({ scaleSlop: 0.05, onChange: () => { childPinchChanges++; } })] });
+    capChild.dispatchEvent(pe('pointerdown', 0, 0, 700, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
+    capChild.dispatchEvent(pe('pointerdown', 100, 0, 704, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
+    document.dispatchEvent(pe('pointermove', 0, 0, 716, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
+    document.dispatchEvent(pe('pointermove', 130, 0, 720, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
+    // Continued 2F movement after child wins: parent re-enters possible and gets denied; must never steal capture
+    document.dispatchEvent(pe('pointermove', 0, 0, 732, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
+    document.dispatchEvent(pe('pointermove', 180, 0, 736, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
+    expect(childPinchChanges).toBeGreaterThan(0);
+    expect(parentCaptures).toBe(0);
+    hCapP.dispose();
+    hCapC.dispose();
+    capParent.remove();
+
+    // 12. Cross-Pkg Required (Round 9): calling handle.update({ projector: undefined }) mid-drag when projector
+    // is unchanged must NOT trigger a synchronous getBoundingClientRect() reflow.
+    const reflowEl = document.createElement('div');
+    document.body.appendChild(reflowEl);
+    const hReflow = attachSurface(reflowEl, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
+    reflowEl.dispatchEvent(pe('pointerdown', 0, 0, 800, { pointerId: 20 }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 816, { pointerId: 20 }));
+    const rectSpy = vi.spyOn(reflowEl, 'getBoundingClientRect');
+    hReflow.update({ gestures: [pan({ axis: 'x', slopPx: 4 })], projector: undefined });
+    expect(rectSpy).not.toHaveBeenCalled();
+    document.dispatchEvent(pe('pointerup', 20, 0, 832, { pointerId: 20 }));
+    hReflow.dispose();
+    reflowEl.remove();
+
+    // 13. DOM Required (Round 9): cancelling an active direct recognizer during a non-direct dispatch
+    // must clear activeDirect so root user-select lock does not stay stuck while a non-direct gesture continues.
+    const mixEl = document.createElement('div');
+    document.body.appendChild(mixEl);
+    let directLive = false;
+    const directCancelsOnIndirect: Recognizer<Record<string, never>> = {
+      id: 'direct-cancel-on-indirect' as Recognizer<Record<string, never>>['id'],
+      kind: 'pan',
+      config: {},
+      policy: { claimPanX: true },
+      onFrame(frame) {
+        if (frame.kind === 'direct' && frame.phase === 'move' && !directLive) {
+          directLive = true;
+          return { state: 'began', payload: {} };
+        }
+        if (frame.kind === 'indirect' && directLive) {
+          directLive = false;
+          return { state: 'cancelled', cancelReason: 'platform-cancel' };
+        }
+        return directLive ? { state: 'changed', payload: {} } : { state: 'idle' };
+      },
+      onCancel() { directLive = false; },
+      reset() { directLive = false; },
+    };
+    const hMix = attachSurface(mixEl, {
+      gestures: simultaneous(directCancelsOnIndirect, pinch({})),
+    });
+    mixEl.dispatchEvent(pe('pointerdown', 0, 0, 900, { pointerId: 30, pointerType: 'mouse' }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 916, { pointerId: 30, pointerType: 'mouse' }));
+    expect(document.documentElement.style.userSelect).toBe('none');
+    // Indirect ctrl+wheel pinch begins and cancels the direct recognizer during the non-direct dispatch
+    const wheelPinch = new WheelEvent('wheel', {
+      deltaX: 0,
+      deltaY: -20,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(wheelPinch, 'ctrlKey', { value: true });
+    Object.defineProperty(wheelPinch, 'timeStamp', { value: 932 });
+    mixEl.dispatchEvent(wheelPinch);
+    expect(directLive).toBe(false);
+    expect(hMix.session.isActive).toBe(true);
+    expect(document.documentElement.style.userSelect).toBe('');
+    document.dispatchEvent(pe('pointerup', 20, 0, 948, { pointerId: 30, pointerType: 'mouse' }));
+    hMix.dispose();
+    mixEl.remove();
   });
 });

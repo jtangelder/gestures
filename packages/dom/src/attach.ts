@@ -188,7 +188,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     if (disposed) return;
     if ('onEmit' in patch) userOnEmit = patch.onEmit;
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
-    if ('projector' in patch) setProjector(patch.projector);
+    if ('projector' in patch && patch.projector !== activeProjector) setProjector(patch.projector);
     if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
     if (disposed) return;
