@@ -1450,7 +1450,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // packages/devtools/src/warnings.ts
   var DIRECTIONAL_RE = /\bpan-(left|right|up|down)\b/;
-  var DYNAMIC_VP_RE = /(?:\d+\.?\d*|\.\d+)(dvh|dvw|dvb|dvi|dvmin|dvmax)\b/i;
+  var DYNAMIC_VP_RE = /(?:\d+(?:\.\d*)?|\.\d+)(dvh|dvw|dvb|dvi|dvmin|dvmax)\b/i;
   var KEYBOARD_INSET_NO_FALLBACK_RE = /env\(\s*keyboard-inset-height\s*\)/i;
   var KEYBOARD_INSET_BOTTOM_RE = /env\(\s*keyboard-inset-bottom\b/i;
   var NON_TEXT_INPUT_RE = /^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/;
@@ -5486,7 +5486,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const nextMode = isCtrl ? "pinch" : "scroll";
           if (activeMode !== null && activeMode !== nextMode) {
             finishSession("end", event.timeStamp);
-            if (signal.aborted) return;
+            if (signal.aborted || !listenerAc) return;
           }
           const isFirst = activeMode === null;
           if (isFirst) {

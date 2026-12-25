@@ -5053,7 +5053,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const nextMode = isCtrl ? "pinch" : "scroll";
           if (activeMode !== null && activeMode !== nextMode) {
             finishSession("end", event.timeStamp);
-            if (signal.aborted) return;
+            if (signal.aborted || !listenerAc) return;
           }
           const isFirst = activeMode === null;
           if (isFirst) {
@@ -5809,8 +5809,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const clamped = clampTarget(axis, rawTarget, b);
       return Number.isFinite(clamped) ? clamped : void 0;
     };
-    const targetBoundsFor = (target) => {
-      const base = resolveBounds();
+    const targetBoundsFor = (target, baseBounds) => {
+      const base = baseBounds ?? resolveBounds();
       if (typeof opts.bounds !== "function") return base;
       const nextScale = target.scale !== void 0 && Number.isFinite(target.scale) ? clampTarget("scale", target.scale, base) : pos.scale;
       return opts.bounds({
@@ -5820,28 +5820,44 @@ a { color: var(--accent); text-underline-offset: 3px; }
         rotationRad: finiteOr(target.rotationRad, pos.rotationRad)
       });
     };
-    const reconcileAxisBounds = (b) => {
+    const reconcileAxis = (axis, b, now) => {
+      const nextBound = b?.[axis];
+      const anim = anims[axis];
+      if (anim?.isDecay) {
+        const boundsChanged = !sameAxisBounds(anim.bounds, nextBound);
+        if (boundsChanged && (isOut(pos[axis], nextBound) || isOut(anim.target, nextBound) || anim.bounds !== void 0)) {
+          planAxisRelease(axis, vel[axis], now, b, true);
+          return true;
+        }
+        return false;
+      }
+      if (anim) {
+        if (isOut(anim.target, nextBound)) {
+          settleAxisTo(axis, clampToBounds(anim.target, nextBound), vel[axis], now);
+          return true;
+        }
+        return false;
+      }
+      if (isOut(pos[axis], nextBound)) {
+        settleAxisTo(axis, clampToBounds(pos[axis], nextBound), 0, now);
+        return true;
+      }
+      return false;
+    };
+    const reconcileAxisBounds = (curBounds) => {
       const now = curTime();
       let changed = false;
-      for (const axis of AXES) {
-        const nextBound = b?.[axis];
-        const anim = anims[axis];
-        if (anim?.isDecay) {
-          const boundsChanged = !sameAxisBounds(anim.bounds, nextBound);
-          if (boundsChanged && (isOut(pos[axis], nextBound) || isOut(anim.target, nextBound) || anim.bounds !== void 0)) {
-            planAxisRelease(axis, vel[axis], now, b, true);
-            changed = true;
-          }
-        } else if (anim) {
-          if (isOut(anim.target, nextBound)) {
-            settleAxisTo(axis, clampToBounds(anim.target, nextBound), vel[axis], now);
-            changed = true;
-          }
-        } else if (isOut(pos[axis], nextBound)) {
-          settleAxisTo(axis, clampToBounds(pos[axis], nextBound), 0, now);
-          changed = true;
-        }
-      }
+      if (reconcileAxis("scale", curBounds, now)) changed = true;
+      if (reconcileAxis("rotationRad", curBounds, now)) changed = true;
+      const spatialBounds = typeof opts.bounds === "function" && (anims.scale !== void 0 || anims.rotationRad !== void 0) ? targetBoundsFor(
+        {
+          scale: anims.scale?.target ?? pos.scale,
+          rotationRad: anims.rotationRad?.target ?? pos.rotationRad
+        },
+        curBounds
+      ) : curBounds;
+      if (reconcileAxis("x", spatialBounds, now)) changed = true;
+      if (reconcileAxis("y", spatialBounds, now)) changed = true;
       if (changed) {
         animGen++;
         ensureRunning();

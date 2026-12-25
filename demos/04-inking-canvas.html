@@ -5065,7 +5065,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const nextMode = isCtrl ? "pinch" : "scroll";
           if (activeMode !== null && activeMode !== nextMode) {
             finishSession("end", event.timeStamp);
-            if (signal.aborted) return;
+            if (signal.aborted || !listenerAc) return;
           }
           const isFirst = activeMode === null;
           if (isFirst) {
@@ -6823,6 +6823,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const preemptTimerRes = preemptBufferedTouchesForPen(frame, ctx);
           const filtered = guard.filterFrame(frame);
           if (!filtered) return handleFilteredNull(frame, ctx, preemptTimerRes);
+          if (preemptTimerRes && (preemptTimerRes.state === "began" || preemptTimerRes.state === "ended" || preemptTimerRes.state === "cancelled")) {
+            return preemptTimerRes;
+          }
           const strippedRes = handleStrippedPassed(frame, filtered, ctx);
           if (strippedRes) return strippedRes;
           const deferRes = handleDeferral(filtered, ctx);

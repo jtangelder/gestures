@@ -5053,7 +5053,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const nextMode = isCtrl ? "pinch" : "scroll";
           if (activeMode !== null && activeMode !== nextMode) {
             finishSession("end", event.timeStamp);
-            if (signal.aborted) return;
+            if (signal.aborted || !listenerAc) return;
           }
           const isFirst = activeMode === null;
           if (isFirst) {
@@ -6370,9 +6370,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
     };
     const onDirectDown = (frame) => {
-      if (frame.active.length === frame.changed.length && phase === "active") {
-        reset();
-        return { state: "cancelled" };
+      if (frame.active.length === frame.changed.length) {
+        if (phase === "active") {
+          reset();
+          return { state: "cancelled" };
+        }
+        if (phase === "possible") reset();
       }
       if (frame.active.length >= 2) {
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
