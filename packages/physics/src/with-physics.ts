@@ -1,7 +1,9 @@
 import {
   createMotion,
   isMotionController,
-  MOTION_INTERNAL_TAG,
+  moveMotionWithFocal,
+  replaceMotionOptions,
+  setMotionAutoReducedMotion,
   type MotionController,
   type MotionOptions,
 } from './motion-controller.js';
@@ -19,14 +21,23 @@ export interface PhysicsRecognizerLike {
   readonly policy: object;
   readonly handlers?: object;
   readonly config?: Readonly<Record<string, unknown>>;
+  shouldInterceptWheel?(frame: never, ctx: never): 'intercept' | 'passthrough';
   onFrame(frame: never, ctx: never): unknown;
   onTimer?(timerId: never, now: number, ctx: never): unknown;
   onActivate?(seed: never, ctx: never): void;
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
-  onMetricsChange?(metrics: { readonly reducedMotion?: boolean }): void;
+  onMetricsChange?(metrics: PhysicsMetricsLike): void;
   onCancel(reason: never, ctx: never): void;
   reset(): void;
   onDispose?(): void;
+}
+
+interface PhysicsMetricsLike {
+  readonly width?: number;
+  readonly height?: number;
+  readonly originX?: number;
+  readonly originY?: number;
+  readonly reducedMotion?: boolean;
 }
 
 /** Structural combinator node shape matching `GestureCombinatorNode`. */
@@ -38,7 +49,7 @@ export interface PhysicsCombinatorLike {
 export type PhysicsGestureNodeLike = PhysicsRecognizerLike | PhysicsCombinatorLike;
 
 interface RecognizerContextLike {
-  readonly metrics?: { readonly reducedMotion?: boolean };
+  readonly metrics?: PhysicsMetricsLike;
 }
 
 type WrappedTuple = readonly [
@@ -88,6 +99,10 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   const activeLeaves = new Set<object>();
   let liveLeaves = 0;
   let syncedRm: boolean | undefined;
+  let metricW = 0;
+  let metricH = 0;
+  let metricOriginX = 0;
+  let metricOriginY = 0;
   let lastVx = 0;
   let lastVy = 0;
   let lastFrameTime = -Infinity;
@@ -97,12 +112,25 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   const getMotion = (): MotionController => {
     if (!motion) {
       motion = createMotion(sharedOpts ?? {});
-      if (syncedRm !== undefined) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
+      if (syncedRm !== undefined) setMotionAutoReducedMotion(motion, syncedRm);
     }
     return motion;
   };
 
   const motionGetState = Object.assign(() => getMotion().state, { [AUTO_GET_STATE_TAG]: true as const });
+
+  const captureMetrics = (metrics?: PhysicsMetricsLike): void => {
+    if (!metrics) return;
+    if (metrics.width !== undefined) metricW = metrics.width;
+    if (metrics.height !== undefined) metricH = metrics.height;
+    if (metrics.originX !== undefined) metricOriginX = metrics.originX;
+    if (metrics.originY !== undefined) metricOriginY = metrics.originY;
+    const metricRm = metrics.reducedMotion;
+    if (metricRm !== undefined && metricRm !== syncedRm) {
+      syncedRm = metricRm;
+      if (motion) setMotionAutoReducedMotion(motion, metricRm);
+    }
+  };
 
   const wrapLeaf = (inner: PhysicsRecognizerLike): PhysicsRecognizerLike => {
     liveLeaves++;
@@ -122,6 +150,20 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
 
     let lastInnerH: PhysicsHandlersLike | undefined;
     let cachedHandlers: PhysicsHandlersLike | undefined;
+    let cachedCfg: Readonly<Record<string, unknown>> | undefined;
+    let lastCfgInner: Readonly<Record<string, unknown>> | undefined;
+    let lastCfgOpts: WithPhysicsOptions | undefined;
+    let lastCfgMotion: MotionController | undefined;
+
+    const resolveTransformOrigin = (): { readonly ox: number; readonly oy: number } => {
+      const origin = unwrapLeafConfig(inner.config)?.['origin'];
+      if (origin === 'top-left') return { ox: metricOriginX, oy: metricOriginY };
+      if (typeof origin === 'object' && origin !== null) {
+        const o = origin as { readonly x?: unknown; readonly y?: unknown };
+        return { ox: metricOriginX + numOr(o.x), oy: metricOriginY + numOr(o.y) };
+      }
+      return { ox: metricOriginX + metricW * 0.5, oy: metricOriginY + metricH * 0.5 };
+    };
 
     const applyPayload = (payload?: Record<string, unknown>): boolean => {
       if (!payload) return false;
@@ -140,7 +182,29 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         lastVelTime = lastFrameTime;
       }
       if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
-        getMotion().move({ deltaX, deltaY, deltaScale, deltaRotationRad });
+        const delta = { deltaX, deltaY, deltaScale, deltaRotationRad };
+        const focalX = payload['focalX'];
+        const focalY = payload['focalY'];
+        const payloadX = payload['x'];
+        const payloadY = payload['y'];
+        if (
+          isTransform &&
+          (deltaScale !== 1 || deltaRotationRad !== 0) &&
+          typeof focalX === 'number' &&
+          typeof focalY === 'number' &&
+          typeof payloadX === 'number' &&
+          typeof payloadY === 'number'
+        ) {
+          const { ox, oy } = resolveTransformOrigin();
+          moveMotionWithFocal(getMotion(), delta, {
+            anchorX: focalX - ox,
+            anchorY: focalY - oy,
+            payloadX,
+            payloadY,
+          });
+        } else {
+          getMotion().move(delta);
+        }
         return true;
       }
       return false;
@@ -189,12 +253,8 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       lastInnerH?.onCancel?.(cancelPayload);
     };
 
-    const syncReducedMotion = (rawRes: unknown, ctx?: RecognizerContextLike): unknown => {
-      const metricRm = ctx?.metrics?.reducedMotion;
-      if (metricRm !== undefined && metricRm !== syncedRm) {
-        syncedRm = metricRm;
-        motion?.[MOTION_INTERNAL_TAG].setAutoReducedMotion(metricRm);
-      }
+    const syncMetrics = (rawRes: unknown, ctx?: RecognizerContextLike): unknown => {
+      captureMetrics(ctx?.metrics);
       return rawRes;
     };
 
@@ -213,10 +273,18 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         return cachedHandlers;
       },
       get config() {
-        return {
-          ...(inner.config && 'enabled' in inner.config ? { enabled: inner.config['enabled'] } : {}),
-          [PHYSICS_CONFIG_TAG]: [inner.config, sharedOpts, sharedOpts ? undefined : motion] as WrappedTuple,
-        } as unknown as Readonly<Record<string, unknown>>;
+        const innerCfg = inner.config;
+        const extMotion = sharedOpts ? undefined : motion;
+        if (!cachedCfg || innerCfg !== lastCfgInner || sharedOpts !== lastCfgOpts || extMotion !== lastCfgMotion) {
+          lastCfgInner = innerCfg;
+          lastCfgOpts = sharedOpts;
+          lastCfgMotion = extMotion;
+          cachedCfg = {
+            ...(innerCfg && 'enabled' in innerCfg ? { enabled: innerCfg['enabled'] } : {}),
+            [PHYSICS_CONFIG_TAG]: [innerCfg, sharedOpts, extMotion] as WrappedTuple,
+          } as unknown as Readonly<Record<string, unknown>>;
+        }
+        return cachedCfg;
       },
       updateOptions(next) {
         const wrappedNext = next as unknown as WrappedPhysicsConfig;
@@ -232,7 +300,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
               else if (activeLeaves.size > 0) prevMotion?.release();
               motion = nextExtMotion;
               sharedOpts = undefined;
-              if (syncedRm !== undefined) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
+              if (syncedRm !== undefined) setMotionAutoReducedMotion(motion, syncedRm);
               if (activeLeaves.size > 0) motion.grab();
             }
           } else if (nextPhys && nextPhys !== sharedOpts) {
@@ -241,8 +309,8 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
             sharedOpts = nextPhys;
             if (wasOwned) {
               if (motion) {
-                if (syncedRm !== undefined) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
-                motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
+                if (syncedRm !== undefined) setMotionAutoReducedMotion(motion, syncedRm);
+                replaceMotionOptions(motion, nextPhys);
               }
             } else {
               if (activeLeaves.size > 0) prevMotion?.release();
@@ -255,21 +323,37 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           inner.updateOptions?.(nextInner);
           ensureTransformStateSync(nextInner);
         }
+        cachedCfg = undefined;
       },
+      ...(inner.shouldInterceptWheel
+        ? {
+            shouldInterceptWheel(frame, ctx) {
+              return inner.shouldInterceptWheel ? inner.shouldInterceptWheel(frame, ctx) : 'passthrough';
+            },
+          }
+        : {}),
+      ...(inner.onActivate
+        ? {
+            onActivate(seed, ctx) {
+              captureMetrics((ctx as unknown as RecognizerContextLike | undefined)?.metrics);
+              inner.onActivate?.(seed, ctx);
+            },
+          }
+        : {}),
       onMetricsChange(metrics) {
-        syncReducedMotion(undefined, { metrics });
+        captureMetrics(metrics);
         inner.onMetricsChange?.(metrics);
       },
       onFrame(frame, ctx) {
         const ts = (frame as { readonly timeStamp?: number } | null | undefined)?.timeStamp;
         if (typeof ts === 'number' && Number.isFinite(ts)) lastFrameTime = ts;
-        return syncReducedMotion(inner.onFrame(frame, ctx), ctx as unknown as RecognizerContextLike);
+        return syncMetrics(inner.onFrame(frame, ctx), ctx as unknown as RecognizerContextLike);
       },
       ...(inner.onTimer
         ? {
             onTimer(timerId, now, ctx) {
               if (Number.isFinite(now)) lastFrameTime = now;
-              return syncReducedMotion(inner.onTimer?.(timerId, now, ctx), ctx as unknown as RecognizerContextLike);
+              return syncMetrics(inner.onTimer?.(timerId, now, ctx), ctx as unknown as RecognizerContextLike);
             },
           }
         : {}),

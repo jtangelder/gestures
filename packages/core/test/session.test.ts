@@ -2373,6 +2373,83 @@ describe('Algebra & GestureSession', () => {
     expect(events).toEqual(['single:ended', 'drag:began']);
     session.dispose();
   });
+
+  it('preserves cumulative semantic state on idle slots, ignores phaseless resets during active direct strokes, and guards #commitQueue i===0 terminal cancels', async () => {
+    const core = await import('../src/index.js');
+    expect(typeof core.asSurfaceId).toBe('function');
+    expect(typeof core.asTimerId).toBe('function');
+    expect(core.asSurfaceId(7)).toBe(7);
+    expect(core.asTimerId(3)).toBe(3);
+
+    // 1. Semantic action when idle must NOT call reset() on already-idle slots (preserves cumulative semantic state)
+    let resets = 0;
+    const semanticRec = makeStubRecognizer('sem', {
+      reset: () => { resets++; },
+      onFrame: (f) => (f.kind === 'semantic' && f.action === 'nudge' ? { state: 'changed', payload: f.deltaX } : { state: 'idle' }),
+    });
+    const s1 = new GestureSession({ gestures: semanticRec });
+    s1.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 10, isTrusted: true });
+    expect(resets).toBe(0);
+    s1.dispose();
+
+    // 2. Phaseless frame during an active direct stroke must NOT reset already-done slots
+    let doneResets = 0;
+    const doneRec = makeStubRecognizer('done', {
+      reset: () => { doneResets++; },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'failed' } : { state: 'idle' }),
+    });
+    const liveRec = makeStubRecognizer('live', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'ok' } : { state: 'unchanged' }),
+    });
+    const s2 = new GestureSession({ gestures: simultaneous(doneRec, liveRec) });
+    s2.dispatch(makeDownFrame(0, 10, 10, 1));
+    doneResets = 0;
+    s2.dispatch({ kind: 'custom', sensorType: 'test', data: {}, timeStamp: 10, isTrusted: true });
+    expect(doneResets).toBe(0);
+    s2.dispose();
+
+    // 3. Re-entrant terminal cancel before deferred queue item 0 commits stops stale emission
+    const seen: string[] = [];
+    const s3Ref: { current?: GestureSession } = {};
+    const peer = makeStubRecognizer('peer', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(100);
+          return { state: 'possible' };
+        }
+        return { state: 'unchanged' };
+      },
+      onCancel: () => {
+        s3Ref.current?.dispatch({ ...makeDownFrame(20, 10, 10, 1), phase: 'cancel', active: [] });
+      },
+    });
+    const hi2 = makeStubRecognizer('hi2', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'move' ? { state: 'failed' } : { state: 'possible' }),
+    });
+    const lo2 = makeStubRecognizer('lo2', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'b' };
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'changed', payload: 'c' };
+        if (f.kind === 'direct' && f.phase === 'cancel') return { state: 'cancelled' };
+        return { state: 'possible' };
+      },
+    });
+    const s3 = new GestureSession({
+      clock: createManualClock(0),
+      gestures: simultaneous(
+        makeStubRecognizer('keeper', {
+          onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'k' } : { state: 'unchanged' }),
+        }),
+        race(peer, exclusive(hi2, lo2)),
+      ),
+      onEmit: (ev) => seen.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s3Ref.current = s3;
+    s3.dispatch(makeDownFrame(0, 10, 10, 1));
+    s3.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'move' });
+    expect(seen).not.toContain('lo2:began');
+    s3.dispose();
+  });
 });
 
 

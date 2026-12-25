@@ -135,7 +135,16 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     const center = centroidOf(contacts);
     lastCenterX = center.x;
     lastCenterY = center.y;
-    if (contacts.length !== epochs.length || !contacts.every((c) => epochs.includes(c.epoch))) {
+    let sameEpochs = contacts.length === epochs.length;
+    if (sameEpochs) {
+      for (let i = 0; i < contacts.length; i++) {
+        if (!epochs.includes((contacts[i] as DirectContact).epoch)) {
+          sameEpochs = false;
+          break;
+        }
+      }
+    }
+    if (!sameEpochs) {
       epochs = contacts.map((c) => c.epoch);
       baseX = rawX;
       baseY = rawY;
@@ -187,9 +196,15 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   const resolveWheelAxis = (axis: PanAxis, dx: number, dy: number): 'x' | 'y' | 'both' =>
     axis === 'lock' ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : axis;
 
-  const projectAxis = (dx: number, dy: number, override?: 'x' | 'y' | 'both' | null): [number, number] => {
+  let projX = 0;
+  let projY = 0;
+  let consX = 0;
+  let consY = 0;
+
+  const projectAxis = (dx: number, dy: number, override?: 'x' | 'y' | 'both' | null): void => {
     const mode = override ?? lockedAxis ?? (cfg.axis === 'x' || cfg.axis === 'y' ? cfg.axis : 'both');
-    return mode === 'x' ? [dx, 0] : mode === 'y' ? [0, dy] : [dx, dy];
+    projX = mode === 'y' ? 0 : dx;
+    projY = mode === 'x' ? 0 : dy;
   };
 
   const buildResult = (p: {
@@ -207,7 +222,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     readonly boundary?: 'min' | 'max' | undefined;
   }): RecognizerResult<PanPayload> => {
     const physical = Boolean(cfg.physical);
-    let [vx, vy] = projectAxis(p.vel.vx, p.vel.vy);
+    projectAxis(p.vel.vx, p.vel.vy);
+    let vx = projX;
+    let vy = projY;
     // 1D anti-whiplash: 2D LSQ dot-product can stay positive via orthogonal drift while the locked axis reversed
     if (p.modality === 'direct' && ((lockedAxis === 'x' && vx * lastDirX < 0) || (lockedAxis === 'y' && vy * lastDirY < 0))) {
       vx = vy = 0;
@@ -242,15 +259,21 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     };
   };
 
-  const tryConsumeOrYield = (ctx: RecognizerContext, dx: number, dy: number): [number, number] | null => {
-    if (!cfg.canConsume) return [dx, dy];
+  const tryConsumeOrYield = (ctx: RecognizerContext, dx: number, dy: number): boolean => {
+    if (!cfg.canConsume) {
+      consX = dx;
+      consY = dy;
+      return true;
+    }
     const { consumedX, consumedY } = cfg.canConsume(dx, dy);
     const remX = dx - consumedX;
     const remY = dy - consumedY;
     if ((Math.abs(remX) > EPS || Math.abs(remY) > EPS) && Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) {
-      if (ctx.yieldBoundary(remX, remY)) return null;
+      if (ctx.yieldBoundary(remX, remY)) return false;
     }
-    return [consumedX, consumedY];
+    consX = consumedX;
+    consY = consumedY;
+    return true;
   };
 
   const cancelOrFail = (wasActive: boolean): RecognizerResult<PanPayload> => {
@@ -268,7 +291,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
 
   const onSemantic = (frame: Extract<InputFrame, { kind: 'semantic' }>, ctx: RecognizerContext): RecognizerResult<PanPayload> => {
     if (frame.action !== 'nudge' || cfg.acceptSemantic === false) return holdState();
-    const [dx, dy] = projectAxis(frame.deltaX, frame.deltaY);
+    projectAxis(frame.deltaX, frame.deltaY);
+    const dx = projX;
+    const dy = projY;
     if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
     totalX += dx;
     totalY += dy;
@@ -342,13 +367,19 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     }
 
     streamTrusted = streamTrusted && frame.isTrusted;
-    const [axisDx, axisDy] = projectAxis(inDx, inDy);
-    const consumed = isWheel ? tryConsumeOrYield(ctx, axisDx, axisDy) : ([axisDx, axisDy] as const);
-    if (!consumed) {
-      reset();
-      return { state: 'cancelled', cancelReason: 'yielded' };
+    projectAxis(inDx, inDy);
+    const axisDx = projX;
+    const axisDy = projY;
+    let dx = axisDx;
+    let dy = axisDy;
+    if (isWheel) {
+      if (!tryConsumeOrYield(ctx, axisDx, axisDy)) {
+        reset();
+        return { state: 'cancelled', cancelReason: 'yielded' };
+      }
+      dx = consX;
+      dy = consY;
     }
-    const [dx, dy] = consumed;
     totalX += dx;
     totalY += dy;
     if (isWheel) lastWheelTime = frame.timeStamp;
@@ -511,23 +542,25 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     const catchUp = cfg.catchUpDistancePx ?? 32;
     const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
     const blend = t * t * (3 - 2 * t);
-    const [targetX, targetY] = projectAxis(
+    projectAxis(
       rawX - railOffsetX - slopX * (1 - blend),
       rawY - railOffsetY - slopY * (1 - blend),
     );
+    const targetX = projX;
+    const targetY = projY;
     const stepX = targetX - prevTargetX;
     const stepY = targetY - prevTargetY;
     prevTargetX = targetX;
     prevTargetY = targetY;
-    const consumed = tryConsumeOrYield(ctx, stepX, stepY);
-    if (!consumed) {
+    if (!tryConsumeOrYield(ctx, stepX, stepY)) {
       reset();
       return { state: 'cancelled', cancelReason: 'yielded' };
     }
     if (isFirstActive) {
       for (const c of frame.active) ctx.requestCapture(c.epoch);
     }
-    const [dx, dy] = consumed;
+    const dx = consX;
+    const dy = consY;
     totalX += dx;
     totalY += dy;
     return buildResult({
@@ -597,15 +630,17 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     kind: 'pan',
     get policy(): SurfacePolicyRequirements {
       const axis = cfg.axis ?? 'both';
+      const ptrs = cfg.pointers ?? 1;
       return {
         claimPanX: axis !== 'y',
         claimPanY: axis !== 'x',
+        claimPinchZoom: ptrs > 1,
         preservePinchZoom: Boolean(cfg.preservePinchZoom),
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
         suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
         requireTick1Wheel: cfg.acceptWheel ?? true,
-        minContacts: cfg.pointers ?? 1,
+        minContacts: ptrs,
       };
     },
     get handlers() {
@@ -630,8 +665,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       if (cfg.canConsume) {
         const inDx = -frame.deltaX;
         const inDy = -frame.deltaY;
-        const [dx, dy] = projectAxis(inDx, inDy, resolveWheelAxis(axis, inDx, inDy));
-        const { consumedX, consumedY } = cfg.canConsume(dx, dy);
+        projectAxis(inDx, inDy, resolveWheelAxis(axis, inDx, inDy));
+        const { consumedX, consumedY } = cfg.canConsume(projX, projY);
         if (Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) return 'passthrough';
       }
       return 'intercept';

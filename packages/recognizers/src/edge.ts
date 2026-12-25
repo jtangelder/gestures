@@ -102,6 +102,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
   let modifiers = 0;
   let streamTrusted = true;
   let activePhys: PhysicalEdgeSide | null = null;
+  let activeEdge: EdgeSide = cfg.edge;
   let lastWritingMode: string = 'horizontal-tb';
 
   const reset = () => {
@@ -110,6 +111,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     startX = startY = originX = originY = lastX = lastY = modifiers = 0;
     streamTrusted = true;
     activePhys = null;
+    activeEdge = cfg.edge;
     vel.reset();
   };
 
@@ -157,7 +159,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     const span = p.phys === 'left' || p.phys === 'right' ? Math.max(1, p.ctx.metrics.width) : Math.max(1, p.ctx.metrics.height);
     const v = vel.compute(p.timeStamp, deviceKind === 'mouse');
     return {
-      edge: cfg.edge,
+      edge: activeEdge,
       resolvedEdge: p.phys,
       x: p.x,
       y: p.y,
@@ -235,6 +237,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     modifiers = frame.modifiers;
     trackedEpoch = pt.epoch;
     activePhys = downPhys;
+    activeEdge = cfg.edge;
     phase = 'possible';
     startX = originX = lastX = pt.x;
     startY = originY = lastY = pt.y;

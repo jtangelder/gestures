@@ -26,7 +26,8 @@ export interface PalmGuardOptions {
 export interface WithPalmGuardOptions extends PalmGuardOptions {
   /**
    * Optional 30-50ms temporal deferral buffer for single-touch strokes to atomically absorb resting-palm pointercancels.
-   * Note: single-touch strokes that are cancelled before `touchDeferralMs` elapses are dropped without firing `onStart`.
+   * Continuous strokes that both begin and lift (or cancel) entirely within `touchDeferralMs` are discarded without
+   * firing `onStart`, whereas discrete recognizers (`tap`, `swipe`) still recognize when replayed on lift.
    */
   readonly touchDeferralMs?: number;
 }
@@ -532,6 +533,20 @@ function wrapPalmGuardLeaf<TPayload>(
               innerState = 'possible';
             }
             inner.onActivate?.({ ...seed, activeContacts }, ctx);
+          },
+        }
+      : {}),
+    ...(inner.onMetricsChange
+      ? {
+          onMetricsChange(metrics) {
+            inner.onMetricsChange?.(metrics);
+          },
+        }
+      : {}),
+    ...(inner.shouldInterceptWheel
+      ? {
+          shouldInterceptWheel(frame, ctx) {
+            return inner.shouldInterceptWheel ? inner.shouldInterceptWheel(frame, ctx) : 'passthrough';
           },
         }
       : {}),

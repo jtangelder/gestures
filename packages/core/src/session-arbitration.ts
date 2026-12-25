@@ -33,36 +33,24 @@ export function sameAdjacency(a: readonly ReadonlySet<number>[], b: readonly Rea
 }
 
 export function hasSequenceAncestor(
-  sequencePredecessors: readonly ReadonlySet<number>[],
+  sequenceAncestors: readonly ReadonlySet<number>[],
   node: number,
   target: number,
-  seen?: Set<number>,
 ): boolean {
-  const preds = sequencePredecessors[node] as ReadonlySet<number>;
-  if (preds.size === 0) return false;
-  if (preds.has(target)) return true;
-  // Allocate the visited set lazily only when recursing to depth >= 2 (DAGs without sequence() stay zero-alloc)
-  const visited = seen ?? new Set<number>();
-  for (const pred of preds) {
-    if (!visited.has(pred)) {
-      visited.add(pred);
-      if (hasSequenceAncestor(sequencePredecessors, pred, target, visited)) return true;
-    }
-  }
-  return false;
+  return (sequenceAncestors[node] as ReadonlySet<number>).has(target);
 }
 
 export function isCompetingSlots(
   simultaneousWith: readonly ReadonlySet<number>[],
-  sequencePredecessors: readonly ReadonlySet<number>[],
+  sequenceAncestors: readonly ReadonlySet<number>[],
   a: number,
   b: number,
 ): boolean {
   return (
     a !== b &&
     !(simultaneousWith[a] as ReadonlySet<number>).has(b) &&
-    !hasSequenceAncestor(sequencePredecessors, a, b) &&
-    !hasSequenceAncestor(sequencePredecessors, b, a)
+    !(sequenceAncestors[a] as ReadonlySet<number>).has(b) &&
+    !(sequenceAncestors[b] as ReadonlySet<number>).has(a)
   );
 }
 
@@ -80,7 +68,7 @@ export function hasBlockerState(
 
 export function isPeerBlockedSlot(
   simultaneousWith: readonly ReadonlySet<number>[],
-  sequencePredecessors: readonly ReadonlySet<number>[],
+  sequenceAncestors: readonly ReadonlySet<number>[],
   blockedBy: readonly ReadonlySet<number>[],
   states: readonly RecognizerState[],
   leafMinContacts: readonly number[],
@@ -93,7 +81,7 @@ export function isPeerBlockedSlot(
   for (let peerSlot = 0; peerSlot < states.length; peerSlot++) {
     if (
       matchPeer(states[peerSlot]) &&
-      isCompetingSlots(simultaneousWith, sequencePredecessors, slot, peerSlot) &&
+      isCompetingSlots(simultaneousWith, sequenceAncestors, slot, peerSlot) &&
       (minContacts < 2 ||
         contactCount < minContacts ||
         (leafMinContacts[peerSlot] ?? 1) >= minContacts ||

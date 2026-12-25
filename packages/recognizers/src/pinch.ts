@@ -13,7 +13,13 @@ import type {
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
-import { isDirectFrameTrusted, makeRecognizerId, surfaceCenter } from './shared.js';
+import {
+  isDirectFrameTrusted,
+  makeRecognizerId,
+  resolveTwoFingerDownReset,
+  settleTwoFingerEnd,
+  surfaceCenter,
+} from './shared.js';
 
 export interface PinchPayload {
   readonly scale: number;
@@ -202,13 +208,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   };
 
   const onDirectDown = (frame: DirectContactFrame): RecognizerResult<PinchPayload> => {
-    if (frame.active.length === frame.changed.length) {
-      if (phase === 'active') {
-        reset();
-        return { state: 'cancelled' };
-      }
-      if (phase === 'possible') reset();
-    }
+    if (resolveTwoFingerDownReset(frame, phase, reset) === 'cancelled') return { state: 'cancelled' };
     if (frame.active.length >= 2) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       const snap = geom.update(frame.active);
@@ -282,25 +282,22 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
       return { state: phase === 'active' ? 'unchanged' : 'possible' };
     }
     const wasActive = phase === 'active';
-    if (frame.phase === 'up' && wasActive) {
-      const payload = makePayload({
-        scale: lastScale,
-        deltaScale: 1,
-        focalX: lastFocalX,
-        focalY: lastFocalY,
-        span: 0,
-        pointers: frame.active.length,
-        modality: 'direct',
-        isDiscrete: false,
-        timeStamp: frame.timeStamp,
-        isTrusted: streamTrusted && isDirectFrameTrusted(frame),
-      });
-      reset();
-      return { state: 'ended', payload };
-    }
+    const outcome = settleTwoFingerEnd(frame, wasActive, reset);
+    if (outcome !== 'emit-end') return { state: outcome };
+    const payload = makePayload({
+      scale: lastScale,
+      deltaScale: 1,
+      focalX: lastFocalX,
+      focalY: lastFocalY,
+      span: 0,
+      pointers: frame.active.length,
+      modality: 'direct',
+      isDiscrete: false,
+      timeStamp: frame.timeStamp,
+      isTrusted: streamTrusted && isDirectFrameTrusted(frame),
+    });
     reset();
-    if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
-    return { state: 'failed' };
+    return { state: 'ended', payload };
   };
 
   return {

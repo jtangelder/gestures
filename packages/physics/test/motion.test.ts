@@ -275,7 +275,7 @@ describe('createMotion()', () => {
       initial: { scale: 1, rotationRad: 0 },
       bounds: { scale: [0.5, 2], rotationRad: [-Math.PI / 4, Math.PI / 4] },
       snap: { rotationRad: [0] },
-      rubberBand: 0.5,
+      rubberBand: { scale: 0.5, rotationRad: 0.5 },
       ticker,
     });
 
@@ -2060,6 +2060,60 @@ describe('withPhysics() composition integration', () => {
       mOld.dispose();
       mNew.dispose();
     }
+  });
+
+  it('pins focal point with zero zoom-limit drift for withPhysics(transform()) under hard clamp and rubber-band bounds, and leaks no symbol keys on MotionController', () => {
+    const ticker = createTestTicker();
+    const motion = createMotion({
+      ticker,
+      initial: { x: 0, y: 0, scale: 1, rotationRad: 0 },
+      bounds: { scale: [1, 2], x: [-1000, 1000], y: [-1000, 1000] },
+      rubberBand: { scale: false, x: true, y: true },
+    });
+    expect(Object.getOwnPropertySymbols(motion)).toEqual([]);
+
+    const s = new GestureSession({
+      metrics: { width: 400, height: 300, originX: 0, originY: 0 },
+      gestures: withPhysics(transform({ origin: 'top-left' }), motion),
+    });
+    try {
+      // Pinch outward past maxScale=2 around off-origin focal (200, 150) — scale clamps at 2 and focal stays pinned
+      const d = (phase: 'down' | 'move' | 'up', ts: number, x1: number, y1: number, x2: number, y2: number) =>
+        directFrame(phase, ts, phase === 'up' ? [] : [makeContact(1, x1, y1, ts), makeContact(2, x2, y2, ts)]);
+      s.dispatch(d('down', 0, 150, 150, 250, 150));
+      s.dispatch(d('move', 16, 100, 150, 300, 150)); // 2x
+      expect(motion.state.scale).toBeCloseTo(2, 5);
+      // Local point under (200, 150) at initial pose (0,0,1) is (200, 150); at scale=2, x must be 200 - 2*200 = -200
+      expect(motion.state.x).toBeCloseTo(-200, 3);
+      expect(motion.state.y).toBeCloseTo(-150, 3);
+      // Further zoom to 3x clamps at 2 -> x/y must NOT drift from (-200, -150)
+      s.dispatch(d('move', 32, 50, 150, 350, 150));
+      expect(motion.state.scale).toBeCloseTo(2, 5);
+      expect(motion.state.x).toBeCloseTo(-200, 3);
+      expect(motion.state.y).toBeCloseTo(-150, 3);
+      // Reversing slightly inward from 3x (raw clamped to 2) must move smoothly from pinned pose
+      s.dispatch(d('move', 48, 75, 150, 325, 150));
+      expect(motion.state.scale).toBeCloseTo(2 * (250 / 300), 3);
+      expect(motion.state.x).toBeCloseTo(200 - 200 * motion.state.scale, 2);
+      s.dispatch(d('up', 64, 75, 150, 325, 150));
+    } finally {
+      s.dispose();
+      motion.dispose();
+    }
+
+    // Bare numeric rubberBand applies to x/y only (scale/rotation retain their own defaults)
+    const mNum = createMotion({
+      ticker,
+      initial: { x: 0, y: 0, scale: 1 },
+      bounds: { x: [0, 10], scale: [0.5, 2] },
+      rubberBand: 80,
+    });
+    mNum.grab();
+    mNum.move({ deltaX: 90, deltaScale: 5 });
+    expect(mNum.state.scale).toBeGreaterThan(2);
+    expect(mNum.state.scale).toBeLessThan(2.6);
+    expect(mNum.state.x).toBeGreaterThan(10);
+    mNum.dispose();
   });
 });
 

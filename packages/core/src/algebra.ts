@@ -59,6 +59,57 @@ export interface CompiledGesturePlan {
   readonly simultaneousWith: readonly ReadonlySet<number>[];
   readonly blockedBy: readonly ReadonlySet<number>[];
   readonly sequencePredecessors: readonly ReadonlySet<number>[];
+  readonly sequenceAncestors: readonly ReadonlySet<number>[];
+  readonly sequenceComponents: readonly (readonly number[])[];
+}
+
+function buildSequenceClosureAndComponents(
+  leafCount: number,
+  sequencePredecessors: readonly ReadonlySet<number>[],
+): { readonly sequenceAncestors: Set<number>[]; readonly sequenceComponents: number[][] } {
+  const sequenceAncestors: Set<number>[] = Array.from({ length: leafCount }, () => new Set<number>());
+  const sequenceSuccessors: number[][] = Array.from({ length: leafCount }, () => []);
+  let hasAnyEdge = false;
+  for (let i = 0; i < leafCount; i++) {
+    const preds = sequencePredecessors[i] as ReadonlySet<number>;
+    if (preds.size === 0) continue;
+    hasAnyEdge = true;
+    for (const p of preds) (sequenceSuccessors[p] as number[]).push(i);
+  }
+  if (!hasAnyEdge) return { sequenceAncestors, sequenceComponents: [] };
+
+  const collectAncestors = (slot: number, out: Set<number>): void => {
+    for (const p of sequencePredecessors[slot] as ReadonlySet<number>) {
+      if (!out.has(p)) {
+        out.add(p);
+        collectAncestors(p, out);
+      }
+    }
+  };
+  for (let i = 0; i < leafCount; i++) {
+    collectAncestors(i, sequenceAncestors[i] as Set<number>);
+  }
+
+  const seen = new Uint8Array(leafCount);
+  const sequenceComponents: number[][] = [];
+  for (let i = 0; i < leafCount; i++) {
+    const preds = sequencePredecessors[i] as ReadonlySet<number>;
+    const succs = sequenceSuccessors[i] as number[];
+    if (seen[i] || (preds.size === 0 && succs.length === 0)) continue;
+    const comp: number[] = [i];
+    seen[i] = 1;
+    for (let idx = 0; idx < comp.length; idx++) {
+      const cur = comp[idx] as number;
+      for (const p of sequencePredecessors[cur] as ReadonlySet<number>) {
+        if (!seen[p]) { seen[p] = 1; comp.push(p); }
+      }
+      for (const s of sequenceSuccessors[cur] as number[]) {
+        if (!seen[s]) { seen[s] = 1; comp.push(s); }
+      }
+    }
+    sequenceComponents.push(comp);
+  }
+  return { sequenceAncestors, sequenceComponents };
 }
 
 function wireSequence(
@@ -161,5 +212,6 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     visit(root as GestureNode);
   }
 
-  return { leaves, simultaneousWith, blockedBy, sequencePredecessors };
+  const { sequenceAncestors, sequenceComponents } = buildSequenceClosureAndComponents(leaves.length, sequencePredecessors);
+  return { leaves, simultaneousWith, blockedBy, sequencePredecessors, sequenceAncestors, sequenceComponents };
 }

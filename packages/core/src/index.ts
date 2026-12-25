@@ -5,6 +5,8 @@ export {
   MOD_SHIFT,
   asContactEpoch,
   asRecognizerId,
+  asSurfaceId,
+  asTimerId,
   mergePolicies,
   type AbortSignalLike,
   type ActivationSeed,

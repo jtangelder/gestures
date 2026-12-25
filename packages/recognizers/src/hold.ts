@@ -39,6 +39,7 @@ export interface HoldOptions {
   readonly allowCtrlPrimary?: boolean;
   readonly suppressSelection?: 'none' | 'while-active' | 'surface';
   readonly suppressTouchContextMenu?: boolean;
+  /** Stage-1 highlight callback; invoked directly on highlight timer expiry even when `invokeHandlers: false`. */
   readonly onHighlight?: (payload: HoldPayload) => void;
   readonly onStart?: (payload: HoldPayload) => void;
   readonly onChange?: (payload: HoldPayload) => void;

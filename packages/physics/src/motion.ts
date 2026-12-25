@@ -15,6 +15,7 @@ export {
   type MotionState,
   type MotionTicker,
   type MotionVelocity,
+  type RubberBandConfig,
   type SnapAxis,
 } from './motion-controller.js';
 export {

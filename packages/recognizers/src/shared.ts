@@ -118,3 +118,31 @@ export function exceedsOriginLimit(
   }
   return false;
 }
+
+/** Shared direct-down contact reset check for 2-finger recognizers (`pinch`, `rotate`). */
+export function resolveTwoFingerDownReset(
+  frame: DirectContactFrame,
+  phase: 'idle' | 'possible' | 'active',
+  reset: () => void,
+): 'cancelled' | null {
+  if (frame.active.length === frame.changed.length) {
+    if (phase === 'active') {
+      reset();
+      return 'cancelled';
+    }
+    if (phase === 'possible') reset();
+  }
+  return null;
+}
+
+/** Shared direct up/cancel settlement check when active contacts drop below 2 for `pinch` / `rotate`. */
+export function settleTwoFingerEnd(
+  frame: DirectContactFrame,
+  wasActive: boolean,
+  reset: () => void,
+): 'emit-end' | 'cancelled' | 'failed' {
+  if (frame.phase === 'up' && wasActive) return 'emit-end';
+  reset();
+  if (frame.phase === 'cancel') return wasActive ? 'cancelled' : 'failed';
+  return 'failed';
+}

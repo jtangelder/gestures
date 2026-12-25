@@ -766,5 +766,48 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(captured).toEqual([1, 2]);
     session.dispose();
   });
+
+  it('pan({ pointers: 2 }) declares claimPinchZoom, edge latches side on down across updateOptions, and withPalmGuard forwards shouldInterceptWheel/onMetricsChange', () => {
+    expect(pan({ pointers: 2 }).policy.claimPinchZoom).toBe(true);
+    expect(pan({ pointers: 1 }).policy.claimPinchZoom).toBe(false);
+
+    const edges: string[] = [];
+    const eRec = edge({ edge: 'left', edgeWidthPx: 24, slopPx: 4, onChange: (p) => edges.push(p.edge) });
+    const sEdge = new GestureSession({ metrics: { width: 300, height: 300 }, gestures: eRec });
+    sEdge.dispatch(df('down', 0, [c(5, 100, 0, 1)]));
+    sEdge.dispatch(df('move', 16, [c(30, 100, 16, 1)]));
+    sEdge.updateOptions({ gestures: edge({ id: eRec.id, edge: 'right', edgeWidthPx: 24, slopPx: 4, onChange: (p) => edges.push(p.edge) }) });
+    sEdge.dispatch(df('move', 32, [c(50, 100, 32, 1)]));
+    expect(edges).toEqual(['left', 'left']);
+    sEdge.dispose();
+
+    const metricsSeen: number[] = [];
+    const custom = {
+      id: 'pg-fwd' as never,
+      kind: 'custom',
+      policy: {},
+      shouldInterceptWheel: () => 'intercept' as const,
+      onMetricsChange: (m: { readonly width: number }) => metricsSeen.push(m.width),
+      onFrame: () => ({ state: 'idle' as const }),
+      onCancel: () => {},
+      reset: () => {},
+    };
+    const guarded = withPalmGuard(custom);
+    const stubWheelCtx = {
+      surfaceId: 1 as never,
+      metrics: { width: 320, height: 240, visualScale: 1, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const },
+      scheduleTimer: () => 1 as never,
+      cancelTimer: () => {},
+      yieldBoundary: () => false,
+      requestCapture: () => {},
+      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: dx, blockAdvance: dy, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const }),
+      emit: () => {},
+      syncPolicy: () => {},
+    };
+    expect(guarded.shouldInterceptWheel?.({ kind: 'indirect', modality: 'scroll', phase: 'move', timeStamp: 0, x: 0, y: 0, deltaX: 0, deltaY: 10, isMomentum: false, isDiscrete: false, isTrusted: true, modifiers: 0 }, stubWheelCtx)).toBe('intercept');
+    const sPg = new GestureSession({ metrics: { width: 320, height: 240 }, gestures: guarded });
+    expect(metricsSeen).toContain(320);
+    sPg.dispose();
+  });
 });
 

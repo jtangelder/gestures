@@ -82,12 +82,18 @@ export interface MotionTicker {
   cancelFrame(id: number): void;
 }
 
+/** Overscroll damping past bounds: `true` (80 px), custom positive dimension for x/y, `false` (hard clamp), or per-axis overrides. */
+export type RubberBandConfig =
+  | boolean
+  | number
+  | Partial<Record<'x' | 'y' | 'scale' | 'rotationRad', boolean | number>>;
+
 export interface MotionOptions {
   readonly initial?: Partial<MotionPose>;
   /** Static bounds or a dynamic resolver evaluated against the current/target pose (e.g. zoom-dependent pan limits). */
   readonly bounds?: MotionBoundsOption;
-  /** Overscroll damping past bounds: `true` (80 px), custom positive dimension, or `false` (hard clamp). Default: `true`. */
-  readonly rubberBand?: boolean | number;
+  /** Overscroll damping past bounds: `true` (80 px), custom positive dimension for x/y, `false` (hard clamp), or per-axis overrides. Default: `true`. */
+  readonly rubberBand?: RubberBandConfig;
   /** Release momentum: `true` / `'ios'` (0.998), `'fast'` (0.99), `'android'` (OverScroller spline), `{ rate }`, or `false`. Default: `'ios'`. */
   readonly decay?: MotionDecayOption;
   /** Spring curve for rebounds, snaps, and `animateTo()`: `'snappy'` | `'smooth'` | `'bouncy'` | `{ durationMs, bounce, precision?, velocityPrecision? }`. Default: `'snappy'`. */
@@ -106,15 +112,22 @@ export interface MotionOptions {
   readonly onSettle?: (state: MotionState) => void;
 }
 
-export interface MotionInternalBridge {
-  setAutoReducedMotion(value: boolean): void;
-  replaceOptions(options: MotionOptions): void;
+export interface MotionFocalAnchor {
+  readonly anchorX: number;
+  readonly anchorY: number;
+  readonly payloadX: number;
+  readonly payloadY: number;
 }
 
-export const MOTION_INTERNAL_TAG: unique symbol = Symbol('gestures.motion');
+interface MotionInternalBridge {
+  setAutoReducedMotion(value: boolean): void;
+  replaceOptions(options: MotionOptions): void;
+  moveWithFocal(delta: MotionDelta, focal: MotionFocalAnchor): void;
+}
+
+const MOTION_BRIDGES = /* @__PURE__ */ new WeakMap<MotionController, MotionInternalBridge>();
 
 export interface MotionController {
-  readonly [MOTION_INTERNAL_TAG]: MotionInternalBridge;
   readonly state: MotionState;
   grab(): void;
   move(delta: MotionDelta): void;
@@ -217,9 +230,16 @@ function resolveDecay(opt?: MotionDecayOption): number {
       : IOS_DECEL_NORMAL;
 }
 
-function resolveRubberDim(opt: boolean | number | undefined, axis: AxisKey, bounds?: AxisBounds): number {
-  if (opt === false) return 0;
-  if (typeof opt === 'number') return Number.isFinite(opt) && opt > 0 ? opt : 0;
+function resolveRubberDim(opt: RubberBandConfig | undefined, axis: AxisKey, bounds?: AxisBounds): number {
+  const axisOpt = typeof opt === 'object' && opt !== null ? opt[axis] : opt;
+  if (axisOpt === false) return 0;
+  if (typeof axisOpt === 'number') {
+    if (typeof opt === 'number' && (axis === 'scale' || axis === 'rotationRad')) {
+      // Bare numeric rubberBand dimensions are CSS px for x/y; keep axis-appropriate defaults for scale/rotation
+    } else {
+      return Number.isFinite(axisOpt) && axisOpt > 0 ? axisOpt : 0;
+    }
+  }
   if (axis === 'scale' && bounds) {
     const span = bounds[1] - bounds[0];
     return Number.isFinite(span) ? Math.max(0.25, span * 0.4) : 1;
@@ -236,24 +256,29 @@ function clampToBounds(value: number, bounds?: AxisBounds): number {
 const clampFloor = (value: number, minFloor?: number): number =>
   minFloor !== undefined && value < minFloor ? minFloor : value;
 
-function applyBound(
-  raw: number,
-  bounds: AxisBounds | undefined,
-  rubberDim: number,
-  minFloor?: number,
-): readonly [value: number, overscroll: number] {
-  if (!bounds) return [clampFloor(raw, minFloor), 0];
+let boundVal = 0;
+let boundOver = 0;
+
+function applyBound(raw: number, bounds: AxisBounds | undefined, rubberDim: number, minFloor?: number): void {
+  if (!bounds) {
+    boundVal = clampFloor(raw, minFloor);
+    boundOver = 0;
+    return;
+  }
   const [min, max] = bounds;
   if (raw > max) {
-    const over = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
-    return [max + over, over];
+    boundOver = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
+    boundVal = max + boundOver;
+    return;
   }
   if (raw < min) {
     const over = rubberDim > 0 ? rubberBand(raw - min, rubberDim) : 0;
-    const value = clampFloor(min + over, minFloor);
-    return [value, value - min];
+    boundVal = clampFloor(min + over, minFloor);
+    boundOver = boundVal - min;
+    return;
   }
-  return [raw, 0];
+  boundVal = raw;
+  boundOver = 0;
 }
 
 // Cap inverted overscroll so grabbing a deep wall-bounce or shrunk-bound pose never hits the rubberBandInverse singularity
@@ -355,7 +380,23 @@ function sampleCoastFrame(
 }
 
 export function isMotionController(v: unknown): v is MotionController {
-  return typeof v === 'object' && v !== null && MOTION_INTERNAL_TAG in v;
+  return typeof v === 'object' && v !== null && MOTION_BRIDGES.has(v as MotionController);
+}
+
+export function setMotionAutoReducedMotion(controller: MotionController, value: boolean): void {
+  MOTION_BRIDGES.get(controller)?.setAutoReducedMotion(value);
+}
+
+export function replaceMotionOptions(controller: MotionController, options: MotionOptions): void {
+  MOTION_BRIDGES.get(controller)?.replaceOptions(options);
+}
+
+export function moveMotionWithFocal(
+  controller: MotionController,
+  delta: MotionDelta,
+  focal: MotionFocalAnchor,
+): void {
+  MOTION_BRIDGES.get(controller)?.moveWithFocal(delta, focal);
 }
 
 /**
@@ -730,15 +771,83 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     }
   };
 
+  const applyAxisBound = (axis: AxisKey, resolved: MotionBounds | undefined): void => {
+    const bounds = resolved?.[axis];
+    const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
+    applyBound(raw[axis], bounds, dim, axisFloor(axis));
+    pos[axis] = boundVal;
+    // Under hard clamping (rubberBand: false), keep raw pinned to the bound so reversing moves immediately
+    if (dim <= 0) raw[axis] = boundVal;
+    if (axis !== 'rotationRad') over[axis] = boundOver;
+  };
+
+  const applyMove = (delta: MotionDelta, focal?: MotionFocalAnchor): void => {
+    if (disposed) return;
+    if (phase !== 'dragging') {
+      clearAnims();
+      syncRawFromPos();
+    }
+    phase = 'dragging';
+
+    const dx = finiteOr(delta.deltaX, 0);
+    const dy = finiteOr(delta.deltaY, 0);
+    const ds = finiteOr(delta.deltaScale, 1);
+    const dRot = finiteOr(delta.deltaRotationRad, 0);
+    const prevPosX = pos.x;
+    const prevPosY = pos.y;
+    const prevScale = pos.scale;
+    const prevRot = pos.rotationRad;
+
+    if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
+    raw.rotationRad += dRot;
+
+    let resolved = resolveBounds();
+    applyAxisBound('scale', resolved);
+    applyAxisBound('rotationRad', resolved);
+    // Re-resolve dynamic bounds once after scale/rotation if either changed, preserving 1x bounds() on pan-only moves
+    if (pos.scale !== prevScale || pos.rotationRad !== prevRot) {
+      resolved = resolveBounds();
+    }
+
+    let effDx = dx;
+    let effDy = dy;
+    if (focal && ds > 0 && prevScale > 0) {
+      const actualRatio = pos.scale / prevScale;
+      const actualDRot = pos.rotationRad - prevRot;
+      const camPrevX = focal.payloadX - dx;
+      const camPrevY = focal.payloadY - dy;
+      if (
+        actualRatio !== ds ||
+        actualDRot !== dRot ||
+        ((actualRatio !== 1 || actualDRot !== 0) && (camPrevX !== prevPosX || camPrevY !== prevPosY))
+      ) {
+        const ux = focal.payloadX - focal.anchorX;
+        const uy = focal.payloadY - focal.anchorY;
+        const invCos = Math.cos(dRot);
+        const invSin = Math.sin(dRot);
+        const pDx = (ux * invCos + uy * invSin) / ds;
+        const pDy = (-ux * invSin + uy * invCos) / ds;
+        const vx = prevPosX - camPrevX + pDx;
+        const vy = prevPosY - camPrevY + pDy;
+        const actCos = Math.cos(actualDRot);
+        const actSin = Math.sin(actualDRot);
+        const nextX = focal.anchorX + (vx * actCos - vy * actSin) * actualRatio;
+        const nextY = focal.anchorY + (vx * actSin + vy * actCos) * actualRatio;
+        if (Number.isFinite(nextX) && Number.isFinite(nextY)) {
+          effDx = nextX - prevPosX;
+          effDy = nextY - prevPosY;
+        }
+      }
+    }
+
+    raw.x += effDx;
+    raw.y += effDy;
+    applyAxisBound('x', resolved);
+    applyAxisBound('y', resolved);
+    emitUpdate();
+  };
+
   const controller: MotionController = {
-    [MOTION_INTERNAL_TAG]: {
-      setAutoReducedMotion: (value: boolean) => {
-        autoReducedMotion = value;
-      },
-      replaceOptions: (next: MotionOptions) => {
-        applyOptionsUpdate(next, true);
-      },
-    },
     get state() {
       return snapshot();
     },
@@ -749,37 +858,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       phase = 'dragging';
     },
     move(delta) {
-      if (disposed) return;
-      if (phase !== 'dragging') {
-        clearAnims();
-        syncRawFromPos();
-      }
-      phase = 'dragging';
-
-      raw.x += finiteOr(delta.deltaX, 0);
-      raw.y += finiteOr(delta.deltaY, 0);
-      const ds = finiteOr(delta.deltaScale, 1);
-      if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
-      raw.rotationRad += finiteOr(delta.deltaRotationRad, 0);
-
-      const prevScale = pos.scale;
-      const prevRot = pos.rotationRad;
-      let resolved = resolveBounds();
-      for (const axis of AXES) {
-        const bounds = resolved?.[axis];
-        const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
-        const [val, ov] = applyBound(raw[axis], bounds, dim, axisFloor(axis));
-        pos[axis] = val;
-        // Under hard clamping (rubberBand: false), keep raw pinned to the bound so reversing moves immediately
-        if (dim <= 0) raw[axis] = val;
-        if (axis !== 'rotationRad') over[axis] = ov;
-        // AXES iterates ['scale', 'rotationRad', 'x', 'y']: re-resolve dynamic bounds once after scale/rotation
-        // if either changed, preserving 1x bounds() on pan-only moves and 2x when zooming or rotating.
-        if (axis === 'rotationRad' && (pos.scale !== prevScale || pos.rotationRad !== prevRot)) {
-          resolved = resolveBounds();
-        }
-      }
-      emitUpdate();
+      applyMove(delta);
     },
     release(velocity = {}) {
       if (disposed) return;
@@ -858,6 +937,18 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       opts = {};
     },
   };
+
+  MOTION_BRIDGES.set(controller, {
+    setAutoReducedMotion: (value: boolean) => {
+      autoReducedMotion = value;
+    },
+    replaceOptions: (next: MotionOptions) => {
+      applyOptionsUpdate(next, true);
+    },
+    moveWithFocal: (delta: MotionDelta, focal: MotionFocalAnchor) => {
+      applyMove(delta, focal);
+    },
+  });
 
   return controller;
 }

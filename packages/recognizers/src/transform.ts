@@ -577,7 +577,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     if (Math.abs(snap.span - startSpan) >= pinchSlop && Math.abs(snap.rmsScale - 1) >= sSlop) return true;
     const radius = Math.max(snap.span * 0.5, 1);
     const rotLimit = Math.min(45 * DEG_TO_RAD, Math.max(6 * DEG_TO_RAD, 12 / vis / radius));
-    return cfg.allowRotate !== false && Math.abs(snap.rotationRad) >= rotLimit;
+    return cfg.allowRotate !== false && snap.rotationRad !== 0 && Math.abs(snap.rotationRad) >= rotLimit;
   }
 
   function onDirectDown(frame: DirectContactFrame, minPtrs: number): RecognizerResult<TransformPayload> {
