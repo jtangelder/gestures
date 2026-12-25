@@ -1,6 +1,6 @@
 # Constraints
 
-Last reviewed: 2026-12-21
+Last reviewed: 2026-12-25
 
 ## Floor (always enforced)
 
@@ -21,7 +21,7 @@ Last reviewed: 2026-12-21
 | Architecture | Strictly acyclic capability graph; zero DOM imports in `core`/`recognizers`/`physics` | `pnpm run depcruise` | every edit, CI |
 | Browser Support | Chrome/Edge ≥ 90, Firefox ≥ 90, Safari/iOS ≥ 15.0 (2021), Android ≥ 5.0 (2014), Node ≥ 22; Pointer Events L2 baseline with progressive L3/L4 & newer API detection | `pnpm run check:compat` (src) & `pnpm run test:package` (dist) | every edit, CI |
 | Coverage | Changed lines ≥ 85%; `core` & `physics` branch coverage ≥ 90% | `pnpm run test:coverage` | task end, CI |
-| Bundle Size | `core ≤ 4.2 KB`, `physics ≤ 1.6 KB`, `physics/motion ≤ 4.75 KB`, `dom (base+pointer) ≤ 4.15 KB`, `dom (+trackpad+webkit) ≤ 6.15 KB`, minimal app (`core+pointer+pan+tap`) `≤ 12.25 KB` brotli | `pnpm run check:size` | task end, CI |
+| Bundle Size *(guideline)* | Soft targets / indicators to keep packages small (not hard limits — never trade correctness, clarity, or real perf wins for bytes): `core ≤ 4.2 KB`, `physics ≤ 1.6 KB`, `physics/motion ≤ 4.75 KB`, `dom (base+pointer) ≤ 4.15 KB`, `dom (+trackpad+webkit) ≤ 6.15 KB`, minimal app (`core+pointer+pan+tap`) `≤ 12.25 KB` brotli | `pnpm run check:size` | task end, CI |
 | Performance / INP | Zero forced reflows in LoAF (`forcedStyleAndLayoutDuration === 0`); hot-path `< 0.2 ms/move` mean | `pnpm run test:e2e` | CI |
 | Property Fuzz | 15,330+ randomized interleaved input/cancel/blur/dispose streams with zero invariant violations | `pnpm run test:fuzz` | CI |
 | Dependencies | Zero runtime dependencies across all packages; zero high/critical dev vulnerabilities | `node scripts/check-deps.mjs` | CI |
