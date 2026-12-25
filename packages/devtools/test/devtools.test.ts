@@ -451,11 +451,12 @@ describe('@gestures/devtools', () => {
 
   it('strips prototype-polluting JSONL keys and validates frame enums, direct contact shapes, and DOM trace optional fields (R8)', () => {
     // 1. Prototype-polluting keys stripped in both parseTrace and parseDomTrace
-    const pollutedTrace = `{"v":1,"__proto__":{"polluted":true},"frame":{"kind":"semantic","action":"tap","timeStamp":10,"isTrusted":true,"constructor":{"x":1},"prototype":{"y":2}}}`;
+    const pollutedTrace = `{"v":1,"__proto__":{"polluted":true},"frame":{"kind":"semantic","action":"tap","timeStamp":10,"isTrusted":true,"constructor":{"x":1},"prototype":{"y":2},"\\u005f_proto__":{"escaped":true}}}`;
     const frames = parseTrace(pollutedTrace, { mode: 'strict' });
     expect(frames).toHaveLength(1);
     expect(Object.prototype.hasOwnProperty.call(frames[0], 'constructor')).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(frames[0], 'prototype')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(frames[0], '__proto__')).toBe(false);
     expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
 
     const pollutedDom = `{"v":1,"meta":{"__proto__":{"evil":1},"ok":true}}\n{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false,"constructor":{"bad":1}}`;

@@ -143,6 +143,16 @@ function safeJsonReviver(key: string, value: unknown): unknown {
   return BLOCKED_JSON_KEYS.has(key) ? undefined : value;
 }
 
+/** Checks whether a raw JSON line could contain a blocked property key (including `\uXXXX`-escaped spellings). */
+function mayContainBlockedKey(line: string): boolean {
+  return (
+    line.includes('__proto__') ||
+    line.includes('constructor') ||
+    line.includes('prototype') ||
+    line.includes('\\u')
+  );
+}
+
 /** Internal JSONL line parser shared by `parseTrace` and `parseDomTrace`; returning `false` from `visit` stops early. */
 export function forEachJsonlObject(
   jsonl: string,
@@ -157,7 +167,8 @@ export function forEachJsonlObject(
     const lineNum = i + 1;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(line, safeJsonReviver);
+      // Only pass the JS reviver when a blocked key or Unicode escape is present so clean traces stay on the C++ fast path
+      parsed = mayContainBlockedKey(line) ? JSON.parse(line, safeJsonReviver) : JSON.parse(line);
     } catch (err) {
       if (strict) {
         const msg =
