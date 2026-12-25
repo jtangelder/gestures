@@ -1117,16 +1117,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#hasUnlockedSuccessor = false;
           if (!suppressPolicyNotify) this.#syncPolicy(true);
         }
+        this.#pendingStepUnlock = false;
       }
-      this.#pendingStepUnlock = false;
       this.#deferredQueues = [];
       this.#pendingCaptures = [];
     }
     #relockIdleSequences() {
-      if (this.#pendingStepUnlock) {
-        this.#pendingStepUnlock = false;
-        return;
-      }
+      if (this.#pendingStepUnlock) return;
       const preds = this.#sequencePredecessors;
       const busyTimers = new Set(this.#activeTimers.values());
       const seen = /* @__PURE__ */ new Set();
@@ -1248,6 +1245,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #commit(slot, state, payload, timeStamp, isTrusted) {
       const generation = this.#generation;
       this.#frameCommitted = true;
+      this.#pendingStepUnlock = false;
       this.#states[slot] = state;
       if (state === "ended") {
         this.#clearTimers(slot);
@@ -2719,6 +2717,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else if (reanchorEpoch !== null && primaryEpoch === reanchorEpoch && frame.phase === "move" && frame.active.length > 0) {
             reanchorEpoch = null;
             outbound = { ...frame, phase: "down", changed: frame.active, coalesced: frame.active };
+          }
+          if (outbound.kind === "direct" && (outbound.phase === "move" || outbound.phase === "chord") && !direct.hasActiveDirect() && activeEpochs.size > 0) {
+            for (const ep of activeEpochs) {
+              if (!coordinator.canClaim(ep, surfaceId, { minContacts: frame.active.length })) {
+                return false;
+              }
+            }
           }
         }
         const committed = nextDispatch(outbound);
@@ -7367,6 +7372,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const p0 = frame.active[0];
       feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
       if (!geomSeeded) {
+        if (frame.active.length < 2) return holdState();
         geomSeeded = true;
         startSpan = snap.span;
         deviceKind = p0?.deviceKind ?? "touch";

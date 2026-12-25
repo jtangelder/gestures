@@ -1117,16 +1117,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#hasUnlockedSuccessor = false;
           if (!suppressPolicyNotify) this.#syncPolicy(true);
         }
+        this.#pendingStepUnlock = false;
       }
-      this.#pendingStepUnlock = false;
       this.#deferredQueues = [];
       this.#pendingCaptures = [];
     }
     #relockIdleSequences() {
-      if (this.#pendingStepUnlock) {
-        this.#pendingStepUnlock = false;
-        return;
-      }
+      if (this.#pendingStepUnlock) return;
       const preds = this.#sequencePredecessors;
       const busyTimers = new Set(this.#activeTimers.values());
       const seen = /* @__PURE__ */ new Set();
@@ -1248,6 +1245,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #commit(slot, state, payload, timeStamp, isTrusted) {
       const generation = this.#generation;
       this.#frameCommitted = true;
+      this.#pendingStepUnlock = false;
       this.#states[slot] = state;
       if (state === "ended") {
         this.#clearTimers(slot);
@@ -2719,6 +2717,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else if (reanchorEpoch !== null && primaryEpoch === reanchorEpoch && frame.phase === "move" && frame.active.length > 0) {
             reanchorEpoch = null;
             outbound = { ...frame, phase: "down", changed: frame.active, coalesced: frame.active };
+          }
+          if (outbound.kind === "direct" && (outbound.phase === "move" || outbound.phase === "chord") && !direct.hasActiveDirect() && activeEpochs.size > 0) {
+            for (const ep of activeEpochs) {
+              if (!coordinator.canClaim(ep, surfaceId, { minContacts: frame.active.length })) {
+                return false;
+              }
+            }
           }
         }
         const committed = nextDispatch(outbound);
@@ -5746,12 +5751,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const ch = child;
     const anc = ancestor;
     if (ch.offsetParent === anc) {
-      return [(ch.offsetLeft || 0) - (anc.scrollLeft || 0), (ch.offsetTop || 0) - (anc.scrollTop || 0)];
+      return [
+        (ch.offsetLeft || 0) + (anc.clientLeft || 0) - (anc.scrollLeft || 0),
+        (ch.offsetTop || 0) + (anc.clientTop || 0) - (anc.scrollTop || 0)
+      ];
     }
     if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
       return [
-        (ch.offsetLeft || 0) - (anc.offsetLeft || 0) - (anc.clientLeft || 0) - (anc.scrollLeft || 0),
-        (ch.offsetTop || 0) - (anc.offsetTop || 0) - (anc.clientTop || 0) - (anc.scrollTop || 0)
+        (ch.offsetLeft || 0) - (anc.offsetLeft || 0) - (anc.scrollLeft || 0),
+        (ch.offsetTop || 0) - (anc.offsetTop || 0) - (anc.scrollTop || 0)
       ];
     }
     let x = 0;
@@ -5762,7 +5770,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       y += cur.offsetTop || 0;
       const op = cur.offsetParent;
       if (!op) break;
-      if (op === anc) return [x - (anc.scrollLeft || 0), y - (anc.scrollTop || 0)];
+      if (op === anc) {
+        return [x + (anc.clientLeft || 0) - (anc.scrollLeft || 0), y + (anc.clientTop || 0) - (anc.scrollTop || 0)];
+      }
       x += op.clientLeft || 0;
       y += op.clientTop || 0;
       cur = op;
