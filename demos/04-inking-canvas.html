@@ -610,7 +610,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var isTerminal = (state) => state === "failed" || state === "cancelled";
   var isDone = (state) => state === "ended" || isTerminal(state);
   var hasEnded = (queue) => Boolean(queue?.some((ev) => ev[0] === "ended"));
-  var allTrusted = (list) => list.every((c) => c.isTrusted);
+  function allTrusted(list) {
+    for (let i = 0; i < list.length; i++) {
+      if (!list[i].isTrusted) return false;
+    }
+    return true;
+  }
   function sameAdjacency(a, b) {
     return a.every((set, i) => {
       const other = b[i];
@@ -676,6 +681,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #simultaneousWith = [];
     #blockedBy = [];
     #sequencePredecessors = [];
+    #hasSequence = false;
     #contexts = [];
     #leafMinContacts = [];
     // Per-slot runtime state
@@ -827,12 +833,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#strokeEpoch++;
         this.#pendingStepUnlock = false;
       }
-      const resetAllDone = !this.#hasLive() && (!phase || freshDirect || phase === "start");
+      const resetAllDone = (!phase || freshDirect || phase === "start") && !this.#hasLive();
       if (resetAllDone || isDirect && phase === "down") {
         this.#resetEligibleDoneSlots(resetAllDone, contactCount);
       }
       const generation = this.#generation;
-      const unlockedBefore = this.#unlocked.slice();
+      const unlockedBefore = this.#hasSequence ? this.#unlocked.slice() : this.#unlocked;
       const prevStates = isSemantic ? this.#states.slice() : null;
       const frameCancelReason = isDirect ? frame.cancelReason : void 0;
       const prevSemantic = this.#semanticDispatch;
@@ -1092,6 +1098,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#simultaneousWith = plan.simultaneousWith;
       this.#blockedBy = plan.blockedBy;
       this.#sequencePredecessors = plan.sequencePredecessors;
+      this.#hasSequence = plan.sequencePredecessors.some((preds) => preds.size > 0);
       if (!preserveLeaves) {
         const prevLeaves = this.#leaves;
         this.#generation++;
@@ -1239,6 +1246,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
           return;
         }
         const queued = this.#deferredQueues[slot];
+        if (!queued && isLive(prevState)) {
+          this.#commit(slot, nextState, payload, timeStamp, isTrusted);
+          return;
+        }
         const event = [nextState, payload, timeStamp, isTrusted];
         if (queued) {
           queued[queued.length < MAX_DEFERRED_EVENTS || nextState === "ended" ? queued.length : queued.length - 1] = event;
