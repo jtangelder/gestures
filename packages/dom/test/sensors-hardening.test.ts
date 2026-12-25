@@ -940,7 +940,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     getElementState(child).shouldInterceptWheel = null;
     ac2.abort();
 
-    // #38a, #38b, #38c: 40px Ctrl+wheel discrete, Ctrl+horizontal ignored, orthogonal axis turn resets momentum
+    // 40px Ctrl+wheel discrete, Ctrl+horizontal ignored, orthogonal axis turn resets momentum
     const ac3 = new AbortController();
     const f3: IndirectManipulationFrame[] = [];
     getElementState(child).shouldInterceptWheel = () => 'intercept';
@@ -1135,7 +1135,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
   });
 
   it('forceTouchSensor uses capture release, ignores non-mouse/auxiliary release, preserves cancel coords; pointerLockSensor uses capture move and checks lock on pointerlockerror; dispatcher skips deactivated listeners', () => {
-    // #31a & #31b: forceTouchSensor
+    // forceTouchSensor
     const el = document.createElement('div');
     const child = document.createElement('div');
     el.appendChild(child);

@@ -72,6 +72,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     const discEv = makeWheel({ ctrlKey: true, deltaY: -3, deltaMode: 1 });
     el.dispatchEvent(discEv);
     const df = frames.at(-1);
+    expect(df?.modality).toBe('pinch');
     if (df?.modality === 'pinch') {
       expect(df.isDiscrete).toBe(true);
       expect(df.deltaScale).toBeCloseTo(1.12, 5);

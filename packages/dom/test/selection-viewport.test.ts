@@ -707,7 +707,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     surface.appendChild(inside);
     document.body.append(surface, outside);
 
-    // #50a part 1: selectionchange outside target must not cancel or yield gestures on target
+    // Part 1: selectionchange outside target must not cancel or yield gestures on target
     let taps = 0;
     const h = attach(surface, {
       gestures: tap({ onRecognize: () => { taps++; } }),
@@ -727,7 +727,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', clientX: 5, clientY: 5, timeStamp: 30 }));
     expect(taps).toBe(1);
 
-    // #50a part 2: selectionchange INSIDE target yields mid-stroke AND releases coordinator epoch on pointerup
+    // Part 2: selectionchange inside target yields mid-stroke and releases coordinator epoch on pointerup
     surface.dispatchEvent(makePointer('pointerdown', { pointerType: 'touch', clientX: 5, clientY: 5, timeStamp: 100 }));
     vi.mocked(window.getSelection).mockReturnValue({
       isCollapsed: false,
