@@ -11,7 +11,7 @@ import {
   type Ref,
 } from 'react';
 import type { GestureHandle } from '@gestures/dom';
-import { useSurface, type UseSurfaceOptions } from './surface.js';
+import { useSurfaceCore, type UseSurfaceOptions } from './surface.js';
 
 type SurfaceTagMap = HTMLElementTagNameMap & Omit<SVGElementTagNameMap, keyof HTMLElementTagNameMap>;
 type SurfaceTagName = Extract<keyof SurfaceTagMap, ElementType>;
@@ -112,21 +112,24 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagNam
       ...restProps
     } = props;
 
-    const { ref: surfaceRef, handleRef } = useSurface<Element>({
-      gestures,
-      ...(sensors !== undefined ? { sensors } : {}),
-      ...(plugins !== undefined ? { plugins } : {}),
-      ...(sensorOptions !== undefined ? { sensorOptions } : {}),
-      ...(pluginOptions !== undefined ? { pluginOptions } : {}),
-      ...(projector !== undefined ? { projector } : {}),
-      ...(touchActionMode !== undefined ? { touchActionMode } : {}),
-      ...(signal !== undefined ? { signal } : {}),
-      ...(onEmit !== undefined ? { onEmit } : {}),
-      ...(onFrame !== undefined ? { onFrame } : {}),
-      ...(enabled !== undefined ? { enabled } : {}),
-    });
-
     const syncedHandleRef = useRef<RefSlot<GestureHandle>>(emptySlot());
+
+    const { ref: surfaceRef, handleRef } = useSurfaceCore<Element>(
+      {
+        gestures,
+        ...(sensors !== undefined ? { sensors } : {}),
+        ...(plugins !== undefined ? { plugins } : {}),
+        ...(sensorOptions !== undefined ? { sensorOptions } : {}),
+        ...(pluginOptions !== undefined ? { pluginOptions } : {}),
+        ...(projector !== undefined ? { projector } : {}),
+        ...(touchActionMode !== undefined ? { touchActionMode } : {}),
+        ...(signal !== undefined ? { signal } : {}),
+        ...(onEmit !== undefined ? { onEmit } : {}),
+        ...(onFrame !== undefined ? { onFrame } : {}),
+        ...(enabled !== undefined ? { enabled } : {}),
+      },
+      () => detachSlot(syncedHandleRef),
+    );
 
     // Sync external handleRef (supporting React 19 cleanup callbacks) when the live handle or ref changes
     useEffect(() => {
@@ -170,6 +173,7 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagNam
 /**
  * Declarative React wrapper component that renders a DOM element (default `'div'`) and attaches a `@gestures/dom` surface.
  * Forwards both the DOM element `ref` and an optional `handleRef` for imperative `trigger()` / inspection.
+ * `sensors`, `plugins`, `sensorOptions`, and `pluginOptions` are read at mount/attach time.
  */
 export const GestureSurface = GestureSurfaceImpl as <T extends SurfaceTagName = 'div'>(
   props: GestureSurfaceProps<T> & { readonly ref?: Ref<SurfaceTagMap[T]> },

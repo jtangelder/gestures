@@ -52,13 +52,13 @@ export function surfaceHandlerMask(h: UseGestureHandlers): number {
   if (h.onPinch || h.onPinchStart || h.onPinchEnd) mask |= 1 << 1;
   if (h.onWheel || h.onWheelStart || h.onWheelEnd) mask |= 1 << 2;
   if (h.onMove || h.onMoveStart || h.onMoveEnd) mask |= 1 << 3;
-  if (h.onRotate || h.onRotateStart || h.onRotateEnd) mask |= 1 << 4;
+  if (h.onRotate || h.onRotateStart || h.onRotateEnd || h.onRotateCancel) mask |= 1 << 4;
   if (h.onTap) mask |= 1 << 5;
-  if (h.onHold || h.onHoldStart || h.onHoldEnd) mask |= 1 << 6;
+  if (h.onHold || h.onHoldStart || h.onHoldEnd || h.onHoldCancel) mask |= 1 << 6;
   if (h.onSwipe) mask |= 1 << 7;
-  if (h.onTransform || h.onTransformStart || h.onTransformEnd) mask |= 1 << 8;
-  if (h.onQuickScale || h.onQuickScaleStart || h.onQuickScaleEnd) mask |= 1 << 9;
-  if (h.onEdge || h.onEdgeStart || h.onEdgeEnd) mask |= 1 << 10;
+  if (h.onTransform || h.onTransformStart || h.onTransformEnd || h.onTransformCancel) mask |= 1 << 8;
+  if (h.onQuickScale || h.onQuickScaleStart || h.onQuickScaleEnd || h.onQuickScaleCancel) mask |= 1 << 9;
+  if (h.onEdge || h.onEdgeStart || h.onEdgeEnd || h.onEdgeCancel) mask |= 1 << 10;
   return mask;
 }
 

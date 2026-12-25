@@ -4,6 +4,7 @@ import {
   MOD_CTRL,
   MOD_META,
   MOD_SHIFT,
+  type CancelReason,
   type CoordinateProjector,
   type DeviceKind,
   type ModifierMask,
@@ -12,6 +13,7 @@ import type { StandardPluginsOptions, StandardSensorsOptions, TouchActionMode } 
 import type {
   EdgeOptions,
   EdgePayload,
+  EdgeSide,
   HoldOptions,
   HoldPayload,
   PanAxis,
@@ -59,9 +61,9 @@ export interface BaseHookConfig {
   readonly touchActionMode?: TouchActionMode;
   /** Custom coordinate projector (e.g. `elementProjector`, `contentRectProjector`). */
   readonly projector?: CoordinateProjector;
-  /** Overrides for `@gestures/dom`'s `standardSensors()` preset. */
+  /** Overrides for `@gestures/dom`'s `standardSensors()` preset (applied at mount/attach time). */
   readonly sensorOptions?: StandardSensorsOptions;
-  /** Overrides for `@gestures/dom`'s `standardPlugins()` preset. */
+  /** Overrides for `@gestures/dom`'s `standardPlugins()` preset (applied at mount/attach time). */
   readonly pluginOptions?: StandardPluginsOptions;
 }
 
@@ -221,39 +223,45 @@ export interface UseGestureHandlers {
   readonly onRotate?: (payload: RotatePayload) => void;
   readonly onRotateStart?: (payload: RotatePayload) => void;
   readonly onRotateEnd?: (payload: RotatePayload) => void;
+  readonly onRotateCancel?: (payload: { readonly reason: CancelReason }) => void;
   readonly onTap?: (payload: TapPayload) => void;
   readonly onHold?: (payload: HoldPayload) => void;
   readonly onHoldStart?: (payload: HoldPayload) => void;
   readonly onHoldEnd?: (payload: HoldPayload) => void;
+  readonly onHoldCancel?: (payload: { readonly reason: CancelReason }) => void;
   readonly onSwipe?: (payload: SwipePayload) => void;
   readonly onTransform?: (payload: TransformPayload) => void;
   readonly onTransformStart?: (payload: TransformPayload) => void;
   readonly onTransformEnd?: (payload: TransformPayload) => void;
+  readonly onTransformCancel?: (payload: { readonly reason: CancelReason }) => void;
   readonly onQuickScale?: (payload: QuickScalePayload) => void;
   readonly onQuickScaleStart?: (payload: QuickScalePayload) => void;
   readonly onQuickScaleEnd?: (payload: QuickScalePayload) => void;
+  readonly onQuickScaleCancel?: (payload: { readonly reason: CancelReason }) => void;
   readonly onEdge?: (payload: EdgePayload) => void;
   readonly onEdgeStart?: (payload: EdgePayload) => void;
   readonly onEdgeEnd?: (payload: EdgePayload) => void;
+  readonly onEdgeCancel?: (payload: { readonly reason: CancelReason }) => void;
 }
 
-type StrippedOptions<T> = Omit<T, 'onStart' | 'onChange' | 'onEnd' | 'onCancel' | 'onRecognize' | 'onSync'>;
+type StrippedOptions<T> = Omit<T, 'id' | 'onStart' | 'onChange' | 'onEnd' | 'onCancel' | 'onRecognize' | 'onSync'>;
+type SubGestureConfig<T> = Omit<T, Exclude<keyof BaseHookConfig, 'enabled'>>;
 
 /** Combined config accepted by `useGesture()`. */
 export interface UseGestureConfig extends BaseHookConfig {
-  readonly drag?: Omit<DragConfig, keyof BaseHookConfig>;
-  readonly pinch?: Omit<PinchConfig, keyof BaseHookConfig>;
-  readonly wheel?: Omit<WheelConfig, keyof BaseHookConfig>;
-  readonly move?: Omit<MoveConfig, keyof BaseHookConfig>;
-  readonly hover?: Omit<HoverConfig, keyof BaseHookConfig>;
-  readonly scroll?: Omit<ScrollConfig, keyof BaseHookConfig>;
+  readonly drag?: SubGestureConfig<DragConfig>;
+  readonly pinch?: SubGestureConfig<PinchConfig>;
+  readonly wheel?: SubGestureConfig<WheelConfig>;
+  readonly move?: SubGestureConfig<MoveConfig>;
+  readonly hover?: SubGestureConfig<HoverConfig>;
+  readonly scroll?: SubGestureConfig<ScrollConfig>;
   readonly rotate?: StrippedOptions<RotateOptions>;
   readonly tap?: StrippedOptions<TapOptions>;
   readonly hold?: StrippedOptions<HoldOptions>;
   readonly swipe?: StrippedOptions<SwipeOptions>;
   readonly transform?: StrippedOptions<TransformOptions>;
   readonly quickScale?: StrippedOptions<QuickScaleOptions>;
-  readonly edge?: StrippedOptions<EdgeOptions>;
+  readonly edge?: Omit<StrippedOptions<EdgeOptions>, 'edge'> & { readonly edge?: EdgeSide };
 }
 
 /** Decodes a `@gestures/core` `ModifierMask` bitmask into individual boolean flags. */

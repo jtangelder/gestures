@@ -1382,4 +1382,44 @@ describe('AttachPlugins and hoverSensor', () => {
       el.remove();
     }
   });
+
+  it('surfacePolicyPlugin avoids redundant lease.update() when onPolicyChange already flushed during ctx.update()', async () => {
+    const policyMod = await import('../src/policy.js');
+    const origApply = policyMod.applySurfacePolicy;
+    const updateCalls: Array<{ readonly mode: string | undefined }> = [];
+    const applySpy = vi.spyOn(policyMod, 'applySurfacePolicy').mockImplementation((target, req, opts) => {
+      const lease = origApply(target, req, opts);
+      return {
+        update(nextReq, nextOpts) {
+          updateCalls.push({ mode: nextOpts?.touchActionMode });
+          lease.update(nextReq, nextOpts);
+        },
+        setActive: (active) => lease.setActive(active),
+        release: () => lease.release(),
+      };
+    });
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const handle = attachSurface(el, {
+      gestures: [tap()],
+      touchActionMode: 'auto',
+    });
+    try {
+      updateCalls.length = 0;
+      // Changing policy via gestures triggers onPolicyChange once — trailing lease.update must be skipped
+      handle.update({ gestures: [pan({ axis: 'x' })] });
+      expect(updateCalls).toHaveLength(1);
+      expect(updateCalls[0]?.mode).toBe('auto');
+
+      // Changing only touchActionMode (no policy change) must still flush the lease once
+      updateCalls.length = 0;
+      handle.update({ touchActionMode: 'manual' });
+      expect(updateCalls).toHaveLength(1);
+      expect(updateCalls[0]?.mode).toBe('manual');
+    } finally {
+      handle.dispose();
+      el.remove();
+      applySpy.mockRestore();
+    }
+  });
 });

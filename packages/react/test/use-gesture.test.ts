@@ -280,11 +280,32 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(states[1]?.xy).toEqual([0, 100]);
     expect(states[1]?.delta).toEqual([0, 60]);
 
+    // happy-dom exposes window.onscrollend, so native scrollend drives end state (no premature timer)
     vi.advanceTimersByTime(250);
+    expect(states[states.length - 1]?.scrolling).toBe(true);
+    el.dispatchEvent(new Event('scrollend'));
     expect(states[states.length - 1]?.last).toBe(true);
     expect(states[states.length - 1]?.scrolling).toBe(false);
-
     tree.unmount();
+
+    // Without window.onscrollend, onScrollEnd() falls back to the debounced idle timer
+    const origDesc = Object.getOwnPropertyDescriptor(window, 'onscrollend');
+    delete (window as unknown as Record<string, unknown>)['onscrollend'];
+    try {
+      states.length = 0;
+      const fallbackTree = mountReact(createElement(ScrollBox));
+      const fbEl = fallbackTree.container.querySelector('[data-testid="scroll-box"]') as HTMLDivElement;
+      Object.defineProperty(fbEl, 'scrollLeft', { value: 0, writable: true, configurable: true });
+      Object.defineProperty(fbEl, 'scrollTop', { value: 25, writable: true, configurable: true });
+      fbEl.dispatchEvent(new Event('scroll'));
+      expect(states[states.length - 1]?.scrolling).toBe(true);
+      vi.advanceTimersByTime(200);
+      expect(states[states.length - 1]?.last).toBe(true);
+      expect(states[states.length - 1]?.scrolling).toBe(false);
+      fallbackTree.unmount();
+    } finally {
+      if (origDesc) Object.defineProperty(window, 'onscrollend', origDesc);
+    }
   });
 
   it('useGesture combines onDrag, onPinch, onHover, and @gestures onTap on a single surface', () => {
@@ -897,5 +918,119 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     window.dispatchEvent(new Event('blur'));
     expect(drags[drags.length - 1]?.canceled).toBe(true);
     comboTree.unmount();
+  });
+
+  it('wires passthrough cancel handlers, honors per-gesture enabled: false, and defaults idleMs to 150', async () => {
+    const { DEFAULT_IDLE_MS } = await import('../src/react-recognizers.js');
+    expect(DEFAULT_IDLE_MS).toBe(150);
+
+    const el = document.createElement('div');
+    el.setAttribute('data-testid', 'cancel-box');
+    el.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, left: 0, top: 0, right: 300, bottom: 200, width: 300, height: 200, toJSON() {} }) as DOMRect;
+    document.body.appendChild(el);
+
+    const cancels: string[] = [];
+    const drags: DragState[] = [];
+    function Host({ dragEnabled }: { readonly dragEnabled: boolean }) {
+      useGesture(
+        {
+          onDrag: (s) => drags.push(s),
+          onRotateCancel: () => cancels.push('rotate'),
+          onHoldCancel: () => cancels.push('hold'),
+          onEdgeCancel: () => cancels.push('edge'),
+        },
+        { target: el, drag: { enabled: dragEnabled }, hold: { delayMs: 200 }, edge: { edge: 'left', edgeWidthPx: 30 } },
+      );
+      return null;
+    }
+
+    const tree = mountReact(createElement(Host, { dragEnabled: false }));
+    try {
+      // Disabled drag must ignore pointer pan even while hold/edge remain active on the same surface
+      el.dispatchEvent(makePointer('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 5, clientY: 50, timeStamp: 10 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 60, clientY: 50, timeStamp: 26 }));
+      expect(drags).toHaveLength(0);
+
+      // Trigger blur cancellation while edge is active
+      window.dispatchEvent(new Event('blur'));
+      expect(cancels).toContain('edge');
+
+      tree.rerender(createElement(Host, { dragEnabled: true }));
+      el.dispatchEvent(makePointer('pointerdown', { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 100 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerId: 2, pointerType: 'mouse', buttons: 1, clientX: 40, clientY: 0, timeStamp: 116 }));
+      expect(drags.length).toBeGreaterThan(0);
+      document.dispatchEvent(makePointer('pointerup', { pointerId: 2, pointerType: 'mouse', buttons: 0, clientX: 40, clientY: 0, timeStamp: 132 }));
+    } finally {
+      tree.unmount();
+      el.remove();
+    }
+  });
+
+  it('uses gesture-scoped cancel() on HoverState and ScrollState and waits for native scrollend without premature timer', () => {
+    vi.useFakeTimers();
+    const hoverStates: HoverState[] = [];
+    const scrollStates: ScrollState[] = [];
+    const dragStates: DragState[] = [];
+
+    function Host() {
+      const bind = useGesture({
+        onDrag: (s) => dragStates.push(s),
+        onHover: (s) => hoverStates.push(s),
+        onScroll: (s) => scrollStates.push(s),
+      });
+      return createElement('div', { ...bind(), 'data-testid': 'hs-box' });
+    }
+
+    const tree = mountReact(createElement(Host));
+    const el = tree.container.querySelector('[data-testid="hs-box"]') as HTMLDivElement;
+    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 4, clientY: 4, timeStamp: 1 }));
+    hoverStates[0]?.cancel();
+    expect(hoverStates.at(-1)?.canceled).toBe(true);
+    expect(hoverStates.at(-1)?.hovering).toBe(false);
+    tree.unmount();
+
+    // Dedicated native scrollend check on an element exposing onscrollend before mount
+    const scrollEl = document.createElement('div');
+    Object.defineProperty(scrollEl, 'scrollLeft', { value: 0, writable: true, configurable: true });
+    Object.defineProperty(scrollEl, 'scrollTop', { value: 30, writable: true, configurable: true });
+    Object.defineProperty(scrollEl, 'onscrollend', { value: null, writable: true, configurable: true });
+    document.body.appendChild(scrollEl);
+    const nativeStates: ScrollState[] = [];
+    const nativeDrags: DragState[] = [];
+    function NativeScrollHost() {
+      useGesture(
+        { onDrag: (s) => nativeDrags.push(s), onScroll: (s) => nativeStates.push(s) },
+        { target: scrollEl },
+      );
+      return null;
+    }
+    const nativeTree = mountReact(createElement(NativeScrollHost));
+    try {
+      scrollEl.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(500);
+      // Native scrollend has not fired yet, so scroll must still be active
+      expect(nativeStates.at(-1)?.scrolling).toBe(true);
+
+      // Gesture-scoped cancel() cancels only scroll, not an active drag on the same surface
+      scrollEl.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 10 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 40, clientY: 0, timeStamp: 26 }));
+      expect(nativeDrags.at(-1)?.active).toBe(true);
+      nativeStates[0]?.cancel();
+      expect(nativeStates.at(-1)?.canceled).toBe(true);
+      expect(nativeStates.at(-1)?.scrolling).toBe(false);
+      expect(nativeDrags.at(-1)?.canceled).toBe(false);
+      document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', buttons: 0, clientX: 40, clientY: 0, timeStamp: 40 }));
+
+      // Real scrollend ends a subsequent scroll cleanly
+      scrollEl.dispatchEvent(new Event('scroll'));
+      expect(nativeStates.at(-1)?.scrolling).toBe(true);
+      scrollEl.dispatchEvent(new Event('scrollend'));
+      expect(nativeStates.at(-1)?.scrolling).toBe(false);
+      expect(nativeStates.at(-1)?.last).toBe(true);
+    } finally {
+      nativeTree.unmount();
+      scrollEl.remove();
+    }
   });
 });

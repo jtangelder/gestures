@@ -476,5 +476,53 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(anchor?.getAttribute('href')).toBe('#top');
     tree.unmount();
   });
+
+  it('re-attaches on signal swap, clears handleRef synchronously on external abort, and skips no-op inline option updates', async () => {
+    const { act } = await import('react');
+    const gestures = [tap()];
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const handleRef = createRef<GestureHandle>();
+    const seen: Array<GestureHandle | null> = [];
+
+    function Host({ signal, tick }: { readonly signal: AbortSignal; readonly tick: number }) {
+      return createElement(GestureSurface, {
+        'data-tick': String(tick),
+        signal,
+        gestures,
+        handleRef: (h) => {
+          handleRef.current = h;
+          seen.push(h);
+        },
+      });
+    }
+
+    const tree = mountReact(createElement(Host, { signal: ac1.signal, tick: 0 }));
+    const h1 = handleRef.current;
+    expect(h1).not.toBeNull();
+    expect(h1?.isDisposed).toBe(false);
+
+    // Inline options object with identical 5 updatable fields must skip handle.update()
+    const updateSpy = vi.spyOn(h1 as GestureHandle, 'update');
+    tree.rerender(createElement(Host, { signal: ac1.signal, tick: 1 }));
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    // Swapping signal must dispose the old handle and re-attach a new handle
+    tree.rerender(createElement(Host, { signal: ac2.signal, tick: 2 }));
+    const h2 = handleRef.current;
+    expect(h1?.isDisposed).toBe(true);
+    expect(h2).not.toBeNull();
+    expect(h2).not.toBe(h1);
+    expect(h2?.isDisposed).toBe(false);
+
+    // Aborting the active signal externally must dispose and clear handleRef synchronously without waiting for a rerender
+    act(() => {
+      ac2.abort();
+    });
+    expect(h2?.isDisposed).toBe(true);
+    expect(handleRef.current).toBeNull();
+    expect(seen.at(-1)).toBeNull();
+    tree.unmount();
+  });
 });
 

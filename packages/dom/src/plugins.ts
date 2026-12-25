@@ -36,7 +36,7 @@ export interface StandardPluginsOptions {
   readonly reducedMotion?: boolean;
   readonly inputGuards?: boolean;
   readonly selectionArbiter?: boolean | SelectionArbiterOptions;
-  readonly viewportStabilizer?: boolean | Omit<ViewportStabilizerOptions, 'signal'>;
+  readonly viewportStabilizer?: boolean | ViewportStabilizerOptions;
   readonly rafSchedule?: boolean;
 }
 

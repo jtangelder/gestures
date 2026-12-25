@@ -56,8 +56,17 @@ function isValidDirectContact(value: unknown): boolean {
   return (
     isFiniteNum(c['epoch']) &&
     isFiniteNum(c['pointerId']) &&
+    typeof c['deviceKind'] === 'string' &&
+    c['deviceKind'].length > 0 &&
+    typeof c['isPrimary'] === 'boolean' &&
     isFiniteNum(c['x']) &&
     isFiniteNum(c['y']) &&
+    isFiniteNum(c['width']) &&
+    isFiniteNum(c['height']) &&
+    isFiniteNum(c['pressure']) &&
+    isFiniteNum(c['button']) &&
+    isFiniteNum(c['buttons']) &&
+    typeof c['isEraser'] === 'boolean' &&
     isFiniteNum(c['timeStamp']) &&
     typeof c['isTrusted'] === 'boolean'
   );

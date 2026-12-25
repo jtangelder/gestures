@@ -15,7 +15,6 @@ export interface ViewportStabilizerOptions {
   /** Minimum viewport shrink in CSS px considered a virtual keyboard (default: 120). */
   readonly keyboardThresholdPx?: number;
   readonly onChange?: (state: ViewportKeyboardState) => void;
-  readonly signal?: AbortSignalLike;
 }
 
 export interface ViewportKeyboardStabilizer {
@@ -40,7 +39,7 @@ const ZOOM_JITTER_EPS_PX = 0.5;
  */
 export function createViewportKeyboardStabilizer(
   win: Window | null | undefined,
-  options: ViewportStabilizerOptions = {},
+  options: ViewportStabilizerOptions & { readonly signal?: AbortSignalLike } = {},
 ): ViewportKeyboardStabilizer {
   const threshold = options.keyboardThresholdPx ?? DEFAULT_KEYBOARD_THRESHOLD_PX;
   const vv = win?.visualViewport ?? null;
@@ -223,7 +222,7 @@ function shiftContacts(contacts: readonly DirectContact[], dx: number, dy: numbe
  * Opt-in AttachPlugin compensating mid-gesture visualViewport/keyboard shifts on direct contact frames
  * and setting `suppressVelocity: true` on shifted frames so velocity estimators never spike.
  */
-export function viewportStabilizerPlugin(options: Omit<ViewportStabilizerOptions, 'signal'> = {}): AttachPlugin {
+export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}): AttachPlugin {
   return tagPlugin('viewport-stabilizer', (ctx) => {
     const win = ctx.target.ownerDocument.defaultView;
     let baseOffsetX = 0;

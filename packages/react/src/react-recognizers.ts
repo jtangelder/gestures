@@ -10,7 +10,7 @@ import {
   type TimerId,
 } from '@gestures/core';
 
-export const DEFAULT_IDLE_MS = 180;
+export const DEFAULT_IDLE_MS = 150;
 
 export interface WheelRecognizerPayload {
   readonly deltaX: number;
@@ -40,6 +40,7 @@ export interface MoveRecognizerPayload {
 
 /** Lightweight recognizer consuming IndirectScrollFrames emitted by trackpadSensor(). */
 export function createWheelRecognizer(opts: {
+  readonly enabled?: boolean;
   readonly acceptMomentum?: boolean;
   readonly idleMs?: number;
   readonly onStart?: (p: WheelRecognizerPayload) => void;
@@ -90,6 +91,7 @@ export function createWheelRecognizer(opts: {
       return cfg as Readonly<Record<string, unknown>>;
     },
     shouldInterceptWheel(frame) {
+      if (cfg.enabled === false) return 'passthrough';
       if (frame.modality !== 'scroll') return 'passthrough';
       if (frame.isMomentum && cfg.acceptMomentum === false) return 'passthrough';
       return 'intercept';
@@ -183,6 +185,7 @@ export function createWheelRecognizer(opts: {
 
 /** Lightweight recognizer consuming DirectContactFrames with `phase: 'hover'` from hoverSensor(). */
 export function createMoveRecognizer(opts: {
+  readonly enabled?: boolean;
   readonly idleMs?: number;
   readonly onStart?: (p: MoveRecognizerPayload) => void;
   readonly onChange?: (p: MoveRecognizerPayload) => void;

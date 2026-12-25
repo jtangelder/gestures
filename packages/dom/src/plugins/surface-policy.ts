@@ -24,6 +24,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     const elState = getElementState(target);
     const direct = trackDirectActivity(ctx);
     let activeMode = SESSION_TOUCH_ACTION_MODES.get(ctx.session) ?? options.touchActionMode ?? ctx.touchActionMode;
+    let syncedMode = activeMode;
     // Claim exclusive touch-action ownership so base attach() never writes inline touch-action alongside this lease
     ctx.claimTouchActionOwnership();
     const lease = applySurfacePolicy(target as StyleableElement, ctx.session.policy, {
@@ -32,6 +33,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     });
     ctx.session.updateOptions({
       onPolicyChange: (policy) => {
+        syncedMode = activeMode;
         lease.update(policy, { touchActionMode: activeMode });
         elState.sync?.forEach((fn) => fn());
       },
@@ -171,7 +173,10 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
         SESSION_TOUCH_ACTION_MODES.set(ctx.session, activeMode);
       }
       nextUpdate(patch);
-      lease.update(ctx.session.policy, { touchActionMode: activeMode });
+      if (activeMode !== syncedMode) {
+        syncedMode = activeMode;
+        lease.update(ctx.session.policy, { touchActionMode: activeMode });
+      }
       syncActiveState();
     };
   });

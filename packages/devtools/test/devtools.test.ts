@@ -713,6 +713,56 @@ describe('@gestures/devtools', () => {
     replayTrace(frames, { dispatch() {} }, setOnlyClock, { flushMs: 250 });
     expect(timestamps).toEqual([100, 150, 400]);
   });
+
+  it('parseTrace rejects direct contacts missing or malforming deviceKind, booleans, or numeric metadata fields', () => {
+    const baseContact = {
+      epoch: 1,
+      pointerId: 1,
+      deviceKind: 'touch',
+      isPrimary: true,
+      x: 10,
+      y: 20,
+      width: 10,
+      height: 10,
+      pressure: 0.5,
+      button: 0,
+      buttons: 1,
+      isEraser: false,
+      timeStamp: 100,
+      isTrusted: true,
+    };
+    const makeLine = (contact: Record<string, unknown>) =>
+      JSON.stringify({
+        v: TRACE_SCHEMA_VERSION,
+        frame: {
+          kind: 'direct',
+          phase: 'down',
+          timeStamp: 100,
+          changed: [contact],
+          active: [contact],
+          coalesced: [],
+          predicted: [],
+          isTrusted: true,
+          modifiers: 0,
+        },
+      });
+
+    expect(parseTrace(makeLine(baseContact), { mode: 'strict' })).toHaveLength(1);
+    const badCases: Array<Record<string, unknown>> = [
+      { ...baseContact, deviceKind: '' },
+      { ...baseContact, deviceKind: 42 },
+      { ...baseContact, isPrimary: 'true' },
+      { ...baseContact, isEraser: 0 },
+      { ...baseContact, width: 'wide' },
+      { ...baseContact, height: null },
+      { ...baseContact, pressure: 'high' },
+      { ...baseContact, button: undefined },
+      { ...baseContact, buttons: '1' },
+    ];
+    for (const bad of badCases) {
+      expect(() => parseTrace(makeLine(bad), { mode: 'strict' })).toThrow(TraceParseError);
+    }
+  });
 });
 
 
