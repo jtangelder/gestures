@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`@gestures/react`**: Split the 1,446-line `use-gesture.ts` monolith into focused internal modules (`react-recognizers.ts`, `config-equal.ts`, `gesture-binding.ts`, and thin hooks in `use-gesture.ts`) and replaced 45 flat per-gesture fields on `ElementGestureBinding` with grouped `StreamTracker` / `HoverTracker` / `ScrollTracker` records (`45 → 14` fields).
+- **`@gestures/recognizers`**: Decomposed monolithic `onFrame`/`onDirect`/`onIndirect` handlers across all 9 recognizers (`swipe`, `pinch`, `tap`, `rotate`, `transform`, `pan`, `hold`, `quickScale`, `edge`) into modality/phase helpers, replaced 8–12 positional payload builder parameter lists with typed options objects, and flattened `palm-guard` pen preemption nesting (`10 → 0` functions with cognitive complexity ≥ 50, `9 → 0` functions with nesting ≥ 4).
+- **`@gestures/dom`**: Flattened `DocumentCoordinator.yieldBoundary()` nesting (`6 → 2`), decomposed `syncPolicyStack()` and converted 10-arg `syncPolicyFlags` to a typed options object, extracted range/wheel/keyboard helpers in `selection.ts`, `trackpad.ts`, `webkit-gesture.ts`, and `a11y.ts` (`0` functions with cognitive complexity ≥ 50 across the entire repository).
+
 ### Performance
 
 - **`@gestures/devtools`**: Fast-pathed clean JSONL trace lines past `JSON.parse`'s prototype-pollution reviver (`-85%` `parseTrace` latency, `-75%` `parseDomTrace` latency) while preserving strict key stripping for `__proto__`, `constructor`, `prototype`, and Unicode escapes.
