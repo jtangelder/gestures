@@ -79,13 +79,16 @@ export function mount(root: HTMLElement): DemoCleanup {
     }
   };
 
+  let activePan = false;
+  let activePinch = false;
+
   const tickPlayback = (now: number) => {
     rafId = 0;
     if (!playing) return;
     const dt = lastTick ? Math.min(0.1, Math.max(0, (now - lastTick) / 1000)) : 0;
     lastTick = now;
-    // Pause clock advancement while the user is actively scrubbing or flinging the timeline.
-    if (timelineMotion.state.phase === 'idle' && dt > 0) {
+    // Pause clock advancement while the user is actively scrubbing, pinching, or flinging the timeline.
+    if (!activePan && !activePinch && timelineMotion.state.phase === 'idle' && dt > 0) {
       const nextSec = timelineMotion.state.x / pxPerSec + dt * speed;
       if (nextSec >= DURATION_S) {
         playing = false;
@@ -176,17 +179,35 @@ export function mount(root: HTMLElement): DemoCleanup {
           axis: 'x',
           // Small Slop so scrubbing responds almost immediately on a thin track.
           slopPx: 2,
+          onStart: () => {
+            activePan = true;
+          },
+          onEnd: () => {
+            activePan = false;
+          },
+          onCancel: () => {
+            activePan = false;
+          },
         }),
         timelineMotion,
       ),
       // Zoom the time scale around the current time: rescale bounds, then re-place the playhead
       // so the same second stays under it.
       pinch({
+        onStart: () => {
+          activePinch = true;
+        },
         onChange: (p) => {
           const curSec = timelineMotion.state.x / pxPerSec;
           pxPerSec = clamp(pxPerSec * p.deltaScale, 2, 20);
           timelineMotion.updateOptions({ bounds: { x: [0, DURATION_S * pxPerSec] } });
           timelineMotion.jumpTo({ x: curSec * pxPerSec });
+        },
+        onEnd: () => {
+          activePinch = false;
+        },
+        onCancel: () => {
+          activePinch = false;
         },
       }),
     ),

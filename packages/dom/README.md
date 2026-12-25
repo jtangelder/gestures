@@ -44,7 +44,7 @@ attachSurface(el, {
 
 `quickScale()` and `sequence()` also preserve scrolling automatically even under default `touchActionMode: 'auto'`:
 - `quickScale()` emits `touch-action: manipulation` while idle, narrows to `none` right after Tap #1 lifts for the `maxIntervalMs` (default `300 ms` on touch; `400 ms` pen / `500 ms` mouse) Tap #2 window, and relaxes immediately on timeout or Tap #2 release.
-- `sequence()` (such as `sequence(hold(), pan())` or `sequence(tap(), pan())`) merges only unlocked steps into `touch-action`, keeping scrolling unlocked until the preceding step activates and keeping `touchmove` prevention active-only (`surfacePolicyPlugin()` also registers element-scoped `touchstart`/`touchend` for touch-guard tracking) so same-touch `hold -> pan` handoffs never lose the touch to scrolling.
+- `sequence()` (such as `sequence(hold(), pan())` or `sequence(tap(), pan())`) merges only unlocked steps into `touch-action`, keeping scrolling unlocked until the preceding step activates and keeping `touchmove` prevention active-only for deferred `sequence()` steps (`surfacePolicyPlugin()` also registers element-scoped `touchstart`/`touchend`/`touchcancel` for touch-guard tracking) so same-touch `hold -> pan` handoffs never lose the touch to scrolling.
 
 ## Links
 

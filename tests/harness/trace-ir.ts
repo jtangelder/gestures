@@ -274,6 +274,15 @@ export function compileToCdpSteps(
       case 'up': {
         const liftedTouch = activeTouches.get(action.id);
         if (liftedTouch) {
+          if (action.x !== undefined && action.y !== undefined) {
+            const pt = toViewport(action.x, action.y);
+            if (pt.x !== liftedTouch.x || pt.y !== liftedTouch.y) {
+              liftedTouch.x = pt.x;
+              liftedTouch.y = pt.y;
+              coalescedTouchMoveIds.clear();
+              steps.push({ type: 'touchMove', points: snapshotTouches() });
+            }
+          }
           activeTouches.delete(action.id);
           touchSlotByActionId.delete(action.id);
           // Chromium CDP touchEnd takes the released touch point(s), or [] when releasing the final active touch

@@ -569,8 +569,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         fuzzOptions(runs, { cdp: true, seedOffset: 101 }),
       );
     } finally {
-      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
-      await cdp.detach();
+      await page.evaluate(() => (window as unknown as { __STAGE?: { dispose(): void } }).__STAGE?.dispose()).catch(() => {});
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -643,8 +643,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
       expect(sentinel.events.some((e) => e.kind === 'pan' && e.state === 'began')).toBe(true);
       expect(sentinel.events.some((e) => e.kind === 'pan' && e.state === 'ended')).toBe(true);
     } finally {
-      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
-      await cdp.detach();
+      await page.evaluate(() => (window as unknown as { __STAGE?: { dispose(): void } }).__STAGE?.dispose()).catch(() => {});
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -727,8 +727,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         fuzzOptions(runs, { cdp: true, seedOffset: 103 }),
       );
     } finally {
-      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
-      await cdp.detach();
+      await page.evaluate(() => (window as unknown as { __STAGE?: { dispose(): void } }).__STAGE?.dispose()).catch(() => {});
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -776,8 +776,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         fuzzOptions(runs, { cdp: true, seedOffset: 104 }),
       );
     } finally {
-      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
-      await cdp.detach();
+      await page.evaluate(() => (window as unknown as { __STAGE?: { dispose(): void } }).__STAGE?.dispose()).catch(() => {});
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -911,8 +911,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
       );
       expect(pageErrors).toEqual([]);
     } finally {
-      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
-      await cdp.detach();
+      await page.evaluate(() => (window as unknown as { __STAGE?: { dispose(): void } }).__STAGE?.dispose()).catch(() => {});
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -1061,8 +1061,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         fuzzOptions(runs, { cdp: true, seedOffset: 106 }),
       );
     } finally {
-      await page.evaluate(() => (window as unknown as { __STAGE: { dispose(): void } }).__STAGE.dispose());
-      await cdp.detach();
+      await page.evaluate(() => (window as unknown as { __STAGE?: { dispose(): void } }).__STAGE?.dispose()).catch(() => {});
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -1095,16 +1095,19 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
       const childEl = document.getElementById('child');
       if (!parentEl || !childEl) throw new Error('missing nested test elements');
       const log: Array<{ owner: 'parent' | 'child'; kind: string; state: string }> = [];
-      let pendingChildDowns = 0;
+      const pendingChildDowns = new Set<Event>();
 
-      // Verify zero stopPropagation() on pointerdown bubbling from child to parent
-      // Check in collect() rather than queueMicrotask() because WebIDL invokes a microtask
-      // checkpoint after each individual event listener returns before bubbling to parent.
-      childEl.addEventListener('pointerdown', () => {
-        pendingChildDowns++;
-      });
-      parentEl.addEventListener('pointerdown', () => {
-        if (pendingChildDowns > 0) pendingChildDowns--;
+      // Verify zero stopPropagation() on pointerdown traveling from child to parent bubble phase:
+      // capture on parent records exact Event instances targeting childEl; bubble on parent clears them.
+      parentEl.addEventListener(
+        'pointerdown',
+        (ev) => {
+          if (childEl.contains(ev.target as Node)) pendingChildDowns.add(ev);
+        },
+        { capture: true },
+      );
+      parentEl.addEventListener('pointerdown', (ev) => {
+        pendingChildDowns.delete(ev);
       });
 
       const parentHandle = dom.attachSurface(parentEl, {
@@ -1121,7 +1124,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           if (parentHandle.session.isActive) parentHandle.session.cancelAll('reconfigured');
           if (childHandle.session.isActive) childHandle.session.cancelAll('reconfigured');
           log.length = 0;
-          pendingChildDowns = 0;
+          pendingChildDowns.clear();
         },
         async collect() {
           const deadline = performance.now() + 300;
@@ -1132,7 +1135,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             log: log.slice(),
             parentActive: parentHandle.session.isActive,
             childActive: childHandle.session.isActive,
-            stopPropViolations: pendingChildDowns,
+            stopPropViolations: pendingChildDowns.size,
           };
         },
         dispose() {
@@ -1230,8 +1233,8 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         fuzzOptions(runs, { cdp: true, seedOffset: 107 }),
       );
     } finally {
-      await page.evaluate(() => (window as unknown as { __NESTED?: { dispose(): void } }).__NESTED?.dispose());
-      await cdp.detach();
+      await page.evaluate(() => (window as unknown as { __NESTED?: { dispose(): void } }).__NESTED?.dispose()).catch(() => {});
+      await cdp.detach().catch(() => {});
     }
   });
 });

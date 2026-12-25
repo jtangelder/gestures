@@ -72,6 +72,7 @@ export class HarnessServer {
   #activePollRes: ServerResponse | null = null;
   #activePollTimer: ReturnType<typeof setTimeout> | null = null;
   #clientConnected = false;
+  #closed = false;
   #clientWaiters: Array<{ resolve: () => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }> = [];
 
   private constructor(server: Server, host: string, port: number, bundleJs: string) {
@@ -105,18 +106,8 @@ export class HarnessServer {
     });
     const bundleJs = result.outputFiles[0]?.text ?? '';
 
-    const server = createServer();
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(port, host, () => {
-        server.off('error', reject);
-        resolve();
-      });
-    });
-
-    const addr = server.address() as AddressInfo;
-    const instance = new HarnessServer(server, host, addr.port, bundleJs);
-    server.on('request', (req, res) => {
+    let instance!: HarnessServer;
+    const server = createServer((req, res) => {
       void instance.#handleRequest(req, res).catch((err: unknown) => {
         if (!res.headersSent) {
           res.writeHead(err instanceof PayloadTooLargeError ? 413 : 500, { 'content-type': 'text/plain; charset=utf-8' });
@@ -124,6 +115,15 @@ export class HarnessServer {
         if (!res.writableEnded) {
           res.end(err instanceof PayloadTooLargeError ? 'Payload Too Large' : 'Internal Server Error');
         }
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, host, () => {
+        server.off('error', reject);
+        const addr = server.address() as AddressInfo;
+        instance = new HarnessServer(server, host, addr.port, bundleJs);
+        resolve();
       });
     });
     return instance;
@@ -289,6 +289,7 @@ export class HarnessServer {
   }
 
   async waitForClient(timeoutMs = 30_000): Promise<void> {
+    if (this.#closed) throw new Error('HarnessServer closed');
     if (this.#clientConnected) return;
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -300,6 +301,7 @@ export class HarnessServer {
   }
 
   async call<K extends RpcOp>(op: K, params: RpcRequestMap[K], timeoutMs = 15_000): Promise<RpcResponseMap[K]> {
+    if (this.#closed) throw new Error('HarnessServer closed');
     const id = this.#nextRpcId++;
     const envelope: RpcEnvelope<K> = { id, op, params };
     return new Promise<RpcResponseMap[K]>((resolve, reject) => {
@@ -319,6 +321,9 @@ export class HarnessServer {
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
+    this.#clientConnected = false;
+    this.#commandQueue = [];
     this.#endActivePoll();
     for (const pending of this.#pendingRpcs.values()) {
       clearTimeout(pending.timer);

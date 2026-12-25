@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { buildDemos } from '../demos/build.mjs';
 
 const distDir = resolve(process.cwd(), 'tests/demos/dist');
@@ -30,7 +30,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
         return;
       }
       const file = resolve(distDir, path === '/' ? 'index.html' : path.slice(1));
-      if (file !== distDir && !file.startsWith(distDir + '/')) {
+      if (!file.startsWith(distDir + sep)) {
         res.writeHead(403).end('Forbidden');
         return;
       }

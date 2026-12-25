@@ -292,7 +292,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   // Verify generated TypeDoc reference loads over HTTP (matching GitHub Pages) with zero console errors
   const { createServer } = await import('node:http');
   const { readFile } = await import('node:fs/promises');
-  const { extname, join } = await import('node:path');
+  const { extname, join, sep } = await import('node:path');
   const mime: Record<string, string> = {
     '.html': 'text/html; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
@@ -308,7 +308,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
       return;
     }
     const resolved = join(siteDir, reqPath === '/' ? 'index.html' : reqPath);
-    if (!resolved.startsWith(siteDir + '/') && resolved !== siteDir) {
+    if (!resolved.startsWith(siteDir + sep)) {
       res.writeHead(403);
       res.end();
       return;

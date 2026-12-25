@@ -147,7 +147,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
         expect(log, `variant=${variant}`).toContain('pan:ended');
       }
     } finally {
-      await cdp.detach();
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -219,7 +219,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       expect(y1).toBeGreaterThan(y0 + 15);
       expect(await page.evaluate(() => (window as unknown as { __log: string[] }).__log)).toEqual([]);
     } finally {
-      await cdp.detach();
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -348,15 +348,17 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
         await runCdpTrace(cdp, page, '#cancel-box', dragActions([40, 120], [200, 120], 'touch', 20), { settleMs: 30 });
         visLog = await page.evaluate(() => (window as unknown as { __log: string[] }).__log.slice());
       } finally {
-        await page.evaluate(() => {
-          (window as unknown as { __visRestored?: () => void }).__visRestored?.();
-        });
+        await page
+          .evaluate(() => {
+            (window as unknown as { __visRestored?: () => void }).__visRestored?.();
+          })
+          .catch(() => {});
       }
       expect(visLog).toContain('pan:began');
       expect(visLog).toContain('pan:cancelled');
       expect(visLog).not.toContain('pan:ended');
 
-      // 3. Mid-drag element detachment + re-attach recovery + hidden visibilitychange
+      // 3. Mid-drag element detachment + re-attach recovery
       await page.evaluate(() => {
         const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
@@ -503,7 +505,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       const pinchEnd = wlog.find((e) => e.kind === 'pinch' && e.state === 'ended');
       expect(pinchEnd?.scale).toBeGreaterThan(1.4);
     } finally {
-      await cdp.detach();
+      await cdp.detach().catch(() => {});
     }
   });
 
@@ -536,7 +538,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     const cdp = await page.context().newCDPSession(page);
     try {
       await enableCdpTouch(cdp, 5);
-      // 1. Touch tap + 2-finger touch pan with staggered auto-release
+      // 1. Touch tap
       await runCdpTrace(cdp, page, '#hybrid', [
         { kind: 'down', id: 1, x: 90, y: 110, pointerType: 'touch' },
         { kind: 'wait', ms: 20 },
@@ -558,7 +560,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       expect(log.some((e) => e.kind === 'tap' && e.state === 'ended' && e.deviceKind === 'mouse')).toBe(true);
       expect(log.some((e) => e.kind === 'pan' && e.state === 'ended' && e.deviceKind === 'mouse')).toBe(true);
     } finally {
-      await cdp.detach();
+      await cdp.detach().catch(() => {});
     }
   });
 

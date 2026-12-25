@@ -18,9 +18,6 @@ export const arbBoundaryWaitMs: fc.Arbitrary<number> = fc.oneof(
   { weight: 2, arbitrary: fc.integer({ min: 0, max: 420 }) },
 );
 
-export const arbSwipeDirection: fc.Arbitrary<SwipeDirection> = fc.constantFrom('left', 'right', 'up', 'down');
-export const arbPanAxis: fc.Arbitrary<PanAxis> = fc.constantFrom('x', 'y', 'both', 'lock');
-
 export interface ChaoticTraceOptions {
   readonly maxPointers?: number;
   readonly minSteps?: number;

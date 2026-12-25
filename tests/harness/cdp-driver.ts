@@ -95,8 +95,9 @@ export async function executeCdpSteps(
           break;
         case 'touchStart':
         case 'touchMove':
-        case 'touchEnd':
-          touchActive = step.type !== 'touchEnd' || step.points.length > 0;
+        case 'touchEnd': {
+          const nextTouchActive = step.type !== 'touchEnd' || step.points.length > 0;
+          if (nextTouchActive) touchActive = true;
           await cdp.send('Input.dispatchTouchEvent', {
             type: step.type,
             ...tsField,
@@ -109,10 +110,12 @@ export async function executeCdpSteps(
               force: p.force ?? 0.5,
             })),
           });
+          if (!nextTouchActive) touchActive = false;
           break;
+        }
         case 'touchCancel':
-          touchActive = false;
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', ...tsField, touchPoints: [] });
+          touchActive = false;
           break;
         case 'mouseMove':
         case 'mouseDown':
@@ -134,7 +137,6 @@ export async function executeCdpSteps(
                     : 'none'
               : step.button;
           if (step.type === 'mouseDown') activeMouse = { x: step.x, y: step.y, button };
-          else if (step.type === 'mouseUp') activeMouse = null;
           else if (activeMouse) {
             activeMouse.x = step.x;
             activeMouse.y = step.y;
@@ -149,6 +151,7 @@ export async function executeCdpSteps(
             clickCount: step.type === 'mouseMove' ? 0 : 1,
             pointerType: 'mouse',
           });
+          if (step.type === 'mouseUp') activeMouse = null;
           break;
         }
         case 'penMove':
@@ -171,7 +174,6 @@ export async function executeCdpSteps(
                     : 'none'
               : step.button;
           if (step.type === 'penDown') activePen = { x: step.x, y: step.y, button };
-          else if (step.type === 'penUp') activePen = null;
           else if (activePen) {
             activePen.x = step.x;
             activePen.y = step.y;
@@ -189,6 +191,7 @@ export async function executeCdpSteps(
             tiltX: 12,
             tiltY: -8,
           });
+          if (step.type === 'penUp') activePen = null;
           break;
         }
         case 'mouseWheel':

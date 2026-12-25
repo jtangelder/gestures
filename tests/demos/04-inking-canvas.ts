@@ -184,6 +184,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       }
       activeStroke = [];
       drawing = false;
+      drawingEpoch = null;
       lastPt = null;
       redraw();
       sync();
@@ -195,6 +196,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       activeStroke = [];
     } else if (drawing) {
       strokes = Math.max(0, strokes - 1);
+      drawing = false;
+      drawingEpoch = null;
+      lastPt = null;
+      sync();
+      return;
     }
     drawing = false;
     drawingEpoch = null;
