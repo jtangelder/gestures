@@ -134,6 +134,7 @@ export class GestureSession {
   #simultaneousWith: readonly ReadonlySet<number>[] = [];
   #blockedBy: readonly ReadonlySet<number>[] = [];
   #sequencePredecessors: readonly ReadonlySet<number>[] = [];
+  #hasSequence = false;
   #contexts: RecognizerContext[] = [];
   #leafMinContacts: number[] = [];
 
@@ -313,13 +314,13 @@ export class GestureSession {
 
     // Reset finished slots on a fresh stroke, or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry
     // (e.g. 2F pinch/rotate -> 1F pan -> 2F pinch/rotate without lifting all contacts).
-    const resetAllDone = !this.#hasLive() && (!phase || freshDirect || phase === 'start');
+    const resetAllDone = (!phase || freshDirect || phase === 'start') && !this.#hasLive();
     if (resetAllDone || (isDirect && phase === 'down')) {
       this.#resetEligibleDoneSlots(resetAllDone, contactCount);
     }
 
     const generation = this.#generation;
-    const unlockedBefore = this.#unlocked.slice();
+    const unlockedBefore = this.#hasSequence ? this.#unlocked.slice() : this.#unlocked;
     const prevStates = isSemantic ? this.#states.slice() : null;
     const frameCancelReason = isDirect ? frame.cancelReason : undefined;
     const prevSemantic = this.#semanticDispatch;
@@ -628,6 +629,7 @@ export class GestureSession {
     this.#simultaneousWith = plan.simultaneousWith;
     this.#blockedBy = plan.blockedBy;
     this.#sequencePredecessors = plan.sequencePredecessors;
+    this.#hasSequence = plan.sequencePredecessors.some((preds) => preds.size > 0);
     if (!preserveLeaves) {
       const prevLeaves = this.#leaves;
       this.#generation++;
@@ -815,6 +817,11 @@ export class GestureSession {
       }
 
       const queued = this.#deferredQueues[slot];
+      if (!queued && isLive(prevState)) {
+        this.#commit(slot, nextState, payload, timeStamp, isTrusted);
+        return;
+      }
+
       const event: QueuedEvent = [nextState, payload, timeStamp, isTrusted];
       if (queued) {
         queued[queued.length < MAX_DEFERRED_EVENTS || nextState === 'ended' ? queued.length : queued.length - 1] = event;

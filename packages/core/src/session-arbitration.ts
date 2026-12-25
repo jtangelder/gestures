@@ -18,7 +18,12 @@ export const isTerminal = (state: RecognizerState | undefined): state is 'failed
 export const isDone = (state: RecognizerState | undefined): boolean => state === 'ended' || isTerminal(state);
 export const hasEnded = (queue: readonly QueuedEvent[] | undefined): boolean => Boolean(queue?.some((ev) => ev[0] === 'ended'));
 
-export const allTrusted = (list: readonly DirectContact[]): boolean => list.every((c) => c.isTrusted);
+export function allTrusted(list: readonly DirectContact[]): boolean {
+  for (let i = 0; i < list.length; i++) {
+    if (!(list[i] as DirectContact).isTrusted) return false;
+  }
+  return true;
+}
 
 export function sameAdjacency(a: readonly ReadonlySet<number>[], b: readonly ReadonlySet<number>[]): boolean {
   return a.every((set, i) => {
