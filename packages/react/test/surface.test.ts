@@ -193,4 +193,48 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(handleHistory[1]).toBeNull();
     expect(onRefCleanup).toHaveBeenCalledTimes(1);
   });
+
+  it('syncs swapped or conditionally attached forwarded ref on <GestureSurface> and resets touchActionMode on clear (R10, R12)', () => {
+    const refA = createRef<HTMLDivElement>();
+    const refB = createRef<HTMLDivElement>();
+    const handleCbs: Array<GestureHandle | null> = [];
+    const handleObjRef = createRef<GestureHandle>();
+
+    function Host({
+      targetRef,
+      hRef,
+      mode,
+    }: {
+      readonly targetRef?: typeof refA;
+      readonly hRef?: typeof handleObjRef | ((h: GestureHandle | null) => void);
+      readonly mode?: 'manual' | 'auto';
+    }) {
+      return createElement(GestureSurface, {
+        ref: targetRef,
+        handleRef: hRef,
+        gestures: [pan({ axis: 'x' })],
+        ...(mode !== undefined ? { touchActionMode: mode } : {}),
+      });
+    }
+
+    const tree = mountReact(createElement(Host, { targetRef: refA, hRef: handleObjRef, mode: 'manual' }));
+    const node = refA.current;
+    expect(node).toBeInstanceOf(HTMLDivElement);
+    if (!node) throw new Error('expected mounted div');
+    expect(node.style.getPropertyValue('touch-action')).toBe('');
+    expect(handleObjRef.current).not.toBeNull();
+
+    // Swap forwarded ref from refA -> refB, handleRef from RefObject -> callback, and clear touchActionMode ('manual' -> undefined)
+    tree.rerender(createElement(Host, { targetRef: refB, hRef: (h) => handleCbs.push(h) }));
+    expect(refA.current).toBeNull();
+    expect(refB.current).toBe(node);
+    expect(handleObjRef.current).toBeNull();
+    expect(handleCbs).toHaveLength(1);
+    expect(handleCbs[0]).not.toBeNull();
+    expect(node.style.getPropertyValue('touch-action')).toBe('pan-y');
+
+    tree.unmount();
+    expect(refB.current).toBeNull();
+    expect(handleCbs[handleCbs.length - 1]).toBeNull();
+  });
 });

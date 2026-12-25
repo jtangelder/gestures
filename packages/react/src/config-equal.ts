@@ -12,7 +12,9 @@ function isPlainObject(value: object): boolean {
   return proto === Object.prototype || proto === null;
 }
 
-export function shallowEqual(a: unknown, b: unknown, depth = 0): boolean {
+const EMIT_ONLY_KEYS = new Set(['from', 'bounds', 'scaleBounds']);
+
+function shallowEqual(a: unknown, b: unknown, depth = 0, ignoreTopKeys?: ReadonlySet<string>): boolean {
   if (Object.is(a, b)) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -28,13 +30,20 @@ export function shallowEqual(a: unknown, b: unknown, depth = 0): boolean {
   const recB = b as Record<string, unknown>;
   const keysA = Object.keys(recA);
   const keysB = Object.keys(recB);
-  if (keysA.length !== keysB.length) return false;
+  const filter = depth === 0 ? ignoreTopKeys : undefined;
+  let countA = 0;
   for (let i = 0; i < keysA.length; i++) {
     const key = keysA[i] as string;
+    if (filter?.has(key)) continue;
+    countA++;
     if (!Object.prototype.hasOwnProperty.call(recB, key)) return false;
     if (!shallowEqual(recA[key], recB[key], depth + 1)) return false;
   }
-  return true;
+  let countB = 0;
+  for (let i = 0; i < keysB.length; i++) {
+    if (!filter?.has(keysB[i] as string)) countB++;
+  }
+  return countA === countB;
 }
 
 export function surfaceHandlerMask(h: UseGestureHandlers): number {
@@ -57,10 +66,10 @@ export function surfaceConfigEqual(a: UseGestureConfig, b: UseGestureConfig): bo
   return (
     a.touchActionMode === b.touchActionMode &&
     a.projector === b.projector &&
-    shallowEqual(a.drag, b.drag) &&
-    shallowEqual(a.pinch, b.pinch) &&
-    shallowEqual(a.wheel, b.wheel) &&
-    shallowEqual(a.move, b.move) &&
+    shallowEqual(a.drag, b.drag, 0, EMIT_ONLY_KEYS) &&
+    shallowEqual(a.pinch, b.pinch, 0, EMIT_ONLY_KEYS) &&
+    shallowEqual(a.wheel, b.wheel, 0, EMIT_ONLY_KEYS) &&
+    shallowEqual(a.move, b.move, 0, EMIT_ONLY_KEYS) &&
     shallowEqual(a.rotate, b.rotate) &&
     shallowEqual(a.tap, b.tap) &&
     shallowEqual(a.hold, b.hold) &&

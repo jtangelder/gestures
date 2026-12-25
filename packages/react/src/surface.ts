@@ -71,7 +71,7 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
       if (existing && !existing.isDisposed && attachedElRef.current === el) {
         existing.update({
           gestures: opts.gestures,
-          ...(opts.touchActionMode !== undefined ? { touchActionMode: opts.touchActionMode } : {}),
+          touchActionMode: opts.touchActionMode ?? 'auto',
           projector: opts.projector,
           onEmit: opts.onEmit,
           onFrame: opts.onFrame,

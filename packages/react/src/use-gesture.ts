@@ -52,7 +52,27 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
   // Key live bindings by DOM Element identity so keyed list reorders preserve offsets & active gestures
   const bindingsByElRef = useRef<Map<Element, ElementGestureBinding>>(new Map());
   const pendingDetachRef = useRef<Set<Element>>(new Set());
+  const detachFlushScheduledRef = useRef(false);
   const targetBindingRef = useRef<ElementGestureBinding | null>(null);
+
+  const flushPendingDetaches = useCallback(() => {
+    detachFlushScheduledRef.current = false;
+    if (pendingDetachRef.current.size === 0) return;
+    for (const detachedEl of pendingDetachRef.current) {
+      const binding = bindingsByElRef.current.get(detachedEl);
+      if (binding) {
+        binding.dispose();
+        bindingsByElRef.current.delete(detachedEl);
+      }
+    }
+    pendingDetachRef.current.clear();
+  }, []);
+
+  const scheduleDetachFlush = useCallback(() => {
+    if (detachFlushScheduledRef.current) return;
+    detachFlushScheduledRef.current = true;
+    queueMicrotask(flushPendingDetaches);
+  }, [flushPendingDetaches]);
 
   const attachElement = useCallback((el: Element, args: readonly unknown[]) => {
     pendingDetachRef.current.delete(el);
@@ -78,6 +98,7 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
     }
     bindingsByElRef.current.clear();
     pendingDetachRef.current.clear();
+    detachFlushScheduledRef.current = false;
   }, []);
 
   const disposeAll = useCallback(() => {
@@ -86,11 +107,24 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
       targetBindingRef.current.dispose();
       targetBindingRef.current = null;
     }
+    for (const slot of slotsRef.current) {
+      slot.element = null;
+      slot.args = EMPTY_ARGS;
+    }
   }, [disposeRefBindings]);
 
   // Sync updated handlers/config/args on every commit without detaching live listeners or losing offsets.
   useEffect(() => {
     const snap = snapshotRef.current;
+    const activeSlotCount = renderSlotIdxRef.current;
+    for (let i = activeSlotCount; i < slotsRef.current.length; i++) {
+      const staleSlot = slotsRef.current[i];
+      if (staleSlot) staleSlot.args = EMPTY_ARGS;
+    }
+    while (slotsRef.current.length > activeSlotCount && slotsRef.current[slotsRef.current.length - 1]?.element === null) {
+      slotsRef.current.pop();
+    }
+
     if (snap.config.target !== undefined) {
       // Entering target mode: dispose any ref-mode bindings so no stale listeners leak
       disposeRefBindings();
@@ -116,14 +150,7 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
     }
 
     // Dispose elements whose refs detached and did NOT re-attach to another slot during this commit
-    for (const detachedEl of pendingDetachRef.current) {
-      const binding = bindingsByElRef.current.get(detachedEl);
-      if (binding) {
-        binding.dispose();
-        bindingsByElRef.current.delete(detachedEl);
-      }
-    }
-    pendingDetachRef.current.clear();
+    flushPendingDetaches();
 
     for (const slot of slotsRef.current) {
       if (slot.element) attachElement(slot.element, slot.args);
@@ -146,6 +173,7 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
             created.element = node;
             if (prevEl && prevEl !== node) {
               pendingDetachRef.current.add(prevEl);
+              scheduleDetachFlush();
             }
             if (node && snapshotRef.current.config.target === undefined) {
               attachElement(node, created.args);
@@ -156,14 +184,10 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
         slot = created;
       } else {
         slot.args = args;
-        if (slot.element) {
-          const existing = bindingsByElRef.current.get(slot.element);
-          if (existing) existing.args = args;
-        }
       }
       return { ref: slot.ref };
     },
-    [attachElement],
+    [attachElement, scheduleDetachFlush],
   );
 
   return bind;

@@ -233,8 +233,15 @@ export class ElementGestureBinding {
       }
       const gestureTree = this.#buildGestureTree();
       if (gestureTree) {
+        const wheelIdleMs = config.wheel?.idleMs;
+        const userTrackpad = config.sensorOptions?.trackpad;
+        const mergedTrackpad =
+          wheelIdleMs !== undefined && userTrackpad !== false
+            ? { idleTimeoutMs: wheelIdleMs, ...(typeof userTrackpad === 'object' ? userTrackpad : {}) }
+            : userTrackpad;
         const sensorOptions: StandardSensorsOptions = {
           ...config.sensorOptions,
+          ...(mergedTrackpad !== undefined ? { trackpad: mergedTrackpad } : {}),
           ...(hasMove ? { hover: config.sensorOptions?.hover ?? true } : {}),
         };
         this.#hasHoverSensor = Boolean(sensorOptions.hover);
@@ -253,7 +260,7 @@ export class ElementGestureBinding {
       if (gestureTree) {
         this.#handle.update({
           gestures: gestureTree,
-          ...(config.touchActionMode !== undefined ? { touchActionMode: config.touchActionMode } : {}),
+          touchActionMode: config.touchActionMode ?? 'auto',
           projector: config.projector,
         });
       }
@@ -455,6 +462,40 @@ export class ElementGestureBinding {
 
   #emitDrag(p: PanPayload, phase: StreamPhase): void {
     const dragCfg = this.#snapshot.config.drag;
+    const h = this.#snapshot.handlers;
+    if (p.modality === 'semantic') {
+      const base = resolveFrom(dragCfg?.from, this.#drag.offset);
+      const offset = clampVector(base[0] + p.deltaX, base[1] + p.deltaY, dragCfg?.bounds);
+      this.#drag.base = offset;
+      this.#drag.offset = offset;
+      this.#drag.initial = [p.x, p.y];
+      this.#drag.startTime = p.timeStamp;
+      this.#drag.memo = undefined;
+      this.#drag.firstPending = false;
+      this.#drag.lastPayload = null;
+      const state: DragState = {
+        ...this.#commonState(p.timeStamp, p.timeStamp, p.modifiers, undefined, {
+          active: false,
+          first: true,
+          last: true,
+          canceled: false,
+        }),
+        xy: [p.x, p.y],
+        initial: [p.x, p.y],
+        delta: [p.deltaX, p.deltaY],
+        movement: [p.deltaX, p.deltaY],
+        offset,
+        velocity: [0, 0],
+        direction: [sign(p.deltaX), sign(p.deltaY)],
+        distance: [Math.abs(p.deltaX), Math.abs(p.deltaY)],
+        down: false,
+        pointers: p.pointers,
+        payload: p,
+      };
+      h.onDrag?.(state);
+      return;
+    }
+
     const isStart = phase === 'start';
     const isEnd = phase === 'end';
 
@@ -490,7 +531,6 @@ export class ElementGestureBinding {
       payload: p,
     };
 
-    const h = this.#snapshot.handlers;
     this.#dispatchStream(this.#drag, p, phase, state, {
       onStart: h.onDragStart,
       onChange: h.onDrag,
@@ -526,6 +566,40 @@ export class ElementGestureBinding {
 
   #emitPinch(p: PinchPayload, phase: StreamPhase): void {
     const pinchCfg = this.#snapshot.config.pinch;
+    const h = this.#snapshot.handlers;
+    if (p.modality === 'semantic') {
+      const base = resolveFrom(pinchCfg?.from, this.#pinch.offset);
+      const nextScale = clamp(base[0] * p.deltaScale, pinchCfg?.scaleBounds?.min, pinchCfg?.scaleBounds?.max);
+      const offset: Vector2 = [nextScale, 0];
+      this.#pinch.base = offset;
+      this.#pinch.offset = offset;
+      this.#pinch.startTime = p.timeStamp;
+      this.#pinch.memo = undefined;
+      this.#pinch.firstPending = false;
+      this.#pinch.lastPayload = null;
+      const state: PinchState = {
+        ...this.#commonState(p.timeStamp, p.timeStamp, p.modifiers, undefined, {
+          active: false,
+          first: true,
+          last: true,
+          canceled: false,
+        }),
+        scale: p.scale,
+        deltaScale: p.deltaScale,
+        span: p.span,
+        origin: [p.focalX, p.focalY],
+        da: [p.span, 0],
+        delta: [p.deltaScale, 0],
+        movement: [p.deltaScale, 0],
+        offset,
+        pinching: false,
+        pointers: p.pointers,
+        payload: p,
+      };
+      h.onPinch?.(state);
+      return;
+    }
+
     const isStart = phase === 'start';
     const isEnd = phase === 'end';
 
@@ -561,7 +635,6 @@ export class ElementGestureBinding {
       payload: p,
     };
 
-    const h = this.#snapshot.handlers;
     this.#dispatchStream(this.#pinch, p, phase, state, {
       onStart: h.onPinchStart,
       onChange: h.onPinch,

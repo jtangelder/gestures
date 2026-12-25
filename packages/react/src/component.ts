@@ -6,6 +6,7 @@ import {
   useRef,
   type ComponentPropsWithoutRef,
   type ElementType,
+  type ForwardedRef,
   type MutableRefObject,
   type ReactElement,
   type ReactNode,
@@ -99,7 +100,12 @@ export const GestureSurface = forwardRef<Element, GestureSurfaceProps<keyof HTML
         assignRef(externalHandleRef, currentHandle);
       } else if (prev.ref !== externalHandleRef) {
         if (typeof prev.ref !== 'function' && prev.ref && prev.handle !== null) assignRef(prev.ref, null);
-        if (typeof externalHandleRef !== 'function' && currentHandle !== null) assignRef(externalHandleRef, currentHandle);
+        if (
+          currentHandle !== null &&
+          (typeof externalHandleRef !== 'function' || typeof prev.ref !== 'function')
+        ) {
+          assignRef(externalHandleRef, currentHandle);
+        }
         syncedHandleRef.current = { ref: externalHandleRef, handle: currentHandle };
       }
     });
@@ -116,30 +122,68 @@ export const GestureSurface = forwardRef<Element, GestureSurfaceProps<keyof HTML
       [],
     );
 
+    const mountedNodeRef = useRef<Element | null>(null);
+    const syncedForwardedRef = useRef<{
+      ref: ForwardedRef<Element>;
+      node: Element | null;
+      cleanup: (() => void) | null;
+    }>({ ref: null, node: null, cleanup: null });
     const forwardedRefRef = useRef(forwardedRef);
     forwardedRefRef.current = forwardedRef;
-    const forwardedCleanupRef = useRef<(() => void) | null>(null);
+
+    const detachForwarded = () => {
+      const prev = syncedForwardedRef.current;
+      if (prev.cleanup) {
+        const fn = prev.cleanup;
+        syncedForwardedRef.current = { ref: null, node: null, cleanup: null };
+        fn();
+      } else if (prev.ref && prev.node !== null) {
+        const prevRef = prev.ref;
+        syncedForwardedRef.current = { ref: null, node: null, cleanup: null };
+        assignRef(prevRef, null);
+      }
+    };
+
+    const attachForwarded = (ref: ForwardedRef<Element>, node: Element) => {
+      const cleanup = assignRef(ref, node);
+      syncedForwardedRef.current = {
+        ref,
+        node,
+        cleanup: typeof cleanup === 'function' ? cleanup : null,
+      };
+    };
+
+    // Sync swapped or conditionally attached forwardedRef without re-triggering surfaceRef
+    useEffect(() => {
+      const node = mountedNodeRef.current;
+      if (!node) return;
+      const prev = syncedForwardedRef.current;
+      if (prev.ref === forwardedRef) return;
+      // Preserve inline callback-ref stability when both previous and next refs are functions
+      if (typeof prev.ref === 'function' && typeof forwardedRef === 'function') {
+        syncedForwardedRef.current = { ...prev, ref: forwardedRef };
+        return;
+      }
+      detachForwarded();
+      if (forwardedRef) attachForwarded(forwardedRef, node);
+    });
 
     const mergedRef = useCallback(
       (node: Element | null) => {
-        const curForwarded = forwardedRefRef.current;
+        mountedNodeRef.current = node;
         if (node === null) {
           surfaceRef(null);
-          const cleanup = forwardedCleanupRef.current;
-          forwardedCleanupRef.current = null;
-          if (cleanup) cleanup();
-          else assignRef(curForwarded, null);
+          detachForwarded();
           return;
         }
         surfaceRef(node);
-        const cleanup = assignRef(curForwarded, node);
-        if (typeof cleanup === 'function') {
-          forwardedCleanupRef.current = cleanup;
+        const curForwarded = forwardedRefRef.current;
+        if (curForwarded) attachForwarded(curForwarded, node);
+        if (syncedForwardedRef.current.cleanup) {
           return () => {
+            mountedNodeRef.current = null;
             surfaceRef(null);
-            const fn = forwardedCleanupRef.current;
-            forwardedCleanupRef.current = null;
-            fn?.();
+            detachForwarded();
           };
         }
         return undefined;

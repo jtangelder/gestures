@@ -592,4 +592,137 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
 
     tree.unmount();
   });
+
+  it('disposes ElementGestureBinding via microtask when a child unmounts without re-rendering the parent hook (R8)', async () => {
+    let toggleChild!: (open: boolean) => void;
+    let dragEvents = 0;
+
+    function ToggleChild({ bindProps }: { readonly bindProps: ReturnType<ReturnType<typeof useDrag>> }) {
+      const [open, setOpen] = useState(true);
+      toggleChild = setOpen;
+      return open ? createElement('div', { ...bindProps, 'data-testid': 'child-drag' }) : null;
+    }
+
+    function Parent() {
+      const bind = useDrag(() => {
+        dragEvents++;
+      }, { slopPx: 2 });
+      return createElement(ToggleChild, { bindProps: bind() });
+    }
+
+    const tree = mountReact(createElement(Parent));
+    const el = tree.container.querySelector('[data-testid="child-drag"]') as HTMLElement;
+    expect(el).not.toBeNull();
+    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+
+    // Child unmounts independently without causing Parent to re-render
+    act(() => {
+      toggleChild(false);
+    });
+    await Promise.resolve();
+    // Disposed SurfacePolicy must have restored touch-action on the detached element and stopped reacting to events
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 0 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 16 }));
+    expect(dragEvents).toBe(0);
+    tree.unmount();
+  });
+
+  it('advances offset incrementally on WCAG 2.2 semantic keyboard nudge/zoom without warping or sticking active (R9)', () => {
+    const dragStates: DragState[] = [];
+    const pinchStates: PinchState[] = [];
+
+    function KeyboardBox() {
+      const bind = useGesture({
+        onDrag: (s) => dragStates.push(s),
+        onPinch: (s) => pinchStates.push(s),
+      }, { drag: { slopPx: 2 } });
+      return createElement('div', { ...bind(), tabIndex: 0, 'data-testid': 'kb-box' });
+    }
+
+    const tree = mountReact(createElement(KeyboardBox));
+    const el = tree.container.querySelector('[data-testid="kb-box"]') as HTMLElement;
+
+    // 1. Two ArrowRight presses advance offset monotonically (never stuck at [24, 0]) and emit discrete inactive state
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    expect(dragStates).toHaveLength(2);
+    expect(dragStates[0]?.offset[0]).toBeGreaterThan(0);
+    expect(dragStates[1]?.offset[0]).toBeGreaterThan(dragStates[0]?.offset[0] ?? 0);
+    expect(dragStates[1]?.active).toBe(false);
+    expect(dragStates[1]?.down).toBe(false);
+    expect(dragStates[1]?.first).toBe(true);
+    expect(dragStates[1]?.last).toBe(true);
+
+    // 2. Pointer drag to +100 followed by ArrowRight must advance beyond 100 (not warp backward)
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 0 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 100, clientY: 0, timeStamp: 16 }));
+    document.dispatchEvent(makePointer('pointerup', { clientX: 100, clientY: 0, timeStamp: 32 }));
+    const afterDragX = dragStates[dragStates.length - 1]?.offset[0] ?? 0;
+    expect(afterDragX).toBeGreaterThan(100);
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    const afterNudgeX = dragStates[dragStates.length - 1]?.offset[0] ?? 0;
+    expect(afterNudgeX).toBeGreaterThan(afterDragX);
+
+    // 3. Two '+' zoom presses advance pinch offset[0] monotonically and stay discrete (pinching: false)
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true }));
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true }));
+    expect(pinchStates).toHaveLength(2);
+    expect(pinchStates[0]?.offset[0]).toBeGreaterThan(1);
+    expect(pinchStates[1]?.offset[0]).toBeGreaterThan(pinchStates[0]?.offset[0] ?? 1);
+    expect(pinchStates[1]?.active).toBe(false);
+    expect(pinchStates[1]?.pinching).toBe(false);
+    tree.unmount();
+  });
+
+  it('reports canceled: true on wheel window blur (R11), resets touchActionMode on clear (R12), and ignores inline from() in surfaceConfigEqual', () => {
+    const wheelStates: WheelState[] = [];
+    let slopReads = 0;
+
+    function Box({ mode, tick }: { readonly mode: 'manual' | undefined; readonly tick: number }) {
+      const dragCfg: Record<string, unknown> = {
+        from: () => [tick, 0] as [number, number],
+      };
+      Object.defineProperty(dragCfg, 'slopPx', {
+        enumerable: false,
+        get() {
+          slopReads++;
+          return 4;
+        },
+      });
+      const bind = useGesture(
+        {
+          onDrag: () => {},
+          onWheel: (s) => wheelStates.push(s),
+        },
+        {
+          drag: dragCfg as Parameters<typeof useDrag>[1],
+          ...(mode !== undefined ? { touchActionMode: mode } : {}),
+        },
+      );
+      return createElement('div', { ...bind(), 'data-testid': 'wheel-box' });
+    }
+
+    const tree = mountReact(createElement(Box, { mode: 'manual', tick: 1 }));
+    const el = tree.container.querySelector('[data-testid="wheel-box"]') as HTMLElement;
+    expect(el.style.getPropertyValue('touch-action')).toBe(''); // touchActionMode: 'manual' leaves inline touch-action untouched
+
+    // Inline from() function identity change alone must NOT rebuild gesture tree
+    const readsAfterMount = slopReads;
+    tree.rerender(createElement(Box, { mode: 'manual', tick: 2 }));
+    expect(slopReads).toBe(readsAfterMount);
+
+    // Clearing touchActionMode ('manual' -> undefined) must revert to 'auto' and apply touch-action: none for 2D pan
+    tree.rerender(createElement(Box, { mode: undefined, tick: 3 }));
+    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+
+    // Wheel start followed by window blur must emit canceled: true
+    el.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 30, timeStamp: 10 }));
+    window.dispatchEvent(new Event('blur'));
+    const lastWheel = wheelStates[wheelStates.length - 1];
+    expect(lastWheel?.canceled).toBe(true);
+    expect(lastWheel?.last).toBe(true);
+
+    tree.unmount();
+  });
 });

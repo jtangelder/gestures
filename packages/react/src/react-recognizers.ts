@@ -102,7 +102,14 @@ export function createWheelRecognizer(opts: {
         return { state: active ? 'unchanged' : 'idle' };
       }
 
-      if (frame.phase === 'end' || frame.phase === 'cancel') {
+      if (frame.phase === 'cancel') {
+        clearTimer(ctx);
+        const wasActive = active;
+        reset();
+        return { state: wasActive ? 'cancelled' : 'idle' };
+      }
+
+      if (frame.phase === 'end') {
         if (!active) return { state: 'idle' };
         clearTimer(ctx);
         const payload = buildPayload({
@@ -118,10 +125,10 @@ export function createWheelRecognizer(opts: {
         return { state: 'ended', payload };
       }
 
-      const dt = lastTime > 0 ? Math.max(1, frame.timeStamp - lastTime) : 16;
+      const wasActive = active;
+      const dt = wasActive ? Math.max(1, frame.timeStamp - lastTime) : 16;
       const vx = (frame.deltaX / dt) * 1000;
       const vy = (frame.deltaY / dt) * 1000;
-      const wasActive = active;
       active = true;
       totalX += frame.deltaX;
       totalY += frame.deltaY;
@@ -227,7 +234,7 @@ export function createMoveRecognizer(opts: {
       const wasActive = active;
       const dx = wasActive ? contact.x - lastX : 0;
       const dy = wasActive ? contact.y - lastY : 0;
-      const dt = wasActive && lastTime > 0 ? Math.max(1, frame.timeStamp - lastTime) : 16;
+      const dt = wasActive ? Math.max(1, frame.timeStamp - lastTime) : 16;
       const vx = wasActive ? (dx / dt) * 1000 : 0;
       const vy = wasActive ? (dy / dt) * 1000 : 0;
 
