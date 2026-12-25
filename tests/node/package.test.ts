@@ -74,7 +74,7 @@ function withExternalConsumer<T>(fn: (consumerDir: string) => T | Promise<T>): P
 }
 
 describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts', () => {
-  it('verifies manifest contract, ESM dist artifacts, source maps, and .d.ts freshness for all 6 packages', () => {
+  it('verifies manifest contract, ESM dist artifacts, source maps, and .mjs freshness for all 6 packages', () => {
     for (const pkg of WORKSPACE_PACKAGES) {
       const pkgDir = path.join(rootDir, pkg.dir);
       const manifest = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
@@ -865,8 +865,7 @@ export function runPure(): number {
     });
   });
 
-  it('flags RegExp /v unicodeSets syntax across literals, parens, templates, and RegExp() while ignoring strings', async () => {
-    const { checkCodeCompatibility } = await import('../../scripts/check-compat.mjs');
+  it('flags RegExp /v unicodeSets syntax across literals, parens, templates, comments, and RegExp() while ignoring strings', async () => {
     const cases = [
       'export const f = () => { return /[a&&b]/v; };',
       'export const r = /(foo|bar)/v;',
@@ -875,13 +874,15 @@ export function runPure(): number {
       'export const r = RegExp("a", "gv");',
       'export const r = new RegExp(`a`, `v`);',
       'export const r = new RegExp(/(a,b)/, "v");',
+      'export const r = new RegExp("a", /* flag */ "v");',
+      'export const r = new globalThis.RegExp("a", "v");',
     ];
     for (const sample of cases) {
       const violations = await checkCodeCompatibility(sample, 'neg-v.ts', 'ts');
       expect(violations.some((v) => v.includes('unicodeSets')), sample).toBe(true);
     }
     const safe = await checkCodeCompatibility(
-      'export const msg = "Object.hasOwn(a, b) /[a&&b]/v RegExp(\'a\', \'v\')"; export const d = (o: Record<string, unknown>, k?: { x: string }) => delete o[k?.x ?? ""]; export const q = /[\'"]/;',
+      'export const msg = "Object.hasOwn(a, b) /[a&&b]/v RegExp(\'a\', \'v\')"; export const d = (o: Record<string, unknown>, k?: { x: string }) => delete o[k?.x ?? ""]; export const q = /[\'"]/; export const c = (a: number) => a /* Object.hasOwn\n note */ + 1;',
       'safe-str.ts',
       'ts',
     );
@@ -898,5 +899,23 @@ export function runPure(): number {
       'ts',
     );
     expect(tplViolations.some((v) => v.includes('Object.hasOwn'))).toBe(true);
+    const commentQuoteViolations = await checkCodeCompatibility(
+      'export const f = (a: object) => (/* don\'t\n skip */ 1) + Number(Object.hasOwn(a, "x"));',
+      'neg-cmt.ts',
+      'ts',
+    );
+    expect(commentQuoteViolations.some((v) => v.includes('Object.hasOwn'))).toBe(true);
+    const kwPropDivViolations = await checkCodeCompatibility(
+      'export const x = (a: { in: number }, o: object, k: string) => a.in / Number(Object.hasOwn(o, k)) / 2;',
+      'neg-kw-div.ts',
+      'ts',
+    );
+    expect(kwPropDivViolations.some((v) => v.includes('Object.hasOwn'))).toBe(true);
+    const delBracketViolations = await checkCodeCompatibility(
+      'export const f = (a: Array<{ b?: number }>) => delete a[0]?.b;',
+      'neg-del.ts',
+      'ts',
+    );
+    expect(delBracketViolations.some((v) => v.includes('delete optional-chaining'))).toBe(true);
   });
 });

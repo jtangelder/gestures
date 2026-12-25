@@ -55,7 +55,14 @@ module.exports = {
       severity: 'error',
       comment: '@gestures/devtools/trace must stay pure ES2022 with zero DOM module imports.',
       from: { path: '^packages/devtools/src/(?:trace|trace-log|analysis)\\.ts$' },
-      to: { path: '^packages/devtools/src/(?:dom-recorder|warnings|index)\\.ts$' },
+      to: { path: '^packages/devtools/src/(?!(?:trace|trace-log|analysis)\\.ts$)' },
+    },
+    {
+      name: 'no-node-builtins',
+      severity: 'error',
+      comment: 'Published package sources must not import Node.js built-in modules.',
+      from: { path: '^packages/[^/]+/src/' },
+      to: { dependencyTypes: ['core'] },
     },
     {
       name: 'no-external-runtime-deps',

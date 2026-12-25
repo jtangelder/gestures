@@ -225,12 +225,30 @@ function shiftContacts(contacts: readonly DirectContact[], dx: number, dy: numbe
 export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}): AttachPlugin {
   return tagPlugin('viewport-stabilizer', (ctx) => {
     const win = ctx.target.ownerDocument.defaultView;
+    const elState = getElementState(ctx.target);
     let baseOffsetX = 0;
     let baseOffsetY = 0;
     let activeShiftX = 0;
     let activeShiftY = 0;
     let shiftDirty = false;
     let tracking = false;
+
+    const syncShift = () => {
+      elState.viewportShift =
+        tracking && (activeShiftX !== 0 || activeShiftY !== 0) ? { x: activeShiftX, y: activeShiftY } : null;
+    };
+
+    ctx.signal.addEventListener(
+      'abort',
+      () => {
+        tracking = false;
+        activeShiftX = 0;
+        activeShiftY = 0;
+        shiftDirty = false;
+        elState.viewportShift = null;
+      },
+      { once: true },
+    );
 
     const stabilizer = createViewportKeyboardStabilizer(win, {
       ...options,
@@ -246,6 +264,7 @@ export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}
             activeShiftX = nextShiftX;
             activeShiftY = nextShiftY;
             shiftDirty = true;
+            syncShift();
           }
         }
         options.onChange?.(next);
@@ -262,27 +281,23 @@ export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}
           activeShiftX = 0;
           activeShiftY = 0;
           shiftDirty = false;
+          syncShift();
         }
         let outgoing: DirectContactFrame = frame;
         if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
-          const projector = getElementState(ctx.target).projector;
-          let sx = activeShiftX;
-          let sy = activeShiftY;
-          if (projector && projector.id !== 'viewport' && projector.id !== 'element' && (sx !== 0 || sy !== 0)) {
-            const ev = frame.nativeEvent as { readonly clientX?: number; readonly clientY?: number } | undefined;
-            const refX = typeof ev?.clientX === 'number' ? ev.clientX : 0;
-            const refY = typeof ev?.clientY === 'number' ? ev.clientY : 0;
-            const delta = projector.projectDelta(refX, refY, refX + sx, refY + sy);
-            sx = delta.dx;
-            sy = delta.dy;
+          if (frame.nativeEvent) {
+            // pointerSensor already applied elState.viewportShift before projection/clamping
+            if (shiftDirty) outgoing = { ...frame, suppressVelocity: true };
+          } else {
+            // Synthetic non-DOM direct frames bypass pointerSensor, so shift contacts directly
+            outgoing = {
+              ...frame,
+              changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
+              active: shiftContacts(frame.active, activeShiftX, activeShiftY),
+              coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
+              ...(shiftDirty ? { suppressVelocity: true } : {}),
+            };
           }
-          outgoing = {
-            ...frame,
-            changed: shiftContacts(frame.changed, sx, sy),
-            active: shiftContacts(frame.active, sx, sy),
-            coalesced: shiftContacts(frame.coalesced, sx, sy),
-            ...(shiftDirty ? { suppressVelocity: true } : {}),
-          };
           shiftDirty = false;
         }
         if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
@@ -290,6 +305,7 @@ export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}
           activeShiftX = 0;
           activeShiftY = 0;
           shiftDirty = false;
+          syncShift();
         }
         return nextDispatch(outgoing);
       }

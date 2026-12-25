@@ -643,10 +643,14 @@ export class GestureSession {
         ) {
           const generation = this.#generation;
           const outOfBand =
-            this.#activeContacts.length > 0 || !this.#unlocked[slot] || this.#hasBlocker(slot, isPossible);
+            this.#dispatchDepth > 0 ||
+            this.#activeContacts.length > 0 ||
+            this.#hasLive() ||
+            !this.#unlocked[slot] ||
+            this.#isPeerBlocked(slot, 1, isPendingOrLive);
           this.#runReentrantSafe(() => {
             if (outOfBand) {
-              // Avoid corrupting live-stroke arbitration or unlocking sequence successors mid-stroke
+              // Avoid corrupting live-stroke/indirect/race arbitration or unlocking sequence successors mid-gesture
               this.#callbacks.onEmit?.({
                 recognizerId: boundRecognizer.id,
                 kind: boundRecognizer.kind,
@@ -655,14 +659,16 @@ export class GestureSession {
                 timeStamp: this.#currentTime(),
                 isTrusted,
               } as GestureSnapshot);
-              const handlers =
-                this.#invokeHandlers && !this.#isStopped() && this.#generation === generation
-                  ? boundRecognizer.handlers
-                  : undefined;
+              const canInvoke = () =>
+                this.#invokeHandlers &&
+                !this.#isStopped() &&
+                this.#generation === generation &&
+                this.#isSlotEnabled(slot);
+              const handlers = canInvoke() ? boundRecognizer.handlers : undefined;
               if (handlers) {
                 handlers.onSync?.(payload, 'ended');
-                if (!this.#isStopped() && this.#generation === generation) handlers.onEnd?.(payload);
-                if (!this.#isStopped() && this.#generation === generation) handlers.onRecognize?.(payload);
+                if (canInvoke()) handlers.onEnd?.(payload);
+                if (canInvoke()) handlers.onRecognize?.(payload);
               }
               return;
             }
@@ -889,7 +895,9 @@ export class GestureSession {
   ): void {
     const generation = this.#generation;
     this.#frameCommitted = true;
-    this.#pendingStepUnlock = false;
+    if ((this.#sequencePredecessors[slot] as ReadonlySet<number>).size > 0) {
+      this.#pendingStepUnlock = false;
+    }
     this.#states[slot] = state;
     if (state === 'ended') {
       this.#clearTimers(slot);

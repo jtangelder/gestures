@@ -83,8 +83,11 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         trustedOverride = event.isTrusted,
         forceEraser?: boolean,
       ): DirectContact | null => {
+        const shift = elState.viewportShift;
+        const cx = shift ? event.clientX + shift.x : event.clientX;
+        const cy = shift ? event.clientY + shift.y : event.clientY;
         // pass clamp=true on move/up so active drags stay clamped inside letterboxed content rects
-        const projected = elState.projector?.projectPoint(event.clientX, event.clientY, !!prev);
+        const projected = elState.projector?.projectPoint(cx, cy, !!prev);
         // Guard null homography / out-of-content-rect projection: retain previous coords on move/up or drop down
         if (projected === null && !prev) return null;
         const pt = projected === null ? prev : projected;
@@ -98,8 +101,8 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           pointerId: event.pointerId,
           deviceKind: deviceKindOf(event),
           isPrimary: event.isPrimary,
-          x: pt ? pt.x : event.clientX,
-          y: pt ? pt.y : event.clientY,
+          x: pt ? pt.x : cx,
+          y: pt ? pt.y : cy,
           width: event.width > 0 ? event.width : 1,
           height: event.height > 0 ? event.height : 1,
           // Apple Pencil (USB-C) & non-pressure iOS touch report pressure===0 during active contact -> 0.5 fallback

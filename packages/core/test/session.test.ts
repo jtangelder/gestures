@@ -2525,6 +2525,177 @@ describe('Algebra & GestureSession', () => {
     expect(events).not.toContain('after:unlocked');
     session.dispose();
   });
+
+  it('keeps sequence() successor unlocked when a simultaneous sibling commits on the same up frame', () => {
+    const events: string[] = [];
+    const t1 = makeStubRecognizer('t1', {
+      onFrame: (f) =>
+        f.kind === 'direct' ? (f.phase === 'up' ? { state: 'ended', payload: 't1' } : { state: 'possible' }) : { state: 'idle' },
+    });
+    const p2 = makeStubRecognizer('p2', {
+      onActivate: () => events.push('p2:unlocked'),
+      onFrame: (f) => {
+        if (f.kind === 'direct') {
+          events.push(`p2:${f.phase}`);
+          return { state: 'possible' };
+        }
+        return { state: 'idle' };
+      },
+    });
+    const t3 = makeStubRecognizer('t3', {
+      onFrame: (f) =>
+        f.kind === 'direct' ? (f.phase === 'up' ? { state: 'ended', payload: 't3' } : { state: 'possible' }) : { state: 'idle' },
+    });
+
+    const session = new GestureSession({
+      gestures: simultaneous(sequence(t1, p2), t3),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    session.dispatch(makeDownFrame(0, 10, 10, 1));
+    session.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
+    session.dispatch(makeDownFrame(32, 10, 10, 2));
+
+    expect(events).toContain('t1:ended');
+    expect(events).toContain('p2:unlocked');
+    expect(events).toContain('t3:ended');
+    expect(events).toContain('p2:down');
+    session.dispose();
+  });
+
+  it('treats async ctx.emit() during live indirect gestures or pending race() ITI timers as out-of-band', () => {
+    // 1. Live indirect wheel gesture: must not unlock sequence successor mid-gesture
+    const indEvents: string[] = [];
+    let emitInd: ((p: string) => void) | null = null;
+    const wheelPan = makeStubRecognizer('wheel', {
+      onFrame: (f) =>
+        f.kind === 'indirect' && f.modality === 'scroll' && f.phase === 'start'
+          ? { state: 'began', payload: 'w' }
+          : { state: 'idle' },
+    });
+    const asyncOnly = makeStubRecognizer('async-only', {
+      onFrame(f, ctx) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          emitInd = (p) => ctx.emit(p, true);
+          return { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+    });
+    const afterStep = makeStubRecognizer('after-step', {
+      onActivate: () => indEvents.push('after:unlocked'),
+      onFrame: () => ({ state: 'idle' }),
+    });
+    const s1 = new GestureSession({
+      gestures: race(wheelPan, sequence(asyncOnly, afterStep)),
+      onEmit: (ev) => indEvents.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s1.dispatch(makeDownFrame(0, 10, 10, 1));
+    s1.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
+    s1.dispatch({
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'start',
+      timeStamp: 20,
+      deltaX: 10,
+      deltaY: 0,
+      x: 10,
+      y: 10,
+      isMomentum: false,
+      isDiscrete: false,
+      isTrusted: true,
+      modifiers: 0,
+    });
+    expect(emitInd).not.toBeNull();
+    (emitInd as unknown as (p: string) => void)('late');
+    expect(indEvents).toContain('wheel:began');
+    expect(indEvents).toContain('async-only:ended');
+    expect(indEvents).not.toContain('after:unlocked');
+    s1.dispose();
+
+    // 2. Pending race() peer waiting on ITI timer: async ctx.emit() stays out-of-band without mutating session state or deadlocking Tap 2
+    const raceEvents: string[] = [];
+    let emitRace: ((p: string) => void) | null = null;
+    let taps = 0;
+    const clock = createManualClock(0);
+    const dbl = makeStubRecognizer('dbl', {
+      onFrame(f, ctx) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          taps++;
+          if (taps === 1) {
+            ctx.scheduleTimer(300);
+            return { state: 'possible' };
+          }
+          return { state: 'ended', payload: 'dbl' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const asyncRace = makeStubRecognizer('async-race', {
+      onFrame(f, ctx) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          emitRace = (p) => ctx.emit(p, true);
+          return { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+    });
+    const s2 = new GestureSession({
+      clock,
+      gestures: race(dbl, asyncRace),
+      onEmit: (ev) => raceEvents.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s2.dispatch(makeDownFrame(0, 10, 10, 1));
+    s2.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
+    expect(emitRace).not.toBeNull();
+    (emitRace as unknown as (p: string) => void)('late');
+    // Out-of-band emit must not leave s2 deadlocking Tap 2 or emitting dbl mid-stroke before Tap 2
+    expect(raceEvents).toEqual(['async-race:ended']);
+    s2.dispatch(makeDownFrame(50, 10, 10, 2));
+    s2.dispatch({ ...makeDownFrame(66, 10, 10, 2), phase: 'up', active: [] });
+    expect(raceEvents).toEqual(['async-race:ended', 'dbl:ended']);
+    s2.dispose();
+  });
+
+  it('stops invoking remaining out-of-band handlers if onEmit disables the recognizer', () => {
+    const calls: string[] = [];
+    let emitLate: ((p: string) => void) | null = null;
+    const makeAsync = (enabled: boolean) =>
+      makeStubRecognizer('async-rec', {
+        config: { enabled },
+        handlers: {
+          onSync: () => calls.push('onSync'),
+          onEnd: () => calls.push('onEnd'),
+          onRecognize: () => calls.push('onRecognize'),
+        },
+        onFrame(f, ctx) {
+          if (f.kind !== 'direct') return { state: 'idle' };
+          if (f.phase === 'up') {
+            emitLate = (p) => ctx.emit(p, true);
+            return { state: 'failed' };
+          }
+          return { state: 'possible' };
+        },
+      });
+    const session = new GestureSession({
+      gestures: makeAsync(true),
+      onEmit(ev) {
+        calls.push(`onEmit:${ev.state}`);
+        session.updateOptions({ gestures: makeAsync(false) });
+      },
+    });
+    session.dispatch(makeDownFrame(0, 10, 10, 1));
+    session.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
+    session.dispatch(makeDownFrame(32, 10, 10, 2));
+    expect(emitLate).not.toBeNull();
+    (emitLate as unknown as (p: string) => void)('late');
+    expect(calls).toEqual(['onEmit:ended']);
+    session.dispose();
+  });
 });
 
 

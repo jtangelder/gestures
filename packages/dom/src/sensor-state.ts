@@ -61,6 +61,8 @@ export interface ElementSensorState {
   ];
   /** Cached element height updated by viewportMetricsPlugin's shared ResizeObserver for trackpad DOM_DELTA_PAGE scaling. */
   cachedPageHeight?: number;
+  /** Active visualViewport/keyboard offset shift applied before projector.projectPoint() by pointerSensor. */
+  viewportShift?: { readonly x: number; readonly y: number } | null;
 }
 
 const ELEMENT_STATES = /* @__PURE__ */ new WeakMap<Element, ElementSensorState>();

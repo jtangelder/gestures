@@ -1459,7 +1459,9 @@ describe('AttachPlugins and hoverSensor', () => {
     const origVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
     const listeners = new Map<string, Set<() => void>>();
     const mockVv = {
+      width: 480,
       height: 800,
+      scale: 1,
       offsetTop: 0,
       offsetLeft: 0,
       addEventListener(type: string, fn: () => void) {
@@ -1495,10 +1497,13 @@ describe('AttachPlugins and hoverSensor', () => {
       mockVv.offsetTop = 20;
       for (const fn of listeners.get('scroll') ?? []) fn();
       document.dispatchEvent(pe('pointermove', 100, 120, 26, { pointerId: 1, pointerType: 'touch' }));
+      // Letterbox gutter check: clientY 300 - offsetTop 20 = visual 280 > 270 -> must clamp to 1080 (not 1000)
+      document.dispatchEvent(pe('pointermove', 100, 300, 34, { pointerId: 1, pointerType: 'touch' }));
       // scaleY = 0.25 -> 120/0.25 - 20/0.25 = 400 intrinsic units (same as initial 100/0.25)
       expect(seenY[0]).toBeCloseTo(400, 2);
       expect(seenY[1]).toBeCloseTo(400, 2);
-      document.dispatchEvent(pe('pointerup', 100, 120, 42, { pointerId: 1, pointerType: 'touch' }));
+      expect(seenY[2]).toBeCloseTo(1080, 2);
+      document.dispatchEvent(pe('pointerup', 100, 300, 42, { pointerId: 1, pointerType: 'touch' }));
     } finally {
       handle.dispose();
       video.remove();

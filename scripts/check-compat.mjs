@@ -29,9 +29,40 @@ export const FORBIDDEN_RUNTIME_APIS = [
   ['Element.prototype.checkVisibility()', /\.\s*checkVisibility\s*\(/],
   ['class static initialization block', /\bstatic\s*\{/],
   ['ergonomic brand check (#x in obj)', /#[A-Za-z_$][\w$]*\s+in\b/],
-  ['delete optional-chaining edge case (Chrome 90)', /\bdelete\s+[^;[\n]*\?\./],
   ['optional-chaining private field edge case (Chrome 90)', /\?\.\s*#/],
 ];
+
+/** Detects `delete obj?.prop` or `delete a[0]?.b` (Chrome 90 edge case) while allowing `delete o[k?.x ?? ""]`. */
+function hasDeleteOptionalChain(code) {
+  const re = /\bdelete\s+/g;
+  let match;
+  while ((match = re.exec(code)) !== null) {
+    let i = match.index + match[0].length;
+    let bracketDepth = 0;
+    let parenDepth = 0;
+    while (i < code.length) {
+      const ch = code[i];
+      if (ch === ';' || ch === '\n' || ch === ',' || ch === ')') {
+        if (ch === ')' && parenDepth > 0) {
+          parenDepth--;
+          i++;
+          continue;
+        }
+        break;
+      }
+      if (ch === '(') parenDepth++;
+      else if (ch === '[') bracketDepth++;
+      else if (ch === ']') {
+        if (bracketDepth === 0) break;
+        bracketDepth--;
+      } else if (bracketDepth === 0 && parenDepth === 0 && ch === '?' && code[i + 1] === '.') {
+        return true;
+      }
+      i++;
+    }
+  }
+  return false;
+}
 
 /** Advances past a quoted string literal starting at `code[i]`; returns index just after closing quote. */
 function skipQuoted(code, start) {
@@ -163,8 +194,9 @@ function hasUnicodeSetsFlagArg(code, parenStart) {
     if (/[A-Za-z_$]/.test(c)) {
       let j = p + 1;
       while (j < code.length && /[\w$]/.test(code[j])) j++;
-      prevIdent = code.slice(p, j);
-      prevNonWs = prevIdent[prevIdent.length - 1];
+      const ident = code.slice(p, j);
+      prevIdent = prevNonWs === '.' ? '' : ident;
+      prevNonWs = ident[ident.length - 1];
       p = j;
       continue;
     }
@@ -191,6 +223,7 @@ function scanCode(code) {
   let i = 0;
   let prevNonWs = '';
   let prevIdent = '';
+  let prevIdentBeforeDot = '';
   // Stack tracks brace depth inside active `${...}` template interpolations
   const tplBraces = [];
   const append = (s) => {
@@ -204,6 +237,7 @@ function scanCode(code) {
       i = skipQuoted(code, i);
       prevNonWs = ch;
       prevIdent = '';
+      prevIdentBeforeDot = '';
       continue;
     }
     if (ch === '`') {
@@ -212,6 +246,7 @@ function scanCode(code) {
       i = res.next;
       prevNonWs = res.prevNonWs;
       prevIdent = res.prevIdent;
+      prevIdentBeforeDot = '';
       continue;
     }
     if (ch === '}' && tplBraces.length > 0) {
@@ -224,6 +259,7 @@ function scanCode(code) {
         i = res.next;
         prevNonWs = res.prevNonWs;
         prevIdent = res.prevIdent;
+        prevIdentBeforeDot = '';
         continue;
       }
     }
@@ -238,6 +274,7 @@ function scanCode(code) {
         i = rx.end;
         prevNonWs = '/';
         prevIdent = '';
+        prevIdentBeforeDot = '';
         continue;
       }
     }
@@ -245,7 +282,13 @@ function scanCode(code) {
       let j = i + 1;
       while (j < code.length && /[\w$]/.test(code[j])) j++;
       const ident = code.slice(i, j);
-      if (!hasUnicodeSetsRegExp && ident === 'RegExp' && prevNonWs !== '.') {
+      const isGlobalRegExp =
+        ident === 'RegExp' &&
+        (prevNonWs !== '.' ||
+          prevIdentBeforeDot === 'globalThis' ||
+          prevIdentBeforeDot === 'window' ||
+          prevIdentBeforeDot === 'self');
+      if (!hasUnicodeSetsRegExp && isGlobalRegExp) {
         let k = j;
         while (k < code.length && /\s/.test(code[k])) k++;
         if (code[k] === '(' && hasUnicodeSetsFlagArg(code, k)) {
@@ -253,13 +296,15 @@ function scanCode(code) {
         }
       }
       out += ident;
-      prevIdent = ident;
+      prevIdent = prevNonWs === '.' ? '' : ident;
+      prevIdentBeforeDot = '';
       prevNonWs = ident[ident.length - 1];
       i = j;
       continue;
     }
     out += ch;
     if (!/\s/.test(ch)) {
+      prevIdentBeforeDot = ch === '.' ? prevIdent : '';
       prevNonWs = ch;
       prevIdent = '';
     }
@@ -282,9 +327,10 @@ function walkFiles(dir, predicate, out = []) {
 /** Validates a single JS/TS source string against the Chrome 90 / Firefox 90 / Safari 15.0 floor. */
 export async function checkCodeCompatibility(code, label, loader = 'js') {
   const violations = [];
+  // minifyWhitespace strips inline/multiline non-legal comments so they never confuse scanCode()
   const [es2022, baseline] = await Promise.all([
-    transform(code, { loader, target: 'es2022', format: 'esm', legalComments: 'none' }),
-    transform(code, { loader, target: COMPAT_BASELINE_TARGETS, format: 'esm', legalComments: 'none' }),
+    transform(code, { loader, target: 'es2022', format: 'esm', legalComments: 'none', minifyWhitespace: true }),
+    transform(code, { loader, target: COMPAT_BASELINE_TARGETS, format: 'esm', legalComments: 'none', minifyWhitespace: true }),
   ]);
 
   if (baseline.code !== es2022.code) {
@@ -296,6 +342,10 @@ export async function checkCodeCompatibility(code, label, loader = 'js') {
     if (pattern.test(codeOnly)) {
       violations.push(`${label}: uses ${apiLabel} (unsupported on Chrome 90 / Firefox 90 / Safari 15.0)`);
     }
+  }
+
+  if (hasDeleteOptionalChain(codeOnly)) {
+    violations.push(`${label}: uses delete optional-chaining edge case (Chrome 90) (unsupported on Chrome 90 / Firefox 90 / Safari 15.0)`);
   }
 
   if (hasUnicodeSetsRegExp) {
