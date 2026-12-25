@@ -59,26 +59,26 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
   let lastModifiers = 0;
   let streamTrusted = true;
 
-  const makePayload = (
-    rotationRad: number,
-    deltaRotationRad: number,
-    focalX: number,
-    focalY: number,
-    pointers: number,
-    modality: RotatePayload['modality'],
-    timeStamp: number,
-    isTrusted: boolean,
-  ): RotatePayload => ({
-    rotationRad,
-    deltaRotationRad,
-    rotationDeg: rotationRad * RAD_TO_DEG,
-    focalX,
-    focalY,
-    pointers,
-    modality,
-    modifiers: modality === 'semantic' ? 0 : lastModifiers,
-    timeStamp,
-    isTrusted,
+  const makePayload = (p: {
+    readonly rotationRad: number;
+    readonly deltaRotationRad: number;
+    readonly focalX: number;
+    readonly focalY: number;
+    readonly pointers: number;
+    readonly modality: RotatePayload['modality'];
+    readonly timeStamp: number;
+    readonly isTrusted: boolean;
+  }): RotatePayload => ({
+    rotationRad: p.rotationRad,
+    deltaRotationRad: p.deltaRotationRad,
+    rotationDeg: p.rotationRad * RAD_TO_DEG,
+    focalX: p.focalX,
+    focalY: p.focalY,
+    pointers: p.pointers,
+    modality: p.modality,
+    modifiers: p.modality === 'semantic' ? 0 : lastModifiers,
+    timeStamp: p.timeStamp,
+    isTrusted: p.isTrusted,
   });
 
   let semanticRot = 0;
@@ -92,6 +92,187 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
   };
 
   const holdState = (): RecognizerResult<RotatePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
+
+  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
+  type IndirectRotateOrPinchFrame = Extract<InputFrame, { kind: 'indirect'; modality: 'rotate' | 'pinch' }>;
+
+  const onSemanticRotate = (
+    frame: Extract<InputFrame, { kind: 'semantic' }>,
+    ctx: RecognizerContext,
+  ): RecognizerResult<RotatePayload> => {
+    if (frame.action !== 'rotate' || cfg.acceptSemantic === false) return holdState();
+    const dRot = frame.deltaRotationRad;
+    // Track cumulative angle across repeated semantic rotate actions and offset possible/active geometry streams
+    lastRot += dRot;
+    if (phase !== 'idle') {
+      semanticRot += dRot;
+      emittedRot += dRot;
+    }
+    const center = surfaceCenter(ctx.metrics);
+    return {
+      state: 'changed',
+      payload: makePayload({
+        rotationRad: lastRot,
+        deltaRotationRad: dRot,
+        focalX: frame.x ?? center.x,
+        focalY: frame.y ?? center.y,
+        pointers: 0,
+        modality: 'semantic',
+        timeStamp: frame.timeStamp,
+        isTrusted: frame.isTrusted,
+      }),
+    };
+  };
+
+  const onIndirectRotate = (frame: IndirectRotateOrPinchFrame): RecognizerResult<RotatePayload> => {
+    if (source === 'direct') return holdState();
+    lastModifiers = frame.modifiers;
+    const indirectActive = source === 'indirect' && phase === 'active';
+    const dRot = frame.deltaRotationRad ?? 0;
+    if (frame.phase === 'cancel') {
+      if (source !== 'indirect') return holdState();
+      reset();
+      return { state: indirectActive ? 'cancelled' : 'failed' };
+    }
+    if (frame.phase === 'end') {
+      if (!indirectActive) {
+        const wasPossible = source === 'indirect';
+        if (wasPossible) reset();
+        return { state: wasPossible ? 'failed' : 'idle' };
+      }
+      const finalRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : lastRot + dRot;
+      const payload = makePayload({
+        rotationRad: finalRot,
+        deltaRotationRad: finalRot - emittedRot,
+        focalX: frame.x,
+        focalY: frame.y,
+        pointers: 0,
+        modality: 'indirect',
+        timeStamp: frame.timeStamp,
+        isTrusted: streamTrusted && frame.isTrusted,
+      });
+      reset();
+      return { state: 'ended', payload };
+    }
+    streamTrusted = streamTrusted && frame.isTrusted;
+    const baseRot = indirectActive ? lastRot : semanticRot;
+    const nextRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : baseRot + dRot;
+    const hasRotChange =
+      Math.abs(dRot) > 1e-6 || (frame.modality === 'rotate' && Math.abs(frame.rotationRad) > 1e-6);
+    if (!indirectActive && !hasRotChange) {
+      if (phase === 'idle') lastRot = 0;
+      source = 'indirect';
+      phase = 'possible';
+      lastFocalX = frame.x;
+      lastFocalY = frame.y;
+      return { state: 'possible' };
+    }
+    const first = !indirectActive;
+    source = 'indirect';
+    phase = 'active';
+    const deltaRot = nextRot - emittedRot;
+    emittedRot = lastRot = nextRot;
+    lastFocalX = frame.x;
+    lastFocalY = frame.y;
+    return {
+      state: first ? 'began' : 'changed',
+      payload: makePayload({
+        rotationRad: lastRot,
+        deltaRotationRad: deltaRot,
+        focalX: frame.x,
+        focalY: frame.y,
+        pointers: 0,
+        modality: 'indirect',
+        timeStamp: frame.timeStamp,
+        isTrusted: streamTrusted,
+      }),
+    };
+  };
+
+  const onDirectDown = (frame: DirectFrame): RecognizerResult<RotatePayload> => {
+    if (frame.active.length >= 2) {
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const snap = geom.update(frame.active);
+      if (phase === 'idle') {
+        phase = 'possible';
+        source = 'direct';
+        lastRot = 0;
+      }
+      lastFocalX = snap.centroidX;
+      lastFocalY = snap.centroidY;
+    }
+    return holdState();
+  };
+
+  const onDirectMove = (frame: DirectFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> => {
+    if (frame.active.length < 2) return holdState();
+    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+    const snap = geom.update(frame.active);
+    lastFocalX = snap.centroidX;
+    lastFocalY = snap.centroidY;
+    const effectiveRot = snap.rotationRad + semanticRot;
+
+    if (phase === 'idle') {
+      phase = 'possible';
+      source = 'direct';
+      lastRot = 0;
+      return { state: 'possible' };
+    }
+    const first = phase === 'possible';
+    if (first) {
+      const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
+      const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD;
+      const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD;
+      const radius = Math.max(snap.span * 0.5, 1);
+      const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
+      if (Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
+      phase = 'active';
+      for (const c of frame.active) ctx.requestCapture(c.epoch);
+    }
+    const deltaRot = effectiveRot - emittedRot;
+    emittedRot = lastRot = effectiveRot;
+    return {
+      state: first ? 'began' : 'changed',
+      payload: makePayload({
+        rotationRad: effectiveRot,
+        deltaRotationRad: deltaRot,
+        focalX: snap.centroidX,
+        focalY: snap.centroidY,
+        pointers: frame.active.length,
+        modality: 'direct',
+        timeStamp: frame.timeStamp,
+        isTrusted: streamTrusted,
+      }),
+    };
+  };
+
+  const onDirectUpOrCancel = (frame: DirectFrame): RecognizerResult<RotatePayload> => {
+    if (frame.active.length >= 2) {
+      const snap = geom.update(frame.active);
+      lastFocalX = snap.centroidX;
+      lastFocalY = snap.centroidY;
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      return { state: phase === 'active' ? 'unchanged' : 'possible' };
+    }
+    const wasActive = phase === 'active';
+    if (frame.phase === 'up' && wasActive) {
+      const payload = makePayload({
+        rotationRad: lastRot,
+        deltaRotationRad: 0,
+        focalX: lastFocalX,
+        focalY: lastFocalY,
+        pointers: frame.active.length,
+        modality: 'direct',
+        timeStamp: frame.timeStamp,
+        isTrusted: streamTrusted && isDirectFrameTrusted(frame),
+      });
+      reset();
+      return { state: 'ended', payload };
+    }
+    reset();
+    if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
+    return { state: frame.active.length > 0 ? 'idle' : 'failed' };
+  };
 
   return {
     id,
@@ -128,182 +309,20 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> {
-      if (frame.kind === 'semantic') {
-        if (frame.action === 'rotate' && cfg.acceptSemantic !== false) {
-          const dRot = frame.deltaRotationRad;
-          // Track cumulative angle across repeated semantic rotate actions and offset possible/active geometry streams
-          lastRot += dRot;
-          if (phase !== 'idle') {
-            semanticRot += dRot;
-            emittedRot += dRot;
-          }
-          const center = surfaceCenter(ctx.metrics);
-          return {
-            state: 'changed',
-            payload: makePayload(
-              lastRot,
-              dRot,
-              frame.x ?? center.x,
-              frame.y ?? center.y,
-              0,
-              'semantic',
-              frame.timeStamp,
-              frame.isTrusted,
-            ),
-          };
-        }
-        return holdState();
-      }
-
+      if (frame.kind === 'semantic') return onSemanticRotate(frame, ctx);
       if (
         frame.kind === 'indirect' &&
         cfg.acceptIndirect !== false &&
         (frame.modality === 'rotate' || (frame.modality === 'pinch' && frame.deltaRotationRad !== undefined))
       ) {
-        if (source === 'direct') return holdState();
-        lastModifiers = frame.modifiers;
-        const indirectActive = source === 'indirect' && phase === 'active';
-        const dRot = frame.deltaRotationRad ?? 0;
-        if (frame.phase === 'cancel') {
-          if (source !== 'indirect') return holdState();
-          reset();
-          return { state: indirectActive ? 'cancelled' : 'failed' };
-        }
-        if (frame.phase === 'end') {
-          if (!indirectActive) {
-            const wasPossible = source === 'indirect';
-            if (wasPossible) reset();
-            return { state: wasPossible ? 'failed' : 'idle' };
-          }
-          const finalRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : lastRot + dRot;
-          const payload = makePayload(
-            finalRot,
-            finalRot - emittedRot,
-            frame.x,
-            frame.y,
-            0,
-            'indirect',
-            frame.timeStamp,
-            streamTrusted && frame.isTrusted,
-          );
-          reset();
-          return { state: 'ended', payload };
-        }
-        streamTrusted = streamTrusted && frame.isTrusted;
-        const baseRot = indirectActive ? lastRot : semanticRot;
-        const nextRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : baseRot + dRot;
-        const hasRotChange =
-          Math.abs(dRot) > 1e-6 || (frame.modality === 'rotate' && Math.abs(frame.rotationRad) > 1e-6);
-        if (!indirectActive && !hasRotChange) {
-          if (phase === 'idle') lastRot = 0;
-          source = 'indirect';
-          phase = 'possible';
-          lastFocalX = frame.x;
-          lastFocalY = frame.y;
-          return { state: 'possible' };
-        }
-        const first = !indirectActive;
-        source = 'indirect';
-        phase = 'active';
-        const deltaRot = nextRot - emittedRot;
-        emittedRot = lastRot = nextRot;
-        lastFocalX = frame.x;
-        lastFocalY = frame.y;
-        return {
-          state: first ? 'began' : 'changed',
-          payload: makePayload(lastRot, deltaRot, frame.x, frame.y, 0, 'indirect', frame.timeStamp, streamTrusted),
-        };
+        return onIndirectRotate(frame);
       }
-
-      if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
-      if (source === 'indirect') return holdState();
+      if (frame.kind !== 'direct' || frame.phase === 'hover' || source === 'indirect') return holdState();
       lastModifiers = frame.modifiers;
 
-      if (frame.phase === 'down') {
-        if (frame.active.length >= 2) {
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          const snap = geom.update(frame.active);
-          if (phase === 'idle') {
-            phase = 'possible';
-            source = 'direct';
-            lastRot = 0;
-          }
-          lastFocalX = snap.centroidX;
-          lastFocalY = snap.centroidY;
-        }
-        return holdState();
-      }
-
-      if (frame.phase === 'move' || frame.phase === 'chord') {
-        if (frame.active.length < 2) return holdState();
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        const snap = geom.update(frame.active);
-        lastFocalX = snap.centroidX;
-        lastFocalY = snap.centroidY;
-        const effectiveRot = snap.rotationRad + semanticRot;
-
-        if (phase === 'idle') {
-          phase = 'possible';
-          source = 'direct';
-          lastRot = 0;
-          return { state: 'possible' };
-        }
-        const first = phase === 'possible';
-        if (first) {
-          const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
-          const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD;
-          const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD;
-          const radius = Math.max(snap.span * 0.5, 1);
-          const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
-          if (Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
-          phase = 'active';
-          for (const c of frame.active) ctx.requestCapture(c.epoch);
-        }
-        const deltaRot = effectiveRot - emittedRot;
-        emittedRot = lastRot = effectiveRot;
-        return {
-          state: first ? 'began' : 'changed',
-          payload: makePayload(
-            effectiveRot,
-            deltaRot,
-            snap.centroidX,
-            snap.centroidY,
-            frame.active.length,
-            'direct',
-            frame.timeStamp,
-            streamTrusted,
-          ),
-        };
-      }
-
-      if (frame.phase === 'up' || frame.phase === 'cancel') {
-        if (frame.active.length >= 2) {
-          const snap = geom.update(frame.active);
-          lastFocalX = snap.centroidX;
-          lastFocalY = snap.centroidY;
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          return { state: phase === 'active' ? 'unchanged' : 'possible' };
-        }
-        const wasActive = phase === 'active';
-        if (frame.phase === 'up' && wasActive) {
-          const payload = makePayload(
-            lastRot,
-            0,
-            lastFocalX,
-            lastFocalY,
-            frame.active.length,
-            'direct',
-            frame.timeStamp,
-            streamTrusted && isDirectFrameTrusted(frame),
-          );
-          reset();
-          return { state: 'ended', payload };
-        }
-        reset();
-        if (frame.phase === 'cancel') return { state: wasActive ? 'cancelled' : 'failed' };
-        return { state: frame.active.length > 0 ? 'idle' : 'failed' };
-      }
-
+      if (frame.phase === 'down') return onDirectDown(frame);
+      if (frame.phase === 'move' || frame.phase === 'chord') return onDirectMove(frame, ctx);
+      if (frame.phase === 'up' || frame.phase === 'cancel') return onDirectUpOrCancel(frame);
       return holdState();
     },
     onCancel() {

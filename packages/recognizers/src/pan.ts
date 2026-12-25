@@ -181,34 +181,34 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     return mode === 'x' ? [dx, 0] : mode === 'y' ? [0, dy] : [dx, dy];
   };
 
-  const buildResult = (
-    state: GestureEmitState,
-    ctx: RecognizerContext,
-    frame: InputFrame,
-    x: number,
-    y: number,
-    deltaX: number,
-    deltaY: number,
-    vel: VelocityEstimate,
-    pointers: number,
-    modality: PanPayload['modality'],
-    isTrusted: boolean,
-    boundary?: 'min' | 'max',
-  ): RecognizerResult<PanPayload> => {
+  const buildResult = (p: {
+    readonly state: GestureEmitState;
+    readonly ctx: RecognizerContext;
+    readonly frame: InputFrame;
+    readonly x: number;
+    readonly y: number;
+    readonly deltaX: number;
+    readonly deltaY: number;
+    readonly vel: VelocityEstimate;
+    readonly pointers: number;
+    readonly modality: PanPayload['modality'];
+    readonly isTrusted: boolean;
+    readonly boundary?: 'min' | 'max' | undefined;
+  }): RecognizerResult<PanPayload> => {
     const physical = Boolean(cfg.physical);
-    let [vx, vy] = projectAxis(vel.vx, vel.vy);
+    let [vx, vy] = projectAxis(p.vel.vx, p.vel.vy);
     // 1D anti-whiplash: 2D LSQ dot-product can stay positive via orthogonal drift while the locked axis reversed
-    if (modality === 'direct' && ((lockedAxis === 'x' && vx * lastDirX < 0) || (lockedAxis === 'y' && vy * lastDirY < 0))) {
+    if (p.modality === 'direct' && ((lockedAxis === 'x' && vx * lastDirX < 0) || (lockedAxis === 'y' && vy * lastDirY < 0))) {
       vx = vy = 0;
     }
-    const { writingMode, direction, reducedMotion } = ctx.metrics;
+    const { writingMode, direction, reducedMotion } = p.ctx.metrics;
     return {
-      state,
+      state: p.state,
       payload: {
-        x,
-        y,
-        deltaX,
-        deltaY,
+        x: p.x,
+        y: p.y,
+        deltaX: p.deltaX,
+        deltaY: p.deltaY,
         totalX,
         totalY,
         vx,
@@ -216,17 +216,17 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         speed: Math.hypot(vx, vy),
         lockedAxis,
         logical: physical
-          ? { inlineHandle: deltaX, blockHandle: deltaY, inlineAdvance: -deltaX, blockAdvance: -deltaY, writingMode, direction }
-          : ctx.projectLogical(deltaX, deltaY),
+          ? { inlineHandle: p.deltaX, blockHandle: p.deltaY, inlineAdvance: -p.deltaX, blockAdvance: -p.deltaY, writingMode, direction }
+          : p.ctx.projectLogical(p.deltaX, p.deltaY),
         physical,
         reducedMotion,
-        pointers,
-        modality,
-        deviceKind: modality === 'direct' ? deviceKind : modality,
-        modifiers: 'modifiers' in frame ? frame.modifiers : 0,
-        ...(boundary !== undefined ? { boundary } : {}),
-        timeStamp: frame.timeStamp,
-        isTrusted,
+        pointers: p.pointers,
+        modality: p.modality,
+        deviceKind: p.modality === 'direct' ? deviceKind : p.modality,
+        modifiers: 'modifiers' in p.frame ? p.frame.modifiers : 0,
+        ...(p.boundary !== undefined ? { boundary: p.boundary } : {}),
+        timeStamp: p.frame.timeStamp,
+        isTrusted: p.isTrusted,
       },
     };
   };
@@ -261,7 +261,20 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
     totalX += dx;
     totalY += dy;
-    return buildResult('changed', ctx, frame, 0, 0, dx, dy, ZERO_VEL, 1, 'semantic', frame.isTrusted, frame.boundary);
+    return buildResult({
+      state: 'changed',
+      ctx,
+      frame,
+      x: 0,
+      y: 0,
+      deltaX: dx,
+      deltaY: dy,
+      vel: ZERO_VEL,
+      pointers: 1,
+      modality: 'semantic',
+      isTrusted: frame.isTrusted,
+      boundary: frame.boundary,
+    });
   };
 
   const onIndirect = (
@@ -286,19 +299,19 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
       if (frame.phase === 'cancel') return cancelOrFail(true);
       const velAt = isWheel ? lastWheelTime : frame.timeStamp;
-      const result = buildResult(
-        'ended',
+      const result = buildResult({
+        state: 'ended',
         ctx,
         frame,
-        px,
-        py,
-        0,
-        0,
-        velocity.compute(velAt),
-        ptrs,
-        mode,
-        streamTrusted && frame.isTrusted,
-      );
+        x: px,
+        y: py,
+        deltaX: 0,
+        deltaY: 0,
+        vel: velocity.compute(velAt),
+        pointers: ptrs,
+        modality: mode,
+        isTrusted: streamTrusted && frame.isTrusted,
+      });
       reset();
       return result;
     }
@@ -329,165 +342,203 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     velocity.addSample(frame.timeStamp, totalX, totalY);
     activeModality = mode;
     phase = 'active';
-    return buildResult(isActive ? 'changed' : 'began', ctx, frame, px, py, dx, dy, velocity.compute(frame.timeStamp), ptrs, mode, streamTrusted);
+    return buildResult({
+      state: isActive ? 'changed' : 'began',
+      ctx,
+      frame,
+      x: px,
+      y: py,
+      deltaX: dx,
+      deltaY: dy,
+      vel: velocity.compute(frame.timeStamp),
+      pointers: ptrs,
+      modality: mode,
+      isTrusted: streamTrusted,
+    });
   };
 
-  const onDirect = (
-    frame: Extract<InputFrame, { kind: 'direct' }>,
+  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
+
+  const activateDirectPan = (
+    frame: DirectFrame,
     ctx: RecognizerContext,
     axis: PanAxis,
-  ): RecognizerResult<PanPayload> => {
-    if (activeModality && activeModality !== 'direct') return { state: 'unchanged' };
+    dist: number,
+  ): 'activated' | 'possible' | 'failed' => {
+    const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
+    if (dist === 0 || dist < slop) return 'possible';
+    const angleDeg = cfg.lockAngleDeg ?? 30;
+    const tanCone = angleDeg >= 90 ? Infinity : Math.tan((Math.max(1, angleDeg) * Math.PI) / 180);
+    const absX = Math.abs(rawX);
+    const absY = Math.abs(rawY);
+    if ((axis === 'x' && absY > absX * tanCone) || (axis === 'y' && absX > absY * tanCone)) {
+      return 'failed';
+    }
+    if (axis === 'lock') {
+      lockedAxis = absX >= absY ? 'x' : 'y';
+      lockRawX = rawX;
+      lockRawY = rawY;
+      railAlong = 0;
+    } else {
+      lockedAxis = axis;
+    }
+    slopDist = slop;
+    catchUpMax = dist;
+    slopX = (rawX / dist) * slop;
+    slopY = (rawY / dist) * slop;
+    totalX = 0;
+    totalY = 0;
+    phase = 'active';
+    activeModality = 'direct';
+    const primary = frame.active[0];
+    if (primary) ctx.requestCapture(primary.epoch);
+    return 'activated';
+  };
 
+  const maybeBreakoutRail = (prevRX: number, prevRY: number, dRawX: number, dRawY: number): void => {
+    if (lockedAxis === 'both' || cfg.breakoutDistancePx === undefined) return;
+    // Rolling sticky-rail breakout: bound accumulated primary-axis travel by current orthogonal excursion
+    // so a deliberate 90-degree turn after a long 300px pan still breaks out cleanly, while gradual diagonal scrub stays locked.
+    const isX = lockedAxis === 'x';
+    const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
+    railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
+    const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
+    const orthogonal = Math.abs(dLock);
+    if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
+      const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
+      if (isX) {
+        railOffsetY = lockRawY + offset;
+        slopY = 0;
+      } else {
+        railOffsetX = lockRawX + offset;
+        slopX = 0;
+      }
+      lockedAxis = 'both';
+    }
+  };
+
+  const onDirectDown = (frame: DirectFrame, minPtrs: number, maxPtrs: number): RecognizerResult<PanPayload> => {
+    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+      if (phase === 'active') return { state: 'unchanged' };
+      reset();
+      return { state: 'failed' };
+    }
+    if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
+    if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
+    if (frame.active.length >= minPtrs) {
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      updateCentroid(frame.active);
+      deviceKind = frame.active[0]?.deviceKind ?? 'touch';
+      if (phase === 'idle') {
+        totalX = totalY = 0;
+        phase = 'possible';
+        velocity.addSample(frame.timeStamp, rawX, rawY);
+      }
+    }
+    return holdState();
+  };
+
+  const onDirectMove = (
+    frame: DirectFrame,
+    ctx: RecognizerContext,
+    axis: PanAxis,
+    minPtrs: number,
+  ): RecognizerResult<PanPayload> => {
+    if (phase === 'idle' || frame.active.length < minPtrs) return holdState();
+    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+    const prevRX = rawX;
+    const prevRY = rawY;
+    const center = updateCentroid(frame.active);
+    const dRawX = rawX - prevRX;
+    const dRawY = rawY - prevRY;
+    if (Math.abs(dRawX) >= 0.5) lastDirX = dRawX;
+    if (Math.abs(dRawY) >= 0.5) lastDirY = dRawY;
+    feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
+
+    const dist = Math.hypot(rawX, rawY);
+    const isFirstActive = phase === 'possible';
+    if (isFirstActive) {
+      const outcome = activateDirectPan(frame, ctx, axis, dist);
+      if (outcome === 'possible') return { state: 'possible' };
+      if (outcome === 'failed') return cancelOrFail(false);
+    } else if (axis === 'lock') {
+      maybeBreakoutRail(prevRX, prevRY, dRawX, dRawY);
+    }
+
+    if (dist > catchUpMax) catchUpMax = dist;
+    const catchUp = cfg.catchUpDistancePx ?? 32;
+    const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
+    const blend = t * t * (3 - 2 * t);
+    const [targetX, targetY] = projectAxis(
+      rawX - railOffsetX - slopX * (1 - blend),
+      rawY - railOffsetY - slopY * (1 - blend),
+    );
+    const stepX = targetX - prevTargetX;
+    const stepY = targetY - prevTargetY;
+    prevTargetX = targetX;
+    prevTargetY = targetY;
+    const consumed = tryConsumeOrYield(ctx, stepX, stepY);
+    if (!consumed) {
+      reset();
+      return { state: 'cancelled', cancelReason: 'yielded' };
+    }
+    const [dx, dy] = consumed;
+    totalX += dx;
+    totalY += dy;
+    return buildResult({
+      state: isFirstActive ? 'began' : 'changed',
+      ctx,
+      frame,
+      x: center.x,
+      y: center.y,
+      deltaX: dx,
+      deltaY: dy,
+      vel: velocity.compute(frame.timeStamp, deviceKind === 'mouse'),
+      pointers: frame.active.length,
+      modality: 'direct',
+      isTrusted: streamTrusted,
+    });
+  };
+
+  const onDirectUpOrCancel = (
+    frame: DirectFrame,
+    ctx: RecognizerContext,
+    minPtrs: number,
+  ): RecognizerResult<PanPayload> => {
+    if (frame.active.length >= minPtrs && phase !== 'idle') {
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      updateCentroid(frame.active);
+      return holdState();
+    }
+    if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
+    const isMouse = deviceKind === 'mouse';
+    velocity.endSample(frame.timeStamp, isMouse);
+    const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
+    const result = buildResult({
+      state: 'ended',
+      ctx,
+      frame,
+      x: endCenter.x,
+      y: endCenter.y,
+      deltaX: 0,
+      deltaY: 0,
+      vel: velocity.compute(frame.timeStamp, isMouse),
+      pointers: frame.active.length,
+      modality: 'direct',
+      isTrusted: streamTrusted && isDirectFrameTrusted(frame),
+    });
+    reset();
+    return result;
+  };
+
+  const onDirect = (frame: DirectFrame, ctx: RecognizerContext, axis: PanAxis): RecognizerResult<PanPayload> => {
+    if (activeModality && activeModality !== 'direct') return { state: 'unchanged' };
     const minPtrs = Math.max(1, cfg.pointers ?? 1);
     const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
 
-    if (frame.phase === 'down') {
-      if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-        if (phase === 'active') return { state: 'unchanged' };
-        reset();
-        return { state: 'failed' };
-      }
-      if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
-      if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
-      if (frame.active.length >= minPtrs) {
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        updateCentroid(frame.active);
-        deviceKind = frame.active[0]?.deviceKind ?? 'touch';
-        if (phase === 'idle') {
-          totalX = totalY = 0;
-          phase = 'possible';
-          velocity.addSample(frame.timeStamp, rawX, rawY);
-        }
-      }
-      return holdState();
-    }
-
-    if (frame.phase === 'move' || frame.phase === 'chord') {
-      if (phase === 'idle' || frame.active.length < minPtrs) return holdState();
-      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-      const prevRX = rawX;
-      const prevRY = rawY;
-      const center = updateCentroid(frame.active);
-      const dRawX = rawX - prevRX;
-      const dRawY = rawY - prevRY;
-      if (Math.abs(dRawX) >= 0.5) lastDirX = dRawX;
-      if (Math.abs(dRawY) >= 0.5) lastDirY = dRawY;
-      feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
-
-      const dist = Math.hypot(rawX, rawY);
-      const isFirstActive = phase === 'possible';
-      if (isFirstActive) {
-        const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-        if (dist === 0 || dist < slop) return { state: 'possible' };
-        const angleDeg = cfg.lockAngleDeg ?? 30;
-        const tanCone = angleDeg >= 90 ? Infinity : Math.tan((Math.max(1, angleDeg) * Math.PI) / 180);
-        const absX = Math.abs(rawX);
-        const absY = Math.abs(rawY);
-        if ((axis === 'x' && absY > absX * tanCone) || (axis === 'y' && absX > absY * tanCone)) {
-          return cancelOrFail(false);
-        }
-        if (axis === 'lock') {
-          lockedAxis = absX >= absY ? 'x' : 'y';
-          lockRawX = rawX;
-          lockRawY = rawY;
-          railAlong = 0;
-        } else {
-          lockedAxis = axis;
-        }
-        slopDist = slop;
-        catchUpMax = dist;
-        slopX = (rawX / dist) * slop;
-        slopY = (rawY / dist) * slop;
-        totalX = 0;
-        totalY = 0;
-        phase = 'active';
-        activeModality = 'direct';
-        const primary = frame.active[0];
-        if (primary) ctx.requestCapture(primary.epoch);
-      } else if (axis === 'lock' && lockedAxis !== 'both' && cfg.breakoutDistancePx !== undefined) {
-        // Rolling sticky-rail breakout: bound accumulated primary-axis travel by current orthogonal excursion
-        // so a deliberate 90-degree turn after a long 300px pan still breaks out cleanly, while gradual diagonal scrub stays locked.
-        const isX = lockedAxis === 'x';
-        const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
-        railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
-        const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
-        const orthogonal = Math.abs(dLock);
-        if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
-          const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
-          if (isX) {
-            railOffsetY = lockRawY + offset;
-            slopY = 0;
-          } else {
-            railOffsetX = lockRawX + offset;
-            slopX = 0;
-          }
-          lockedAxis = 'both';
-        }
-      }
-
-      if (dist > catchUpMax) catchUpMax = dist;
-      const catchUp = cfg.catchUpDistancePx ?? 32;
-      const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
-      const blend = t * t * (3 - 2 * t);
-      const [targetX, targetY] = projectAxis(
-        rawX - railOffsetX - slopX * (1 - blend),
-        rawY - railOffsetY - slopY * (1 - blend),
-      );
-      const stepX = targetX - prevTargetX;
-      const stepY = targetY - prevTargetY;
-      prevTargetX = targetX;
-      prevTargetY = targetY;
-      const consumed = tryConsumeOrYield(ctx, stepX, stepY);
-      if (!consumed) {
-        reset();
-        return { state: 'cancelled', cancelReason: 'yielded' };
-      }
-      const [dx, dy] = consumed;
-      totalX += dx;
-      totalY += dy;
-      return buildResult(
-        isFirstActive ? 'began' : 'changed',
-        ctx,
-        frame,
-        center.x,
-        center.y,
-        dx,
-        dy,
-        velocity.compute(frame.timeStamp, deviceKind === 'mouse'),
-        frame.active.length,
-        'direct',
-        streamTrusted,
-      );
-    }
-
-    if (frame.phase === 'up' || frame.phase === 'cancel') {
-      if (frame.active.length >= minPtrs && phase !== 'idle') {
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        updateCentroid(frame.active);
-        return holdState();
-      }
-      if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
-      const isMouse = deviceKind === 'mouse';
-      velocity.endSample(frame.timeStamp, isMouse);
-      const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
-      const result = buildResult(
-        'ended',
-        ctx,
-        frame,
-        endCenter.x,
-        endCenter.y,
-        0,
-        0,
-        velocity.compute(frame.timeStamp, isMouse),
-        frame.active.length,
-        'direct',
-        streamTrusted && isDirectFrameTrusted(frame),
-      );
-      reset();
-      return result;
-    }
-
+    if (frame.phase === 'down') return onDirectDown(frame, minPtrs, maxPtrs);
+    if (frame.phase === 'move' || frame.phase === 'chord') return onDirectMove(frame, ctx, axis, minPtrs);
+    if (frame.phase === 'up' || frame.phase === 'cancel') return onDirectUpOrCancel(frame, ctx, minPtrs);
     return holdState();
   };
 
