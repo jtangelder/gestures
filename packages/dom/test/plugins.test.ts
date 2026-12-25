@@ -1192,5 +1192,36 @@ describe('AttachPlugins and hoverSensor', () => {
     hAncActive.dispose();
     hChildIdle.dispose();
     escAnc.remove();
+
+    // 10. Cross-Pkg R1 (Round 8): a11ySensor must gate preventDefault + claimedIndirectOwner on actual
+    // semantic commitment (not static policy flags): pinch() child inside rotate() ancestor must let `[`/`]`
+    // bubble to rotate(), and pan({ acceptSemantic: false }) must not prevent/claim Arrow keys.
+    const rotAnc = document.createElement('div');
+    const pinchChild = document.createElement('div');
+    pinchChild.tabIndex = 0;
+    rotAnc.appendChild(pinchChild);
+    document.body.appendChild(rotAnc);
+    let ancRotates = 0;
+    const hRotAnc = attachSurface(rotAnc, {
+      gestures: [rotate({ onChange: () => { ancRotates++; } })],
+    });
+    const hPinchChild = attachSurface(pinchChild, { gestures: [pinch({})] });
+    const rotKeyEv = new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true });
+    pinchChild.dispatchEvent(rotKeyEv);
+    expect(ancRotates).toBe(1);
+    expect(rotKeyEv.defaultPrevented).toBe(true);
+    hRotAnc.dispose();
+    hPinchChild.dispose();
+    rotAnc.remove();
+
+    const noSemPanEl = document.createElement('div');
+    noSemPanEl.tabIndex = 0;
+    document.body.appendChild(noSemPanEl);
+    const hNoSemPan = attachSurface(noSemPanEl, { gestures: [pan({ axis: 'x', acceptSemantic: false })] });
+    const arrowEv = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+    noSemPanEl.dispatchEvent(arrowEv);
+    expect(arrowEv.defaultPrevented).toBe(false);
+    hNoSemPan.dispose();
+    noSemPanEl.remove();
   });
 });

@@ -221,19 +221,6 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         { passive: true, signal: ac.signal },
       );
 
-      const sessionClaims = (check: (policy: {
-        readonly claimPanX?: boolean;
-        readonly claimPanY?: boolean;
-        readonly claimPinchZoom?: boolean;
-        readonly requireSafariGesture?: boolean;
-      }) => boolean): boolean => {
-        if (ownerSession) return check(ownerSession.policy);
-        if (!elState.sessions?.size) return true;
-        for (const s of elState.sessions) {
-          if (check(s.policy)) return true;
-        }
-        return false;
-      };
 
       if (enableKb) {
         let compAc: AbortController | null = null;
@@ -321,28 +308,29 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             return { frame: nudge(dx, dy), shouldPrevent: true };
           };
 
+          const standalone = !elState.sessions?.size;
           switch (ev.key) {
             case 'ArrowLeft':
               return {
                 frame: isVerticalSlider ? nudge(0, step) : nudge(-step, 0),
-                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanX)),
+                shouldPrevent: isSlider || standalone,
               };
             case 'ArrowRight':
               return {
                 frame: isVerticalSlider ? nudge(0, -step) : nudge(step, 0),
-                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanX)),
+                shouldPrevent: isSlider || standalone,
               };
             case 'ArrowUp':
               // WAI-ARIA Slider APG + iOS VoiceOver / Android TalkBack "adjustable" rotor swipes synthesize
               // ArrowUp/ArrowDown even on horizontal sliders (`pan({ axis: 'x' })`), so route them along X.
               return {
                 frame: isHorizSlider ? nudge(step * increaseSign, 0) : nudge(0, -step),
-                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanY)),
+                shouldPrevent: isSlider || standalone,
               };
             case 'ArrowDown':
               return {
                 frame: isHorizSlider ? nudge(-step * increaseSign, 0) : nudge(0, step),
-                shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanY)),
+                shouldPrevent: isSlider || standalone,
               };
             case 'PageUp':
               return pageNudge(1);
@@ -354,14 +342,14 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               return isSlider ? { frame: nudge(0, 0, 'max'), shouldPrevent: true } : null;
             case '+':
             case '=':
-              return { frame: zoom(zoomFactor), shouldPrevent: sessionClaims((p) => Boolean(p.claimPinchZoom)) };
+              return { frame: zoom(zoomFactor), shouldPrevent: standalone };
             case '-':
             case '_':
-              return { frame: zoom(1 / zoomFactor), shouldPrevent: sessionClaims((p) => Boolean(p.claimPinchZoom)) };
+              return { frame: zoom(1 / zoomFactor), shouldPrevent: standalone };
             case '[':
-              return { frame: rotate(-rotStep), shouldPrevent: sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom)) };
+              return { frame: rotate(-rotStep), shouldPrevent: standalone };
             case ']':
-              return { frame: rotate(rotStep), shouldPrevent: sessionClaims((p) => Boolean(p.requireSafariGesture || p.claimPinchZoom)) };
+              return { frame: rotate(rotStep), shouldPrevent: standalone };
             case 'Enter':
             case ' ': {
               if (ev.repeat) return null;
@@ -371,7 +359,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               if (nativeTarget) return null;
               return {
                 frame: { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted },
-                shouldPrevent: !elState.sessions?.size,
+                shouldPrevent: standalone,
               };
             }
             case 'Escape':
@@ -414,8 +402,8 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               elState.lastFrameCommitted = false;
               sink(mapped.frame);
               const shouldPrevent = mapped.shouldPrevent || elState.lastFrameCommitted;
-              if (shouldPrevent && ev.cancelable) ev.preventDefault();
-              if (shouldPrevent || !elState.sessions?.size) {
+              if (shouldPrevent) {
+                if (ev.cancelable) ev.preventDefault();
                 claimedIndirectOwner.set(ev, target);
               }
             }
