@@ -1786,7 +1786,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         message: "user-select: contain is unshipped across browsers; use selectionArbiterPlugin() instead."
       });
     }
-    if (inlineSel === "none" && inlineWebkitSel !== "none" || UNPREFIXED_USER_SELECT_NONE_RE.test(rawStyle) && !WEBKIT_USER_SELECT_NONE_RE.test(rawStyle)) {
+    const hasRawStyleAttr = rawStyle !== (style?.cssText ?? "");
+    if (inlineSel === "none" && inlineWebkitSel !== "none" || hasRawStyleAttr && UNPREFIXED_USER_SELECT_NONE_RE.test(rawStyle) && !WEBKIT_USER_SELECT_NONE_RE.test(rawStyle)) {
       warnings.push({
         code: "USER_SELECT_MISSING_WEBKIT_PREFIX",
         severity: "warn",
