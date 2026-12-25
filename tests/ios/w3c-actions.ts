@@ -169,8 +169,10 @@ export function compileToW3cSegments(
   const coalesceMs = opts?.coalesceStaggerMs ?? 20;
 
   const toNative = (lx: number, ly: number): { readonly x: number; readonly y: number } => {
-    const cx = rect.left + Math.max(4, Math.min(rect.width - 4, lx));
-    const cy = rect.top + Math.max(4, Math.min(rect.height - 4, ly));
+    const padX = Math.min(4, rect.width * 0.5);
+    const padY = Math.min(4, rect.height * 0.5);
+    const cx = rect.left + Math.max(padX, Math.min(rect.width - padX, lx));
+    const cy = rect.top + Math.max(padY, Math.min(rect.height - padY, ly));
     return toScreenPoint(cx, cy, transform);
   };
 
@@ -255,6 +257,18 @@ export function compileToW3cSegments(
         pushPauseTick(gap);
       }
 
+      // Emit ups before downs at equal timestamps so reused finger IDs lift cleanly before re-pressing
+      if (ups.length > 0) {
+        const upIds = new Set(ups.map((u) => u.id));
+        for (const track of tracks) {
+          track.actions.push(
+            upIds.has(track.id)
+              ? { type: 'pointerUp', button: 0 }
+              : { type: 'pause', duration: 0 },
+          );
+        }
+      }
+
       if (downs.length > 0) {
         const downById = new Map<number, SegmentEvent>();
         for (const d of downs) downById.set(d.id, d);
@@ -270,17 +284,6 @@ export function compileToW3cSegments(
           track.actions.push(
             downById.has(track.id)
               ? { type: 'pointerDown', button: 0 }
-              : { type: 'pause', duration: 0 },
-          );
-        }
-      }
-
-      if (ups.length > 0) {
-        const upIds = new Set(ups.map((u) => u.id));
-        for (const track of tracks) {
-          track.actions.push(
-            upIds.has(track.id)
-              ? { type: 'pointerUp', button: 0 }
               : { type: 'pause', duration: 0 },
           );
         }
@@ -321,10 +324,15 @@ export function compileToW3cSegments(
     if (act.kind === 'down') {
       if (act.pointerType !== 'touch') continue;
       if (fingerDown.get(act.id)) continue;
+      const isNewFinger = !fingerDown.has(act.id);
+      const isInitialChord = isNewFinger && events.every((e) => e.kind === 'down');
+      if (!isNewFinger && events.some((e) => e.id === act.id && e.kind === 'up' && e.timeMs === segTimeMs)) {
+        segTimeMs += minMoveMs;
+      }
       ensureFinger(act.id);
       const pt = toNative(act.x, act.y);
       const tStart: number =
-        firstDownTimeMs !== null && segTimeMs - firstDownTimeMs <= coalesceMs
+        isInitialChord && firstDownTimeMs !== null && segTimeMs - firstDownTimeMs <= coalesceMs
           ? firstDownTimeMs
           : segTimeMs;
       if (firstDownTimeMs === null) firstDownTimeMs = tStart;
@@ -338,8 +346,10 @@ export function compileToW3cSegments(
     if (act.kind === 'move') {
       if (!fingerDown.get(act.id)) continue;
       const pt = toNative(act.x, act.y);
-      const hasMoveAtNow = events.some((e) => e.id === act.id && e.kind === 'move' && e.timeMs === segTimeMs);
-      if (hasMoveAtNow) segTimeMs += minMoveMs;
+      const hasSameTickPrior = events.some(
+        (e) => e.id === act.id && e.timeMs === segTimeMs && (e.kind === 'move' || e.kind === 'down'),
+      );
+      if (hasSameTickPrior) segTimeMs += minMoveMs;
       events.push({ id: act.id, timeMs: segTimeMs, kind: 'move', x: pt.x, y: pt.y });
       fingerLastPos.set(act.id, pt);
       continue;
@@ -352,6 +362,9 @@ export function compileToW3cSegments(
       if (act.x !== undefined && act.y !== undefined) {
         const pt = toNative(act.x, act.y);
         if (pt.x !== prevPos.x || pt.y !== prevPos.y) {
+          if (events.some((e) => e.id === act.id && e.timeMs === segTimeMs && (e.kind === 'move' || e.kind === 'down'))) {
+            segTimeMs += minMoveMs;
+          }
           events.push({ id: act.id, timeMs: segTimeMs, kind: 'move', x: pt.x, y: pt.y });
           endPos = pt;
           fingerLastPos.set(act.id, pt);

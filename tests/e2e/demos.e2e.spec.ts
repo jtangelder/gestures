@@ -30,6 +30,10 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
         return;
       }
       const file = resolve(distDir, path === '/' ? 'index.html' : path.slice(1));
+      if (file !== distDir && !file.startsWith(distDir + '/')) {
+        res.writeHead(403).end('Forbidden');
+        return;
+      }
       try {
         const html = readFileSync(file, 'utf8');
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(html);
@@ -157,18 +161,22 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
       await page.waitForTimeout(100);
       const boardBox = await boxOf(page.locator('#kanban-board'));
       const cdp = await context.newCDPSession(page);
-      const by = Math.round(boardBox.y + 40);
-      for (let swipe = 0; swipe < 2; swipe++) {
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30), y: by, id: 1 }] });
-        for (let i = 1; i <= 8; i++) {
-          await cdp.send('Input.dispatchTouchEvent', {
-            type: 'touchMove',
-            touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30 - i * 32), y: by, id: 1 }],
-          });
-          await page.waitForTimeout(16);
+      try {
+        const by = Math.round(boardBox.y + 40);
+        for (let swipe = 0; swipe < 2; swipe++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30), y: by, id: 1 }] });
+          for (let i = 1; i <= 8; i++) {
+            await cdp.send('Input.dispatchTouchEvent', {
+              type: 'touchMove',
+              touchPoints: [{ x: Math.round(boardBox.x + boardBox.width - 30 - i * 32), y: by, id: 1 }],
+            });
+            await page.waitForTimeout(16);
+          }
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await page.waitForTimeout(300);
         }
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        await page.waitForTimeout(300);
+      } finally {
+        await cdp.detach().catch(() => {});
       }
       const scrolled = await getDemoState<{ boardScrollX: number }>(page);
       expect(scrolled.boardScrollX).toBeLessThan(-220);
@@ -216,44 +224,50 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
   });
 
   test('04 Inking Canvas: two-finger pinch still transforms after drawing', { tag: '@cdp' }, async ({ page, context }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(`${baseUrl}/04-inking-canvas.html`);
     const box = await boxOf(page.locator('#ink-canvas'));
     const cdp = await context.newCDPSession(page);
-    // Ink with a stylus first (palm guard then enters its cooldown window).
-    const pen = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
-      cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, pointerType: 'pen', clickCount: 1 });
-    await pen('mousePressed', box.x + 150, box.y + 100);
-    for (let i = 1; i <= 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      await pen('mouseMoved', box.x + 150 + Math.sin(a) * 40, box.y + 140 - Math.cos(a) * 40);
-    }
-    await pen('mouseReleased', box.x + 150, box.y + 100);
-    const cx = Math.round(box.x + box.width / 2);
-    const cy = Math.round(box.y + box.height / 2);
-    for (let round = 0; round < 2; round++) {
-      // Fingers land a beat apart with realistic Android thumb/finger contact width (60x60px CSS).
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 40, y: cy, id: 1, radiusX: 30, radiusY: 30 }] });
-      await page.waitForTimeout(60);
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [
-          { x: cx - 40, y: cy, id: 1, radiusX: 30, radiusY: 30 },
-          { x: cx + 40, y: cy, id: 2, radiusX: 28, radiusY: 28 },
-        ],
-      });
-      for (let i = 1; i <= 8; i++) {
+    try {
+      // Ink with a stylus first (palm guard then enters its cooldown window).
+      const pen = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
+        cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, pointerType: 'pen', clickCount: 1 });
+      await pen('mousePressed', box.x + 150, box.y + 100);
+      for (let i = 1; i <= 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        await pen('mouseMoved', box.x + 150 + Math.sin(a) * 40, box.y + 140 - Math.cos(a) * 40);
+      }
+      await pen('mouseReleased', box.x + 150, box.y + 100);
+      const cx = Math.round(box.x + box.width / 2);
+      const cy = Math.round(box.y + box.height / 2);
+      for (let round = 0; round < 2; round++) {
+        // Fingers land a beat apart with realistic Android thumb/finger contact width (60x60px CSS).
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 40, y: cy, id: 1, radiusX: 30, radiusY: 30 }] });
+        await page.waitForTimeout(60);
         await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
+          type: 'touchStart',
           touchPoints: [
-            { x: cx - 40 - i * 8, y: cy, id: 1, radiusX: 30, radiusY: 30 },
-            { x: cx + 40 + i * 8, y: cy, id: 2, radiusX: 28, radiusY: 28 },
+            { x: cx - 40, y: cy, id: 1, radiusX: 30, radiusY: 30 },
+            { x: cx + 40, y: cy, id: 2, radiusX: 28, radiusY: 28 },
           ],
         });
+        for (let i = 1; i <= 8; i++) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [
+              { x: cx - 40 - i * 8, y: cy, id: 1, radiusX: 30, radiusY: 30 },
+              { x: cx + 40 + i * 8, y: cy, id: 2, radiusX: 28, radiusY: 28 },
+            ],
+          });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await page.waitForTimeout(100);
+        const s = await getDemoState<{ cam: { scale: number } }>(page);
+        expect(s.cam.scale, `round ${round}`).toBeGreaterThan(round === 0 ? 1.5 : 2.5);
       }
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await page.waitForTimeout(100);
-      const s = await getDemoState<{ cam: { scale: number } }>(page);
-      expect(s.cam.scale, `round ${round}`).toBeGreaterThan(round === 0 ? 1.5 : 2.5);
+    } finally {
+      await cdp.detach().catch(() => {});
     }
     // Camera is applied inside ctx2d, so the <canvas> element itself stays un-transformed and never clips strokes.
     expect(await page.evaluate(() => document.querySelector<HTMLElement>('#ink-canvas')?.style.transform ?? '')).toBe('');
@@ -262,6 +276,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     expect(resetState.cam.scale).toBe(1);
     expect(resetState.cam.x).toBe(0);
     expect(resetState.cam.y).toBe(0);
+    expect(errors).toEqual([]);
   });
 
   test('05 Bottom Sheet & Drawer: edge pull opens drawer, Escape dismisses, sheet drags to detent', async ({ page }) => {
@@ -343,62 +358,66 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.goto(`${baseUrl}/06-inbox-list.html`);
     const wb = await boxOf(page.locator('#inbox-wrap'));
     const cdp = await context.newCDPSession(page);
-    const x = Math.round(wb.x + 30);
-    const touchDrag = async (fromY: number, toY: number, settleMs = 500) => {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: fromY, id: 1 }] });
-      const steps = 12;
-      for (let i = 1; i <= steps; i++) {
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [{ x, y: Math.round(fromY + ((toY - fromY) * i) / steps), id: 1 }],
-        });
+    try {
+      const x = Math.round(wb.x + 30);
+      const touchDrag = async (fromY: number, toY: number, settleMs = 500) => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: fromY, id: 1 }] });
+        const steps = 12;
+        for (let i = 1; i <= steps; i++) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x, y: Math.round(fromY + ((toY - fromY) * i) / steps), id: 1 }],
+          });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        if (settleMs > 0) await page.waitForTimeout(settleMs);
+      };
+
+      // Pull down from the top: refresh fires
+      await touchDrag(Math.round(wb.y + 60), Math.round(wb.y + 260), 0);
+      const s1 = await getDemoState<{ refreshes: number }>(page);
+      expect(s1.refreshes).toBe(1);
+      // While loading the spinner is shown; afterwards a new message is prepended and the list retracts.
+      await expect(page.locator('#inbox-ptr[data-loading="true"]')).toHaveCount(1);
+      await expect(page.locator('#row-30')).toBeVisible({ timeout: 3000 });
+      await expect(page.locator('#inbox-ptr[data-loading="true"]')).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('#inbox-list')?.style.transform ?? '')).toBe('translate3d(0px, 0px, 0px)');
+
+      // Drag up from the top (hand-driven scroll): the list scrolls and keeps gliding after release (momentum)
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: Math.round(wb.y + 300), id: 1 }] });
+      for (let i = 1; i <= 6; i++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: Math.round(wb.y + 300 - i * 20), id: 1 }] });
+        await page.waitForTimeout(16);
       }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      if (settleMs > 0) await page.waitForTimeout(settleMs);
-    };
+      const scrollTop = () => page.evaluate(() => document.querySelector('#inbox-wrap')?.scrollTop ?? 0);
+      const atRelease = await scrollTop();
+      expect(atRelease).toBeGreaterThan(50);
+      await page.waitForTimeout(500);
+      expect(await scrollTop()).toBeGreaterThan(atRelease + 30);
 
-    // Pull down from the top: refresh fires
-    await touchDrag(Math.round(wb.y + 60), Math.round(wb.y + 260), 0);
-    const s1 = await getDemoState<{ refreshes: number }>(page);
-    expect(s1.refreshes).toBe(1);
-    // While loading the spinner is shown; afterwards a new message is prepended and the list retracts.
-    await expect(page.locator('#inbox-ptr[data-loading="true"]')).toHaveCount(1);
-    await expect(page.locator('#row-30')).toBeVisible({ timeout: 3000 });
-    await expect(page.locator('#inbox-ptr[data-loading="true"]')).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => document.querySelector<HTMLElement>('#inbox-list')?.style.transform ?? '')).toBe('translate3d(0px, 0px, 0px)');
+      // Scrolled away from the top: the pull recognizer is off and the browser scrolls natively (touch-action allows vertical pan)
+      expect(await page.evaluate(() => getComputedStyle(document.querySelector('#inbox-wrap') as HTMLElement).touchAction)).toMatch(/^(auto|pan-y)$/);
+      await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 200));
+      expect(await scrollTop()).toBeGreaterThan(atRelease);
 
-    // Drag up from the top (hand-driven scroll): the list scrolls and keeps gliding after release (momentum)
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: Math.round(wb.y + 300), id: 1 }] });
-    for (let i = 1; i <= 6; i++) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: Math.round(wb.y + 300 - i * 20), id: 1 }] });
-      await page.waitForTimeout(16);
+      // Repeated native drags in both directions must each keep scrolling (regression: list stopped responding)
+      for (let n = 0; n < 4; n++) {
+        const before = await scrollTop();
+        await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 160));
+        const down = await scrollTop();
+        expect(down).toBeGreaterThan(before + 30);
+        await touchDrag(Math.round(wb.y + 160), Math.round(wb.y + 260));
+        expect(await scrollTop()).toBeLessThan(down - 30);
+      }
+
+      // Drag down while scrolled: scrolls back, no extra refresh
+      await touchDrag(Math.round(wb.y + 100), Math.round(wb.y + 200));
+      const s2 = await getDemoState<{ refreshes: number }>(page);
+      expect(s2.refreshes).toBe(1);
+    } finally {
+      await cdp.detach().catch(() => {});
     }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    const scrollTop = () => page.evaluate(() => document.querySelector('#inbox-wrap')?.scrollTop ?? 0);
-    const atRelease = await scrollTop();
-    expect(atRelease).toBeGreaterThan(50);
-    await page.waitForTimeout(500);
-    expect(await scrollTop()).toBeGreaterThan(atRelease + 30);
-
-    // Scrolled away from the top: the pull recognizer is off and the browser scrolls natively (touch-action allows vertical pan)
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector('#inbox-wrap') as HTMLElement).touchAction)).toMatch(/^(auto|pan-y)$/);
-    await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 200));
-    expect(await scrollTop()).toBeGreaterThan(atRelease);
-
-    // Repeated native drags in both directions must each keep scrolling (regression: list stopped responding)
-    for (let n = 0; n < 4; n++) {
-      const before = await scrollTop();
-      await touchDrag(Math.round(wb.y + 300), Math.round(wb.y + 160));
-      const down = await scrollTop();
-      expect(down).toBeGreaterThan(before + 30);
-      await touchDrag(Math.round(wb.y + 160), Math.round(wb.y + 260));
-      expect(await scrollTop()).toBeLessThan(down - 30);
-    }
-
-    // Drag down while scrolled: scrolls back, no extra refresh
-    await touchDrag(Math.round(wb.y + 100), Math.round(wb.y + 200));
-    const s2 = await getDemoState<{ refreshes: number }>(page);
-    expect(s2.refreshes).toBe(1);
     expect(errors).toEqual([]);
   });
 
@@ -439,41 +458,45 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.click('#btn-reset');
     if (browserName === 'chromium') {
       const cdp = await context.newCDPSession(page);
-      const midX = Math.round(box.x + box.width / 2);
-      const midY = Math.round(box.y + box.height / 2);
+      try {
+        const midX = Math.round(box.x + box.width / 2);
+        const midY = Math.round(box.y + box.height / 2);
 
-      // 1-finger touch drag on cube -> orbits ONLY (tx and roll stay 0)
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: midX, y: midY, id: 1 }] });
-      for (let i = 1; i <= 6; i++) {
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: midX + i * 12, y: midY, id: 1 }] });
-      }
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      const afterTouchOrbit = await getDemoState<{ yaw: number; tx: number; roll: number }>(page);
-      expect(afterTouchOrbit.yaw).toBeGreaterThan(35);
-      expect(afterTouchOrbit.tx).toBe(0);
-      expect(afterTouchOrbit.roll).toBe(0);
+        // 1-finger touch drag on cube -> orbits ONLY (tx and roll stay 0)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: midX, y: midY, id: 1 }] });
+        for (let i = 1; i <= 6; i++) {
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: midX + i * 12, y: midY, id: 1 }] });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        const afterTouchOrbit = await getDemoState<{ yaw: number; tx: number; roll: number }>(page);
+        expect(afterTouchOrbit.yaw).toBeGreaterThan(35);
+        expect(afterTouchOrbit.tx).toBe(0);
+        expect(afterTouchOrbit.roll).toBe(0);
 
-      // 2-finger drag + spread -> pans and zooms
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [
-          { x: midX - 40, y: midY, id: 1 },
-          { x: midX + 40, y: midY, id: 2 },
-        ],
-      });
-      for (let i = 1; i <= 6; i++) {
+        // 2-finger drag + spread -> pans and zooms
         await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
+          type: 'touchStart',
           touchPoints: [
-            { x: midX - 40 + i * 6 - i * 4, y: midY + i * 4, id: 1 },
-            { x: midX + 40 + i * 6 + i * 4, y: midY + i * 4, id: 2 },
+            { x: midX - 40, y: midY, id: 1 },
+            { x: midX + 40, y: midY, id: 2 },
           ],
         });
+        for (let i = 1; i <= 6; i++) {
+          await cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [
+              { x: midX - 40 + i * 6 - i * 4, y: midY + i * 4, id: 1 },
+              { x: midX + 40 + i * 6 + i * 4, y: midY + i * 4, id: 2 },
+            ],
+          });
+        }
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        const afterTwoFinger = await getDemoState<{ tx: number; zoom: number }>(page);
+        expect(afterTwoFinger.tx).toBeGreaterThan(15);
+        expect(afterTwoFinger.zoom).toBeGreaterThan(1.2);
+      } finally {
+        await cdp.detach().catch(() => {});
       }
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      const afterTwoFinger = await getDemoState<{ tx: number; zoom: number }>(page);
-      expect(afterTwoFinger.tx).toBeGreaterThan(15);
-      expect(afterTwoFinger.zoom).toBeGreaterThan(1.2);
     }
     expect(errors).toEqual([]);
   });
@@ -586,34 +609,37 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const f0 = await boxOf(page.locator('#fader-track-0'));
     const f1 = await boxOf(page.locator('#fader-track-1'));
     const cdp = await context.newCDPSession(page);
+    try {
+      const x0 = Math.round(f0.x + f0.width / 2);
+      const y0 = Math.round(f0.y + f0.height / 2);
+      const x1 = Math.round(f1.x + f1.width / 2);
+      const y1 = Math.round(f1.y + f1.height / 2);
 
-    const x0 = Math.round(f0.x + f0.width / 2);
-    const y0 = Math.round(f0.y + f0.height / 2);
-    const x1 = Math.round(f1.x + f1.width / 2);
-    const y1 = Math.round(f1.y + f1.height / 2);
-
-    // Touch finger 1 on fader 0 AND finger 2 on fader 1 simultaneously, moving in opposite directions
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ x: x0, y: y0, id: 1 }],
-    });
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [
-        { x: x0, y: y0, id: 1 },
-        { x: x1, y: y1, id: 2 },
-      ],
-    });
-    for (let step = 1; step <= 6; step++) {
+      // Touch finger 1 on fader 0 AND finger 2 on fader 1 simultaneously, moving in opposite directions
       await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
+        type: 'touchStart',
+        touchPoints: [{ x: x0, y: y0, id: 1 }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
         touchPoints: [
-          { x: x0, y: y0 - step * 10, id: 1 },
-          { x: x1, y: y1 + step * 10, id: 2 },
+          { x: x0, y: y0, id: 1 },
+          { x: x1, y: y1, id: 2 },
         ],
       });
+      for (let step = 1; step <= 6; step++) {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [
+            { x: x0, y: y0 - step * 10, id: 1 },
+            { x: x1, y: y1 + step * 10, id: 2 },
+          ],
+        });
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } finally {
+      await cdp.detach().catch(() => {});
     }
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
     const s = await getDemoState<{ faders: number[]; anomalies: string[] }>(page);
     // Fader 0 dragged UP -> > 0.5; Fader 1 dragged DOWN -> < 0.5

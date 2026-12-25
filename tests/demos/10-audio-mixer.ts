@@ -63,6 +63,7 @@ export function mount(root: HTMLElement): DemoCleanup {
         id: `fader-track-${idx}`,
         role: 'slider',
         tabindex: 0,
+        'aria-orientation': 'vertical',
         'aria-label': `${name} fader`,
         'aria-valuemin': '0',
         'aria-valuemax': '100',
@@ -77,6 +78,7 @@ export function mount(root: HTMLElement): DemoCleanup {
         id: `dial-${idx}`,
         role: 'slider',
         tabindex: 0,
+        'aria-orientation': 'vertical',
         'aria-label': `${name} pan`,
         'aria-valuemin': '-50',
         'aria-valuemax': '50',
@@ -116,8 +118,12 @@ export function mount(root: HTMLElement): DemoCleanup {
             // Relative control: per-frame `deltaY` nudges the level (drag up = louder), so grabbing
             // anywhere on the track never jumps the value. Shift = 4× finer resolution.
             onChange: (p) => {
-              const scale = (p.modifiers & MOD_SHIFT) !== 0 ? 0.0015 : 0.006;
-              faders[idx] = clamp((faders[idx] ?? 0.5) - p.deltaY * scale, 0, 1);
+              if (p.boundary === 'min') faders[idx] = 0;
+              else if (p.boundary === 'max') faders[idx] = 1;
+              else {
+                const scale = (p.modifiers & MOD_SHIFT) !== 0 ? 0.0015 : 0.006;
+                faders[idx] = clamp((faders[idx] ?? 0.5) - p.deltaY * scale, 0, 1);
+              }
               paintFader();
               sync();
             },
@@ -149,8 +155,12 @@ export function mount(root: HTMLElement): DemoCleanup {
             slopPx: 2,
             // Knob convention: drag up turns right. Shift = 5× finer.
             onChange: (p) => {
-              const gain = (p.modifiers & MOD_SHIFT) !== 0 ? 0.2 : 1;
-              pans[idx] = clamp((pans[idx] ?? 0) - p.deltaY * gain, -50, 50);
+              if (p.boundary === 'min') pans[idx] = -50;
+              else if (p.boundary === 'max') pans[idx] = 50;
+              else {
+                const gain = (p.modifiers & MOD_SHIFT) !== 0 ? 0.2 : 1;
+                pans[idx] = clamp((pans[idx] ?? 0) - p.deltaY * gain, -50, 50);
+              }
               paintDial();
               sync();
             },

@@ -55,7 +55,7 @@ const frames: InputFrame[] = [];
 
 const handle = attachSurface(stageEl, {
   onFrame: (frame) => frames.push(frame),
-  gestures: [pan({ onChange }), pinch({ onChange })],
+  gestures: [pan({ onChange: onPanChange }), pinch({ onChange: onPinchChange })],
 });
 
 // Download or attach to a bug report:

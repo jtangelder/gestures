@@ -1095,11 +1095,16 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
       const childEl = document.getElementById('child');
       if (!parentEl || !childEl) throw new Error('missing nested test elements');
       const log: Array<{ owner: 'parent' | 'child'; kind: string; state: string }> = [];
-      let stopPropViolations = 0;
+      let pendingChildDowns = 0;
 
-      // Verify zero stopPropagation() on pointerdown bubbling to parent
+      // Verify zero stopPropagation() on pointerdown bubbling from child to parent
+      // Check in collect() rather than queueMicrotask() because WebIDL invokes a microtask
+      // checkpoint after each individual event listener returns before bubbling to parent.
+      childEl.addEventListener('pointerdown', () => {
+        pendingChildDowns++;
+      });
       parentEl.addEventListener('pointerdown', () => {
-        /* listener confirms pointerdown always bubbles */
+        if (pendingChildDowns > 0) pendingChildDowns--;
       });
 
       const parentHandle = dom.attachSurface(parentEl, {
@@ -1116,7 +1121,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           if (parentHandle.session.isActive) parentHandle.session.cancelAll('reconfigured');
           if (childHandle.session.isActive) childHandle.session.cancelAll('reconfigured');
           log.length = 0;
-          stopPropViolations = 0;
+          pendingChildDowns = 0;
         },
         async collect() {
           const deadline = performance.now() + 300;
@@ -1127,7 +1132,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             log: log.slice(),
             parentActive: parentHandle.session.isActive,
             childActive: childHandle.session.isActive,
-            stopPropViolations,
+            stopPropViolations: pendingChildDowns,
           };
         },
         dispose() {
@@ -1189,12 +1194,20 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           await runCdpTrace(cdp, page, '#parent', actions, { settleMs: 40 });
           const res = await page.evaluate(() =>
             (window as unknown as {
-              __NESTED: { collect(): Promise<{ log: Array<{ owner: string; kind: string; state: string }>; parentActive: boolean; childActive: boolean }> };
+              __NESTED: {
+                collect(): Promise<{
+                  log: Array<{ owner: string; kind: string; state: string }>;
+                  parentActive: boolean;
+                  childActive: boolean;
+                  stopPropViolations: number;
+                }>;
+              };
             }).__NESTED.collect(),
           );
 
           expect(res.parentActive).toBe(false);
           expect(res.childActive).toBe(false);
+          expect(res.stopPropViolations).toBe(0);
           const has = (owner: string, kind: string, state: string) =>
             res.log.some((e) => e.owner === owner && e.kind === kind && e.state === state);
 

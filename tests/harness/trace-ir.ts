@@ -155,8 +155,10 @@ export function compileToCdpSteps(
   const coalesceMoves = opts?.coalesceTouchMoves ?? true;
   const releaseStrategy = opts?.releaseStrategy ?? 'simultaneous';
   const toViewport = (x: number, y: number): { x: number; y: number } => {
-    const lx = clamp ? Math.max(4, Math.min(rect.width - 4, x)) : x;
-    const ly = clamp ? Math.max(4, Math.min(rect.height - 4, y)) : y;
+    const padX = Math.min(4, rect.width * 0.5);
+    const padY = Math.min(4, rect.height * 0.5);
+    const lx = clamp ? Math.max(padX, Math.min(rect.width - padX, x)) : x;
+    const ly = clamp ? Math.max(padY, Math.min(rect.height - padY, y)) : y;
     return {
       x: Math.round(rect.left + lx + offX),
       y: Math.round(rect.top + ly + offY),
@@ -180,8 +182,7 @@ export function compileToCdpSteps(
         return slot;
       }
     }
-    touchSlotByActionId.set(actionId, actionId);
-    return actionId;
+    throw new Error('Unexpected overflow past 5 active touch slots');
   };
 
   const isIdInUse = (id: number): boolean =>
@@ -297,16 +298,17 @@ export function compileToCdpSteps(
         break;
       }
       case 'cancel': {
-        if (activeTouches.size > 0) {
+        const hasId = action.id !== undefined;
+        if (activeTouches.size > 0 && (!hasId || activeTouches.has(action.id))) {
           activeTouches.clear();
           touchSlotByActionId.clear();
           steps.push({ type: 'touchCancel' });
         }
-        if (activePen) {
+        if (activePen && (!hasId || activePen.id === action.id)) {
           steps.push({ type: 'penUp', x: activePen.x, y: activePen.y, button: activePen.button, buttons: 0 });
           activePen = null;
         }
-        if (activeMouse) {
+        if (activeMouse && (!hasId || activeMouse.id === action.id)) {
           steps.push({ type: 'mouseUp', x: activeMouse.x, y: activeMouse.y, button: activeMouse.button, buttons: 0 });
           activeMouse = null;
         }

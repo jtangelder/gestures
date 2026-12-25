@@ -1020,7 +1020,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 4 }),
-        fc.integer({ min: 1, max: 4 }).filter((b) => b >= 1),
+        fc.integer({ min: 1, max: 4 }),
         (tA, tB) => {
           fc.pre(tA !== tB);
           const sA: LeafScript = { mode: 'continuous', minContacts: 1, winAt: tA, failAt: null, stepDx: [6, 6, 6, 6], stepDy: [0, 0, 0, 0], timerAction: null };
@@ -1360,13 +1360,12 @@ describe('Gesture Composition Algebra Fuzzing', () => {
         // Reference model tracking per-epoch owner and barriers
         const modelOwner = new Map<number, { surf: number; minC: number } | null>();
         const modelBarriers = new Map<number, Set<number>>();
-        const deniedLog: Array<{ surf: number; epoch: number }> = [];
         const preemptedLog: Array<{ surf: number; epoch: number }> = [];
         const yieldedLog: Array<{ surf: number; dx: number; dy: number }> = [];
 
         for (let s = 0; s < 4; s++) {
           const unsub = coord.registerSurface(els[s] as Element, surfaceIds[s] as SurfaceId, {
-            onDeny: (ep) => deniedLog.push({ surf: s, epoch: ep as number }),
+            onDeny: () => {},
             onPreempt: (ep) => preemptedLog.push({ surf: s, epoch: ep as number }),
             onYieldReceive: (dx, dy) => yieldedLog.push({ surf: s, dx, dy }),
           });

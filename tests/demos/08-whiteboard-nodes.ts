@@ -143,8 +143,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           tap({
             id: `${note.id}-dtap`,
             taps: 2,
+            enabled: !note.editing,
             onRecognize: () => {
-              setEditing(!note.editing);
+              setEditing(true);
             },
           }),
           tap({

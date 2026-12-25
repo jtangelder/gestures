@@ -324,32 +324,34 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       expect(cancelLog[cancelLog.length - 1]).toBe('tap:ended');
 
       // 2b. Hidden visibilitychange cancels an active touch drag without trailing move/end
-      await page.evaluate(() => {
-        const w = window as unknown as { __log: string[]; __visRestored?: () => void };
-        w.__log.length = 0;
-        const origDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
-        let hidden = false;
-        Object.defineProperty(document, 'visibilityState', {
-          configurable: true,
-          get: () => (hidden ? 'hidden' : 'visible'),
+      let visLog: string[] = [];
+      try {
+        await page.evaluate(() => {
+          const w = window as unknown as { __log: string[]; __visRestored?: () => void };
+          w.__log.length = 0;
+          let hidden = false;
+          Object.defineProperty(document, 'visibilityState', {
+            configurable: true,
+            get: () => (hidden ? 'hidden' : 'visible'),
+          });
+          w.__visRestored = () => {
+            delete (document as unknown as { visibilityState?: string }).visibilityState;
+          };
+          const box = document.getElementById('cancel-box') as HTMLElement;
+          box.addEventListener('pointermove', () => {
+            if (!hidden && w.__log.includes('pan:began')) {
+              hidden = true;
+              document.dispatchEvent(new Event('visibilitychange'));
+            }
+          });
         });
-        w.__visRestored = () => {
-          if (origDesc) Object.defineProperty(document, 'visibilityState', origDesc);
-        };
-        const box = document.getElementById('cancel-box') as HTMLElement;
-        box.addEventListener('pointermove', () => {
-          if (!hidden && w.__log.includes('pan:began')) {
-            hidden = true;
-            document.dispatchEvent(new Event('visibilitychange'));
-          }
+        await runCdpTrace(cdp, page, '#cancel-box', dragActions([40, 120], [200, 120], 'touch', 20), { settleMs: 30 });
+        visLog = await page.evaluate(() => (window as unknown as { __log: string[] }).__log.slice());
+      } finally {
+        await page.evaluate(() => {
+          (window as unknown as { __visRestored?: () => void }).__visRestored?.();
         });
-      });
-      await runCdpTrace(cdp, page, '#cancel-box', dragActions([40, 120], [200, 120], 'touch', 20), { settleMs: 30 });
-      const visLog = await page.evaluate(() => {
-        const w = window as unknown as { __log: string[]; __visRestored?: () => void };
-        w.__visRestored?.();
-        return w.__log.slice();
-      });
+      }
       expect(visLog).toContain('pan:began');
       expect(visLog).toContain('pan:cancelled');
       expect(visLog).not.toContain('pan:ended');
@@ -705,18 +707,22 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     // 3. Touch within the 44px selection-handle zone around an active selection yields (Chromium CDP), and mouse inside the selected rect yields
     if (browserName === 'chromium') {
       const cdp = await page.context().newCDPSession(page);
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ x: Math.round(tx + 20), y: Math.round(ty + 20), id: 1 }],
-      });
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ x: Math.round(tx + 140), y: Math.round(ty + 20), id: 1 }],
-      });
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchEnd',
-        touchPoints: [],
-      });
+      try {
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: Math.round(tx + 20), y: Math.round(ty + 20), id: 1 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: Math.round(tx + 140), y: Math.round(ty + 20), id: 1 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchEnd',
+          touchPoints: [],
+        });
+      } finally {
+        await cdp.detach().catch(() => {});
+      }
     }
     await page.mouse.move(tx + 20, ty);
     await page.mouse.down();

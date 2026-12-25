@@ -128,7 +128,7 @@ For simple 1D snap carousels or paged lists that only need native inertial scrol
 ## Development & Verification
 
 ```bash
-pnpm run check:fast      # floor-guard, check:compat, tsc -b, eslint, dependency-cruiser
+pnpm run check:fast      # floor-guard, check:compat, typecheck, eslint, dependency-cruiser
 pnpm run check:deps      # zero external runtime deps + pnpm audit (--audit-level=high)
 pnpm run test:coverage   # Vitest unit, DOM, Node harness & 120 Hz perf suite with v8 coverage
 pnpm run test:fuzz       # fast-check property fuzzing (multi-modal TraceAction IR + oracle)

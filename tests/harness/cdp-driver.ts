@@ -79,6 +79,8 @@ export async function executeCdpSteps(
   let vTimeSec = opts?.initialTimestampSec ?? Date.now() / 1000;
   const releaseOnError = opts?.releaseOnError ?? true;
   let touchActive = false;
+  let activeMouse: { x: number; y: number; button: 'none' | 'left' | 'right' | 'middle' } | null = null;
+  let activePen: { x: number; y: number; button: 'none' | 'left' | 'right' | 'middle' } | null = null;
   let failed = false;
 
   try {
@@ -131,6 +133,12 @@ export async function executeCdpSteps(
                     ? 'middle'
                     : 'none'
               : step.button;
+          if (step.type === 'mouseDown') activeMouse = { x: step.x, y: step.y, button };
+          else if (step.type === 'mouseUp') activeMouse = null;
+          else if (activeMouse) {
+            activeMouse.x = step.x;
+            activeMouse.y = step.y;
+          }
           await cdp.send('Input.dispatchMouseEvent', {
             type,
             ...tsField,
@@ -162,6 +170,12 @@ export async function executeCdpSteps(
                     ? 'middle'
                     : 'none'
               : step.button;
+          if (step.type === 'penDown') activePen = { x: step.x, y: step.y, button };
+          else if (step.type === 'penUp') activePen = null;
+          else if (activePen) {
+            activePen.x = step.x;
+            activePen.y = step.y;
+          }
           await cdp.send('Input.dispatchMouseEvent', {
             type,
             ...tsField,
@@ -194,10 +208,38 @@ export async function executeCdpSteps(
     failed = true;
     throw err;
   } finally {
-    if (failed && releaseOnError && touchActive) {
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }).catch(() => {
-        // Best-effort CDP touch cleanup when session is already closing
-      });
+    if (failed && releaseOnError) {
+      if (touchActive) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }).catch(() => {
+          // Best-effort CDP touch cleanup when session is already closing
+        });
+      }
+      if (activeMouse) {
+        await cdp
+          .send('Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: activeMouse.x,
+            y: activeMouse.y,
+            button: activeMouse.button,
+            buttons: 0,
+            clickCount: 1,
+            pointerType: 'mouse',
+          })
+          .catch(() => {});
+      }
+      if (activePen) {
+        await cdp
+          .send('Input.dispatchMouseEvent', {
+            type: 'mouseReleased',
+            x: activePen.x,
+            y: activePen.y,
+            button: activePen.button,
+            buttons: 0,
+            clickCount: 1,
+            pointerType: 'pen',
+          })
+          .catch(() => {});
+      }
     }
   }
 }

@@ -36,7 +36,7 @@ import {
   type TapPayload,
   type TransformPayload,
 } from '@gestures/recognizers';
-import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionTicker } from '@gestures/physics/motion';
 import { runCoreTrace, type ActiveCorePointer } from '../harness/trace.js';
 import { fuzzOptions } from './config.js';
 import {
@@ -1128,7 +1128,6 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
           for (const [, cb] of batch) cb(nowMs);
         };
 
-        const history: MotionState[] = [];
         const validSnaps = intent.snapStops
           ? intent.snapStops.map((s) => Math.max(-intent.boundX, Math.min(intent.boundX, s)))
           : undefined;
@@ -1137,7 +1136,6 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
           rubberBand: intent.rubberDim,
           ...(validSnaps ? { snap: { x: validSnaps } } : {}),
           ticker,
-          onUpdate: (s) => history.push(s),
         });
 
         try {

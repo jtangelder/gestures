@@ -9,12 +9,6 @@ import {
 } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
 
-interface RealmListenerEntry {
-  readonly type: string;
-  readonly listener: EventListenerOrEventListenerObject;
-  readonly capture: boolean;
-}
-
 interface MockRealm {
   readonly name: string;
   readonly window: Window & {
@@ -427,6 +421,3 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     expect((inner as unknown as { __listenerCount(): number }).__listenerCount()).toBe(0);
   });
 });
-
-// Keep RealmListenerEntry referenced for strict type-checking of listener inspection helpers
-export type { RealmListenerEntry };

@@ -378,4 +378,74 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     expect(actions1.filter((a) => a.type === 'pointerDown')).toHaveLength(2);
     expect(actions1.filter((a) => a.type === 'pointerUp')).toHaveLength(2);
   });
+
+  it('orders same-tick W3C down->move and up->re-down causally and never coalesces reused finger IDs backwards', () => {
+    const rect = { left: 0, top: 0, width: 300, height: 300 };
+    const tf = computeViewportTransform(
+      { screenX: 100, screenY: 100, clientX: 100, clientY: 100 },
+      { screenX: 200, screenY: 200, clientX: 200, clientY: 200 },
+    );
+
+    // 1. Same-tick down -> move must preserve drag to (50, 50) after pointerDown at (10, 10)
+    const dragSeg = compileToW3cSegments(rect, tf, [
+      { kind: 'down', id: 1, x: 10, y: 10, pointerType: 'touch' },
+      { kind: 'move', id: 1, x: 50, y: 50, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'up', id: 1, x: 50, y: 50, pointerType: 'touch' },
+    ]);
+    const dragActions = dragSeg[0]?.sequences[0]?.actions ?? [];
+    const downIdx = dragActions.findIndex((a) => a.type === 'pointerDown');
+    const moveAfterDown = dragActions.slice(downIdx + 1).find((a) => a.type === 'pointerMove');
+    expect(moveAfterDown).toMatchObject({ type: 'pointerMove', x: 50, y: 50 });
+
+    // 2. Re-pressing finger 1 within coalesceStaggerMs (18ms <= 20ms) after lifting must keep two distinct down/up cycles
+    const reuseSeg = compileToW3cSegments(rect, tf, [
+      { kind: 'down', id: 1, x: 10, y: 10, pointerType: 'touch' },
+      { kind: 'down', id: 2, x: 50, y: 10, pointerType: 'touch' },
+      { kind: 'wait', ms: 15 },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'wait', ms: 3 },
+      { kind: 'down', id: 1, x: 20, y: 10, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+    ]);
+    const f1Actions = reuseSeg[0]?.sequences[0]?.actions ?? [];
+    expect(f1Actions.filter((a) => a.type === 'pointerDown')).toHaveLength(2);
+    expect(f1Actions.filter((a) => a.type === 'pointerUp')).toHaveLength(2);
+    // Ensure first pointerUp appears before second pointerDown
+    const firstUp = f1Actions.findIndex((a) => a.type === 'pointerUp');
+    const secondDown = f1Actions.findIndex((a, idx) => idx > firstUp && a.type === 'pointerDown');
+    expect(secondDown).toBeGreaterThan(firstUp);
+
+    // 3. Same-tick up -> re-down on finger 1 while finger 2 stays down emits pointerUp before pointerDown
+    const sameTickReuse = compileToW3cSegments(rect, tf, [
+      { kind: 'down', id: 1, x: 10, y: 10, pointerType: 'touch' },
+      { kind: 'down', id: 2, x: 50, y: 10, pointerType: 'touch' },
+      { kind: 'wait', ms: 40 },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'down', id: 1, x: 25, y: 10, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+    ]);
+    const stF1 = sameTickReuse[0]?.sequences[0]?.actions ?? [];
+    const stFirstUp = stF1.findIndex((a) => a.type === 'pointerUp');
+    const stSecondDown = stF1.findIndex((a, idx) => idx > stFirstUp && a.type === 'pointerDown');
+    expect(stSecondDown).toBeGreaterThan(stFirstUp);
+  });
+
+  it('scopes compileToCdpSteps cancel action to matching pointer id when provided', () => {
+    const rect = { left: 0, top: 0, width: 200, height: 200 };
+    const steps = compileToCdpSteps(rect, [
+      { kind: 'down', id: 1, x: 40, y: 40, pointerType: 'touch' },
+      { kind: 'down', id: 2, x: 80, y: 80, pointerType: 'mouse' },
+      { kind: 'cancel', id: 2 },
+    ]);
+    // Cancelling mouse id=2 emits mouseUp without issuing touchCancel on touch id=1
+    expect(steps.some((s) => s.type === 'mouseUp')).toBe(true);
+    expect(steps.some((s) => s.type === 'touchCancel')).toBe(false);
+    // Auto-release still cleans up touch id=1 afterwards
+    expect(steps.at(-1)?.type).toBe('touchEnd');
+  });
 });

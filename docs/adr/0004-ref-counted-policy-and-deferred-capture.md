@@ -9,4 +9,4 @@ Blanket `touch-action: none` converts INP-exempt native scrolls into INP-measure
 
 ## Consequences
 - Interactive controls and popovers inside gesture containers work natively without workarounds.
-- `touchActionMode: 'manual'` leaves CSS `touch-action` to author stylesheets (while `surfacePolicyPlugin()` still manages `user-select`, `-webkit-touch-callout`, and `-webkit-user-drag`); strict CSP deployments needing zero inline style writes can disable `surfacePolicyPlugin()` via `pluginOptions: { surfacePolicy: false }` (or use `attach()` directly).
+- `touchActionMode: 'manual'` leaves CSS `touch-action` to author stylesheets (while `surfacePolicyPlugin()` still manages `user-select`, `-webkit-touch-callout`, and `-webkit-user-drag`); strict CSP deployments needing zero inline style writes must set **both** `pluginOptions: { surfacePolicy: false }` **and** `touchActionMode: 'manual'` on `attachSurface()` (or use `attach()` directly with `touchActionMode: 'manual'`).

@@ -74,148 +74,152 @@ test('playground loads with zero errors, switches presets, shows detected gestur
     const cardBox = await page.locator('#cardGestureLabel').boundingBox();
     expect(cardBox).not.toBeNull();
     const cdp = await page.context().newCDPSession(page);
-    const cxCard = Math.round((cardBox?.x ?? 0) + (cardBox?.width ?? 100) * 0.5);
-    const cyCard = Math.round((cardBox?.y ?? 0) + (cardBox?.height ?? 20) * 0.5);
+    try {
+      const cxCard = Math.round((cardBox?.x ?? 0) + (cardBox?.width ?? 100) * 0.5);
+      const cyCard = Math.round((cardBox?.y ?? 0) + (cardBox?.height ?? 20) * 0.5);
 
-    // Use deterministic CDP virtual timestamps so trace snapshots cannot inject >40ms velocity stalls
-    let tSec = Date.now() / 1000;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      timestamp: tSec,
-      touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
-    });
-    for (let i = 1; i <= 4; i++) {
-      tSec += 0.014;
+      // Use deterministic CDP virtual timestamps so trace snapshots cannot inject >40ms velocity stalls
+      let tSec = Date.now() / 1000;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        timestamp: tSec,
+        touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
+      });
+      for (let i = 1; i <= 4; i++) {
+        tSec += 0.014;
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          timestamp: tSec,
+          touchPoints: [{ id: 1, x: cxCard + i * 24, y: cyCard }],
+        });
+      }
+      await expect(page.locator('#hudGestureName')).toContainText('Pan');
+      await expect(page.locator('#hudStatePill')).toHaveText('changed');
+      for (let i = 5; i <= 7; i++) {
+        tSec += 0.014;
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          timestamp: tSec,
+          touchPoints: [{ id: 1, x: cxCard + i * 28, y: cyCard }],
+        });
+      }
+      tSec += 0.008;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
+      await expect(page.locator('#hudStatePill')).toHaveText('ended');
+      await expect(page.locator('#hudGestureName')).toHaveText('Swipe (right)');
+      await expect(page.locator('#payloadCode')).toContainText('"direction": "right"');
+      await expect(page.locator('#eventLogCode')).toContainText('Pan:start');
+      await expect(page.locator('#eventLogCode')).toContainText('Swipe:right');
+
+      // Slow pan with pause before lift ends as Pan without firing Swipe
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 1, x: cxCard + 60, y: cyCard }],
+      });
+      await page.waitForTimeout(100);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(page.locator('#hudGestureName')).toContainText('Pan');
+      await expect(page.locator('#hudStatePill')).toHaveText('ended');
+
+      // 2-finger pinch starting on center card
+      await page.locator('.preset-chip[data-preset="zoom-only"]').click();
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [
+          { id: 1, x: cxCard - 30, y: cyCard },
+          { id: 2, x: cxCard + 30, y: cyCard },
+        ],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          { id: 1, x: cxCard - 90, y: cyCard },
+          { id: 2, x: cxCard + 90, y: cyCard },
+        ],
+      });
+      await expect(page.locator('#hudGestureName')).toHaveText('Pinch');
+      await expect(page.locator('#pointerOverlay circle').first()).toBeVisible();
+      await expect(page.locator('#payloadCode')).toContainText('"scale"');
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+      // 6. Unified 2D Transform preset: centered pinch/rotate keep position pinned, off-center pinch pins focal point, zero TypeErrors
+      await page.locator('.preset-chip[data-preset="canvas-transform"]').click();
+      await expect(page.locator('#activePresetTag')).toHaveText('canvas-transform');
+      await page.locator('#persistToggle').check();
+      await page.locator('#centerBtn').click();
+      await expect(page.locator('#cardTransformMeta')).toHaveText('(0, 0) px · 1.00× · 0.0°');
+
+      const transformCardBox = await page.locator('#transformCard').boundingBox();
+      expect(transformCardBox).not.toBeNull();
+      const cardCx = Math.round((transformCardBox?.x ?? 0) + (transformCardBox?.width ?? 200) * 0.5);
+      const cardCy = Math.round((transformCardBox?.y ?? 0) + (transformCardBox?.height ?? 100) * 0.5);
+
+      // 6a. 2-finger 2x pinch right at card center -> scale ~2.00x with ~0px position drift
+      tSec = Date.now() / 1000 + 1;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        timestamp: tSec,
+        touchPoints: [
+          { id: 10, x: cardCx - 40, y: cardCy },
+          { id: 11, x: cardCx + 40, y: cardCy },
+        ],
+      });
+      tSec += 0.02;
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
         timestamp: tSec,
-        touchPoints: [{ id: 1, x: cxCard + i * 24, y: cyCard }],
+        touchPoints: [
+          { id: 10, x: cardCx - 80, y: cardCy },
+          { id: 11, x: cardCx + 80, y: cardCy },
+        ],
       });
-    }
-    await expect(page.locator('#hudGestureName')).toContainText('Pan');
-    await expect(page.locator('#hudStatePill')).toHaveText('changed');
-    for (let i = 5; i <= 7; i++) {
-      tSec += 0.014;
+      await expect(page.locator('#hudGestureName')).toContainText('Transform');
+      await expect(page.locator('#payloadCode')).toContainText('"rotationDeg"');
+      await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-?[0-2], -?[0-2]\) px · 2\.00× · 0\.0°$/);
+
+      // 6b. 2-finger 90deg rotate right at card center -> ~0px position drift and 90.0deg
+      tSec += 0.02;
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
         timestamp: tSec,
-        touchPoints: [{ id: 1, x: cxCard + i * 28, y: cyCard }],
+        touchPoints: [
+          { id: 10, x: cardCx, y: cardCy - 80 },
+          { id: 11, x: cardCx, y: cardCy + 80 },
+        ],
       });
+      await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-?[0-2], -?[0-2]\) px · 2\.00× · 90\.0°$/);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec + 0.02, touchPoints: [] });
+
+      // 6c. Reset via centerBtn (syncs via getState), then off-center 2x pinch at (+80, 0) pins focal -> (-80, 0)
+      await page.locator('#centerBtn').click();
+      await expect(page.locator('#cardTransformMeta')).toHaveText('(0, 0) px · 1.00× · 0.0°');
+      tSec += 0.5;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        timestamp: tSec,
+        touchPoints: [
+          { id: 12, x: cardCx + 40, y: cardCy },
+          { id: 13, x: cardCx + 120, y: cardCy },
+        ],
+      });
+      tSec += 0.02;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        timestamp: tSec,
+        touchPoints: [
+          { id: 12, x: cardCx, y: cardCy },
+          { id: 13, x: cardCx + 160, y: cardCy },
+        ],
+      });
+      await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-(79|80|81), -?[0-2]\) px · 2\.00× · 0\.0°$/);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec + 0.02, touchPoints: [] });
+    } finally {
+      await cdp.detach().catch(() => {});
     }
-    tSec += 0.008;
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
-    await expect(page.locator('#hudStatePill')).toHaveText('ended');
-    await expect(page.locator('#hudGestureName')).toHaveText('Swipe (right)');
-    await expect(page.locator('#payloadCode')).toContainText('"direction": "right"');
-    await expect(page.locator('#eventLogCode')).toContainText('Pan:start');
-    await expect(page.locator('#eventLogCode')).toContainText('Swipe:right');
-
-    // Slow pan with pause before lift ends as Pan without firing Swipe
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
-    });
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ id: 1, x: cxCard + 60, y: cyCard }],
-    });
-    await page.waitForTimeout(100);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-    await expect(page.locator('#hudGestureName')).toContainText('Pan');
-    await expect(page.locator('#hudStatePill')).toHaveText('ended');
-
-    // 2-finger pinch starting on center card
-    await page.locator('.preset-chip[data-preset="zoom-only"]').click();
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      touchPoints: [
-        { id: 1, x: cxCard - 30, y: cyCard },
-        { id: 2, x: cxCard + 30, y: cyCard },
-      ],
-    });
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [
-        { id: 1, x: cxCard - 90, y: cyCard },
-        { id: 2, x: cxCard + 90, y: cyCard },
-      ],
-    });
-    await expect(page.locator('#hudGestureName')).toHaveText('Pinch');
-    await expect(page.locator('#pointerOverlay circle').first()).toBeVisible();
-    await expect(page.locator('#payloadCode')).toContainText('"scale"');
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-
-    // 6. Unified 2D Transform preset: centered pinch/rotate keep position pinned, off-center pinch pins focal point, zero TypeErrors
-    await page.locator('.preset-chip[data-preset="canvas-transform"]').click();
-    await expect(page.locator('#activePresetTag')).toHaveText('canvas-transform');
-    await page.locator('#persistToggle').check();
-    await page.locator('#centerBtn').click();
-    await expect(page.locator('#cardTransformMeta')).toHaveText('(0, 0) px · 1.00× · 0.0°');
-
-    const transformCardBox = await page.locator('#transformCard').boundingBox();
-    expect(transformCardBox).not.toBeNull();
-    const cardCx = Math.round((transformCardBox?.x ?? 0) + (transformCardBox?.width ?? 200) * 0.5);
-    const cardCy = Math.round((transformCardBox?.y ?? 0) + (transformCardBox?.height ?? 100) * 0.5);
-
-    // 6a. 2-finger 2x pinch right at card center -> scale ~2.00x with ~0px position drift
-    tSec = Date.now() / 1000 + 1;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      timestamp: tSec,
-      touchPoints: [
-        { id: 10, x: cardCx - 40, y: cardCy },
-        { id: 11, x: cardCx + 40, y: cardCy },
-      ],
-    });
-    tSec += 0.02;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      timestamp: tSec,
-      touchPoints: [
-        { id: 10, x: cardCx - 80, y: cardCy },
-        { id: 11, x: cardCx + 80, y: cardCy },
-      ],
-    });
-    await expect(page.locator('#hudGestureName')).toContainText('Transform');
-    await expect(page.locator('#payloadCode')).toContainText('"rotationDeg"');
-    await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-?[0-2], -?[0-2]\) px · 2\.00× · 0\.0°$/);
-
-    // 6b. 2-finger 90deg rotate right at card center -> ~0px position drift and 90.0deg
-    tSec += 0.02;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      timestamp: tSec,
-      touchPoints: [
-        { id: 10, x: cardCx, y: cardCy - 80 },
-        { id: 11, x: cardCx, y: cardCy + 80 },
-      ],
-    });
-    await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-?[0-2], -?[0-2]\) px · 2\.00× · 90\.0°$/);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec + 0.02, touchPoints: [] });
-
-    // 6c. Reset via centerBtn (syncs via getState), then off-center 2x pinch at (+80, 0) pins focal -> (-80, 0)
-    await page.locator('#centerBtn').click();
-    await expect(page.locator('#cardTransformMeta')).toHaveText('(0, 0) px · 1.00× · 0.0°');
-    tSec += 0.5;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchStart',
-      timestamp: tSec,
-      touchPoints: [
-        { id: 12, x: cardCx + 40, y: cardCy },
-        { id: 13, x: cardCx + 120, y: cardCy },
-      ],
-    });
-    tSec += 0.02;
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      timestamp: tSec,
-      touchPoints: [
-        { id: 12, x: cardCx, y: cardCy },
-        { id: 13, x: cardCx + 160, y: cardCy },
-      ],
-    });
-    await expect(page.locator('#cardTransformMeta')).toHaveText(/^\(-(79|80|81), -?[0-2]\) px · 2\.00× · 0\.0°$/);
-    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec + 0.02, touchPoints: [] });
   }
 
   expect(errors).toEqual([]);

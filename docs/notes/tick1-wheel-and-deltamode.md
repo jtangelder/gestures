@@ -5,7 +5,7 @@ Trackpad pinch and two-finger scroll look deceptively simple until you test acro
 ## Three engine traps
 
 ### 1. Calling `preventDefault()` on tick 2 is already too late
-Blink and WebKit flip `WheelEvent.cancelable` to `false` after Tick #1 if the browser has already started a native scroll or zoom gesture. Firefox APZ ignores late `preventDefault()` calls as well. If you wait to accumulate a threshold before deciding whether to intercept, the page zooms or scrolls out from under your canvas.
+Blink and WebKit flip `WheelEvent.cancelable` to `false` after Tick #1 if the browser has already started a native scroll or zoom gesture. Firefox APZ ignores late `preventDefault()` calls as well. If you wait to accumulate slop before deciding whether to intercept, the page zooms or scrolls out from under your canvas.
 
 ### 2. Reading `deltaX`/`deltaY` before `deltaMode` mutates `deltaMode` in Firefox
 In Firefox's `WheelEvent::DeltaX()` (`dom/events/WheelEvent.cpp`), accessing `deltaX`/`deltaY`/`deltaZ` before `deltaMode` lazily converts `mDeltaMode` into `DOM_DELTA_PIXEL`. If your handler inspects `event.deltaY` first and checks `event.deltaMode === 1` afterwards, line-mode wheel events silently lose their unit.

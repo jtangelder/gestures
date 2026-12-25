@@ -1,40 +1,10 @@
 import { expect, test } from '@playwright/test';
-import { build } from 'esbuild';
-import { resolve } from 'node:path';
+import { getGesturesBrowserBundle } from '../harness/cdp-driver.js';
 
 let bundleJs = '';
 
 test.beforeAll(async () => {
-  const root = process.cwd();
-  const result = await build({
-    stdin: {
-      contents: `
-        import * as core from '@gestures/core';
-        import * as recognizers from '@gestures/recognizers';
-        import * as dom from '@gestures/dom';
-        import * as projectors from '@gestures/dom/projectors';
-        window.__G = { core, recognizers, dom, projectors };
-      `,
-      resolveDir: root,
-      loader: 'ts',
-    },
-    bundle: true,
-    format: 'iife',
-    target: 'es2022',
-    write: false,
-    alias: {
-      '@gestures/core/algebra': resolve(root, 'packages/core/src/algebra.ts'),
-      '@gestures/core/testing': resolve(root, 'packages/core/src/testing.ts'),
-      '@gestures/core/geometry': resolve(root, 'packages/core/src/geometry.ts'),
-      '@gestures/core/velocity': resolve(root, 'packages/core/src/velocity.ts'),
-      '@gestures/core': resolve(root, 'packages/core/src/index.ts'),
-      '@gestures/recognizers': resolve(root, 'packages/recognizers/src/index.ts'),
-      '@gestures/dom/projectors': resolve(root, 'packages/dom/src/projectors.ts'),
-      '@gestures/dom/helpers': resolve(root, 'packages/dom/src/helpers.ts'),
-      '@gestures/dom': resolve(root, 'packages/dom/src/index.ts'),
-    },
-  });
-  bundleJs = result.outputFiles[0]?.text ?? '';
+  bundleJs = await getGesturesBrowserBundle();
 });
 
 test('self-transforming element with elementProjector stays jump-free across 1F pan -> staggered 2F pinch/rotate in real Chromium', { tag: '@cdp' }, async ({
@@ -58,7 +28,7 @@ test('self-transforming element with elementProjector stays jump-free across 1F 
     };
 
     g['dom']?.['attachSurface']?.(card, {
-      projector: g['projectors']?.['elementProjector']?.(card),
+      projector: g['domProjectors']?.['elementProjector']?.(card),
       gestures: [
         g['dom']?.['simultaneous']?.(
           g['recognizers']?.['pan']?.({
@@ -87,43 +57,47 @@ test('self-transforming element with elementProjector stays jump-free across 1F 
   });
 
   const cdp = await page.context().newCDPSession(page);
-  // Finger 1 lands inside card (left ~120, top ~120) and pans right by +60px -> card translates +60px
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 180, y: 200 }] });
-  for (let i = 1; i <= 4; i++) {
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ id: 1, x: 180 + i * 15, y: 200 }],
-    });
-  }
-  const before2F = await page.evaluate(() => (window as unknown as { __ST: { tx: number } }).__ST.tx);
-  expect(before2F).toBeGreaterThanOrEqual(40);
+  try {
+    // Finger 1 lands inside card (left ~120, top ~120) and pans right by +60px -> card translates +60px
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 180, y: 200 }] });
+    for (let i = 1; i <= 4; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 1, x: 180 + i * 15, y: 200 }],
+      });
+    }
+    const before2F = await page.evaluate(() => (window as unknown as { __ST: { tx: number } }).__ST.tx);
+    expect(before2F).toBeGreaterThanOrEqual(40);
 
-  // Finger 2 lands mid-stroke at x=300 (60px right of Finger 1 at x=240) -> spread symmetrically 60px -> 120px
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [
-      { id: 1, x: 240, y: 200 },
-      { id: 2, x: 300, y: 200 },
-    ],
-  });
-  for (let i = 1; i <= 3; i++) {
+    // Finger 2 lands mid-stroke at x=300 (60px right of Finger 1 at x=240) -> spread symmetrically 60px -> 120px
     await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
+      type: 'touchStart',
       touchPoints: [
-        { id: 1, x: 240 - i * 10, y: 200 },
-        { id: 2, x: 300 + i * 10, y: 200 },
+        { id: 1, x: 240, y: 200 },
+        { id: 2, x: 300, y: 200 },
       ],
     });
-  }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    for (let i = 1; i <= 3; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          { id: 1, x: 240 - i * 10, y: 200 },
+          { id: 2, x: 300 + i * 10, y: 200 },
+        ],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
-  const st = await page.evaluate(() => (window as unknown as { __ST: { tx: number; maxSingleStepX: number; pinchUpdates: number; finalScale: number } }).__ST);
-  // Zero teleport jump when Finger 2 joined on the translated element, and clean ~2x pinch zoom
-  expect(Math.abs(st.tx - before2F)).toBeLessThan(20);
-  expect(st.maxSingleStepX).toBeLessThan(35);
-  expect(st.pinchUpdates).toBeGreaterThan(0);
-  expect(st.finalScale).toBeGreaterThan(1.6);
-  expect(st.finalScale).toBeLessThan(2.4);
+    const st = await page.evaluate(() => (window as unknown as { __ST: { tx: number; maxSingleStepX: number; pinchUpdates: number; finalScale: number } }).__ST);
+    // Zero teleport jump when Finger 2 joined on the translated element, and clean ~2x pinch zoom
+    expect(Math.abs(st.tx - before2F)).toBeLessThan(20);
+    expect(st.maxSingleStepX).toBeLessThan(35);
+    expect(st.pinchUpdates).toBeGreaterThan(0);
+    expect(st.finalScale).toBeGreaterThan(1.6);
+    expect(st.finalScale).toBeLessThan(2.4);
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
 });
 
 test('nested attachSurface parent canvas + child card arbitrate 1F tap/pan, 1F->2F escalation, and boundary yield without stopPropagation', { tag: '@cdp' }, async ({
@@ -198,56 +172,59 @@ test('nested attachSurface parent canvas + child card arbitrate 1F tap/pan, 1F->
   });
 
   const cdp = await page.context().newCDPSession(page);
+  try {
+    // 1. 1F tap on child -> ONLY child:tap fires (parent stays silent)
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 180, y: 180 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    expect(await page.evaluate(() => (window as unknown as { __N: { log: string[] } }).__N.log)).toEqual(['child:tap']);
 
-  // 1. 1F tap on child -> ONLY child:tap fires (parent stays silent)
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 180, y: 180 }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  expect(await page.evaluate(() => (window as unknown as { __N: { log: string[] } }).__N.log)).toEqual(['child:tap']);
+    // 2. 1F horizontal drag on child hits child's 40px boundary -> yields overflow + seamlessly hands off direct drag to parent
+    await page.evaluate(() => (window as unknown as { __N: { reset: () => void } }).__N.reset());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 150, y: 180 }] });
+    for (let i = 1; i <= 8; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 1, x: 150 + i * 12, y: 180 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
-  // 2. 1F horizontal drag on child hits child's 40px boundary -> yields overflow + seamlessly hands off direct drag to parent
-  await page.evaluate(() => (window as unknown as { __N: { reset: () => void } }).__N.reset());
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 150, y: 180 }] });
-  for (let i = 1; i <= 8; i++) {
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ id: 1, x: 150 + i * 12, y: 180 }],
+    const yieldRes = await page.evaluate(() => {
+      const n = (window as unknown as { __N: { log: string[]; childX: () => number; parentYieldX: () => number } }).__N;
+      return { log: [...n.log], childX: n.childX(), parentYieldX: n.parentYieldX() };
     });
-  }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    expect(yieldRes.log).toContain('child:pan:start');
+    expect(yieldRes.log).toContain('child:pan:cancel:yielded');
+    expect(yieldRes.log).toContain('parent:pan:start');
+    expect(yieldRes.log).not.toContain('parent:tap');
+    expect(yieldRes.childX).toBeGreaterThan(20);
+    expect(yieldRes.childX).toBeLessThanOrEqual(45);
+    expect(yieldRes.parentYieldX).toBeGreaterThan(25);
 
-  const yieldRes = await page.evaluate(() => {
-    const n = (window as unknown as { __N: { log: string[]; childX: () => number; parentYieldX: () => number } }).__N;
-    return { log: [...n.log], childX: n.childX(), parentYieldX: n.parentYieldX() };
-  });
-  expect(yieldRes.log).toContain('child:pan:start');
-  expect(yieldRes.log).toContain('child:pan:cancel:yielded');
-  expect(yieldRes.log).toContain('parent:pan:start');
-  expect(yieldRes.log).not.toContain('parent:tap');
-  expect(yieldRes.childX).toBeGreaterThan(20);
-  expect(yieldRes.childX).toBeLessThanOrEqual(45);
-  expect(yieldRes.parentYieldX).toBeGreaterThan(25);
-
-  // 3. 1F->2F escalation across nested surfaces: Finger 1 starts panning child, Finger 2 lands -> parent pinch preempts child
-  await page.evaluate(() => (window as unknown as { __N: { reset: () => void } }).__N.reset());
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 160, y: 180 }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: 180, y: 180 }] });
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [
-      { id: 1, x: 180, y: 180 },
-      { id: 2, x: 260, y: 180 },
-    ],
-  });
-  for (let i = 1; i <= 3; i++) {
+    // 3. 1F->2F escalation across nested surfaces: Finger 1 starts panning child, Finger 2 lands -> parent pinch preempts child
+    await page.evaluate(() => (window as unknown as { __N: { reset: () => void } }).__N.reset());
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 160, y: 180 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: 180, y: 180 }] });
     await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
+      type: 'touchStart',
       touchPoints: [
-        { id: 1, x: 180 - i * 12, y: 180 },
-        { id: 2, x: 260 + i * 12, y: 180 },
+        { id: 1, x: 180, y: 180 },
+        { id: 2, x: 260, y: 180 },
       ],
     });
+    for (let i = 1; i <= 3; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [
+          { id: 1, x: 180 - i * 12, y: 180 },
+          { id: 2, x: 260 + i * 12, y: 180 },
+        ],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await cdp.detach().catch(() => {});
   }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
   const escLog = await page.evaluate(() => (window as unknown as { __N: { log: string[] } }).__N.log);
   expect(escLog).toContain('child:pan:start');
@@ -312,28 +289,32 @@ test('interactive <input> text selection and child <button> touch tap vs drag in
   const by = Math.round(btnBox.y + btnBox.height / 2);
 
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: bx, y: by }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.waitForTimeout(50);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: bx, y: by }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(50);
 
-  let ctl = await page.evaluate(() => ({ ...(window as unknown as { __CTL: { pans: number; btnClicks: number } }).__CTL }));
-  expect(ctl.btnClicks).toBe(1);
-  expect(ctl.pans).toBe(0);
+    let ctl = await page.evaluate(() => ({ ...(window as unknown as { __CTL: { pans: number; btnClicks: number } }).__CTL }));
+    expect(ctl.btnClicks).toBe(1);
+    expect(ctl.pans).toBe(0);
 
-  // Touch drag starting on the button pans card without firing a second button click
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 2, x: bx, y: by }] });
-  for (let i = 1; i <= 5; i++) {
-    await cdp.send('Input.dispatchTouchEvent', {
-      type: 'touchMove',
-      touchPoints: [{ id: 2, x: bx + i * 16, y: by }],
-    });
+    // Touch drag starting on the button pans card without firing a second button click
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 2, x: bx, y: by }] });
+    for (let i = 1; i <= 5; i++) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ id: 2, x: bx + i * 16, y: by }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(50);
+
+    ctl = await page.evaluate(() => ({ ...(window as unknown as { __CTL: { pans: number; btnClicks: number } }).__CTL }));
+    expect(ctl.pans).toBe(1);
+    expect(ctl.btnClicks).toBe(1);
+  } finally {
+    await cdp.detach().catch(() => {});
   }
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.waitForTimeout(50);
-
-  ctl = await page.evaluate(() => ({ ...(window as unknown as { __CTL: { pans: number; btnClicks: number } }).__CTL }));
-  expect(ctl.pans).toBe(1);
-  expect(ctl.btnClicks).toBe(1);
 });
 
 test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclusive(triple, double, single) + pan handles double-click->drag & triple-click', { tag: '@cdp' }, async ({
@@ -387,24 +368,28 @@ test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclus
   const my = Math.round(mapBox.y + mapBox.height / 2);
 
   const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: mx, y: my }] });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.waitForTimeout(80);
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [
-      { id: 2, x: mx - 35, y: my },
-      { id: 3, x: mx + 35, y: my },
-    ],
-  });
-  await cdp.send('Input.dispatchTouchEvent', {
-    type: 'touchMove',
-    touchPoints: [
-      { id: 2, x: mx - 80, y: my },
-      { id: 3, x: mx + 80, y: my },
-    ],
-  });
-  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: mx, y: my }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(80);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [
+        { id: 2, x: mx - 35, y: my },
+        { id: 3, x: mx + 35, y: my },
+      ],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { id: 2, x: mx - 80, y: my },
+        { id: 3, x: mx + 80, y: my },
+      ],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
 
   const mapLog = await page.evaluate(() => (window as unknown as { __OUT: { mapLog: string[] } }).__OUT.mapLog);
   expect(mapLog).toEqual(['pinch:start', 'pinch:end']);

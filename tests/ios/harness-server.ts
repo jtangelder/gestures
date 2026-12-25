@@ -184,15 +184,7 @@ export class HarnessServer {
 
     if (req.method === 'GET' && pathname === '/next') {
       this.#markConnected();
-      if (this.#activePollRes) {
-        this.#activePollRes.writeHead(204);
-        this.#activePollRes.end();
-        this.#activePollRes = null;
-      }
-      if (this.#activePollTimer) {
-        clearTimeout(this.#activePollTimer);
-        this.#activePollTimer = null;
-      }
+      this.#endActivePoll();
       this.#activePollRes = res;
       req.once('close', () => {
         if (this.#activePollRes === res) {
@@ -205,10 +197,7 @@ export class HarnessServer {
       });
       this.#activePollTimer = setTimeout(() => {
         if (this.#activePollRes === res) {
-          this.#activePollRes = null;
-          this.#activePollTimer = null;
-          res.writeHead(204);
-          res.end();
+          this.#endActivePoll();
         }
       }, 25_000);
       this.#flushQueue();
@@ -274,19 +263,29 @@ export class HarnessServer {
     res.end('Not Found');
   }
 
-  /** Resets connection latch before an in-tab page reload so `waitForClient()` awaits the reloaded client. */
-  prepareReconnect(): void {
-    this.#clientConnected = false;
-    this.#commandQueue = [];
+  #endActivePoll(): void {
     if (this.#activePollTimer) {
       clearTimeout(this.#activePollTimer);
       this.#activePollTimer = null;
     }
-    if (this.#activePollRes) {
-      this.#activePollRes.writeHead(204);
-      this.#activePollRes.end();
-      this.#activePollRes = null;
+    const res = this.#activePollRes;
+    this.#activePollRes = null;
+    if (res && !res.headersSent && !res.writableEnded) {
+      res.writeHead(204);
+      res.end();
     }
+  }
+
+  /** Resets connection latch before an in-tab page reload so `waitForClient()` awaits the reloaded client. */
+  prepareReconnect(): void {
+    this.#clientConnected = false;
+    this.#commandQueue = [];
+    this.#endActivePoll();
+    for (const pending of this.#pendingRpcs.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error('HarnessServer reconnecting'));
+    }
+    this.#pendingRpcs.clear();
   }
 
   async waitForClient(timeoutMs = 30_000): Promise<void> {
@@ -320,15 +319,7 @@ export class HarnessServer {
   }
 
   async close(): Promise<void> {
-    if (this.#activePollTimer) {
-      clearTimeout(this.#activePollTimer);
-      this.#activePollTimer = null;
-    }
-    if (this.#activePollRes) {
-      this.#activePollRes.writeHead(204);
-      this.#activePollRes.end();
-      this.#activePollRes = null;
-    }
+    this.#endActivePoll();
     for (const pending of this.#pendingRpcs.values()) {
       clearTimeout(pending.timer);
       pending.reject(new Error('HarnessServer closed'));
@@ -339,6 +330,7 @@ export class HarnessServer {
       w.reject(new Error('HarnessServer closed'));
     }
     this.#clientWaiters = [];
+    this.#server.closeAllConnections?.();
     await new Promise<void>((resolve) => {
       this.#server.close(() => resolve());
     });

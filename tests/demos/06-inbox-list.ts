@@ -89,7 +89,16 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   // Hold the list open at PTR_HOLD with a spinner, then "load" a new message and retract.
   // The hold is a plain CSS transition rather than a physics bound: it is app state, not gesture state.
+  let retractTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearRetractTimer = () => {
+    if (retractTimer !== null) {
+      clearTimeout(retractTimer);
+      pendingTimers.delete(retractTimer);
+      retractTimer = null;
+    }
+  };
   const startRefresh = () => {
+    clearRetractTimer();
     refreshing = true;
     refreshes++;
     log(`pull-to-refresh #${refreshes}`);
@@ -104,10 +113,14 @@ export function mount(root: HTMLElement): DemoCleanup {
       delete spinner.dataset['loading'];
       setPull(0);
       // Drop the transitions once retracted so the next pull tracks the finger 1:1 again.
-      scheduleTimeout(() => {
+      clearRetractTimer();
+      retractTimer = setTimeout(() => {
+        pendingTimers.delete(retractTimer as ReturnType<typeof setTimeout>);
+        retractTimer = null;
         list.style.transition = '';
         spinner.style.transition = '';
       }, 300);
+      pendingTimers.add(retractTimer);
       sync();
     }, REFRESH_MS);
   };
@@ -129,6 +142,9 @@ export function mount(root: HTMLElement): DemoCleanup {
     },
   });
   let manualScroll = false; // true while a hand-driven (non-native) scroll gesture is in progress
+  let scrollIntent: 'none' | 'vertical' | 'horizontal' = 'none';
+  let startX = 0;
+  let startY = 0;
   let lastY = 0;
   let lastT = 0;
   let fingerVy = 0; // smoothed finger velocity, px/s
@@ -177,19 +193,32 @@ export function mount(root: HTMLElement): DemoCleanup {
       if (frame.phase === 'down' && frame.active.length === 1 && c) {
         touching = true;
         scrollFling.stop(); // touching the list stops momentum, like native
+        startX = c.x;
+        startY = c.y;
         lastY = c.y;
         lastT = frame.timeStamp;
         fingerVy = 0;
+        scrollIntent = 'none';
         const primaryAllowed = c.deviceKind !== 'mouse' || c.button === 0;
         manualScroll = primaryAllowed && (c.deviceKind !== 'touch' || wrapScrollTop <= 0);
       } else if (frame.active.length > 1) {
         manualScroll = false;
+        scrollIntent = 'none';
       } else if (frame.phase === 'move' && frame.active.length === 1 && c && manualScroll) {
+        if (scrollIntent === 'none') {
+          const adx = Math.abs(c.x - startX);
+          const ady = Math.abs(c.y - startY);
+          if (adx > 6 || ady > 6) {
+            scrollIntent = adx > ady ? 'horizontal' : 'vertical';
+          }
+        }
+        if (scrollIntent === 'horizontal') return;
         const dy = c.y - lastY;
         const dt = frame.timeStamp - lastT;
         if (dt > 0) fingerVy = 0.5 * fingerVy + 0.5 * ((dy / dt) * 1000);
         lastY = c.y;
         lastT = frame.timeStamp;
+        if (scrollIntent !== 'vertical') return;
         // Not pulling → this drag scrolls the list.
         const pulling = !refreshing && ((dy > 0 && wrapScrollTop <= 0) || ptrMotion.state.y > 0);
         if (!pulling) {
@@ -198,10 +227,11 @@ export function mount(root: HTMLElement): DemoCleanup {
         }
       } else if (frame.active.length === 0 && touching) {
         touching = false;
-        if (frame.phase === 'up' && manualScroll && ptrMotion.state.y <= 0) {
+        if (frame.phase === 'up' && manualScroll && scrollIntent === 'vertical' && ptrMotion.state.y <= 0) {
           releaseScroll(frame.timeStamp);
         }
         manualScroll = false;
+        scrollIntent = 'none';
         syncMode();
       }
     },

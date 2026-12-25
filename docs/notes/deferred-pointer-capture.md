@@ -21,7 +21,7 @@ It solves losing drags outside the element — and immediately creates three sub
 In [`packages/dom/src/sensors/pointer.ts`](../../packages/dom/src/sensors/pointer.ts), `pointerSensor()` **never** calls `setPointerCapture()` on `pointerdown`:
 
 - Active contacts are tracked by a single lazy per-`Document` `DocumentDispatcher` (`WeakMap<Document, DocumentDispatcher>`) that listens on the document/window only while active contacts exceed zero.
-- Capture is **deferred until a continuous recognizer actually leaves its slop zone and transitions to `began`** (via `captureCallbacks`), and only if `target.isConnected && contact.buttons && contact.isTrusted`.
+- Capture is **deferred until a recognizer transitions to `began`** (post-slop for continuous drags/pinches/rotates, or on timer expiry / `delayMs: 0` for `hold()`), held in `GestureSession` until post-`onEmit` arbitration approves the transition, and applied via `captureCallbacks` only if `target.isConnected && contact.buttons && contact.isTrusted`.
 - Document-level `lostpointercapture` reaps contacts cleanly if a surface is removed mid-gesture, without interfering with atomic `Element.moveBefore()`.
 
 ## Result

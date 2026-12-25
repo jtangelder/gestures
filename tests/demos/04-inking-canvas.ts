@@ -51,6 +51,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let hoverCount = 0;
   let cam = { x: 0, y: 0, scale: 1, rot: 0 };
   let drawing = false;
+  let drawingEpoch: number | null = null;
   let lastPt: { x: number; y: number } | null = null;
   let activeStroke: InkSegment[] = [];
   const history: InkSegment[][] = [];
@@ -196,6 +197,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       strokes = Math.max(0, strokes - 1);
     }
     drawing = false;
+    drawingEpoch = null;
     lastPt = null;
   };
 
@@ -245,9 +247,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           taps: 2,
           pointers: 2,
           onRecognize: () => {
-            undoCount++;
             const popped = history.pop();
             if (popped) {
+              undoCount++;
               undone.push(popped);
               redraw();
             }
@@ -259,9 +261,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           taps: 2,
           pointers: 3,
           onRecognize: () => {
-            redoCount++;
             const restored = undone.pop();
             if (restored) {
+              redoCount++;
               history.push(restored);
               redraw();
             }
@@ -303,7 +305,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         return;
       }
       if (frame.phase === 'cancel') {
-        finishStroke(true);
+        if (drawingEpoch !== null && (frame.changed.some((c) => c.epoch === drawingEpoch) || frame.active.length === 0)) {
+          finishStroke(true);
+        }
         return;
       }
       // Exactly one active contact = drawing; a second contact hands over to transform/taps.
@@ -317,6 +321,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
             return;
           }
           drawing = true;
+          drawingEpoch = c.epoch;
           activeStroke = [];
           filter.reset();
           lastPt = toCanvasPt(c.x, c.y);
@@ -324,7 +329,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           sync();
         } else if (drawing && frame.phase === 'move' && ctx2d) {
           if (frame.nativeEvent instanceof PointerEvent) {
-            inkBridge.update(frame.nativeEvent, inkColor(), Math.max(2, (c.pressure || 0.5) * 6));
+            inkBridge.update(
+              frame.nativeEvent,
+              c.isEraser ? eraserColor() : inkColor(),
+              Math.max(2, (c.pressure || 0.5) * 6),
+            );
           }
           // `coalesced` holds every hardware sample since the last frame (high-rate pens report >60 Hz).
           for (const sample of frame.coalesced) {
