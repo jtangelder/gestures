@@ -79,7 +79,7 @@ The **Coordinator**'s per-**Contact Epoch** ownership model in which a **Surface
 _Avoid_: Monotonic lock, exclusive grab
 
 **Capture Barrier**:
-A pending claim registered by an ancestor **Surface** during the capture pass (e.g., edge-back or pull-to-refresh) that holds descendant **Recognizers** in waiting until the ancestor either commits or fails.
+A low-level claim barrier exposed via `DocumentCoordinator.registerBarrier()` / `releaseBarrier()` that returns `'waiting-barrier'` for competing claims on the same epoch. Currently `coordinatorPlugin()` cancels blocked surfaces rather than queueing them, and capture barriers are not wired automatically by default.
 _Avoid_: Intercept flag, `stopPropagation`
 
 **Boundary Handoff**:

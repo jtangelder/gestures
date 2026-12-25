@@ -14,7 +14,7 @@ Mapping a pointer's `(clientX, clientY)` onto a transformed canvas works fine wi
 In [`packages/dom/src/projectors/homography.ts`](../../packages/dom/src/projectors/homography.ts):
 
 - `planarHomographyProjector()` drops row 3 and column 3 of the cached 4×4 column-major transform matrix into a 3×3 planar homography `H` and inverts it via its adjugate on cold boundaries (`attach`, resize, settled scroll) — **zero** layout or style reads inside `pointermove` or `wheel`.
-- Guards prevent bad projections: `|det(H)| > 1e-9` and forward depth `w_fwd > 1e-6`.
+- Guards prevent bad projections: `|det(H)| > 1e-9`, homogeneous denominator `|s| > 1e-9`, and forward depth `w_fwd > 1e-6`.
 - Reads native `Element.currentCSSZoom` when available, with a flat-tree ancestor `zoom` walk fallback when it is not.
 - Parses individual `translate`, `rotate`, and `scale` properties safely instead of passing raw strings into `new DOMMatrix(...)`.
 

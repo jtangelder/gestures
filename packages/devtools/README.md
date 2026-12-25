@@ -31,6 +31,7 @@ const anomalies = analyzeAnomalies(entries);
 ## Links
 
 - Live Demo & Docs: https://jorik.dev/gestures/
+- API Reference: https://jorik.dev/gestures/api/
 - Interactive Playground: https://jorik.dev/gestures/playground.html
 - Repository: https://github.com/jtangelder/gestures
 

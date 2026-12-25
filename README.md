@@ -4,7 +4,7 @@ A zero-dependency TypeScript gesture library for touch, trackpads, styluses, mic
 
 ## Guides, Deep Dives & Demos
 
-- Migration & debugging: [Migrating from Hammer.js](docs/guides/migrating-from-hammer.md) · [Migrating from `@use-gesture`](docs/guides/migrating-from-use-gesture.md) · [Recording & replaying device bugs (`@gestures/devtools`)](docs/guides/debugging-and-replay.md)
+- Migration & debugging: [API Reference](https://jorik.dev/gestures/api/) · [Migrating from Hammer.js](docs/guides/migrating-from-hammer.md) · [Migrating from `@use-gesture`](docs/guides/migrating-from-use-gesture.md) · [Recording & replaying device bugs (`@gestures/devtools`)](docs/guides/debugging-and-replay.md)
 - Engineering notes: [Deferred pointer capture](docs/notes/deferred-pointer-capture.md) · [Tick-1 wheel interception & `deltaMode`](docs/notes/tick1-wheel-and-deltamode.md) · [CSS `zoom`, `perspective()`, & 3×3 homography](docs/notes/css-zoom-and-3d-homography.md)
 - Live demos: [Interactive Playground](https://jorik.dev/gestures/playground.html) · [10 Real-Life Demos](https://jorik.dev/gestures/demos/index.html) ([source](tests/demos/)): photo lightbox, swipeable card deck, kanban board, stylus inking canvas, bottom sheet + edge drawer, inbox list, 3D CAD viewport, infinite whiteboard, video timeline, and multi-touch audio mixer.
 
@@ -102,7 +102,7 @@ import { pan, pinch } from '@gestures/recognizers';
 const motion = createMotion({
   bounds: { x: [-200, 200], scale: [0.5, 3] },
   onUpdate: ({ x, y, scale }) => {
-    cardEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+    canvasEl.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
   },
 });
 
@@ -117,7 +117,7 @@ resetBtn.onclick = () => motion.animateTo({ x: 0, y: 0, scale: 1 });
 ## Architecture Highlights
 
 - **Pure ES2022 core:** `@gestures/core`, `@gestures/physics`, and `@gestures/recognizers` compile under `lib: ["ES2022"], types: []` with zero runtime dependencies.
-- **No `stopPropagation()`:** Cross-surface arbitration runs through a per-`ownerDocument` `DocumentCoordinator` supporting capture barriers, voluntary `yieldBoundary()` handoffs, and 1F→2F subtree escalation.
+- **No `stopPropagation()`:** Cross-tree arbitration runs through `coordinatorPlugin()` (backed by a per-`ownerDocument` `DocumentCoordinator`), supporting voluntary `yieldBoundary()` handoffs, 1F→2F subtree escalation, and low-level capture barriers (`registerBarrier()`).
 - **Compositor-friendly & no hot-path reflows:** Global listeners arm only while contacts `> 0`, deferred post-slop `setPointerCapture()` preserves child `<button>` clicks and `popover="auto"` light-dismiss, and horizontal `pan` defaults to `touch-action: pan-y` (with opt-in `preservePinchZoom: true` for WCAG 1.4.4).
 - **Browser & device edge cases:** Handles desktop post-drag click suppression, Shift+Wheel, high-Hz coalesced samples, VoiceOver/TalkBack virtual click deduplication, text selection & touch-handle arbitration, virtual keyboard viewport stabilization, Apple Pencil USB-C / resting-palm deferral / `navigator.ink`, cross-realm `adopt()` / `moveBefore()`, and letterboxed `<video>` `contentRectProjector()`.
 

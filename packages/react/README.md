@@ -14,9 +14,14 @@ pnpm add @gestures/react @gestures/dom @gestures/recognizers
 ## Simple Wrapper (`useSurface` & `<GestureSurface>`)
 
 ```tsx
-import { useSurface, GestureSurface } from '@gestures/react';
+import { useSurface } from '@gestures/react';
 import { simultaneous } from '@gestures/dom';
 import { pan, pinch } from '@gestures/recognizers';
+
+interface CanvasProps {
+  onPan: (dx: number, dy: number) => void;
+  onZoom: (deltaScale: number, focalX: number, focalY: number) => void;
+}
 
 export function Canvas({ onPan, onZoom }: CanvasProps) {
   const { ref, trigger } = useSurface<HTMLDivElement>({
@@ -26,20 +31,38 @@ export function Canvas({ onPan, onZoom }: CanvasProps) {
     ),
   });
 
-  return <div ref={ref} tabIndex={0} className="canvas" />;
+  return (
+    <>
+      <div ref={ref} tabIndex={0} className="canvas" />
+      <button type="button" onClick={() => trigger({ action: 'zoom', scaleFactor: 1.25 })}>
+        Zoom in
+      </button>
+    </>
+  );
 }
 ```
 
 Or declaratively with `<GestureSurface>`:
 
 ```tsx
-<GestureSurface
-  as="section"
-  className="card"
-  gestures={[pan({ axis: 'x', onChange: (e) => setX(e.totalX) })]}
->
-  Swipe me
-</GestureSurface>
+import { useState } from 'react';
+import { GestureSurface } from '@gestures/react';
+import { pan } from '@gestures/recognizers';
+
+export function SwipeCard() {
+  const [x, setX] = useState(0);
+
+  return (
+    <GestureSurface
+      as="section"
+      className="card"
+      style={{ transform: `translate3d(${x}px, 0, 0)` }}
+      gestures={[pan({ axis: 'x', onChange: (e) => setX(e.totalX) })]}
+    >
+      Swipe me
+    </GestureSurface>
+  );
+}
 ```
 
 ## `@use-gesture`-Style Hooks
@@ -59,9 +82,9 @@ export function DraggableCard() {
 export function InteractiveCanvas() {
   const bind = useGesture(
     {
-      onDrag: ({ offset: [x, y] }) => setPos(x, y),
-      onPinch: ({ offset: [scale] }) => setScale(scale),
-      onHover: ({ hovering }) => setHovered(hovering),
+      onDrag: ({ offset: [x, y] }) => console.log('drag', x, y),
+      onPinch: ({ offset: [scale] }) => console.log('pinch', scale),
+      onHover: ({ hovering }) => console.log('hover', hovering),
       onTap: ({ taps }) => console.log('tapped', taps),
     },
     {

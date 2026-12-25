@@ -8,5 +8,5 @@ Attaching `window` move/up/cancel listeners per attached element dispatches call
 - Per-element `MutationObserver` detach tracking (triggers false cancels during atomic `moveBefore()`)
 
 ## Consequences
-- Native events normalize once per tick and route strictly in flat-tree order.
+- Raw document-level `PointerEvent`s route once per event in capture phase (so child `stopPropagation()` cannot strand pointers), ordered deepest-first by transitive flat-tree depth while each active sensor normalizes into its own `InputFrame` and `Projector` space.
 - Document-level `lostpointercapture` reaps all contacts on detached elements (solving WebKit `elementWasRemovedSlow()` while preserving `moveBefore()`).

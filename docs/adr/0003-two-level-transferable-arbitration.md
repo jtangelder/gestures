@@ -9,4 +9,4 @@ Pairwise cross-component `recognizeWith`/`requireFailure` delegates become $O(N^
 
 ## Consequences
 - Zero `stopPropagation()` anywhere in the library.
-- Clean `carousel → bottom sheet → pinch canvas` nesting with automatic barrier release if a peer disposes mid-gesture.
+- Clean `carousel → bottom sheet → pinch canvas` nesting. `DocumentCoordinator` also exposes low-level `registerBarrier()` / `releaseBarrier()` (`'waiting-barrier'`, auto-released on surface disposal), which `coordinatorPlugin()` treats as a cancel rather than queueing and does not wire by default.

@@ -47,6 +47,7 @@ const smoothedPoint = filter2D.filter({ x: 120, y: 80, timeStamp: 16 });
 ## Links
 
 - Live Demo & Docs: https://jorik.dev/gestures/
+- API Reference: https://jorik.dev/gestures/api/
 - Interactive Playground: https://jorik.dev/gestures/playground.html
 - Repository: https://github.com/jtangelder/gestures
 
