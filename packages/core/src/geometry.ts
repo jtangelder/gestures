@@ -160,7 +160,7 @@ function stats(pts: readonly { readonly x: number; readonly y: number }[]) {
   return { cx, cy, span: n >= 2 ? 2 * Math.sqrt(spp / n) : 0, spp };
 }
 
-const safeMinSpan = (v: number | undefined): number => (v !== undefined && v >= 0 ? v : 16);
+const safeMinSpan = (v: number | undefined): number => (v !== undefined && Number.isFinite(v) && v >= 0 ? v : 16);
 
 /** Anchor-rebased multi-touch kinematics using O(N) 2D Procrustes + isotropic RMS span. */
 export class MultiTouchGeometry {

@@ -1683,6 +1683,100 @@ describe('Algebra & GestureSession', () => {
     expect(Number.isFinite(emitted[emitted.length - 1]?.timeStamp)).toBe(true);
     session.dispose();
   });
+
+  it('does not unlock sequence() successors when predecessor disables itself via same-topology updateOptions in onStart', () => {
+    let successorActivated = false;
+    const makeHold = (enabled: boolean): Recognizer<string> => {
+      let cfg: Readonly<Record<string, unknown>> = { enabled };
+      const rec: Recognizer<string> = {
+        ...makeStubRecognizer('hold', {
+          onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'held' } : { state: 'possible' }),
+        }),
+        get config() {
+          return cfg;
+        },
+        updateOptions: (next) => {
+          cfg = next;
+        },
+        handlers: {
+          onStart: () => {
+            session.updateOptions({ gestures: sequence(makeHold(false), panStep) });
+          },
+        },
+      };
+      return rec;
+    };
+    const panStep: Recognizer<string> = {
+      ...makeStubRecognizer('pan', {
+        policy: { claimPanX: true },
+        onFrame: (f) => (f.kind === 'direct' && f.phase === 'move' ? { state: 'began', payload: 'panned' } : { state: 'possible' }),
+      }),
+      onActivate: () => {
+        successorActivated = true;
+      },
+    };
+    const emitted: string[] = [];
+    const session = new GestureSession({
+      gestures: sequence(makeHold(true), panStep),
+      onEmit: (ev) => emitted.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    expect(successorActivated).toBe(false);
+    expect(session.policy.claimPanX).toBeFalsy();
+    expect(emitted).toEqual(['hold:began', 'hold:cancelled']);
+    session.dispose();
+  });
+
+  it('cancels pending timers when an exclusive() slot queues an ended result behind a possible blocker', () => {
+    const clock = createManualClock(0);
+    let blockerTimer: TimerId | undefined;
+    let shortTimerFired = false;
+    const blocker = makeStubRecognizer('blk', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          blockerTimer = ctx.scheduleTimer(200);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer: (id) => (id === blockerTimer ? { state: 'failed' } : { state: 'possible' }),
+    });
+    const quick = makeStubRecognizer('quick', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(50);
+          return { state: 'possible' };
+        }
+        if (f.kind === 'direct' && f.phase === 'up') {
+          return { state: 'ended', payload: 'ok' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer: () => {
+        shortTimerFired = true;
+        return { state: 'failed' };
+      },
+    });
+
+    const emitted: string[] = [];
+    const session = new GestureSession({
+      clock,
+      gestures: exclusive(blocker, quick),
+      onEmit: (ev) => emitted.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    const down = makeDownFrame(0);
+    session.dispatch(down);
+    const c0 = down.active[0];
+    if (!c0) throw new Error('contact');
+    session.dispatch({ ...down, phase: 'up', timeStamp: 20, active: [], changed: [c0] });
+    clock.advance(100);
+    expect(shortTimerFired).toBe(false);
+    clock.advance(150);
+    expect(emitted).toEqual(['quick:ended']);
+    session.dispose();
+  });
 });
 
 

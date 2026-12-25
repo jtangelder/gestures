@@ -554,7 +554,15 @@ export class GestureSession {
         const timerId = this.#clock.schedule(delayMs, () => {
           this.#activeTimers.delete(timerId);
           const onTimer = this.#leaves[slot]?.onTimer;
-          if (this.#isStopped() || this.#generation !== generation || !onTimer || !this.#canRunSlot(slot)) return;
+          if (
+            this.#isStopped() ||
+            this.#generation !== generation ||
+            !onTimer ||
+            !this.#canRunSlot(slot) ||
+            hasEnded(this.#deferredQueues[slot])
+          ) {
+            return;
+          }
           this.#runReentrantSafe(() => {
             const now = this.#currentTime();
             const result = onTimer(timerId, now, this.#contexts[slot] as RecognizerContext);
@@ -731,7 +739,7 @@ export class GestureSession {
       }
     }
 
-    if (this.#generation === generation && (state === 'began' || state === 'ended')) {
+    if (this.#generation === generation && isWinning(this.#states[slot]) && (state === 'began' || state === 'ended')) {
       this.#unlockSuccessors(slot, timeStamp, state === 'ended');
     }
   }
@@ -829,6 +837,7 @@ export class GestureSession {
 
       if (!isLive(prevState) && this.#hasBlocker(slot, isPossible)) {
         this.#states[slot] = 'possible';
+        if (nextState === 'ended') this.#clearTimers(slot);
         if (!queued && nextState !== 'changed') {
           this.#deferredQueues[slot] = [event];
           this.#deferredEpoch[slot] = this.#strokeEpoch;

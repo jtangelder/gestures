@@ -36,13 +36,17 @@ export function hasSequenceAncestor(
   sequencePredecessors: readonly ReadonlySet<number>[],
   node: number,
   target: number,
-  seen = new Set<number>(),
+  seen?: Set<number>,
 ): boolean {
-  for (const pred of sequencePredecessors[node] as ReadonlySet<number>) {
-    if (pred === target) return true;
-    if (!seen.has(pred)) {
-      seen.add(pred);
-      if (hasSequenceAncestor(sequencePredecessors, pred, target, seen)) return true;
+  const preds = sequencePredecessors[node] as ReadonlySet<number>;
+  if (preds.size === 0) return false;
+  if (preds.has(target)) return true;
+  // Allocate the visited set lazily only when recursing to depth >= 2 (DAGs without sequence() stay zero-alloc)
+  const visited = seen ?? new Set<number>();
+  for (const pred of preds) {
+    if (!visited.has(pred)) {
+      visited.add(pred);
+      if (hasSequenceAncestor(sequencePredecessors, pred, target, visited)) return true;
     }
   }
   return false;
@@ -85,15 +89,20 @@ export function isPeerBlockedSlot(
   matchPeer: (state: RecognizerState | undefined) => boolean,
 ): boolean {
   const minContacts = leafMinContacts[slot] ?? 1;
-  return states.some(
-    (peerState, peerSlot) =>
-      matchPeer(peerState) &&
+  const blockers = blockedBy[slot] as ReadonlySet<number>;
+  for (let peerSlot = 0; peerSlot < states.length; peerSlot++) {
+    if (
+      matchPeer(states[peerSlot]) &&
       isCompetingSlots(simultaneousWith, sequencePredecessors, slot, peerSlot) &&
       (minContacts < 2 ||
         contactCount < minContacts ||
         (leafMinContacts[peerSlot] ?? 1) >= minContacts ||
-        (blockedBy[slot] as ReadonlySet<number>).has(peerSlot)),
-  );
+        blockers.has(peerSlot))
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isSameTopologyPlan(current: CompiledGesturePlan, nextPlan: CompiledGesturePlan): boolean {

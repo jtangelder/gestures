@@ -254,5 +254,18 @@ describe('MultiTouchGeometry', () => {
     expect(rotated.rmsScale).toBeCloseTo(2, 5);
     expect(Math.abs(rotated.rotationRad)).toBeCloseTo(Math.PI / 2, 5);
   });
+
+  it('ignores non-finite minSpanPx (Infinity) instead of freezing scale and rotation', () => {
+    const geom = new MultiTouchGeometry({ minSpanPx: Infinity });
+    geom.update([
+      { epoch: asContactEpoch(1), x: 0, y: 0 },
+      { epoch: asContactEpoch(2), x: 100, y: 0 },
+    ]);
+    const scaled = geom.update([
+      { epoch: asContactEpoch(1), x: 0, y: 0 },
+      { epoch: asContactEpoch(2), x: 200, y: 0 },
+    ]);
+    expect(scaled.scale).toBeCloseTo(2, 5);
+  });
 });
 
