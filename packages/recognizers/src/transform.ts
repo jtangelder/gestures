@@ -177,6 +177,9 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     const vy = camY + oy - pFY;
     const nextX = fx - ox + (vx * cos - vy * sin) * ratio;
     const nextY = fy - oy + (vx * sin + vy * cos) * ratio;
+    if (!Number.isFinite(nextX) || !Number.isFinite(nextY)) {
+      return { dx: 0, dy: 0, effScale: 1, effRot: 0 };
+    }
     const dx = nextX - camX;
     const dy = nextY - camY;
     camX = nextX;
@@ -310,11 +313,13 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     const defaultFX = typeof cfg.origin === 'object' && cfg.origin !== null ? originX : center.x;
     const defaultFY = typeof cfg.origin === 'object' && cfg.origin !== null ? originY : center.y;
     if (frame.action === 'nudge') {
-      camX += frame.deltaX;
-      camY += frame.deltaY;
+      const dx = finiteOr(frame.deltaX, 0);
+      const dy = finiteOr(frame.deltaY, 0);
+      camX += dx;
+      camY += dy;
       return {
         state: 'changed',
-        payload: makePayload(frame.deltaX, frame.deltaY, 1, 0, defaultFX, defaultFY, 0, 'semantic', frame.timeStamp, frame.isTrusted, ZERO_VEL, frame.boundary),
+        payload: makePayload(dx, dy, 1, 0, defaultFX, defaultFY, 0, 'semantic', frame.timeStamp, frame.isTrusted, ZERO_VEL, frame.boundary),
       };
     }
     if (frame.action === 'zoom') {
@@ -402,8 +407,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       streamTrusted = streamTrusted && frame.isTrusted;
       activeMode = 'indirect';
       activeIndirectModality = group;
-      const dx = -frame.deltaX;
-      const dy = -frame.deltaY;
+      const dx = -finiteOr(frame.deltaX, 0);
+      const dy = -finiteOr(frame.deltaY, 0);
       camX += dx;
       camY += dy;
       indX += dx;

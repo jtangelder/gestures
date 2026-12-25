@@ -28,18 +28,25 @@ export interface WithPalmGuardOptions extends PalmGuardOptions {
   readonly touchDeferralMs?: number;
 }
 
+interface PenActivityState {
+  lastPenTime: number;
+  penActive: boolean;
+}
+
+const MAX_DEFERRED_FRAMES = 256;
+
 /** Rejects palm touches during active stylus use (+cooldown), pen-only mode, and >90px contact area with epoch latching. */
 export class PalmGuard {
   #cooldown = 300;
   #maxDiam = 90;
   #penOnly = false;
   #allowMultiTouch = false;
-  #lastPenTime = -Infinity;
-  #penActive = false;
+  readonly #pen: PenActivityState;
   #rejectedEpochs = new Set<ContactEpoch>();
   #softRejectedEpochs = new Set<ContactEpoch>();
 
-  constructor(options: PalmGuardOptions = {}) {
+  constructor(options: PalmGuardOptions = {}, sharedPen?: PenActivityState) {
+    this.#pen = sharedPen ?? { lastPenTime: -Infinity, penActive: false };
     this.updateOptions(options);
   }
 
@@ -82,8 +89,8 @@ export class PalmGuard {
     if (contact.deviceKind !== 'touch') return false;
     if (this.#rejectedEpochs.has(contact.epoch)) return true;
     if (this.#isOversized(contact)) return true;
-    if (this.#allowMultiTouch && validTouchCount >= 2 && !this.#penActive) return false;
-    return this.#softRejectedEpochs.has(contact.epoch) || this.#penOnly || this.#penActive || now - this.#lastPenTime <= this.#cooldown;
+    if (this.#allowMultiTouch && validTouchCount >= 2 && !this.#pen.penActive) return false;
+    return this.#softRejectedEpochs.has(contact.epoch) || this.#penOnly || this.#pen.penActive || now - this.#pen.lastPenTime <= this.#cooldown;
   }
 
   #keepNonPalm(contacts: readonly DirectContact[], timeStamp: number, validTouchCount: number): DirectContact[] {
@@ -93,7 +100,7 @@ export class PalmGuard {
         // Oversized contacts and touches landing during active pen use are palms for life.
         // Cooldown / pen-only rejections while the pen is lifted are soft-latched so a single finger can't leak
         // through once cooldown expires, yet a 2nd finger joining it can still rescue both into multi-touch.
-        if (!this.#allowMultiTouch || this.#isOversized(c) || this.#penActive) this.#rejectedEpochs.add(c.epoch);
+        if (!this.#allowMultiTouch || this.#isOversized(c) || this.#pen.penActive) this.#rejectedEpochs.add(c.epoch);
         else this.#softRejectedEpochs.add(c.epoch);
       } else {
         kept.push(c);
@@ -105,8 +112,10 @@ export class PalmGuard {
   filterFrame(frame: DirectContactFrame): DirectContactFrame | null {
     const hasPenActive = frame.active.some((c) => c.deviceKind === 'pen');
     const hasPenChanged = frame.changed.some((c) => c.deviceKind === 'pen');
-    if (hasPenActive || hasPenChanged) this.#lastPenTime = frame.timeStamp;
-    if (frame.phase !== 'hover') this.#penActive = hasPenActive;
+    if (hasPenActive || hasPenChanged) {
+      this.#pen.lastPenTime = Math.max(this.#pen.lastPenTime, frame.timeStamp);
+    }
+    if (frame.phase !== 'hover') this.#pen.penActive = hasPenActive;
 
     const isEnd = frame.phase === 'up' || frame.phase === 'cancel';
     const validTouchCount = this.countValidTouches(frame.active, isEnd ? frame.changed : undefined);
@@ -142,16 +151,16 @@ export class PalmGuard {
     return result;
   }
 
-  /** Clears active-pen state while preserving #lastPenTime so post-lift cooldown survives session idle resets. */
+  /** Clears active-pen state while preserving lastPenTime so post-lift cooldown survives session idle resets. */
   resetActive(): void {
-    this.#penActive = false;
+    this.#pen.penActive = false;
     this.#rejectedEpochs.clear();
     this.#softRejectedEpochs.clear();
   }
 
   reset(): void {
-    this.#penActive = false;
-    this.#lastPenTime = -Infinity;
+    this.#pen.penActive = false;
+    this.#pen.lastPenTime = -Infinity;
     this.#rejectedEpochs.clear();
     this.#softRejectedEpochs.clear();
   }
@@ -179,14 +188,16 @@ export function withPalmGuard(
   inner: GestureNode,
   options: WithPalmGuardOptions = {},
 ): GestureNode {
-  return mapGestureTree(inner, (leaf) => wrapPalmGuardLeaf(leaf, options));
+  const sharedPen: PenActivityState = { lastPenTime: -Infinity, penActive: false };
+  return mapGestureTree(inner, (leaf) => wrapPalmGuardLeaf(leaf, options, sharedPen));
 }
 
 function wrapPalmGuardLeaf<TPayload>(
   inner: Recognizer<TPayload>,
   options: WithPalmGuardOptions = {},
+  sharedPen?: PenActivityState,
 ): Recognizer<TPayload> {
-  const guard = new PalmGuard(options);
+  const guard = new PalmGuard(options, sharedPen);
   let guardOpts: WithPalmGuardOptions = { ...options };
   let deferralMs = Math.max(0, guardOpts.touchDeferralMs ?? 0);
   let innerState: RecognizerState = 'idle';
@@ -369,7 +380,7 @@ function wrapPalmGuardLeaf<TPayload>(
     filtered: DirectContactFrame,
     ctx: RecognizerContext,
   ): RecognizerResult<TPayload> | null => {
-    if (passedEpochs.size === 0) return null;
+    if (filtered === frame || passedEpochs.size === 0) return null;
     const filteredActiveEpochs = new Set(filtered.active.map((c) => c.epoch));
     const strippedPassed = frame.active.filter(
       (c) => passedEpochs.has(c.epoch) && !filteredActiveEpochs.has(c.epoch),
@@ -404,7 +415,7 @@ function wrapPalmGuardLeaf<TPayload>(
         clearDefer(ctx);
         return drainDeferredTimers(ctx, holdCurrentState());
       }
-      if (deferralMs === 0 || filtered.phase === 'up' || filtered.active.length >= 2) {
+      if (deferralMs === 0 || filtered.phase === 'up' || filtered.active.length >= 2 || buffered.length >= MAX_DEFERRED_FRAMES) {
         return flushBuffered(ctx, filtered);
       }
       buffered.push(filtered);

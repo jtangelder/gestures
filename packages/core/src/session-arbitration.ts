@@ -31,9 +31,14 @@ export function hasSequenceAncestor(
   sequencePredecessors: readonly ReadonlySet<number>[],
   node: number,
   target: number,
+  seen = new Set<number>(),
 ): boolean {
   for (const pred of sequencePredecessors[node] as ReadonlySet<number>) {
-    if (pred === target || hasSequenceAncestor(sequencePredecessors, pred, target)) return true;
+    if (pred === target) return true;
+    if (!seen.has(pred)) {
+      seen.add(pred);
+      if (hasSequenceAncestor(sequencePredecessors, pred, target, seen)) return true;
+    }
   }
   return false;
 }

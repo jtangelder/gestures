@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GestureSession,
+  sequence,
   type DirectContact,
   type IndirectDeltaFrame,
   type IndirectScrollFrame,
@@ -255,5 +256,102 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(qsS.isActive).toBe(false);
 
     expect(events).toEqual(['hold:start', 'hold:cancel', 'edge:start', 'edge:cancel', 'qs:start', 'qs:cancel']);
+  });
+
+  it('hardens withPalmGuard sequence cooldown, pan partial-up trust, quickScale exp bounds, transform NaN, and edge out-of-zone reset (R10, R11)', () => {
+    const clock = createManualClock(0);
+
+    // 1. withPalmGuard(sequence(tap, pan)): pen tap activates cooldown that MUST block palm touch on unlocked pan
+    let panStarted = false;
+    const seqSession = new GestureSession({
+      clock,
+      gestures: withPalmGuard(
+        sequence(
+          tap(),
+          pan({ axis: 'both', slopPx: 4, onStart: () => { panStarted = true; } }),
+        ),
+        { penCooldownMs: 300 },
+      ),
+    });
+    const penC = (t: number, x: number) => ({ ...c(x, 50, t, 1), deviceKind: 'pen' as const });
+    seqSession.dispatch(df('down', 100, [penC(100, 50)]));
+    seqSession.dispatch(df('up', 120, [], [penC(120, 50)]));
+    // 50ms later (still within 300ms pen cooldown): touch lands -> must be rejected by pan's PalmGuard!
+    seqSession.dispatch(df('down', 170, [c(50, 50, 170, 2)]));
+    seqSession.dispatch(df('move', 190, [c(90, 50, 190, 2)]));
+    expect(panStarted).toBe(false);
+    seqSession.dispose();
+
+    // 2. pan partial multi-touch up propagates untrusted flag to PanPayload.isTrusted
+    const trustedFlags: boolean[] = [];
+    const panS = new GestureSession({
+      gestures: pan({
+        axis: 'both',
+        slopPx: 4,
+        maxPointers: 2,
+        onChange: (p) => trustedFlags.push(p.isTrusted),
+        onEnd: (p) => trustedFlags.push(p.isTrusted),
+      }),
+    });
+    const f1 = c(10, 10, 0, 1);
+    const f2 = c(40, 10, 0, 2);
+    panS.dispatch(df('down', 0, [f1, f2], [f1, f2]));
+    panS.dispatch(df('move', 16, [c(30, 10, 16, 1), c(60, 10, 16, 2)]));
+    // Untrusted partial lift of finger 2 -> streamTrusted must turn false
+    const untrustedUp = {
+      ...df('up', 32, [c(30, 10, 32, 1)], [{ ...c(60, 10, 32, 2), isTrusted: false }]),
+      isTrusted: false,
+    };
+    panS.dispatch(untrustedUp);
+    panS.dispatch(df('move', 48, [c(50, 10, 48, 1)]));
+    expect(trustedFlags[trustedFlags.length - 1]).toBe(false);
+    panS.dispose();
+
+    // 3. quickScale clamps extreme Math.exp values so scale & deltaScale stay finite and positive
+    const qsScales: Array<{ readonly scale: number; readonly deltaScale: number }> = [];
+    const qs = new GestureSession({
+      clock,
+      gestures: quickScale({
+        sensitivity: 1,
+        onChange: (p) => qsScales.push({ scale: p.scale, deltaScale: p.deltaScale }),
+      }),
+    });
+    clock.set(0);
+    qs.dispatch(df('down', 0, [c(100, 100, 0, 1)]));
+    qs.dispatch(df('up', 20, [], [c(100, 100, 20, 1)]));
+    qs.dispatch(df('down', 50, [c(100, 100, 50, 2)]));
+    qs.dispatch(df('move', 66, [c(100, -10000, 66, 2)]));
+    qs.dispatch(df('move', 82, [c(100, 10000, 82, 2)]));
+    for (const s of qsScales) {
+      expect(Number.isFinite(s.scale) && s.scale > 0).toBe(true);
+      expect(Number.isFinite(s.deltaScale) && s.deltaScale > 0).toBe(true);
+    }
+    qs.dispose();
+
+    // 4. transform ignores NaN semantic/indirect/direct coordinates instead of permanently poisoning camera pose
+    let lastCam = { x: 0, y: 0 };
+    const tr = new GestureSession({
+      gestures: transform({
+        onChange: (p) => { lastCam = { x: p.x, y: p.y }; },
+      }),
+    });
+    tr.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 15, deltaY: 20, timeStamp: 10, isTrusted: true });
+    tr.dispatch({ kind: 'semantic', action: 'nudge', deltaX: Number.NaN, deltaY: Number.NaN, timeStamp: 20, isTrusted: true });
+    expect(lastCam).toEqual({ x: 15, y: 20 });
+    tr.dispose();
+
+    // 5. edge resets cleanly if an out-of-zone down arrives while in possible state
+    let edgeBegan = false;
+    const ed = new GestureSession({
+      metrics: { width: 300, height: 300 },
+      gestures: edge({ edge: 'left', edgeWidthPx: 24, slopPx: 16, onStart: () => { edgeBegan = true; } }),
+    });
+    ed.dispatch(df('down', 0, [c(5, 100, 0, 1)]));
+    // Recycled fresh down OUTSIDE the left edge zone (x=200)
+    ed.dispatch(df('down', 16, [c(200, 100, 16, 2)]));
+    // Subsequent move for old epoch 1 must not trigger edge start
+    ed.dispatch(df('move', 32, [c(60, 100, 32, 1)]));
+    expect(edgeBegan).toBe(false);
+    ed.dispose();
   });
 });

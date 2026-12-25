@@ -463,6 +463,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
 
     if (frame.phase === 'up' || frame.phase === 'cancel') {
       if (frame.active.length >= minPtrs && phase !== 'idle') {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         updateCentroid(frame.active);
         return holdState();
       }

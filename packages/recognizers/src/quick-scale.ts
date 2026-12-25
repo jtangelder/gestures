@@ -202,8 +202,10 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
           const totalY = pt.y - dragOriginY;
           const deltaY = totalY - lastTotalY;
           lastTotalY = totalY;
-          const scale = Math.exp(totalY * sens);
-          const deltaScale = scale / lastScale;
+          const rawExp = totalY * sens;
+          const clampedExp = Number.isFinite(rawExp) ? Math.max(-20, Math.min(20, rawExp)) : 0;
+          const scale = Math.exp(clampedExp);
+          const deltaScale = lastScale > 0 && Number.isFinite(scale) ? scale / lastScale : 1;
           lastScale = scale;
           return {
             state,

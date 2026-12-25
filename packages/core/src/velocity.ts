@@ -175,6 +175,7 @@ export class VelocityEngine {
     return Object.setPrototypeOf(
       {
         addSample(timeMs: number, x: number, y: number) {
+          if (!Number.isFinite(timeMs + x + y)) return;
           let slot = head;
           if (size > 0) {
             const latestT = latestSampleTime();

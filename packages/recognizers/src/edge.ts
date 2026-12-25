@@ -267,7 +267,10 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         if (frame.active.length !== 1 || phase === 'active') return cancelOrFail();
         const pt = frame.active[0];
         const downPhys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
-        if (!pt || !inZone(pt.x, pt.y, downPhys, ctx)) return { state: 'failed' };
+        if (!pt || !inZone(pt.x, pt.y, downPhys, ctx)) {
+          reset();
+          return { state: 'failed' };
+        }
         modifiers = frame.modifiers;
         trackedEpoch = pt.epoch;
         activePhys = downPhys;

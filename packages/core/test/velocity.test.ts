@@ -223,5 +223,17 @@ describe('VelocityEngine', () => {
     const res = lsq2Restricted().compute(new Float64Array([0, 10]), new Float64Array([0, Infinity]), 2);
     expect(res).toBe(0);
   });
+
+  it('ignores non-finite timestamps and coordinates in VelocityEngine.addSample without poisoning state (R10)', () => {
+    const ve = new VelocityEngine();
+    ve.addSample(0, 0, 0);
+    ve.addSample(Number.NaN, 100, 100);
+    ve.addSample(10, Number.NaN, 0);
+    ve.addSample(Infinity, 50, 50);
+    ve.addSample(20, 20, 0);
+    const est = ve.compute(20);
+    expect(Number.isFinite(est.vx)).toBe(true);
+    expect(est.vx).toBeCloseTo(1000, 0);
+  });
 });
 

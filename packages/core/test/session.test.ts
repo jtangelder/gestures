@@ -1501,6 +1501,188 @@ describe('Algebra & GestureSession', () => {
     expect(events.filter((e) => e.endsWith(':cancelled'))).toEqual([]);
     session.dispose();
   });
+
+  it('guards against re-entrant dispose/updateOptions during onFrame and onTimer (C4)', () => {
+    const clock = createManualClock(0);
+    const emitted: string[] = [];
+
+    // 1. Re-entrant dispose() inside onFrame must NOT emit began afterwards
+    const ref1: { current?: GestureSession } = {};
+    const disposingRec = makeStubRecognizer('r1', {
+      onFrame: () => {
+        ref1.current?.dispose();
+        return { state: 'began', payload: 'should-not-emit' };
+      },
+    });
+    const session1 = new GestureSession({
+      clock,
+      gestures: [disposingRec],
+      onEmit: (s) => emitted.push(`${s.recognizerId}:${s.state}`),
+    });
+    ref1.current = session1;
+    session1.dispatch(makeDownFrame(10));
+    expect(emitted).toEqual([]);
+
+    // 2. Re-entrant updateOptions shrinking #leaves during onFrame must NOT throw TypeError
+    const ref2: { current?: GestureSession } = {};
+    const rA = makeStubRecognizer('rA', { onFrame: () => ({ state: 'possible' }) });
+    const rB = makeStubRecognizer('rB', {
+      onFrame: () => {
+        ref2.current?.updateOptions({ gestures: [makeStubRecognizer('only')] });
+        return { state: 'began', payload: 'stale' };
+      },
+    });
+    const session2 = new GestureSession({
+      clock,
+      gestures: [rA, rB],
+      onEmit: (s) => emitted.push(`${s.recognizerId}:${s.state}`),
+    });
+    ref2.current = session2;
+    expect(() => session2.dispatch(makeDownFrame(20))).not.toThrow();
+    expect(emitted).toEqual([]);
+    session2.dispose();
+
+    // 3. Same-topology disable inside onTimer must NOT re-enter possible state and block exclusive sibling
+    const ref3: { current?: GestureSession } = {};
+    const makeBlocker = (isEnabled: boolean): Recognizer<string> => {
+      let blkEnabled = isEnabled;
+      return {
+        id: asRecognizerId('blk'),
+        explicitId: true,
+        kind: 'blk',
+        policy: {},
+        get config() {
+          return { enabled: blkEnabled };
+        },
+        updateOptions(next) {
+          blkEnabled = Boolean((next as { enabled?: boolean }).enabled);
+        },
+        onFrame(f, ctx) {
+          if (f.kind === 'direct' && f.phase === 'down') {
+            ctx.scheduleTimer(50);
+            return { state: 'possible' };
+          }
+          return { state: 'unchanged' };
+        },
+        onTimer() {
+          ref3.current?.updateOptions({ gestures: exclusive(makeBlocker(false), makeDependent()) });
+          return { state: 'possible' };
+        },
+        onCancel() {},
+        reset() {},
+      };
+    };
+    const makeDependent = (): Recognizer<string> => ({
+      id: asRecognizerId('dep'),
+      explicitId: true,
+      kind: 'dep',
+      policy: {},
+      config: { enabled: true },
+      updateOptions() {},
+      onFrame(f) {
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'dep-ok' };
+        return { state: 'possible' };
+      },
+      onCancel() {},
+      reset() {},
+    });
+    const session3 = new GestureSession({
+      clock,
+      gestures: exclusive(makeBlocker(true), makeDependent()),
+      onEmit: (s) => emitted.push(`${s.recognizerId}:${s.state}`),
+    });
+    ref3.current = session3;
+    const d3 = makeDownFrame(0);
+    session3.dispatch(d3);
+    session3.dispatch({ ...d3, phase: 'up', timeStamp: 10, active: [] });
+    clock.advance(60);
+    expect(emitted).toContain('dep:ended');
+    session3.dispose();
+  });
+
+  it('handles deep sequence(simultaneous(...)) DAGs in O(1) without exponential blowup (C5)', () => {
+    const layers: GestureNode[] = [];
+    for (let i = 0; i < 24; i++) {
+      layers.push(
+        simultaneous(
+          makeStubRecognizer(`l${i}-a`, { onFrame: () => ({ state: 'possible' }) }),
+          makeStubRecognizer(`l${i}-b`, { onFrame: () => ({ state: 'possible' }) }),
+        ),
+      );
+    }
+    const [first, ...rest] = layers as [GestureNode, ...GestureNode[]];
+    const session = new GestureSession({ gestures: sequence(first, ...rest) });
+    const t0 = performance.now();
+    const down = makeDownFrame(0);
+    session.dispatch(down);
+    session.dispatch({ ...down, phase: 'move', timeStamp: 16 });
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(200);
+    session.dispose();
+  });
+
+  it('still clears timers and owned clock if onCancel throws during dispose (R9)', () => {
+    const clock = createManualClock(0);
+    let timerFired = false;
+    const throwingRec = makeStubRecognizer('throw-cancel', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(50);
+          return { state: 'began', payload: 'live' };
+        }
+        return { state: 'unchanged' };
+      },
+      onTimer: () => {
+        timerFired = true;
+        return { state: 'idle' };
+      },
+      onCancel: () => {
+        throw new Error('boom');
+      },
+    });
+    const session = new GestureSession({ clock, gestures: [throwingRec] });
+    session.dispatch(makeDownFrame(0));
+    expect(() => session.dispose()).toThrow('boom');
+    clock.advance(100);
+    expect(timerFired).toBe(false);
+  });
+
+  it('ignores non-finite frame.timeStamp and bounds deferredQueues (R10)', () => {
+    const clock = createManualClock(0);
+    const emitted: Array<{ readonly state: string; readonly timeStamp: number }> = [];
+    let blockerFail = false;
+    const blocker = makeStubRecognizer('blk', {
+      onFrame: () => (blockerFail ? { state: 'failed' } : { state: 'possible' }),
+    });
+    const continuous = makeStubRecognizer('cont', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'b' };
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'changed', payload: 'c' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'e' };
+        return { state: 'idle' };
+      },
+    });
+    const session = new GestureSession({
+      clock,
+      gestures: exclusive(blocker, continuous),
+      onEmit: (s) => emitted.push({ state: s.state, timeStamp: s.timeStamp }),
+    });
+
+    // Non-finite timestamp must NOT permanently lock #lastTime to Infinity
+    session.dispatch({ ...makeDownFrame(Infinity), timeStamp: Infinity });
+    session.dispatch(makeDownFrame(10));
+    for (let i = 1; i <= 500; i++) {
+      session.dispatch({ ...makeDownFrame(10 + i), phase: 'move', timeStamp: 10 + i });
+    }
+    blockerFail = true;
+    session.dispatch({ ...makeDownFrame(600), phase: 'up', timeStamp: 600, active: [] });
+
+    expect(emitted.length).toBeLessThanOrEqual(260);
+    expect(emitted[0]?.state).toBe('began');
+    expect(emitted[emitted.length - 1]?.state).toBe('ended');
+    expect(Number.isFinite(emitted[emitted.length - 1]?.timeStamp)).toBe(true);
+    session.dispose();
+  });
 });
 
 
