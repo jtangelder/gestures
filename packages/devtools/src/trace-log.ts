@@ -100,8 +100,9 @@ function validateInputFrame(value: unknown): string | null {
       return 'direct frame requires finite numeric modifiers';
     }
   } else if (kind === 'indirect') {
-    if (typeof f['modality'] !== 'string' || !VALID_INDIRECT_MODALITIES.has(f['modality'])) {
-      return `unsupported indirect frame modality "${String(f['modality'])}"`;
+    const modality = f['modality'];
+    if (typeof modality !== 'string' || !VALID_INDIRECT_MODALITIES.has(modality)) {
+      return `unsupported indirect frame modality "${String(modality)}"`;
     }
     if (typeof f['phase'] !== 'string' || !VALID_INDIRECT_PHASES.has(f['phase'])) {
       return `unsupported indirect frame phase "${String(f['phase'])}"`;
@@ -109,9 +110,40 @@ function validateInputFrame(value: unknown): string | null {
     if (!isFiniteNum(f['modifiers'])) {
       return 'indirect frame requires finite numeric modifiers';
     }
+    if (
+      modality === 'scroll' &&
+      (!isFiniteNum(f['deltaX']) || !isFiniteNum(f['deltaY']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))
+    ) {
+      return 'indirect scroll frame requires finite deltaX, deltaY, x, and y';
+    }
+    if (
+      modality === 'pinch' &&
+      (!isFiniteNum(f['scale']) || !isFiniteNum(f['deltaScale']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))
+    ) {
+      return 'indirect pinch frame requires finite scale, deltaScale, x, and y';
+    }
+    if (modality === 'rotate' && (!isFiniteNum(f['deltaRotationRad']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))) {
+      return 'indirect rotate frame requires finite deltaRotationRad, x, and y';
+    }
+    if (modality === 'force' && (!isFiniteNum(f['force']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))) {
+      return 'indirect force frame requires finite force, x, and y';
+    }
+    if (modality === 'delta' && (!isFiniteNum(f['deltaX']) || !isFiniteNum(f['deltaY']))) {
+      return 'indirect delta frame requires finite deltaX and deltaY';
+    }
   } else if (kind === 'semantic') {
-    if (typeof f['action'] !== 'string' || !VALID_SEMANTIC_ACTIONS.has(f['action'])) {
-      return `unsupported semantic frame action "${String(f['action'])}"`;
+    const action = f['action'];
+    if (typeof action !== 'string' || !VALID_SEMANTIC_ACTIONS.has(action)) {
+      return `unsupported semantic frame action "${String(action)}"`;
+    }
+    if (action === 'nudge' && (!isFiniteNum(f['deltaX']) || !isFiniteNum(f['deltaY']))) {
+      return 'semantic nudge frame requires finite deltaX and deltaY';
+    }
+    if (action === 'zoom' && !isFiniteNum(f['scaleFactor'])) {
+      return 'semantic zoom frame requires finite scaleFactor';
+    }
+    if (action === 'rotate' && !isFiniteNum(f['deltaRotationRad'])) {
+      return 'semantic rotate frame requires finite deltaRotationRad';
     }
   } else if (kind === 'custom') {
     if (typeof f['sensorType'] !== 'string') return 'custom frame requires string sensorType';

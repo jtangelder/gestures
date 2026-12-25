@@ -287,7 +287,12 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     if (!disposed) {
       syncAutoTouchAction(false);
       activeProjector?.invalidate();
-      bindRealm();
+      try {
+        bindRealm();
+      } catch (err) {
+        dispose();
+        throw err;
+      }
     }
   }
 

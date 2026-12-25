@@ -18,17 +18,29 @@ export function observeReducedMotion(
     onChange(false);
     return () => {};
   }
-  let hub = REDUCED_MOTION_HUBS.get(win);
-  if (!hub) {
-    const mq = win.matchMedia('(prefers-reduced-motion: reduce)');
-    if (!mq) {
+  const existingHub = REDUCED_MOTION_HUBS.get(win);
+  let mq: MediaQueryList;
+  if (existingHub) {
+    mq = existingHub.mq;
+  } else {
+    const query = win.matchMedia('(prefers-reduced-motion: reduce)');
+    if (!query) {
       onChange(false);
       return () => {};
     }
+    mq = query;
+  }
+  // Invoke initial callback before registering listeners so a throwing callback cannot leak the hub
+  onChange(Boolean(mq.matches));
+
+  let hub = REDUCED_MOTION_HUBS.get(win);
+  if (!hub) {
     const listeners = new Set<(reduced: boolean) => void>();
     const onMediaChange = (ev: MediaQueryListEvent) => {
       const reduced = Boolean(ev.matches);
-      for (const fn of [...listeners]) fn(reduced);
+      for (const fn of [...listeners]) {
+        if (listeners.has(fn)) fn(reduced);
+      }
     };
     if (typeof mq.addEventListener === 'function') {
       mq.addEventListener('change', onMediaChange);
@@ -36,7 +48,6 @@ export function observeReducedMotion(
     REDUCED_MOTION_HUBS.set(win, (hub = { mq, listeners, onMediaChange }));
   }
   hub.listeners.add(onChange);
-  onChange(Boolean(hub.mq.matches));
   let unsubscribed = false;
   return () => {
     if (unsubscribed) return;
@@ -109,7 +120,9 @@ export function observeDevicePixelRatio(
       detach();
       currentHub.dpr = readWindowDpr(win);
       if (notify) {
-        for (const fn of [...listeners]) fn(currentHub.dpr);
+        for (const fn of [...listeners]) {
+          if (listeners.has(fn)) fn(currentHub.dpr);
+        }
       }
       if (closed || typeof win.matchMedia !== 'function') return;
       // Safari 15.0–15.6 lacks standard `(resolution: Xdppx)` and requires `(-webkit-device-pixel-ratio: X)`

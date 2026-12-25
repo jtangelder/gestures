@@ -75,6 +75,7 @@ export function rafSchedulePlugin(): AttachPlugin {
 
     ctx.session.updateOptions({
       deferChange(id, payload, invoke) {
+        if (disposed) return false;
         const existing = pendingChanges.get(id);
         pendingChanges.set(id, [existing ? mergeChangePayload(existing[0], payload) : payload, invoke]);
         schedule();

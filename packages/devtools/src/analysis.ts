@@ -114,7 +114,7 @@ export function parseDomTrace(jsonl: string, options: ParseTraceOptions = {}): P
   const entries: DomTraceEntry[] = [];
 
   forEachJsonlObject(jsonl, strict, 'DOM trace line must be a JSON object', (obj, lineNum) => {
-    if (!headerSeen && 'v' in obj && !('type' in obj)) {
+    if (!headerSeen && entries.length === 0 && 'v' in obj && !('type' in obj)) {
       headerSeen = true;
       if (obj['v'] !== TRACE_SCHEMA_VERSION) {
         if (strict) throw new TraceParseError(lineNum, `unsupported DOM trace schema version ${String(obj['v'])}`);

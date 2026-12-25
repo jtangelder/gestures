@@ -306,7 +306,7 @@ export function readTextDirection(el: Element, computedStyle?: CSSStyleDeclarati
     if (d === 'rtl' || d === 'ltr') {
       // In real browsers where [dir="rtl"] resolves to computed direction: rtl on `cur`, computed === 'ltr' on `el`
       // means a stylesheet rule (`direction: ltr`) explicitly overrode the ancestor [dir="rtl"].
-      if (d === 'rtl' && computed === 'ltr' && cur !== el && win?.getComputedStyle?.(cur).direction === 'rtl') {
+      if (d === 'rtl' && computed === 'ltr' && cur !== el && win?.getComputedStyle?.(cur)?.direction === 'rtl') {
         return 'ltr';
       }
       return d;

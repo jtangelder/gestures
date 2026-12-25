@@ -91,6 +91,7 @@ export function coordinatorPlugin(): AttachPlugin {
 
     const observeNewEpochs = (active: readonly { readonly epoch: ContactEpoch }[]) => {
       for (const c of active) {
+        if (ctx.signal.aborted) return;
         if (activeEpochs.has(c.epoch)) continue;
         activeEpochs.add(c.epoch);
         coordinator.observe(c.epoch, surfaceId);
@@ -154,6 +155,7 @@ export function coordinatorPlugin(): AttachPlugin {
         if ((snapshot.state === 'began' || snapshot.state === 'ended') && activeEpochs.size > 0) {
           const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
           for (const epoch of [...activeEpochs]) {
+            if (ctx.signal.aborted) return;
             const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
             if (outcome === 'denied' || outcome === 'waiting-barrier') {
               elState.emitDenied = true;
@@ -163,7 +165,7 @@ export function coordinatorPlugin(): AttachPlugin {
           }
         }
       }
-      nextEmit(snapshot);
+      if (!ctx.signal.aborted) nextEmit(snapshot);
     };
   });
 }

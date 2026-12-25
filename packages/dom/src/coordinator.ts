@@ -71,15 +71,23 @@ export class DocumentCoordinator {
     this.#byId.set(id, new WeakRef(entry));
     this.#finalizer?.register(entry, id, entry);
 
+    let unregistered = false;
     return () => {
+      if (unregistered) return;
+      unregistered = true;
       this.#finalizer?.unregister(entry);
       const current = this.#byEl.get(el);
       if (current) {
         current.delete(entry);
         if (current.size === 0) this.#byEl.delete(el);
       }
-      if (this.#byId.get(id)?.deref() === entry) this.#byId.delete(id);
-      this.#purgeSurfaceFromEpochs(id);
+      const live = this.#byId.get(id)?.deref();
+      if (live === entry) {
+        this.#byId.delete(id);
+        this.#purgeSurfaceFromEpochs(id);
+      } else if (live === undefined) {
+        this.#purgeSurfaceFromEpochs(id);
+      }
     };
   }
 

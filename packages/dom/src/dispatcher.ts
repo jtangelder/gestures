@@ -49,9 +49,22 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
   let armedController: AbortController | null = null;
 
   const broadcastCancel = (reason: CancelReason, timeStamp: number) => {
-    ordered.forEach((fn) => {
-      if (activeListeners.has(fn)) fn(null, reason, timeStamp);
-    });
+    let firstErr: unknown;
+    let hasErr = false;
+    const snapshot = ordered;
+    for (let i = 0; i < snapshot.length; i++) {
+      const fn = snapshot[i];
+      if (!fn || !activeListeners.has(fn)) continue;
+      try {
+        fn(null, reason, timeStamp);
+      } catch (err) {
+        if (!hasErr) {
+          firstErr = err;
+          hasErr = true;
+        }
+      }
+    }
+    if (hasErr) throw firstErr;
   };
 
   return {
@@ -82,11 +95,22 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
           doc.addEventListener(type, handler, { passive: true, capture, signal });
 
         const onDocumentPointer = (event: Event) => {
+          let firstErr: unknown;
+          let hasErr = false;
           const snapshot = ordered;
           for (let i = 0; i < snapshot.length; i++) {
             const sub = snapshot[i];
-            if (sub && activeListeners.has(sub)) sub(event as PointerEvent);
+            if (!sub || !activeListeners.has(sub)) continue;
+            try {
+              sub(event as PointerEvent);
+            } catch (err) {
+              if (!hasErr) {
+                firstErr = err;
+                hasErr = true;
+              }
+            }
           }
+          if (hasErr) throw firstErr;
         };
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
         DOC_POINTER_EVENTS.forEach((t) => listen(t, onDocumentPointer, true));

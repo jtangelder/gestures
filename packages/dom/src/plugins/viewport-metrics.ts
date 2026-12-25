@@ -28,6 +28,7 @@ function observeElementResize(
   if (typeof RO !== 'function') return;
 
   let hub = RESIZE_HUBS.get(doc);
+  let createdHub = false;
   if (!hub) {
     const targets = new Map<Element, Set<(entry: ResizeObserverEntry) => void>>();
     const ro = new RO((entries) => {
@@ -39,17 +40,26 @@ function observeElementResize(
             ? targets.values().next().value
             : undefined;
         if (set) {
-          for (const cb of [...set]) cb(entry);
+          for (const cb of [...set]) {
+            if (set.has(cb)) cb(entry);
+          }
         }
       }
     });
-    RESIZE_HUBS.set(doc, (hub = { ro, targets }));
+    hub = { ro, targets };
+    createdHub = true;
   }
 
   let set = hub.targets.get(target);
   if (!set) {
+    try {
+      hub.ro.observe(target);
+    } catch (err) {
+      if (createdHub) hub.ro.disconnect();
+      throw err;
+    }
+    if (createdHub) RESIZE_HUBS.set(doc, hub);
     hub.targets.set(target, (set = new Set()));
-    hub.ro.observe(target);
   }
   set.add(onResize);
 
@@ -107,10 +117,14 @@ function subscribeViewportHub(doc: Document, sub: ViewportSubscriber, signal: Ab
     };
     const fireScrollEnd = () => {
       clearTimer();
-      for (const s of [...subs]) s.onScrollEnd();
+      for (const s of [...subs]) {
+        if (subs.has(s)) s.onScrollEnd();
+      }
     };
     const handleScroll = (needsFallback: boolean) => {
-      for (const s of [...subs]) s.onScrollDirty();
+      for (const s of [...subs]) {
+        if (subs.has(s)) s.onScrollDirty();
+      }
       if (needsFallback) {
         clearTimer();
         fallbackTimer = setTimeout(fireScrollEnd, SCROLL_END_FALLBACK_MS);
@@ -120,10 +134,14 @@ function subscribeViewportHub(doc: Document, sub: ViewportSubscriber, signal: Ab
     const onVvScroll = () => handleScroll(!(vv && 'onscrollend' in vv));
     const onViewportChange = () => {
       const scale = vv?.scale ?? 1;
-      for (const s of [...subs]) s.onViewportChange(scale);
+      for (const s of [...subs]) {
+        if (subs.has(s)) s.onViewportChange(scale);
+      }
     };
     const onEnvironmentSync = () => {
-      for (const s of [...subs]) s.onEnvironmentSync();
+      for (const s of [...subs]) {
+        if (subs.has(s)) s.onEnvironmentSync();
+      }
     };
 
     const passive: AddEventListenerOptions = { passive: true, signal: ac.signal };
@@ -266,7 +284,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
       if (win && typeof win.requestAnimationFrame === 'function') {
         syncRafId = win.requestAnimationFrame(() => {
           syncRafId = null;
-          if (pendingSync && !isStrokeBusy()) syncNow(!pendingTypography);
+          if (!ctx.signal.aborted && pendingSync && !isStrokeBusy()) syncNow(!pendingTypography);
         });
       }
     };

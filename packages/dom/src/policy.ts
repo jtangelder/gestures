@@ -104,7 +104,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
     'pointerdown',
     (raw) => {
       const ev = raw as PointerEvent;
-      if (ev.pointerType === 'mouse' && ev.button === 2) {
+      if (stack.suppressRightDragCtx && ev.pointerType === 'mouse' && ev.button === 2) {
         clearRightDown();
         stack.rightButtonDown = true;
         const doc = el.ownerDocument;

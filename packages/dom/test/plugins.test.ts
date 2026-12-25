@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import type { CoordinateProjector, InputFrame } from '@gestures/core';
+import type { ContactEpoch, CoordinateProjector, InputFrame, SurfaceId } from '@gestures/core';
 import { edge, pan, pinch, tap } from '@gestures/recognizers';
 import {
   attach,
@@ -15,6 +15,8 @@ import {
   surfacePolicyPlugin,
   viewportMetricsPlugin,
 } from '../src/index.js';
+import { getDocumentCoordinator } from '../src/coordinator.js';
+import { observeReducedMotion } from '../src/motion.js';
 import { elementProjector } from '../src/projectors.js';
 
 function pe(
@@ -417,7 +419,7 @@ describe('AttachPlugins and hoverSensor', () => {
     const log: string[] = [];
     const handle = attach(el, {
       sensors: [pointerSensor()],
-      plugins: standardPlugins({ policy: { suppressRightDragContextMenu: false } }),
+      plugins: standardPlugins({ surfacePolicy: { suppressRightDragContextMenu: false } }),
       gestures: [pan({ axis: 'x', slopPx: 5, onStart: () => log.push('pan') })],
     });
 
@@ -588,5 +590,108 @@ describe('AttachPlugins and hoverSensor', () => {
       window.matchMedia = origMatchMedia;
     }
     expect(roDisconnects).toBe(1);
+  });
+
+  it('cleans up shared hubs on initial throw, skips disposed subscribers during hub dispatch, and isolates DocumentDispatcher errors (R5, R19b, R19c)', () => {
+    // 1. observeReducedMotion must NOT leak MediaQueryList listener if initial onChange throws
+    let added = 0;
+    let removed = 0;
+    const listeners = new Set<(ev: MediaQueryListEvent) => void>();
+    const fakeWin = {
+      matchMedia: () =>
+        ({
+          matches: true,
+          addEventListener: (_t: string, fn: (ev: MediaQueryListEvent) => void) => {
+            added++;
+            listeners.add(fn);
+          },
+          removeEventListener: (_t: string, fn: (ev: MediaQueryListEvent) => void) => {
+            removed++;
+            listeners.delete(fn);
+          },
+        }) as unknown as MediaQueryList,
+    };
+    expect(() =>
+      observeReducedMotion(fakeWin, () => {
+        throw new Error('init boom');
+      }),
+    ).toThrow('init boom');
+    expect(added - removed).toBe(0);
+
+    // 2. If subscriber 1 unsubscribes subscriber 2 synchronously during change dispatch, subscriber 2 must NOT fire
+    let sub2Calls = 0;
+    let unsub2: (() => void) | null = null;
+    const unsub1 = observeReducedMotion(fakeWin, () => {
+      unsub2?.();
+    });
+    unsub2 = observeReducedMotion(fakeWin, () => {
+      sub2Calls++;
+    });
+    sub2Calls = 0;
+    for (const fn of [...listeners]) fn({ matches: false } as MediaQueryListEvent);
+    expect(sub2Calls).toBe(0);
+    unsub1();
+    unsub2();
+
+    // 3. DocumentDispatcher isolates throwing subscriber on pointerup so sibling surfaces still receive pointerup
+    const elA = document.createElement('div');
+    const elB = document.createElement('div');
+    document.body.appendChild(elA);
+    document.body.appendChild(elB);
+    let bEnded = false;
+    const hA = attachSurface(elA, {
+      gestures: [
+        pan({
+          slopPx: 2,
+          onEnd: () => {
+            throw new Error('surface A boom');
+          },
+        }),
+      ],
+    });
+    const hB = attachSurface(elB, {
+      gestures: [
+        pan({
+          slopPx: 2,
+          onEnd: () => {
+            bEnded = true;
+          },
+        }),
+      ],
+    });
+    elA.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 16, { pointerId: 1 }));
+    elB.dispatchEvent(pe('pointerdown', 0, 0, 16, { pointerId: 2 }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 32, { pointerId: 2 }));
+    // Dispatch pointerup for pointer 1 on document (triggers A's throw); also verify window blur cancels B even when A throws
+    let caught: unknown;
+    try {
+      document.dispatchEvent(pe('pointerup', 20, 0, 48, { pointerId: 1 }));
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    document.dispatchEvent(pe('pointerup', 20, 0, 64, { pointerId: 2 }));
+    expect(bEnded).toBe(true);
+    hA.dispose();
+    hB.dispose();
+    elA.remove();
+    elB.remove();
+
+    // 4. DocumentCoordinator.registerSurface cleanup is idempotent and never purges a superseded registration's claims
+    const coord = getDocumentCoordinator(document);
+    const box = document.createElement('div');
+    document.body.appendChild(box);
+    const id = 'dup-surface' as unknown as SurfaceId;
+    const epoch = 42 as unknown as ContactEpoch;
+    const unreg1 = coord.registerSurface(box, id, { onPreempt: () => {}, onDeny: () => {}, onYieldGrant: () => {} });
+    unreg1();
+    const unreg2 = coord.registerSurface(box, id, { onPreempt: () => {}, onDeny: () => {}, onYieldGrant: () => {} });
+    expect(coord.claim(epoch, id)).toBe('claimed');
+    // Calling stale unreg1 a second time must NOT purge unreg2's active claim
+    unreg1();
+    expect(coord.activeEpochCount).toBe(1);
+    unreg2();
+    box.remove();
   });
 });

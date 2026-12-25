@@ -486,6 +486,31 @@ describe('@gestures/devtools', () => {
 
     const badDomType = `{"v":1}\n{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false,"pointerType":123}`;
     expect(() => parseDomTrace(badDomType, { mode: 'strict' })).toThrow(TraceParseError);
+
+    // 4. Unicode-escaped blocked keys (\u005f_proto__, \u005F_proto__, \u0063onstructor) are stripped via reviver (R7)
+    const unicodePollutedTrace =
+      `{"v":1,"frame":{"kind":"semantic","action":"tap","timeStamp":10,"isTrusted":true,"\\u005f_proto__":{"evil":1},"\\u005F_proto__":{"evil2":1},"\\u0063onstructor":{"bad":1}}}`;
+    const uFrames = parseTrace(unicodePollutedTrace, { mode: 'strict' });
+    expect(uFrames).toHaveLength(1);
+    expect(Object.prototype.hasOwnProperty.call(uFrames[0], '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(uFrames[0], 'constructor')).toBe(false);
+
+    const unicodeDom = `{"v":1,"meta":{"\\u005f_proto__":{"evil":1},"ok":true}}\n{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false,"\\u0063onstructor":{"bad":1}}`;
+    const uDom = parseDomTrace(unicodeDom, { mode: 'strict' });
+    expect(uDom.meta).toEqual({ ok: true });
+    expect(Object.prototype.hasOwnProperty.call(uDom.meta, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(uDom.entries[0], 'constructor')).toBe(false);
+
+    // 5. Mid-stream {"v": ...} object after valid DOM trace entries must NOT be treated as a header (R19d)
+    const midStreamHeader = `{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false}\n{"v":99}\n{"type":"pointerup","timeStamp":20,"isTrusted":true,"defaultPrevented":false}`;
+    expect(parseDomTrace(midStreamHeader).entries).toHaveLength(2);
+    expect(() => parseDomTrace(`{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false}\n{"v":1,"meta":{"injected":true}}`, { mode: 'strict' })).toThrow(TraceParseError);
+
+    // 6. Strict validateInputFrame rejects missing required numeric fields on indirect and semantic frames
+    const missingZoomFactor = `{"v":1,"frame":{"kind":"semantic","action":"zoom","timeStamp":10,"isTrusted":true}}`;
+    expect(() => parseTrace(missingZoomFactor, { mode: 'strict' })).toThrow(TraceParseError);
+    const missingScrollDeltas = `{"v":1,"frame":{"kind":"indirect","modality":"scroll","phase":"start","timeStamp":10,"isTrusted":true,"modifiers":0}}`;
+    expect(() => parseTrace(missingScrollDeltas, { mode: 'strict' })).toThrow(TraceParseError);
   });
 });
 

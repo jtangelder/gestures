@@ -62,10 +62,13 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       ev.stopImmediatePropagation();
     };
 
+    let clickDoc: Document | null = null;
+
     const disarmClickSuppress = () => {
       if (armedClickSuppress) {
         armedClickSuppress = false;
-        target.ownerDocument.removeEventListener('click', onDocClick, { capture: true });
+        clickDoc?.removeEventListener('click', onDocClick, { capture: true });
+        clickDoc = null;
       }
       if (disarmTimer !== null) {
         clearTimeout(disarmTimer);
@@ -76,7 +79,8 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     const armClickSuppress = () => {
       disarmClickSuppress();
       armedClickSuppress = true;
-      target.ownerDocument.addEventListener('click', onDocClick, { capture: true });
+      clickDoc = target.ownerDocument;
+      clickDoc.addEventListener('click', onDocClick, { capture: true });
       disarmTimer = setTimeout(disarmClickSuppress, 0);
     };
 

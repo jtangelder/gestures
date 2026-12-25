@@ -329,7 +329,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
         }
 
-        if (signal.aborted) return;
+        if (signal.aborted || !listenerAc || activeMode === null) return;
         clearIdle();
         idleTimer = setTimeout(() => finishSession('end', event.timeStamp + idleMs), idleMs);
       };
