@@ -171,7 +171,7 @@ const sameAxisBounds = (a?: AxisBounds, b?: AxisBounds): boolean =>
 
 function createDefaultTicker(): MotionTicker {
   const host = globalThis as unknown as GlobalTickerHost;
-  const { requestAnimationFrame: raf, cancelAnimationFrame: caf, performance: perf, setTimeout: setTimer, clearTimeout: clearTimer } = host;
+  const { requestAnimationFrame: raf, cancelAnimationFrame: caf, performance: perf } = host;
   const now = () => perf?.now() ?? Date.now();
   if (typeof raf === 'function' && typeof caf === 'function') {
     return { now, requestFrame: raf.bind(host), cancelFrame: caf.bind(host) };
@@ -182,10 +182,10 @@ function createDefaultTicker(): MotionTicker {
     now,
     requestFrame(cb) {
       const id = seq++;
-      if (typeof setTimer === 'function') {
+      if (typeof host.setTimeout === 'function') {
         timers.set(
           id,
-          setTimer(() => {
+          host.setTimeout(() => {
             timers.delete(id);
             cb(now());
           }, 16),
@@ -197,7 +197,7 @@ function createDefaultTicker(): MotionTicker {
       const handle = timers.get(id);
       if (handle !== undefined) {
         timers.delete(id);
-        clearTimer?.(handle);
+        host.clearTimeout?.(handle);
       }
     },
   };

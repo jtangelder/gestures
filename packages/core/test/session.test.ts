@@ -67,6 +67,7 @@ function makeStubRecognizer(
     handlers?: Recognizer<string>['handlers'];
     config?: Readonly<Record<string, unknown>>;
     updateOptions?: (next: Readonly<Record<string, unknown>>) => void;
+    shouldInterceptWheel?: Recognizer<string>['shouldInterceptWheel'];
     onFrame?: (f: InputFrame, ctx: RecognizerContext) => RecognizerResult<string>;
     onTimer?: (tid: TimerId, now: number, ctx: RecognizerContext) => RecognizerResult<string>;
     onActivate?: () => void;
@@ -83,6 +84,7 @@ function makeStubRecognizer(
     ...(behavior.handlers ? { handlers: behavior.handlers } : {}),
     ...(behavior.config ? { config: behavior.config } : {}),
     ...(behavior.updateOptions ? { updateOptions: behavior.updateOptions } : {}),
+    ...(behavior.shouldInterceptWheel ? { shouldInterceptWheel: behavior.shouldInterceptWheel } : {}),
     onFrame: behavior.onFrame ?? (() => ({ state: 'possible' })),
     ...(behavior.onTimer ? { onTimer: behavior.onTimer } : {}),
     ...(behavior.onActivate ? { onActivate: behavior.onActivate } : {}),
@@ -1903,6 +1905,185 @@ describe('Algebra & GestureSession', () => {
     s5.dispose();
     s5.updateMetrics({ width: 900 });
     expect(metricsCalls).toBe(1);
+  });
+
+  it('handles semantic actions, shouldInterceptWheel, sequence relocking under live simultaneous recognizers, race-order historical deferred flushes, and updateOptions policy notifications', () => {
+    // 1. Semantic actions revive finished slots while a simultaneous hover recognizer is live
+    const semLog: string[] = [];
+    const hoverLive = makeStubRecognizer('hover-sem', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'hover' ? { state: 'began', payload: 'h' } : { state: 'unchanged' }),
+    });
+    const tapSem = makeStubRecognizer('tap-sem', {
+      onFrame: (f) => {
+        if (f.kind === 'semantic' && f.action === 'tap') return { state: 'ended', payload: 'sem-tap' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'ptr-tap' };
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+    });
+    const s1 = new GestureSession({
+      gestures: simultaneous(hoverLive, tapSem),
+      onEmit: (ev) => semLog.push(`${ev.recognizerId}:${ev.state}:${String(ev.payload)}`),
+    });
+    s1.dispatch({ ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const });
+    s1.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true });
+    s1.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 20, isTrusted: true });
+    expect(semLog.filter((e) => e === 'tap-sem:ended:sem-tap')).toHaveLength(2);
+    s1.dispose();
+
+    // 2. shouldInterceptWheel intercepts Tick 1 after prior wheel gesture while simultaneous hover is live, and passes through when race peer is winning
+    const wheelRec = makeStubRecognizer('wheel-sim', {
+      shouldInterceptWheel: () => 'intercept',
+      onFrame: (f) => {
+        if (f.kind !== 'indirect' || f.modality !== 'scroll') return { state: 'unchanged' };
+        if (f.phase === 'start') return { state: 'began', payload: 'w' };
+        if (f.phase === 'end') return { state: 'ended', payload: 'w' };
+        return { state: 'changed', payload: 'w' };
+      },
+    });
+    const s2 = new GestureSession({ gestures: simultaneous(hoverLive, wheelRec) });
+    s2.dispatch({ ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const });
+    const wStart = {
+      kind: 'indirect' as const,
+      modality: 'scroll' as const,
+      phase: 'start' as const,
+      deltaX: 0,
+      deltaY: 10,
+      x: 5,
+      y: 5,
+      isMomentum: false,
+      isDiscrete: false,
+      modifiers: 0,
+      timeStamp: 10,
+      isTrusted: true,
+    };
+    expect(s2.shouldInterceptWheel(wStart)).toBe('intercept');
+    s2.dispatch(wStart);
+    s2.dispatch({ ...wStart, phase: 'end', timeStamp: 20 });
+    expect(s2.shouldInterceptWheel({ ...wStart, timeStamp: 30 })).toBe('intercept');
+    s2.dispose();
+
+    const activePan = makeStubRecognizer('active-pan', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'p' } : { state: 'unchanged' }),
+    });
+    const s2Race = new GestureSession({ gestures: race(activePan, wheelRec) });
+    s2Race.dispatch(makeDownFrame(0, 5, 5, 1));
+    expect(s2Race.shouldInterceptWheel(wStart)).toBe('passthrough');
+    s2Race.dispose();
+
+    // 3. sequence(hold, pan) and sequence(tap, pan) relock cleanly after finishing while simultaneous hover is live
+    const seqLog: string[] = [];
+    const seqHold = makeStubRecognizer('seq-hold', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'h' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'h' };
+        return { state: 'unchanged' };
+      },
+    });
+    const seqPan = makeStubRecognizer('seq-pan', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'p' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'p' };
+        return { state: 'unchanged' };
+      },
+    });
+    const s3 = new GestureSession({
+      gestures: simultaneous(sequence(seqHold, seqPan), hoverLive),
+      onEmit: (ev) => seqLog.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s3.dispatch({ ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const });
+    const dA = makeDownFrame(10, 5, 5, 2);
+    s3.dispatch(dA);
+    s3.dispatch({ ...dA, phase: 'move', timeStamp: 20 });
+    s3.dispatch({ ...dA, phase: 'up', timeStamp: 30, active: [], changed: dA.active });
+    // After Stroke 1 finishes, seqPan must be relocked so a bare move without seqHold does NOT fire seqPan
+    seqLog.length = 0;
+    const dB = makeDownFrame(40, 10, 10, 3);
+    s3.dispatch({ ...dB, phase: 'move', timeStamp: 45 });
+    expect(seqLog).toEqual([]);
+    s3.dispose();
+
+    const stepLog: string[] = [];
+    const stepTap = makeStubRecognizer('step-tap', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 't' } : { state: 'unchanged' }),
+    });
+    const stepPan = makeStubRecognizer('step-pan', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'p' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'p' };
+        return { state: 'unchanged' };
+      },
+    });
+    const s3b = new GestureSession({
+      gestures: simultaneous(sequence(stepTap, stepPan), hoverLive),
+      onEmit: (ev) => stepLog.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s3b.dispatch({ ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const });
+    const st1 = makeDownFrame(10, 5, 5, 2);
+    s3b.dispatch(st1);
+    s3b.dispatch({ ...st1, phase: 'up', timeStamp: 20, active: [], changed: st1.active });
+    const st2 = makeDownFrame(30, 5, 5, 3);
+    s3b.dispatch(st2);
+    s3b.dispatch({ ...st2, phase: 'move', timeStamp: 40 });
+    s3b.dispatch({ ...st2, phase: 'up', timeStamp: 50, active: [], changed: st2.active });
+    // Stroke 3: stepTap must be unlocked again (and stepPan relocked)
+    stepLog.length = 0;
+    const st3 = makeDownFrame(60, 5, 5, 4);
+    s3b.dispatch(st3);
+    s3b.dispatch({ ...st3, phase: 'up', timeStamp: 70, active: [], changed: st3.active });
+    expect(stepLog).toEqual(['step-tap:ended']);
+    s3b.dispose();
+
+    // 4. [pan(), exclusive(doubleTap(), singleTap())] flushes Stroke-1 singleTap when Stroke-2 pan wins before doubleTap fails
+    const raceClock = createManualClock(0);
+    const raceLog: string[] = [];
+    const panRace = makeStubRecognizer('pan-race', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'move' ? { state: 'began', payload: 'drag' } : { state: 'unchanged' }),
+    });
+    const dblRace = makeStubRecognizer('dbl-race', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'up') ctx.scheduleTimer(300);
+        return { state: 'possible' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const sglRace = makeStubRecognizer('sgl-race', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 'tap1' } : { state: 'possible' }),
+    });
+    const s4 = new GestureSession({
+      clock: raceClock,
+      gestures: [panRace, exclusive(dblRace, sglRace)],
+      onEmit: (ev) => raceLog.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    const r1 = makeDownFrame(0, 0, 0, 1);
+    s4.dispatch(r1);
+    s4.dispatch({ ...r1, phase: 'up', timeStamp: 20, active: [], changed: r1.active });
+    expect(raceLog).toEqual([]); // deferred behind dblRace
+    const r2 = makeDownFrame(80, 0, 0, 2);
+    s4.dispatch(r2);
+    s4.dispatch({ ...r2, phase: 'move', timeStamp: 96 });
+    expect(raceLog).toEqual(['sgl-race:ended', 'pan-race:began']);
+    s4.dispose();
+
+    // 5. updateOptions({ gestures }) notifies onPolicyChange once with the new policy and does not emit stale old-sequence policy
+    const policyEvents: Array<{ readonly claimPanX?: boolean; readonly claimPanY?: boolean; readonly deferTouch?: boolean }> = [];
+    const holdPol = makeStubRecognizer('hp', {
+      policy: {},
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'h' } : { state: 'unchanged' }),
+    });
+    const panXPol = makeStubRecognizer('px', { policy: { claimPanX: true }, onFrame: () => ({ state: 'idle' }) });
+    const panYPol = makeStubRecognizer('py', { policy: { claimPanY: true }, onFrame: () => ({ state: 'idle' }) });
+    const s5 = new GestureSession({
+      gestures: [sequence(holdPol, panXPol)],
+      onPolicyChange: (p) => policyEvents.push(p),
+    });
+    // Unlock successor so #hasUnlockedSuccessor is true before topology swap
+    s5.dispatch(makeDownFrame(0, 0, 0, 1));
+    policyEvents.length = 0;
+    s5.updateOptions({ gestures: [panYPol] });
+    expect(policyEvents).toHaveLength(1);
+    expect(policyEvents[0]?.claimPanY).toBe(true);
+    expect(policyEvents[0]?.deferTouch).toBeUndefined();
+    s5.dispose();
   });
 });
 

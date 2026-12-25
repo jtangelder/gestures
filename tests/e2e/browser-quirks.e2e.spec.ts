@@ -848,6 +848,10 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       document.getElementById('slot-a')?.appendChild(card);
 
       let moved = false;
+      let activePointerId = 1;
+      card.addEventListener('pointerdown', (ev) => {
+        activePointerId = ev.pointerId;
+      });
       dom['attach']?.(card, {
         sensors: [dom['pointerSensor']?.()],
         gestures: [
@@ -858,7 +862,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
               if (!moved && typeof Element.prototype.moveBefore === 'function') {
                 moved = true;
                 (document.getElementById('slot-b') as HTMLElement & { moveBefore(n: Node, ref: Node | null): void }).moveBefore(card, null);
-                w.__capturedAfterMove = card.hasPointerCapture(1);
+                w.__capturedAfterMove = card.hasPointerCapture(activePointerId);
               }
             },
           }),
@@ -908,6 +912,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       expect(moveRes.parentId).toBe('slot-b');
       expect(moveRes.moveCallbacks).toBe(1);
       expect(moveRes.disconnectCallbacks).toBe(0);
+      expect(moveRes.capturedAfterMove).toBe(true);
     }
 
     // 2. Inside-popover drag crossing outside popover bounds completes drag WITHOUT closing popover!

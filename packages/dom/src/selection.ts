@@ -135,10 +135,6 @@ export function isPointDirectlyOnTextGlyph(
   }
 }
 
-/**
- * Checks whether `(x, y)` intersects an active non-collapsed selection or lies within the
- * `handleZonePx` (default 44 px) touch selection-handle hit zone.
- */
 function hitStaticRange(doc: Document, sr: StaticRange, x: number, y: number, pad: number): 'hit' | 'miss' | 'cross-root-miss' {
   const sameRoot = sr.startContainer.getRootNode?.() === sr.endContainer.getRootNode?.();
   if (sameRoot) {
@@ -184,6 +180,10 @@ function hitComposedSelection(
   }
 }
 
+/**
+ * Checks whether `(x, y)` intersects an active non-collapsed selection or lies within the
+ * `handleZonePx` (default 44 px) touch selection-handle hit zone.
+ */
 export function isPointInOrNearActiveSelection(
   doc: Document | null | undefined,
   x: number,

@@ -49,12 +49,14 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
   const nodeRef = useRef<Element | null>(null);
   const handleRef = useRef<GestureHandle | null>(null);
   const attachedElRef = useRef<Element | null>(null);
+  const lastExplicitTouchModeRef = useRef<UseSurfaceOptions<T>['touchActionMode']>(undefined);
 
   const detach = useCallback(() => {
     const existing = handleRef.current;
     if (existing) {
       handleRef.current = null;
       attachedElRef.current = null;
+      lastExplicitTouchModeRef.current = undefined;
       existing.dispose();
     }
   }, []);
@@ -67,13 +69,19 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
         return;
       }
 
+      const pluginTouchMode =
+        typeof opts.pluginOptions?.surfacePolicy === 'object' ? opts.pluginOptions.surfacePolicy.touchActionMode : undefined;
+      // Match surfacePolicyPlugin mount precedence (plugin option overrides top-level default)
+      const explicitTouchMode = pluginTouchMode ?? opts.touchActionMode;
+
       const existing = handleRef.current;
       if (existing && !existing.isDisposed && attachedElRef.current === el) {
-        const pluginTouchMode =
-          typeof opts.pluginOptions?.surfacePolicy === 'object' ? opts.pluginOptions.surfacePolicy.touchActionMode : undefined;
+        const shouldSyncTouchMode =
+          explicitTouchMode !== undefined || lastExplicitTouchModeRef.current !== undefined;
+        lastExplicitTouchModeRef.current = explicitTouchMode;
         existing.update({
           gestures: opts.gestures,
-          touchActionMode: opts.touchActionMode ?? pluginTouchMode ?? 'auto',
+          ...(shouldSyncTouchMode ? { touchActionMode: explicitTouchMode ?? 'auto' } : {}),
           projector: opts.projector,
           onEmit: opts.onEmit,
           onFrame: opts.onFrame,
@@ -83,6 +91,7 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
 
       detach();
       attachedElRef.current = el;
+      lastExplicitTouchModeRef.current = explicitTouchMode;
       handleRef.current = attachSurface(el, opts);
     },
     [detach],

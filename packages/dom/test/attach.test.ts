@@ -223,29 +223,31 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
       ],
     });
 
-    el.dispatchEvent(pe('pointerdown', 0, 0, 0));
-    document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync onSync, onStart, AND initial onChange!
-    expect(events).toEqual(['sync:began', 'start', 'change:10']);
+    try {
+      el.dispatchEvent(pe('pointerdown', 0, 0, 0));
+      document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync onSync, onStart, AND initial onChange!
+      expect(events).toEqual(['sync:began', 'start', 'change:10']);
 
-    // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onChange!
-    document.dispatchEvent(pe('pointermove', 25, 0, 20));
-    document.dispatchEvent(pe('pointermove', 35, 0, 24));
-    document.dispatchEvent(pe('pointermove', 50, 0, 28));
-    expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10']);
-    expect(rafQueue).toHaveLength(1);
+      // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onChange!
+      document.dispatchEvent(pe('pointermove', 25, 0, 20));
+      document.dispatchEvent(pe('pointermove', 35, 0, 24));
+      document.dispatchEvent(pe('pointermove', 50, 0, 28));
+      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10']);
+      expect(rafQueue).toHaveLength(1);
 
-    // Flush rAF -> delivers ONLY latest coalesced change!
-    rafQueue[0]?.(32);
-    expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10', 'change:45']);
+      // Flush rAF -> delivers ONLY latest coalesced change!
+      rafQueue[0]?.(32);
+      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10', 'change:45']);
 
-    // End fires synchronously
-    document.dispatchEvent(pe('pointerup', 50, 0, 40));
-    expect(events.at(-1)).toBe('end');
-
-    handle.dispose();
-    window.requestAnimationFrame = origRaf;
-    window.cancelAnimationFrame = origCaf;
-    el.remove();
+      // End fires synchronously
+      document.dispatchEvent(pe('pointerup', 50, 0, 40));
+      expect(events.at(-1)).toBe('end');
+    } finally {
+      handle.dispose();
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCaf;
+      el.remove();
+    }
   });
 
   it('scrubs, releases, and re-grabs WAAPI animations cleanly', () => {

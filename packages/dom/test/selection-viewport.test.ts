@@ -4,6 +4,10 @@ import { type ContactEpoch, type CoordinateProjector, type DirectContactFrame } 
 
 const origRaf = window.requestAnimationFrame;
 const origCaf = window.cancelAnimationFrame;
+const origGetSelection = document.getSelection;
+const origCssDesc = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+const origCssSupports = globalThis.CSS?.supports;
+const origCaretPosDesc = Object.getOwnPropertyDescriptor(document, 'caretPositionFromPoint');
 const origVvDesc = Object.getOwnPropertyDescriptor(window, 'visualViewport');
 const origRoDesc = Object.getOwnPropertyDescriptor(window, 'ResizeObserver');
 const origActiveElDesc = Object.getOwnPropertyDescriptor(document, 'activeElement');
@@ -14,6 +18,15 @@ afterEach(() => {
   vi.restoreAllMocks();
   window.requestAnimationFrame = origRaf;
   window.cancelAnimationFrame = origCaf;
+  document.getSelection = origGetSelection;
+  if (origCssDesc) {
+    Object.defineProperty(globalThis, 'CSS', origCssDesc);
+    if (origCssSupports && globalThis.CSS) globalThis.CSS.supports = origCssSupports;
+  } else {
+    delete (globalThis as unknown as Record<string, unknown>)['CSS'];
+  }
+  if (origCaretPosDesc) Object.defineProperty(document, 'caretPositionFromPoint', origCaretPosDesc);
+  else delete (document as unknown as Record<string, unknown>)['caretPositionFromPoint'];
   if (origVvDesc) Object.defineProperty(window, 'visualViewport', origVvDesc);
   else delete (window as unknown as Record<string, unknown>)['visualViewport'];
   if (origRoDesc) Object.defineProperty(window, 'ResizeObserver', origRoDesc);

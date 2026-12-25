@@ -275,7 +275,7 @@ export class ElementGestureBinding {
           typeof config.pluginOptions?.surfacePolicy === 'object' ? config.pluginOptions.surfacePolicy.touchActionMode : undefined;
         this.#handle.update({
           gestures: gestureTree,
-          touchActionMode: config.touchActionMode ?? pluginTouchMode ?? 'auto',
+          touchActionMode: pluginTouchMode ?? config.touchActionMode ?? 'auto',
           projector: config.projector,
         });
       }

@@ -271,20 +271,22 @@ export class GestureSession {
         this.#flushDeferred();
       }
     } else {
-      this.#stopAll('reconfigured');
+      this.#stopAll('reconfigured', false, -1, true);
     }
 
     if (!isStale()) {
-      this.#bindPlan(nextPlan, preserve);
+      this.#bindPlan(nextPlan, preserve, true);
     }
   }
 
   shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {
     if (this.#isStopped()) return 'passthrough';
-    const allowDone = frame.phase === 'start' && !this.#hasLive();
+    const isStart = frame.phase === 'start';
+    const hasLive = this.#hasLive();
     const wantsIntercept = this.#leaves.some(
       (recognizer, slot) =>
-        this.#canRunSlot(slot, allowDone) &&
+        this.#canRunSlot(slot, isStart && (!hasLive || !this.#hasLiveSequenceSuccessor(slot))) &&
+        (isLive(this.#states[slot]) || !this.#isPeerBlocked(slot, 1, isWinning)) &&
         recognizer.shouldInterceptWheel?.(frame, this.#contexts[slot] as RecognizerContext) === 'intercept',
     );
     return wantsIntercept ? 'intercept' : 'passthrough';
@@ -323,12 +325,12 @@ export class GestureSession {
       this.#pendingStepUnlock = false;
     }
 
-    // Reset finished slots on a fresh stroke (even when a simultaneous hover/wheel recognizer is live),
-    // or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry.
+    // Reset finished slots on a fresh stroke or semantic action (even when a simultaneous hover/wheel recognizer
+    // is live), or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry.
     const resetAllDone = (!phase || freshDirect || isIndirectStart) && !this.#hasLive();
-    const resetUnblockedDone = freshDirect || isIndirectStart;
+    const resetUnblockedDone = !phase || freshDirect || isIndirectStart;
     if (resetAllDone || resetUnblockedDone || (isDirect && phase === 'down')) {
-      this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount);
+      this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
     }
 
     const generation = this.#generation;
@@ -443,7 +445,7 @@ export class GestureSession {
     }
   }
 
-  #stopAll(reason: CancelReason, finalizeDispose?: boolean, suppressSlot = -1): void {
+  #stopAll(reason: CancelReason, finalizeDispose?: boolean, suppressSlot = -1, suppressPolicyNotify?: boolean): void {
     if (this.#disposed || (!finalizeDispose && this.#pendingDispose)) return;
     const generation = ++this.#generation;
     if (finalizeDispose) this.#disposed = true;
@@ -474,7 +476,7 @@ export class GestureSession {
           this.#callbacks = {};
           if (this.#ownsClock) this.#clock.dispose();
         } else {
-          this.#resetAllSlots();
+          this.#resetAllSlots(false, suppressPolicyNotify);
         }
       }
     }
@@ -483,6 +485,8 @@ export class GestureSession {
   #maybeResetIdle(): void {
     if (this.#activeTimers.size === 0 && !this.#hasLive()) {
       this.#resetAllSlots(true);
+    } else if (this.#hasSequence && this.#hasUnlockedSuccessor) {
+      this.#relockIdleSequences();
     }
   }
 
@@ -611,7 +615,7 @@ export class GestureSession {
     };
   }
 
-  #resetAllSlots(resetRecognizers?: boolean): void {
+  #resetAllSlots(resetRecognizers?: boolean, suppressPolicyNotify?: boolean): void {
     this.#states = this.#leaves.map((recognizer) => {
       if (resetRecognizers) recognizer.reset();
       return 'idle';
@@ -621,11 +625,52 @@ export class GestureSession {
       this.#unlocked = this.#sequencePredecessors.map((preds) => preds.size === 0);
       if (this.#hasUnlockedSuccessor) {
         this.#hasUnlockedSuccessor = false;
-        this.#syncPolicy(true);
+        if (!suppressPolicyNotify) this.#syncPolicy(true);
       }
     }
     this.#pendingStepUnlock = false;
     this.#deferredQueues = [];
+  }
+
+  #relockIdleSequences(): void {
+    if (this.#pendingStepUnlock) {
+      this.#pendingStepUnlock = false;
+      return;
+    }
+    const preds = this.#sequencePredecessors;
+    const busyTimers = new Set(this.#activeTimers.values());
+    const seen = new Set<number>();
+    let changed = false;
+    for (let slot = 0; slot < this.#leaves.length; slot++) {
+      if (seen.has(slot) || !(preds[slot] as ReadonlySet<number>).size || !this.#unlocked[slot]) continue;
+      const comp = [slot];
+      seen.add(slot);
+      for (let idx = 0; idx < comp.length; idx++) {
+        const cur = comp[idx] as number;
+        for (const p of preds[cur] as ReadonlySet<number>) {
+          if (!seen.has(p)) { seen.add(p); comp.push(p); }
+        }
+        for (let i = 0; i < this.#leaves.length; i++) {
+          if (!seen.has(i) && (preds[i] as ReadonlySet<number>).has(cur)) { seen.add(i); comp.push(i); }
+        }
+      }
+      if (comp.some((k) => isPendingOrLive(this.#states[k]) || Boolean(this.#deferredQueues[k]) || busyTimers.has(k))) {
+        continue;
+      }
+      for (const k of comp) {
+        this.#unlocked[k] = !(preds[k] as ReadonlySet<number>).size;
+        if (this.#states[k] !== 'idle') {
+          (this.#leaves[k] as Recognizer<unknown>).reset();
+          this.#states[k] = 'idle';
+          this.#untrusted[k] = false;
+        }
+      }
+      changed = true;
+    }
+    if (changed) {
+      this.#hasUnlockedSuccessor = preds.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+      this.#syncPolicy(true);
+    }
   }
 
   #hasLiveSequenceSuccessor(slot: number): boolean {
@@ -636,7 +681,12 @@ export class GestureSession {
     return false;
   }
 
-  #resetEligibleDoneSlots(resetAllDone: boolean, resetUnblockedDone: boolean, contactCount: number): void {
+  #resetEligibleDoneSlots(
+    resetAllDone: boolean,
+    resetUnblockedDone: boolean,
+    contactCount: number,
+    isSemantic: boolean,
+  ): void {
     for (let slot = 0; slot < this.#leaves.length; slot++) {
       if (!isDone(this.#states[slot])) {
         if (resetAllDone && this.#states[slot] === 'idle') this.#untrusted[slot] = false;
@@ -645,7 +695,7 @@ export class GestureSession {
       const minContacts = this.#minContactsOf(slot);
       const canReviveSimultaneous =
         resetUnblockedDone &&
-        this.#unlocked[slot] &&
+        (this.#unlocked[slot] || isSemantic) &&
         !this.#isPeerBlocked(slot, contactCount, isWinning) &&
         !this.#hasLiveSequenceSuccessor(slot);
       const canReenterMultiTouch =
@@ -661,7 +711,7 @@ export class GestureSession {
     }
   }
 
-  #bindPlan(plan: CompiledGesturePlan, preserveLeaves?: boolean): void {
+  #bindPlan(plan: CompiledGesturePlan, preserveLeaves?: boolean, notifyPolicy?: boolean): void {
     this.#simultaneousWith = plan.simultaneousWith;
     this.#blockedBy = plan.blockedBy;
     this.#sequencePredecessors = plan.sequencePredecessors;
@@ -672,7 +722,7 @@ export class GestureSession {
       this.#leaves = plan.leaves;
       this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
       this.#hasUnlockedSuccessor = false;
-      this.#resetAllSlots();
+      this.#resetAllSlots(false, true);
       if (prevLeaves.length > 0) {
         const nextSet = new Set(plan.leaves);
         for (const oldLeaf of prevLeaves) {
@@ -683,7 +733,7 @@ export class GestureSession {
     for (const leaf of this.#leaves) {
       leaf.onMetricsChange?.(this.#metrics);
     }
-    this.#syncPolicy();
+    this.#syncPolicy(notifyPolicy);
   }
 
   // --- Arbitration, deferred queues & commit pipeline ---
@@ -793,18 +843,29 @@ export class GestureSession {
   #claimWinner(winnerSlot: number, historical?: boolean): void {
     const generation = this.#generation;
     const winnerMinContacts = this.#minContactsOf(winnerSlot);
+    let cancelledPossible = false;
     for (let peerSlot = 0; peerSlot < this.#leaves.length; peerSlot++) {
       if (this.#generation !== generation) return;
       if (!isCompetingSlots(this.#simultaneousWith, this.#sequencePredecessors, winnerSlot, peerSlot)) continue;
       const peerState = this.#states[peerSlot];
+      const peerQueue = this.#deferredQueues[peerSlot];
+      const isHistoricalEnd =
+        Boolean(peerQueue) && (this.#deferredEpoch[peerSlot] as number) < this.#strokeEpoch && hasEnded(peerQueue);
       const shouldCancel = historical
-        ? Boolean(this.#deferredQueues[peerSlot]) && (this.#deferredEpoch[peerSlot] as number) < this.#strokeEpoch
-        : isPendingOrLive(peerState) || Boolean(this.#deferredQueues[peerSlot]);
-      if (shouldCancel) {
-        const reason: CancelReason =
-          winnerMinContacts >= 2 && this.#minContactsOf(peerSlot) === 1 ? 'escalated' : 'arbitration-denied';
-        this.#cancelSlot(peerSlot, reason);
+        ? isHistoricalEnd
+        : isPendingOrLive(peerState) || Boolean(peerQueue);
+      // Do not destroy an already-completed historical stroke (e.g. Stroke-1 singleTap deferred behind doubleTap)
+      // when an unrelated Stroke-2 peer (e.g. pan/pinch) wins before doubleTap fails.
+      if (!shouldCancel || (!historical && isHistoricalEnd && !(this.#blockedBy[peerSlot] as ReadonlySet<number>).has(winnerSlot))) {
+        continue;
       }
+      if (isPossible(peerState)) cancelledPossible = true;
+      const reason: CancelReason =
+        winnerMinContacts >= 2 && this.#minContactsOf(peerSlot) < winnerMinContacts ? 'escalated' : 'arbitration-denied';
+      this.#cancelSlot(peerSlot, reason);
+    }
+    if (cancelledPossible && this.#generation === generation) {
+      this.#flushDeferred();
     }
   }
 

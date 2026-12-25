@@ -35,7 +35,17 @@ export function standardSensors(options: StandardSensorsOptions = {}): readonly 
   if (options.a11y !== false) {
     list.push(a11ySensor(typeof options.a11y === 'object' ? options.a11y : undefined));
   }
-  if (options.hover) list.push(hoverSensor(typeof options.hover === 'object' ? options.hover : undefined));
+  if (options.hover !== false) {
+    list.push(
+      hoverSensor(
+        typeof options.hover === 'object'
+          ? options.hover
+          : options.hover === true
+            ? undefined
+            : { lazy: true },
+      ),
+    );
+  }
   if (options.pointerLock) list.push(pointerLockSensor());
   if (options.forceTouch) list.push(forceTouchSensor());
   return list;

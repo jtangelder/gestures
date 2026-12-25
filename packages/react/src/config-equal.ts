@@ -66,6 +66,7 @@ export function surfaceConfigEqual(a: UseGestureConfig, b: UseGestureConfig): bo
   return (
     a.touchActionMode === b.touchActionMode &&
     a.projector === b.projector &&
+    shallowEqual(a.pluginOptions, b.pluginOptions) &&
     shallowEqual(a.drag, b.drag, 0, EMIT_ONLY_KEYS) &&
     shallowEqual(a.pinch, b.pinch, 0, EMIT_ONLY_KEYS) &&
     shallowEqual(a.wheel, b.wheel, 0, EMIT_ONLY_KEYS) &&

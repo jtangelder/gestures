@@ -196,6 +196,9 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     }
     lastX = pos.x;
     lastY = pos.y;
+    for (const contact of frame.active) {
+      if (!downByEpoch.has(contact.epoch)) downByEpoch.set(contact.epoch, [contact.x, contact.y]);
+    }
     for (const contact of frame.changed) downByEpoch.set(contact.epoch, [contact.x, contact.y]);
     return { state: 'possible' };
   };

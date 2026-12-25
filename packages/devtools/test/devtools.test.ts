@@ -564,6 +564,31 @@ describe('@gestures/devtools', () => {
     bigDigitsEl.setAttribute('style', 'content: "foo100dvh";');
     expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
     bigDigitsEl.remove();
+
+    // 8. DomTraceRecorder started BEFORE surface policy accurately records defaultPrevented on dragstart & selectstart
+    const targetEl = document.createElement('div');
+    document.body.appendChild(targetEl);
+    const rec = new DomTraceRecorder();
+    rec.start(targetEl);
+    // Register target-level dragstart and document-level selectstart prevention AFTER rec.start() (attachSurface pattern)
+    const preventDrag = (ev: Event) => ev.preventDefault();
+    const preventSelect = (ev: Event) => ev.preventDefault();
+    targetEl.addEventListener('dragstart', preventDrag);
+    document.addEventListener('selectstart', preventSelect);
+    try {
+      targetEl.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+      targetEl.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
+      const entries = rec.entries();
+      expect(entries.find((e) => e.type === 'dragstart')?.defaultPrevented).toBe(true);
+      expect(entries.find((e) => e.type === 'selectstart')?.defaultPrevented).toBe(true);
+      const anomalies = rec.analyze();
+      expect(anomalies.some((a) => a.code === 'UNPREVENTED_DRAGSTART' || a.code === 'UNPREVENTED_SELECTSTART')).toBe(false);
+    } finally {
+      rec.stop();
+      targetEl.removeEventListener('dragstart', preventDrag);
+      document.removeEventListener('selectstart', preventSelect);
+      targetEl.remove();
+    }
   });
 });
 

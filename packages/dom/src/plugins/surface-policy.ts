@@ -7,6 +7,7 @@ import {
   getElementState,
   isAssistiveClick,
   isEditableElement,
+  isNonDirectPayload,
 } from '../sensor-state.js';
 import type { TouchActionMode } from '../touch-action.js';
 
@@ -43,6 +44,9 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     let inNonTouchStroke = false;
     let wasActive = false;
     let hadSelectionAtDown = false;
+    let nonDirectDispatch = false;
+    const activeDirectRecognizers = new Set<string>();
+    const nonDirectRecognizers = new Set<string>();
 
     // Bind on `target.ownerDocument` (capture phase) lazily ONLY during the 0ms post-drag suppression window:
     // per UI Events / Blink `MouseEventManager::DispatchMouseClickIfNeeded`, when a drag releases outside `target`,
@@ -88,14 +92,20 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       'abort',
       () => {
         disarmClickSuppress();
+        activeDirectRecognizers.clear();
+        nonDirectRecognizers.clear();
         lease.release();
       },
       { once: true },
     );
 
     const syncActiveState = () => {
-      const active = ctx.session.isActive;
-      // Clear accidental slop-window micro-selection upon gesture commit if no selection existed before down
+      if (!ctx.session.isActive) {
+        activeDirectRecognizers.clear();
+        nonDirectRecognizers.clear();
+      }
+      const active = activeDirectRecognizers.size > 0;
+      // Clear accidental slop-window micro-selection upon direct gesture commit if no selection existed before down
       if (active && !wasActive && !hadSelectionAtDown && !elState.selectionYielded) {
         const doc = target.ownerDocument;
         const sel = getDocSelection(doc);
@@ -109,7 +119,10 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
-      if (frame.kind === 'direct' && frame.phase !== 'hover') {
+      const isDirectContact = frame.kind === 'direct' && frame.phase !== 'hover';
+      const prevNonDirect = nonDirectDispatch;
+      nonDirectDispatch = !isDirectContact;
+      if (isDirectContact) {
         const first = frame.changed[0] ?? frame.active[0];
         if (frame.phase === 'down' && frame.active.length === frame.changed.length) {
           const sel = getDocSelection(target.ownerDocument);
@@ -118,7 +131,12 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
           inNonTouchStroke = Boolean(first && first.deviceKind !== 'touch');
         }
 
-        const committed = nextDispatch(frame);
+        let committed: boolean;
+        try {
+          committed = nextDispatch(frame);
+        } finally {
+          nonDirectDispatch = prevNonDirect;
+        }
         syncActiveState();
 
         if (frame.phase === 'up' && frame.active.length === 0) {
@@ -133,7 +151,12 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
         }
         return committed;
       }
-      const committed = nextDispatch(frame);
+      let committed: boolean;
+      try {
+        committed = nextDispatch(frame);
+      } finally {
+        nonDirectDispatch = prevNonDirect;
+      }
       syncActiveState();
       return committed;
     };
@@ -149,24 +172,28 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       } finally {
         elState.emitDenied = prevDenied;
       }
-      // Arm post-drag click suppression only when an accepted direct gesture became active (or a discrete swipe
-      // recognized) during the current non-touch stroke — never from hover or an unrelated indirect wheel tail.
-      const p = snapshot.payload as { readonly modality?: string; readonly deviceKind?: string } | undefined;
-      const isDirectEmit =
-        (!p?.modality || p.modality === 'direct') &&
-        p?.deviceKind !== 'semantic' &&
-        p?.deviceKind !== 'indirect' &&
-        p?.deviceKind !== 'wheel' &&
-        p?.deviceKind !== 'delta';
-      if (
-        !denied &&
-        inNonTouchStroke &&
-        isDirectEmit &&
-        (snapshot.state === 'began' ||
-          snapshot.state === 'changed' ||
-          (snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')))
-      ) {
-        wasActiveNonTouch = true;
+      const recId = snapshot.recognizerId as string;
+      const isNonDirect = nonDirectDispatch || isNonDirectPayload(snapshot.payload) || nonDirectRecognizers.has(recId);
+      if (isNonDirect) {
+        if (snapshot.state === 'began' || snapshot.state === 'changed') nonDirectRecognizers.add(recId);
+        else nonDirectRecognizers.delete(recId);
+      } else {
+        if (!denied && (snapshot.state === 'began' || snapshot.state === 'changed')) {
+          activeDirectRecognizers.add(recId);
+        } else {
+          activeDirectRecognizers.delete(recId);
+        }
+        // Arm post-drag click suppression only when an accepted direct gesture became active (or a discrete swipe
+        // recognized) during the current non-touch stroke — never from hover or an unrelated indirect wheel tail.
+        if (
+          !denied &&
+          inNonTouchStroke &&
+          (snapshot.state === 'began' ||
+            snapshot.state === 'changed' ||
+            (snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')))
+        ) {
+          wasActiveNonTouch = true;
+        }
       }
       // Also sync here for direct session.dispatch() paths (e.g. coordinator onYieldReceive) that bypass ctx.dispatch
       syncActiveState();

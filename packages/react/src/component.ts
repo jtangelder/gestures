@@ -19,7 +19,7 @@ type SurfaceOnlyProps = Omit<UseSurfaceOptions<Element>, 'target'> & {
   /** Underlying DOM element tag to render (default: `'div'`). */
   readonly as?: keyof HTMLElementTagNameMap;
   /** Optional ref receiving the live `GestureHandle` (or `null` when detached). */
-  readonly handleRef?: MutableRefObject<GestureHandle | null> | ((handle: GestureHandle | null) => void);
+  readonly handleRef?: Ref<GestureHandle>;
   readonly children?: ReactNode;
 };
 
@@ -40,11 +40,7 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): (() => void) | 
   return undefined;
 }
 
-/**
- * Declarative React wrapper component that renders a DOM element (default `'div'`) and attaches a `@gestures/dom` surface.
- * Forwards both the DOM element `ref` and an optional `handleRef` for imperative `trigger()` / inspection.
- */
-export const GestureSurface = forwardRef<Element, GestureSurfaceProps<keyof HTMLElementTagNameMap>>(
+const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<keyof HTMLElementTagNameMap>>(
   function GestureSurface(props, forwardedRef): ReactElement {
     const {
       as = 'div',
@@ -192,3 +188,11 @@ export const GestureSurface = forwardRef<Element, GestureSurfaceProps<keyof HTML
     return createElement(as as ElementType, { ...restProps, ref: mergedRef }, children);
   },
 );
+
+/**
+ * Declarative React wrapper component that renders a DOM element (default `'div'`) and attaches a `@gestures/dom` surface.
+ * Forwards both the DOM element `ref` and an optional `handleRef` for imperative `trigger()` / inspection.
+ */
+export const GestureSurface = GestureSurfaceImpl as <T extends keyof HTMLElementTagNameMap = 'div'>(
+  props: GestureSurfaceProps<T> & { readonly ref?: Ref<HTMLElementTagNameMap[T]> },
+) => ReactElement;

@@ -454,13 +454,14 @@ test('3D viewport multi-button mouse routing (left/middle/right drag + contextme
   await page.evaluate(() => {
     const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
     const vp = document.getElementById('viewport') as HTMLElement;
-    const state = { log: [] as string[], ctxPrevented: [] as boolean[], wheelPans: 0, wheelPinches: 0 };
+    const state = {
+      log: [] as string[],
+      ctxPrevented: [] as boolean[],
+      idleCtxPrevented: true,
+      wheelPans: 0,
+      wheelPinches: 0,
+    };
     (window as unknown as { __VP: typeof state }).__VP = state;
-    vp.addEventListener('contextmenu', (ev) => {
-      state.ctxPrevented.push(ev.defaultPrevented);
-      // Prevent browser native menu in test runner without affecting our recorded defaultPrevented check
-      ev.preventDefault();
-    });
 
     g['dom']?.['attachSurface']?.(vp, {
       pluginOptions: {
@@ -501,6 +502,13 @@ test('3D viewport multi-button mouse routing (left/middle/right drag + contextme
         }),
       ],
     });
+
+    // Register AFTER attachSurface so we observe surfacePolicy's preventDefault() decision
+    vp.addEventListener('contextmenu', (ev) => {
+      state.ctxPrevented.push(ev.defaultPrevented);
+      // Prevent browser native menu in test runner without affecting our recorded defaultPrevented check
+      ev.preventDefault();
+    });
   });
 
   const box = await page.locator('#viewport').boundingBox();
@@ -517,9 +525,15 @@ test('3D viewport multi-button mouse routing (left/middle/right drag + contextme
     await page.waitForTimeout(80);
   }
 
-  // Stationary right-click -> contextmenu should NOT be prevented by library
-  await page.mouse.click(cx, cy, { button: 'right' });
-  await page.waitForTimeout(40);
+  // Idle keyboard/non-drag contextmenu (after right-drag timer clears) must NOT be prevented by policy
+  await page.waitForTimeout(30);
+  await page.evaluate(() => {
+    const vp = document.getElementById('viewport') as HTMLElement;
+    const w = window as unknown as { __VP: { ctxPrevented: boolean[]; idleCtxPrevented: boolean } };
+    const before = w.__VP.ctxPrevented.length;
+    vp.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    w.__VP.idleCtxPrevented = w.__VP.ctxPrevented[before] ?? true;
+  });
 
   // Ctrl+Wheel zoom -> release Ctrl -> normal wheel pan (cross-browser via Playwright wheel)
   await page.mouse.move(cx, cy);
@@ -530,12 +544,17 @@ test('3D viewport multi-button mouse routing (left/middle/right drag + contextme
   await page.waitForTimeout(40);
 
   const vp = await page.evaluate(
-    () => (window as unknown as { __VP: { log: string[]; ctxPrevented: boolean[]; wheelPans: number; wheelPinches: number } }).__VP,
+    () =>
+      (
+        window as unknown as {
+          __VP: { log: string[]; ctxPrevented: boolean[]; idleCtxPrevented: boolean; wheelPans: number; wheelPinches: number };
+        }
+      ).__VP,
   );
   expect(vp.log).toEqual(['left:start', 'left:end', 'mid:start', 'mid:end', 'right:start', 'right:end']);
-  // First contextmenu (from right-drag) was prevented by policy; last (stationary right-click) was NOT
-  expect(vp.ctxPrevented.length).toBeGreaterThanOrEqual(1);
-  expect(vp.ctxPrevented[vp.ctxPrevented.length - 1]).toBe(false);
+  // Right-drag contextmenu was prevented by policy; idle non-drag contextmenu was NOT prevented
+  expect(vp.ctxPrevented[0]).toBe(true);
+  expect(vp.idleCtxPrevented).toBe(false);
   expect(vp.wheelPinches).toBeGreaterThan(0);
   expect(vp.wheelPans).toBeGreaterThan(0);
 });

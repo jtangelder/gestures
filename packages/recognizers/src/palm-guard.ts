@@ -45,6 +45,7 @@ export class PalmGuard {
   readonly #isSharedPen: boolean;
   #rejectedEpochs = new Set<ContactEpoch>();
   #softRejectedEpochs = new Set<ContactEpoch>();
+  #rescuedEpochs = new Set<ContactEpoch>();
 
   constructor(options: PalmGuardOptions = {}, sharedPen?: PenActivityState) {
     this.#pen = sharedPen ?? { lastPenTime: -Infinity, penActive: false };
@@ -62,6 +63,7 @@ export class PalmGuard {
   /** Latches a touch epoch as rejected so subsequent move/up/cancel frames cannot leak through. */
   rejectEpoch(epoch: ContactEpoch): void {
     this.#rejectedEpochs.add(epoch);
+    this.#rescuedEpochs.delete(epoch);
   }
 
   #isOversized(contact: DirectContact): boolean {
@@ -91,8 +93,9 @@ export class PalmGuard {
     if (contact.deviceKind !== 'touch') return false;
     if (this.#rejectedEpochs.has(contact.epoch)) return true;
     if (this.#isOversized(contact)) return true;
-    if (this.#allowMultiTouch && validTouchCount >= 2 && !this.#pen.penActive) return false;
-    return this.#softRejectedEpochs.has(contact.epoch) || this.#penOnly || this.#pen.penActive || now - this.#pen.lastPenTime <= this.#cooldown;
+    if (this.#pen.penActive) return true;
+    if (this.#allowMultiTouch && (validTouchCount >= 2 || this.#rescuedEpochs.has(contact.epoch))) return false;
+    return this.#softRejectedEpochs.has(contact.epoch) || this.#penOnly || now - this.#pen.lastPenTime <= this.#cooldown;
   }
 
   #keepNonPalm(contacts: readonly DirectContact[], timeStamp: number, validTouchCount: number): readonly DirectContact[] {
@@ -105,10 +108,18 @@ export class PalmGuard {
         // Oversized contacts and touches landing during active pen use are palms for life.
         // Cooldown / pen-only rejections while the pen is lifted are soft-latched so a single finger can't leak
         // through once cooldown expires, yet a 2nd finger joining it can still rescue both into multi-touch.
-        if (!this.#allowMultiTouch || this.#isOversized(c) || this.#pen.penActive) this.#rejectedEpochs.add(c.epoch);
-        else this.#softRejectedEpochs.add(c.epoch);
-      } else if (kept !== null) {
-        kept.push(c);
+        if (!this.#allowMultiTouch || this.#isOversized(c) || this.#pen.penActive) {
+          this.#rejectedEpochs.add(c.epoch);
+          this.#rescuedEpochs.delete(c.epoch);
+        } else {
+          this.#softRejectedEpochs.add(c.epoch);
+        }
+      } else {
+        if (this.#allowMultiTouch && validTouchCount >= 2 && !this.#pen.penActive && c.deviceKind === 'touch') {
+          this.#rescuedEpochs.add(c.epoch);
+          this.#softRejectedEpochs.delete(c.epoch);
+        }
+        if (kept !== null) kept.push(c);
       }
     }
     return kept ?? contacts;
@@ -119,6 +130,7 @@ export class PalmGuard {
       const epoch = (changed[i] as DirectContact).epoch;
       this.#rejectedEpochs.delete(epoch);
       this.#softRejectedEpochs.delete(epoch);
+      this.#rescuedEpochs.delete(epoch);
     }
   }
 
@@ -160,6 +172,7 @@ export class PalmGuard {
     if (!this.#isSharedPen || forceClearSharedPen) this.#pen.penActive = false;
     this.#rejectedEpochs.clear();
     this.#softRejectedEpochs.clear();
+    this.#rescuedEpochs.clear();
   }
 
   reset(): void {
@@ -167,6 +180,7 @@ export class PalmGuard {
     this.#pen.lastPenTime = -Infinity;
     this.#rejectedEpochs.clear();
     this.#softRejectedEpochs.clear();
+    this.#rescuedEpochs.clear();
   }
 }
 

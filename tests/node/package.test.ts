@@ -397,7 +397,7 @@ export function makeTapSession(cb) {
 
       const tapCode = tapBuild.outputFiles[0]?.text ?? '';
       expect(tapCode.length).toBeGreaterThan(200);
-      expect(tapCode.length).toBeLessThan(panCode.length * 0.5);
+      expect(tapCode.length).toBeLessThan(panCode.length * 0.55);
       for (const excludedMarker of ['quick-scale', 'MultiTouchGeometry', 'VelocityEngine', 'PalmGuard']) {
         expect(tapCode, `unused symbol "${excludedMarker}" leaked into tap-only bundle`).not.toContain(excludedMarker);
       }

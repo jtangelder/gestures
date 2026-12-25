@@ -1,5 +1,5 @@
 import type { AbortSignalLike, IndirectForceFrame, InputFrame, Sensor } from '@gestures/core';
-import { bindPageVisibilityCancel, claimedIndirect, getElementState, readModifiers } from '../sensor-state.js';
+import { bindPageVisibilityCancel, claimedIndirectOwner, getElementState, readModifiers } from '../sensor-state.js';
 
 interface WebKitForceEvent extends MouseEvent {
   readonly webkitForce?: number;
@@ -100,10 +100,15 @@ export function forceTouchSensor(): Sensor<Element> {
         bindPageVisibilityCancel(doc, (ev) => finish('cancel', ev), sig);
       };
 
+      const isClaimedByOther = (ev: Event): boolean => {
+        const owner = claimedIndirectOwner.get(ev);
+        return owner !== undefined && owner !== target;
+      };
+
       target.addEventListener(
         'webkitmouseforcewillbegin',
         (ev) => {
-          if (claimedIndirect.has(ev)) return;
+          if (isClaimedByOther(ev)) return;
           const me = ev as WebKitForceEvent;
           if (!active) elState.projector?.sync?.();
           if (
@@ -113,7 +118,7 @@ export function forceTouchSensor(): Sensor<Element> {
           ) {
             return;
           }
-          claimedIndirect.add(ev);
+          claimedIndirectOwner.set(ev, target);
           // Synchronous preventDefault() on webkitmouseforcewillbegin suppresses macOS Safari's native Look Up dictionary popover
           if (ev.cancelable) ev.preventDefault();
         },
@@ -124,13 +129,13 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcechanged',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          if (claimedIndirect.has(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
+          if (isClaimedByOther(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
           const force = ev.webkitForce ?? 0;
           const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
           // Ignore zero-force hover/release when idle and bogus zero-force spikes while primary button remains pressed
           if (force <= 0) {
             if (!active || primaryHeld) return;
-            claimedIndirect.add(ev);
+            claimedIndirectOwner.set(ev, target);
             finish('end', ev);
             return;
           }
@@ -140,7 +145,7 @@ export function forceTouchSensor(): Sensor<Element> {
             sessionTrusted = ev.isTrusted;
           }
           if (!emit(phase, ev)) return;
-          claimedIndirect.add(ev);
+          claimedIndirectOwner.set(ev, target);
           if (signal.aborted) return;
           if (!active) {
             active = true;
@@ -154,13 +159,13 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforcedown',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          if (claimedIndirect.has(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
+          if (isClaimedByOther(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
           if (!active) {
             elState.projector?.sync?.();
             sessionTrusted = ev.isTrusted;
           }
           if (!emit(active ? 'move' : 'start', ev)) return;
-          claimedIndirect.add(ev);
+          claimedIndirectOwner.set(ev, target);
           if (signal.aborted) return;
           if (!active) {
             active = true;
@@ -174,13 +179,13 @@ export function forceTouchSensor(): Sensor<Element> {
         'webkitmouseforceup',
         (raw) => {
           const ev = raw as WebKitForceEvent;
-          if (claimedIndirect.has(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
+          if (isClaimedByOther(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
           const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
           // WebKit WebEventConversion.cpp::forceForEvent() hardcodes webkitForce = 0 on MouseForceUp even while the
           // finger remains depressed in click stage 1 — wait for actual pointerup/mouseup before ending the session.
           if ((ev.webkitForce ?? 0) === 0 && primaryHeld) return;
           if (!active) return;
-          claimedIndirect.add(ev);
+          claimedIndirectOwner.set(ev, target);
           if (primaryHeld) {
             // Stepping back from stage 2 -> stage 1 while button stays pressed is a continuous move, not end
             emit('move', ev);

@@ -1937,6 +1937,39 @@ describe('withPhysics() composition integration', () => {
     expect(m4.state.scale).toBeCloseTo(4, 2);
     expect(m4.state.x).toBeCloseTo(350, 1);
     m4.dispose();
+
+    // Default ticker invokes setTimeout/clearTimeout as methods on globalThis (no Illegal invocation in Web Workers without rAF)
+    const host = globalThis as unknown as Record<string, unknown>;
+    const origRaf = host['requestAnimationFrame'];
+    const origCaf = host['cancelAnimationFrame'];
+    const origSetTimeout = host['setTimeout'];
+    const origClearTimeout = host['clearTimeout'];
+    let setCalled = false;
+    let clearCalled = false;
+    try {
+      host['requestAnimationFrame'] = undefined;
+      host['cancelAnimationFrame'] = undefined;
+      host['setTimeout'] = function (this: unknown, _cb: () => void) {
+        if (this !== globalThis) throw new TypeError('Illegal invocation');
+        setCalled = true;
+        return 42;
+      };
+      host['clearTimeout'] = function (this: unknown, _id: unknown) {
+        if (this !== globalThis) throw new TypeError('Illegal invocation');
+        clearCalled = true;
+      };
+      const mWorker = createMotion();
+      expect(() => mWorker.animateTo({ x: 100 })).not.toThrow();
+      expect(setCalled).toBe(true);
+      expect(() => mWorker.stop()).not.toThrow();
+      expect(clearCalled).toBe(true);
+      mWorker.dispose();
+    } finally {
+      host['requestAnimationFrame'] = origRaf;
+      host['cancelAnimationFrame'] = origCaf;
+      host['setTimeout'] = origSetTimeout;
+      host['clearTimeout'] = origClearTimeout;
+    }
   });
 });
 

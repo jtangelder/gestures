@@ -83,6 +83,7 @@ export interface PanOptions {
 
 const ZERO_VEL: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
 const TAN_BREAKOUT_ANGLE = Math.tan((55 * Math.PI) / 180);
+const DIR_REVERSAL_PX = 4;
 const EPS = 1e-6;
 
 /**
@@ -114,6 +115,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   let railAlong = 0;
   let lastDirX = 0;
   let lastDirY = 0;
+  let counterX = 0;
+  let counterY = 0;
   let railOffsetX = 0;
   let railOffsetY = 0;
   let prevTargetX = 0;
@@ -162,6 +165,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       railAlong =
       lastDirX =
       lastDirY =
+      counterX =
+      counterY =
       railOffsetX =
       railOffsetY =
       prevTargetX =
@@ -456,8 +461,26 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     const center = updateCentroid(frame.active);
     const dRawX = rawX - prevRX;
     const dRawY = rawY - prevRY;
-    if (Math.abs(dRawX) >= 0.5) lastDirX = dRawX;
-    if (Math.abs(dRawY) >= 0.5) lastDirY = dRawY;
+    if (dRawX !== 0) {
+      if (lastDirX === 0) {
+        if (Math.abs(dRawX) >= 0.5) lastDirX = Math.sign(dRawX);
+      } else if (dRawX * lastDirX > 0) {
+        counterX = 0;
+      } else if ((counterX += Math.abs(dRawX)) >= DIR_REVERSAL_PX) {
+        lastDirX = Math.sign(dRawX);
+        counterX = 0;
+      }
+    }
+    if (dRawY !== 0) {
+      if (lastDirY === 0) {
+        if (Math.abs(dRawY) >= 0.5) lastDirY = Math.sign(dRawY);
+      } else if (dRawY * lastDirY > 0) {
+        counterY = 0;
+      } else if ((counterY += Math.abs(dRawY)) >= DIR_REVERSAL_PX) {
+        lastDirY = Math.sign(dRawY);
+        counterY = 0;
+      }
+    }
     feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
 
     const dist = Math.hypot(rawX, rawY);

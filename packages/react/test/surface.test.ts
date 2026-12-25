@@ -51,7 +51,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
 
     // Semantic trigger works on attached surface
     expect(latestTrigger?.({ action: 'nudge', deltaX: 12 })).toBe(true);
-    expect(log.some((entry) => entry.startsWith('change:v2:'))).toBe(true);
+    expect(log).toContain('change:v2:12');
 
     // Unmount disposes handle and restores touch-action
     tree.unmount();
@@ -260,5 +260,71 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     tree.rerender(createElement(Host, { tick: 2 }));
     expect(ref.current?.style.getPropertyValue('touch-action')).toBe('');
     tree.unmount();
+  });
+
+  it('preserves polymorphic <GestureSurface as="canvas"> props, custom surfacePolicyPlugin({ touchActionMode }), and dynamic pluginOptions.surfacePolicy updates in useGesture', async () => {
+    const { surfacePolicyPlugin } = await import('@gestures/dom');
+    const { useGesture } = await import('@gestures/react');
+
+    // 1. Polymorphic <GestureSurface as="canvas" width={300} height={150}> + React 18 RefObject handleRef
+    const canvasRef = createRef<HTMLCanvasElement>();
+    const handleObjRef = createRef<GestureHandle>();
+    const tree1 = mountReact(
+      createElement(GestureSurface<'canvas'>, {
+        as: 'canvas',
+        ref: canvasRef,
+        handleRef: handleObjRef,
+        width: 300,
+        height: 150,
+        gestures: [pan()],
+      }),
+    );
+    expect(canvasRef.current?.tagName).toBe('CANVAS');
+    expect(canvasRef.current?.width).toBe(300);
+    expect(handleObjRef.current).not.toBeNull();
+    tree1.unmount();
+
+    // 2. useSurface preserves custom plugins: [surfacePolicyPlugin({ touchActionMode: 'manual' })] across mount and re-render
+    const divRef = createRef<HTMLDivElement>();
+    function CustomPluginHost({ tick }: { readonly tick: number }) {
+      const { ref } = useSurface<HTMLDivElement>({
+        gestures: [pan({ axis: 'both' })],
+        plugins: [surfacePolicyPlugin({ touchActionMode: 'manual' })],
+      });
+      return createElement('div', {
+        ref: (el: HTMLDivElement | null) => {
+          (divRef as { current: HTMLDivElement | null }).current = el;
+          ref(el);
+        },
+        'data-tick': tick,
+      });
+    }
+    const tree2 = mountReact(createElement(CustomPluginHost, { tick: 1 }));
+    expect(divRef.current?.style.getPropertyValue('touch-action')).toBe('');
+    tree2.rerender(createElement(CustomPluginHost, { tick: 2 }));
+    expect(divRef.current?.style.getPropertyValue('touch-action')).toBe('');
+    tree2.unmount();
+
+    // 3. useGesture propagates dynamic pluginOptions.surfacePolicy.touchActionMode changes
+    const gRef = createRef<HTMLDivElement>();
+    function DynamicPolicyHost({ mode }: { readonly mode: 'manual' | 'pan-y' }) {
+      const bind = useGesture(
+        { onDrag: () => {} },
+        { pluginOptions: { surfacePolicy: { touchActionMode: mode } } },
+      );
+      const props = bind();
+      return createElement('div', {
+        ...props,
+        ref: (el: HTMLDivElement | null) => {
+          (gRef as { current: HTMLDivElement | null }).current = el;
+          props.ref(el);
+        },
+      });
+    }
+    const tree3 = mountReact(createElement(DynamicPolicyHost, { mode: 'manual' }));
+    expect(gRef.current?.style.getPropertyValue('touch-action')).toBe('');
+    tree3.rerender(createElement(DynamicPolicyHost, { mode: 'pan-y' }));
+    expect(gRef.current?.style.getPropertyValue('touch-action')).toBe('pan-y');
+    tree3.unmount();
   });
 });

@@ -2,7 +2,7 @@ import type { ContactEpoch, DirectContactFrame } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { getDocumentCoordinator } from '../coordinator.js';
 import { tagPlugin } from '../plugin-util.js';
-import { docNow, getElementState } from '../sensor-state.js';
+import { docNow, getElementState, isNonDirectPayload } from '../sensor-state.js';
 
 /**
  * Pluggable per-Document transferable ownership coordinator (zero stopPropagation()):
@@ -13,6 +13,8 @@ export function coordinatorPlugin(): AttachPlugin {
     const coordinator = getDocumentCoordinator(ctx.target.ownerDocument);
     const elState = getElementState(ctx.target);
     const activeEpochs = new Set<ContactEpoch>();
+    const activeDirectRecognizers = new Set<string>();
+    const nonDirectRecognizers = new Set<string>();
     let primaryEpoch: ContactEpoch | null = null;
     let lastDirectFrame: DirectContactFrame | null = null;
     let reanchorEpoch: ContactEpoch | null = null;
@@ -68,6 +70,8 @@ export function coordinatorPlugin(): AttachPlugin {
       () => {
         for (const e of activeEpochs) coordinator.leaveEpoch(e, surfaceId);
         activeEpochs.clear();
+        activeDirectRecognizers.clear();
+        nonDirectRecognizers.clear();
         unsubCoordinator();
       },
       { once: true },
@@ -95,7 +99,7 @@ export function coordinatorPlugin(): AttachPlugin {
         if (activeEpochs.has(c.epoch)) continue;
         activeEpochs.add(c.epoch);
         coordinator.observe(c.epoch, surfaceId);
-        if (!ctx.session.isActive) continue;
+        if (activeDirectRecognizers.size === 0) continue;
         const outcome = coordinator.claim(c.epoch, surfaceId, {
           minContacts: Math.max(1, ctx.session.policy.minContacts ?? 1),
         });
@@ -108,7 +112,8 @@ export function coordinatorPlugin(): AttachPlugin {
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
       let outbound = frame;
-      if (frame.kind === 'direct' && frame.phase !== 'hover') {
+      const isDirectContact = frame.kind === 'direct' && frame.phase !== 'hover';
+      if (isDirectContact) {
         lastDirectFrame = frame;
         if (frame.phase === 'down') {
           pruneStaleEpochs(frame.active);
@@ -120,14 +125,14 @@ export function coordinatorPlugin(): AttachPlugin {
         }
       }
       const prevNonDirect = nonDirectDispatch;
-      nonDirectDispatch = frame.kind !== 'direct';
+      nonDirectDispatch = !isDirectContact;
       let committed: boolean;
       try {
         committed = nextDispatch(outbound);
       } finally {
         nonDirectDispatch = prevNonDirect;
       }
-      if (frame.kind === 'direct' && (frame.phase === 'up' || frame.phase === 'cancel')) {
+      if (isDirectContact && (frame.phase === 'up' || frame.phase === 'cancel')) {
         pruneStaleEpochs(frame.active);
         primaryEpoch = frame.active[0]?.epoch ?? null;
         if (frame.active.length === 0) {
@@ -141,11 +146,16 @@ export function coordinatorPlugin(): AttachPlugin {
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
-      if (!nonDirectDispatch) {
+      const recId = snapshot.recognizerId as string;
+      const isNonDirect = nonDirectDispatch || isNonDirectPayload(snapshot.payload) || nonDirectRecognizers.has(recId);
+      if (isNonDirect) {
+        if (snapshot.state === 'began' || snapshot.state === 'changed') nonDirectRecognizers.add(recId);
+        else nonDirectRecognizers.delete(recId);
+      } else {
         if (suppressDiscreteEpoch !== null && primaryEpoch === suppressDiscreteEpoch) {
           if (snapshot.state === 'began') {
             suppressDiscreteEpoch = null;
-          } else if (snapshot.state === 'ended' && !ctx.session.isActive) {
+          } else if (snapshot.state === 'ended' && activeDirectRecognizers.size === 0) {
             elState.emitDenied = true;
             ctx.session.cancelAll('arbitration-denied');
             return;
@@ -167,6 +177,8 @@ export function coordinatorPlugin(): AttachPlugin {
             if (outcome === 'claimed') claimedEpochs.push(epoch);
           }
         }
+        if (snapshot.state === 'began' || snapshot.state === 'changed') activeDirectRecognizers.add(recId);
+        else activeDirectRecognizers.delete(recId);
       }
       if (!ctx.signal.aborted) nextEmit(snapshot);
     };

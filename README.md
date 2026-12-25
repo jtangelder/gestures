@@ -59,7 +59,7 @@ handle.trigger({ action: 'zoom', scaleFactor: 1.25 });
 
 ### Sequencing Gestures (`sequence`)
 
-Use `sequence(...)` to chain gestures seamlessly within a single contact — for example, **long-press-to-drag**, where holding lifts a card and immediately hands the active finger over to `pan()` without lifting it (preventing accidental drags from quick taps or brushes; use `axis: 'x'` or `touchActionMode: 'manual'` if the card also needs native vertical touch scrolling):
+Use `sequence(...)` to chain gestures seamlessly within a single contact — for example, **long-press-to-drag**, where holding lifts a card and immediately hands the active finger over to `pan()` without lifting it (preventing accidental drags from quick taps or brushes while keeping native touch scrolling unlocked automatically under default `touchActionMode: 'auto'`; pass `touchActionMode: 'pan-y'` if the card also combines other vertical/multi-touch recognizers):
 
 ```ts
 import { attachSurface, sequence } from '@gestures/dom';

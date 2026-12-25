@@ -2,7 +2,7 @@ import type { AbortSignalLike, IndirectPinchFrame, InputFrame, Sensor } from '@g
 import {
   acquireKeyModifiers,
   bindPageVisibilityCancel,
-  claimedIndirect,
+  claimedIndirectOwner,
   docNow,
   getDocumentTouchCount,
   getElementState,
@@ -40,6 +40,7 @@ export function webkitGestureSensor(): Sensor<Element> {
       if (!win || !('GestureEvent' in win)) return;
 
       const elState = getElementState(target);
+      const ownerSession = elState.connectingSession ?? null;
       let listenerAc: AbortController | null = null;
       let keyMods: ReturnType<typeof acquireKeyModifiers> | null = null;
       let active = false;
@@ -50,8 +51,10 @@ export function webkitGestureSensor(): Sensor<Element> {
       let sessionTrusted = true;
 
       const wantsSafariGesture = (): boolean =>
-        !elState.sessions?.size ||
-        [...elState.sessions].some((s) => !!(s.policy.requireSafariGesture && !s.policy.preservePinchZoom));
+        ownerSession
+          ? !!(ownerSession.policy.requireSafariGesture && !ownerSession.policy.preservePinchZoom)
+          : !elState.sessions?.size ||
+            [...elState.sessions].some((s) => !!(s.policy.requireSafariGesture && !s.policy.preservePinchZoom));
 
       // Exclude touchscreen gestures document-wide: iOS WKTouchEventsGestureRecognizer synthesizes GestureEvent from
       // an unordered NSSet (swapping 3+ finger pairs), so multi-touch screens always use PointerEvent geometry instead.
@@ -97,7 +100,8 @@ export function webkitGestureSensor(): Sensor<Element> {
 
       const onGesture = (raw: Event) => {
         const event = raw as SafariGestureEvent;
-        if (claimedIndirect.has(event)) return;
+        const claimedBy = claimedIndirectOwner.get(event);
+        if (claimedBy && claimedBy !== target) return;
         const isStart = event.type === 'gesturestart';
         const isEnd = event.type === 'gestureend';
 
@@ -128,7 +132,7 @@ export function webkitGestureSensor(): Sensor<Element> {
           lastY = clientY;
         }
 
-        claimedIndirect.add(event);
+        claimedIndirectOwner.set(event, target);
         if (event.cancelable) event.preventDefault();
 
         if (isStart) {

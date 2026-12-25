@@ -66,10 +66,20 @@ const DOC_TOUCH_COUNTS = /* @__PURE__ */ new WeakMap<Document, number>();
 const DOC_TOUCH_TIMES = /* @__PURE__ */ new WeakMap<Document, number>();
 const KEY_MOD_TRACKERS = /* @__PURE__ */ new WeakMap<Document, [mask: number, refs: number, ac: AbortController]>();
 
-/** Events already claimed by a descendant indirect sensor so ancestors do not double-consume them. */
-export const claimedIndirect = /* @__PURE__ */ new WeakSet<Event>();
-/** Maps a claimed indirect event to its claiming element so sibling handles on the same element are not blocked. */
+/** Maps a claimed indirect event to its claiming element so descendants stop ancestor double-consume without starving sibling handles on the same element. */
 export const claimedIndirectOwner = /* @__PURE__ */ new WeakMap<Event, EventTarget>();
+
+/** Returns true when an emitted gesture payload originates from a non-direct (indirect/wheel/delta/semantic) modality. */
+export function isNonDirectPayload(payload: unknown): boolean {
+  const p = payload as { readonly modality?: string; readonly deviceKind?: string } | undefined;
+  return Boolean(
+    (p?.modality !== undefined && p.modality !== 'direct') ||
+      p?.deviceKind === 'semantic' ||
+      p?.deviceKind === 'indirect' ||
+      p?.deviceKind === 'wheel' ||
+      p?.deviceKind === 'delta',
+  );
+}
 
 /** Returns (or lazily initializes) the per-element shared sensor coordination state. */
 export function getElementState(el: Element): ElementSensorState {

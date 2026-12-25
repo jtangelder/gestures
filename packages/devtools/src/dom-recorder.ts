@@ -88,6 +88,7 @@ export class DomTraceRecorder {
     const captureOpts: AddEventListenerOptions = { passive: true, capture: true, signal: ac.signal };
     // Bubble phase for dragstart/selectstart so defaultPrevented accurately reflects surface policy suppression
     const bubbleOpts: AddEventListenerOptions = { passive: true, capture: false, signal: ac.signal };
+    const pendingBubbleEntries = new WeakMap<Event, MutableDomTraceEntry>();
 
     const onEvent = (raw: Event) => {
       const pe = raw as PointerEvent & { readonly persistentDeviceId?: number };
@@ -119,6 +120,9 @@ export class DomTraceRecorder {
         entry.coalescedCount = pe.getCoalescedEvents().length;
       }
       if (typeof we.ctrlKey === 'boolean') entry.ctrlKey = we.ctrlKey;
+      if (raw.type === 'dragstart' || raw.type === 'selectstart') {
+        pendingBubbleEntries.set(raw, entry);
+      }
       this.#record(entry);
     };
 
@@ -132,6 +136,17 @@ export class DomTraceRecorder {
     // Bind document/window lifecycle events on their real EventTargets (never on Element where they never fire)
     const doc = resolveOwnerDocument(target);
     const win = resolveOwnerWindow(target, doc);
+    // Reconcile defaultPrevented after target & document bubble handlers (e.g. attachSurface registered after start())
+    const syncBubbleTarget = win ?? doc;
+    if (syncBubbleTarget && syncBubbleTarget !== target) {
+      const syncPrevented = (raw: Event) => {
+        const entry = pendingBubbleEntries.get(raw);
+        if (entry && raw.defaultPrevented) entry.defaultPrevented = true;
+      };
+      for (const type of TARGET_BUBBLE_EVENTS) {
+        syncBubbleTarget.addEventListener(type, syncPrevented, bubbleOpts);
+      }
+    }
     doc?.addEventListener('visibilitychange', onEvent, bubbleOpts);
     win?.addEventListener('blur', onEvent, bubbleOpts);
     win?.addEventListener('pagehide', onEvent, bubbleOpts);

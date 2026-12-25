@@ -1,7 +1,7 @@
 import type { AbortSignalLike, InputFrame, SemanticActionFrame, Sensor } from '@gestures/core';
 import {
   bindPageVisibilityCancel,
-  claimedIndirect,
+  claimedIndirectOwner,
   eventOrigin,
   flatParent,
   getElementState,
@@ -184,7 +184,8 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           const origin = eventOrigin(ev);
           // Do not hijack clicks on nested native links/buttons (or icons inside them) or clicks already claimed
           // by a descendant a11ySensor, but consume any pending pointerup token so subsequent AT clicks aren't dropped.
-          if (claimedIndirect.has(ev) || hasNativeActivatableAncestor(origin, target)) {
+          const claimedBy = claimedIndirectOwner.get(ev);
+          if ((claimedBy !== undefined && claimedBy !== target) || hasNativeActivatableAncestor(origin, target)) {
             pendingClickTime = undefined;
             pendingWasVirtual = false;
             if (elState.lastPointerUpTime !== undefined) lastConsumedUpTime = elState.lastPointerUpTime;
@@ -213,7 +214,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           elState.lastFrameCommitted = false;
           sink(frame);
           if (!elState.sessions?.size || elState.lastFrameCommitted) {
-            claimedIndirect.add(ev);
+            claimedIndirectOwner.set(ev, target);
           }
         },
         { passive: true, signal: ac.signal },

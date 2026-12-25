@@ -555,5 +555,98 @@ describe('PalmGuard & withPalmGuard', () => {
       expect(captured[0]?.isEraser).toBe(true);
       expect((caughtErr as Error)?.message).toBe('sync boom');
     });
+
+    it('completes staggered 2F lift-off under penOnly + allowMultiTouchDuringCooldown, seeds filtered tap origins, and preserves 1D fling across capacitive peel', () => {
+      // 1. Staggered 2F lift-off under penOnly + allowMultiTouchDuringCooldown: tap(2F) recognizes and pan ends cleanly
+      let tap2Count = 0;
+      const sTap2 = new GestureSession({
+        gestures: withPalmGuard(tap({ pointers: 2, onRecognize: () => { tap2Count++; } }), {
+          penOnly: true,
+          allowMultiTouchDuringCooldown: true,
+        }),
+      });
+      const f1 = pt(40, 40, 0, 1);
+      const f2 = pt(90, 40, 10, 2, { isPrimary: false });
+      sTap2.dispatch(df('down', 0, [f1], [f1]));
+      sTap2.dispatch(df('down', 10, [f1, f2], [f2]));
+      // Staggered lift: f2 lifts first, then f1 lifts 15ms later
+      sTap2.dispatch(df('up', 30, [f1], [f2]));
+      sTap2.dispatch(df('up', 45, [], [f1]));
+      expect(tap2Count).toBe(1);
+      // Subsequent single-finger touch must still be rejected under penOnly
+      const f3 = pt(50, 50, 100, 3);
+      sTap2.dispatch(df('down', 100, [f3], [f3]));
+      sTap2.dispatch(df('up', 120, [], [f3]));
+      expect(tap2Count).toBe(1);
+      sTap2.dispose();
+
+      // 2. Filtered finger-1 origin is still seeded into tap's downByEpoch so dragging finger 1 beyond slop fails the tap
+      let falseTap2 = 0;
+      const sTapSlop = new GestureSession({
+        gestures: withPalmGuard(tap({ pointers: 2, slopPx: 10, onRecognize: () => { falseTap2++; } }), {
+          penOnly: true,
+          allowMultiTouchDuringCooldown: true,
+        }),
+      });
+      const g1 = pt(40, 40, 0, 11);
+      const g2 = pt(90, 40, 10, 12, { isPrimary: false });
+      sTapSlop.dispatch(df('down', 0, [g1], [g1]));
+      sTapSlop.dispatch(df('down', 10, [g1, g2], [g2]));
+      const g1Moved = pt(240, 40, 25, 11);
+      sTapSlop.dispatch(df('move', 25, [g1Moved, g2], [g1Moved]));
+      sTapSlop.dispatch(df('up', 35, [g1Moved], [g2]));
+      sTapSlop.dispatch(df('up', 45, [], [g1Moved]));
+      expect(falseTap2).toBe(0);
+      sTapSlop.dispose();
+
+      // 3. Staggered 2F lift-off on pan() under penOnly + allowMultiTouchDuringCooldown emits onEnd instead of onCancel
+      const panEvents: string[] = [];
+      const sPan2 = new GestureSession({
+        gestures: withPalmGuard(
+          pan({
+            slopPx: 4,
+            onStart: () => panEvents.push('start'),
+            onEnd: () => panEvents.push('end'),
+            onCancel: (e) => panEvents.push(`cancel:${e.reason}`),
+          }),
+          { penOnly: true, allowMultiTouchDuringCooldown: true },
+        ),
+      });
+      const p1 = pt(0, 0, 0, 21);
+      const p2 = pt(50, 0, 8, 22, { isPrimary: false });
+      sPan2.dispatch(df('down', 0, [p1], [p1]));
+      sPan2.dispatch(df('down', 8, [p1, p2], [p2]));
+      const p1m = pt(30, 0, 24, 21);
+      const p2m = pt(80, 0, 24, 22, { isPrimary: false });
+      sPan2.dispatch(df('move', 24, [p1m, p2m], [p1m, p2m]));
+      sPan2.dispatch(df('up', 40, [p1m], [p2m]));
+      sPan2.dispatch(df('up', 52, [], [p1m]));
+      expect(panEvents).toEqual(['start', 'end']);
+      sPan2.dispose();
+
+      // 4. 1D pan({ axis: 'x' }) preserves fling velocity across a 1px capacitive lift-off peel frame
+      let endVx = 0;
+      const sPeel = new GestureSession({
+        gestures: [
+          pan({
+            axis: 'x',
+            slopPx: 4,
+            onEnd: (p) => {
+              endVx = p.vx;
+            },
+          }),
+        ],
+      });
+      sPeel.dispatch(df('down', 0, [pt(0, 0, 0, 31)]));
+      sPeel.dispatch(df('move', 8, [pt(25, 0, 8, 31)]));
+      sPeel.dispatch(df('move', 16, [pt(55, 0, 16, 31)]));
+      sPeel.dispatch(df('move', 24, [pt(90, 0, 24, 31)]));
+      sPeel.dispatch(df('move', 32, [pt(125, 0, 32, 31)]));
+      // 1px backward capacitive lift-off peel
+      sPeel.dispatch(df('move', 40, [pt(124, 0, 40, 31)]));
+      sPeel.dispatch(df('up', 42, [], [pt(124, 0, 42, 31)]));
+      expect(endVx).toBeGreaterThan(500);
+      sPeel.dispose();
+    });
   });
 });
