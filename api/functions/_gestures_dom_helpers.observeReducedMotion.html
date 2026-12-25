@@ -16,7 +16,7 @@
 <li class="">
 <div class="tsd-signature tsd-anchor-link" id="observereducedmotion"><span class="tsd-kind-call-signature">observeReducedMotion</span><span class="tsd-signature-symbol">(</span><br/>    <span class="tsd-kind-parameter">win</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Pick</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Window</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">&quot;matchMedia&quot;</span><span class="tsd-signature-symbol">&gt;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">null</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-kind-parameter">onChange</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">reduced</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">,</span><br/><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span><a href="#observereducedmotion" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
-<div class="tsd-comment tsd-typography"><p>Observes prefers-reduced-motion: reduce and invokes onChange immediately + on OS toggle.</p>
+<div class="tsd-comment tsd-typography"><p>Observes prefers-reduced-motion: reduce via one shared per-Window MediaQueryList listener.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -25,7 +25,7 @@
 <li><span><span class="tsd-kind-parameter">onChange</span>: <span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">reduced</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">)</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-symbol">()</span> <span class="tsd-signature-symbol">=&gt;</span> <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/cf835e36b6127c8750a608f5a72c63dffd0fea14/packages/dom/src/motion.ts#L5">packages/dom/src/motion.ts:5</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/a83089b9fc442eff48ca7802d3753389d7ceb198/packages/dom/src/motion.ts#L13">packages/dom/src/motion.ts:13</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

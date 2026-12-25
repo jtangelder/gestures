@@ -827,28 +827,28 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const prevCommitted = this.#frameCommitted;
       this.#semanticDispatch = isSemantic;
       this.#frameCommitted = false;
+      this.#dispatchDepth++;
       try {
-        this.#runReentrantSafe(() => {
-          for (let slot = 0; slot < this.#leaves.length; slot++) {
-            const currentState = this.#states[slot];
-            if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(this.#deferredQueues[slot]) || !isLive(currentState) && this.#isPeerBlocked(slot, contactCount, isWinning)) {
-              continue;
-            }
-            const recognizer = this.#leaves[slot];
-            const result = recognizer.onFrame(frame, this.#contexts[slot]);
-            if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
-            if (!frameTrusted && (currentState !== "idle" || result.state !== "idle" && result.state !== "unchanged")) {
-              this.#untrusted[slot] = true;
-            }
-            this.#applyResult(
-              slot,
-              result,
-              frame.timeStamp,
-              !this.#untrusted[slot],
-              frameCancelReason
-            );
+        for (let slot = 0; slot < this.#leaves.length; slot++) {
+          const currentState = this.#states[slot];
+          if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(this.#deferredQueues[slot]) || !isLive(currentState) && this.#isPeerBlocked(slot, contactCount, isWinning)) {
+            continue;
           }
-          if (this.#generation !== generation) return;
+          const recognizer = this.#leaves[slot];
+          const result = recognizer.onFrame(frame, this.#contexts[slot]);
+          if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
+          if (!frameTrusted && (currentState !== "idle" || result.state !== "idle" && result.state !== "unchanged")) {
+            this.#untrusted[slot] = true;
+          }
+          this.#applyResult(
+            slot,
+            result,
+            frame.timeStamp,
+            !this.#untrusted[slot],
+            frameCancelReason
+          );
+        }
+        if (this.#generation === generation) {
           prevStates?.forEach((prev, slot) => {
             if (!isLive(prev) && isLive(this.#states[slot])) {
               this.#states[slot] = prev;
@@ -861,11 +861,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else if (isEndPhase && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
           }
-        });
+        }
         return this.#frameCommitted;
       } finally {
         this.#semanticDispatch = prevSemantic;
         this.#frameCommitted = prevCommitted;
+        this.#exitDispatch();
       }
     }
     cancelAll(reason) {
@@ -897,14 +898,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#lastTime = Math.max(this.#lastTime, this.#clock.now() + this.#clockOffset);
       return this.#lastTime;
     }
+    #exitDispatch() {
+      if (--this.#dispatchDepth === 0 && this.#pendingDispose && !this.#disposed) {
+        this.#stopAll("disposed", true);
+      }
+    }
     #runReentrantSafe(work) {
       this.#dispatchDepth++;
       try {
         work();
       } finally {
-        if (--this.#dispatchDepth === 0 && this.#pendingDispose && !this.#disposed) {
-          this.#stopAll("disposed", true);
-        }
+        this.#exitDispatch();
       }
     }
     #stopAll(reason, finalizeDispose) {
@@ -1407,9 +1411,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     if (mode === "tb" || mode === "tb-rl") return "vertical-rl";
     return "horizontal-tb";
   }
-  function readTextDirection(el2) {
+  function readTextDirection(el2, computedStyle) {
     const win = el2.ownerDocument?.defaultView;
-    const computed = win?.getComputedStyle?.(el2).direction;
+    const computed = (computedStyle !== void 0 ? computedStyle : win?.getComputedStyle?.(el2))?.direction;
     if (computed === "rtl") return "rtl";
     for (let cur = el2; cur; cur = flatParent(cur)) {
       const styleDir = cur.style?.direction?.toLowerCase();
@@ -1456,7 +1460,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
           guards.delete(guard);
         };
       },
-      isBlocked: (event, target) => [...guards].some((g) => g(event, target)),
+      isBlocked(event, target) {
+        for (const guard of guards) {
+          if (guard(event, target)) return true;
+        }
+        return false;
+      },
       broadcastCancel,
       setActive(listener, active, target) {
         if (active) activeListeners.set(listener, target);
@@ -1994,63 +2003,109 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/dom/src/motion.ts
+  var REDUCED_MOTION_HUBS = /* @__PURE__ */ new WeakMap();
   function observeReducedMotion(win, onChange) {
     if (!win || typeof win.matchMedia !== "function") {
       onChange(false);
       return () => {
       };
     }
-    const mq = win.matchMedia("(prefers-reduced-motion: reduce)");
-    if (!mq) {
-      onChange(false);
-      return () => {
+    let hub = REDUCED_MOTION_HUBS.get(win);
+    if (!hub) {
+      const mq = win.matchMedia("(prefers-reduced-motion: reduce)");
+      if (!mq) {
+        onChange(false);
+        return () => {
+        };
+      }
+      const listeners = /* @__PURE__ */ new Set();
+      const onMediaChange = (ev) => {
+        const reduced = Boolean(ev.matches);
+        for (const fn of [...listeners]) fn(reduced);
       };
+      if (typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", onMediaChange);
+      }
+      REDUCED_MOTION_HUBS.set(win, hub = { mq, listeners, onMediaChange });
     }
-    onChange(Boolean(mq.matches));
-    const listener = (ev) => onChange(Boolean(ev.matches));
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", listener);
-      return () => mq.removeEventListener("change", listener);
-    }
+    hub.listeners.add(onChange);
+    onChange(Boolean(hub.mq.matches));
+    let unsubscribed = false;
     return () => {
+      if (unsubscribed) return;
+      unsubscribed = true;
+      hub.listeners.delete(onChange);
+      if (hub.listeners.size === 0 && REDUCED_MOTION_HUBS.get(win) === hub) {
+        if (typeof hub.mq.removeEventListener === "function") {
+          hub.mq.removeEventListener("change", hub.onMediaChange);
+        }
+        REDUCED_MOTION_HUBS.delete(win);
+      }
     };
   }
+  var DPR_HUBS = /* @__PURE__ */ new WeakMap();
+  var readWindowDpr = (win) => typeof win.devicePixelRatio === "number" && Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1;
   function observeDevicePixelRatio(win, onChange, options = {}) {
     const signal = options.signal;
     if (!win || signal?.aborted) return () => {
     };
+    const existing = DPR_HUBS.get(win);
+    onChange(existing ? existing.dpr : readWindowDpr(win));
+    if (signal?.aborted) return () => {
+    };
+    let hub = DPR_HUBS.get(win);
+    if (!hub) {
+      const listeners = /* @__PURE__ */ new Set();
+      let activeMq = null;
+      let activeListener = null;
+      let closed = false;
+      const detach = () => {
+        if (activeMq && activeListener && typeof activeMq.removeEventListener === "function") {
+          activeMq.removeEventListener("change", activeListener);
+        }
+        activeMq = null;
+        activeListener = null;
+      };
+      const currentHub = {
+        dpr: readWindowDpr(win),
+        listeners,
+        detach() {
+          closed = true;
+          detach();
+        }
+      };
+      const subscribe = (notify) => {
+        if (closed) return;
+        detach();
+        currentHub.dpr = readWindowDpr(win);
+        if (notify) {
+          for (const fn of [...listeners]) fn(currentHub.dpr);
+        }
+        if (closed || typeof win.matchMedia !== "function") return;
+        let mq = win.matchMedia(`(resolution: ${currentHub.dpr}dppx)`);
+        if (!mq || !mq.matches) {
+          const webkitMq = win.matchMedia(`(-webkit-device-pixel-ratio: ${currentHub.dpr})`);
+          if (webkitMq?.matches) mq = webkitMq;
+        }
+        if (!mq || typeof mq.addEventListener !== "function") return;
+        activeMq = mq;
+        activeListener = () => subscribe(true);
+        mq.addEventListener("change", activeListener, { once: true });
+      };
+      DPR_HUBS.set(win, hub = currentHub);
+      subscribe(false);
+    }
+    hub.listeners.add(onChange);
     let disposed = false;
-    let activeMq = null;
-    let activeListener = null;
-    const detach = () => {
-      if (activeMq && activeListener && typeof activeMq.removeEventListener === "function") {
-        activeMq.removeEventListener("change", activeListener);
-      }
-      activeMq = null;
-      activeListener = null;
-    };
-    const subscribe = () => {
-      if (disposed || signal?.aborted) return;
-      detach();
-      const dpr = typeof win.devicePixelRatio === "number" && Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1;
-      onChange(dpr);
-      if (disposed || signal?.aborted || typeof win.matchMedia !== "function") return;
-      let mq = win.matchMedia(`(resolution: ${dpr}dppx)`);
-      if (!mq || !mq.matches) {
-        const webkitMq = win.matchMedia(`(-webkit-device-pixel-ratio: ${dpr})`);
-        if (webkitMq?.matches) mq = webkitMq;
-      }
-      if (!mq || typeof mq.addEventListener !== "function") return;
-      activeMq = mq;
-      activeListener = () => subscribe();
-      mq.addEventListener("change", activeListener, { once: true });
-    };
-    subscribe();
     const cleanup = () => {
       if (disposed) return;
       disposed = true;
       signal?.removeEventListener("abort", cleanup);
-      detach();
+      hub.listeners.delete(onChange);
+      if (hub.listeners.size === 0 && DPR_HUBS.get(win) === hub) {
+        hub.detach();
+        DPR_HUBS.delete(win);
+      }
     };
     signal?.addEventListener("abort", cleanup, { once: true });
     return cleanup;
@@ -2295,9 +2350,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
         { once: true }
       );
       const pruneStaleEpochs = (active) => {
-        const liveSet = new Set(active.map((c) => c.epoch));
-        for (const e of [...activeEpochs]) {
-          if (!liveSet.has(e)) {
+        for (const e of activeEpochs) {
+          let live = false;
+          for (let i = 0; i < active.length; i++) {
+            if (active[i].epoch === e) {
+              live = true;
+              break;
+            }
+          }
+          if (!live) {
             activeEpochs.delete(e);
             coordinator.leaveEpoch(e, surfaceId);
           }
@@ -3167,8 +3228,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
       let inNonTouchStroke = false;
       let wasActive = false;
       let hadSelectionAtDown = false;
+      const onDocClick = (raw) => {
+        if (!armedClickSuppress) return;
+        const ev = raw;
+        if (isAssistiveClick(ev)) return;
+        disarmClickSuppress();
+        if (ev.cancelable) ev.preventDefault();
+        ev.stopImmediatePropagation();
+      };
       const disarmClickSuppress = () => {
-        armedClickSuppress = false;
+        if (armedClickSuppress) {
+          armedClickSuppress = false;
+          target.ownerDocument.removeEventListener("click", onDocClick, { capture: true });
+        }
         if (disarmTimer !== null) {
           clearTimeout(disarmTimer);
           disarmTimer = null;
@@ -3177,20 +3249,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const armClickSuppress = () => {
         disarmClickSuppress();
         armedClickSuppress = true;
+        target.ownerDocument.addEventListener("click", onDocClick, { capture: true });
         disarmTimer = setTimeout(disarmClickSuppress, 0);
       };
-      target.ownerDocument.addEventListener(
-        "click",
-        (raw) => {
-          if (!armedClickSuppress) return;
-          const ev = raw;
-          if (isAssistiveClick(ev)) return;
-          disarmClickSuppress();
-          if (ev.cancelable) ev.preventDefault();
-          ev.stopImmediatePropagation();
-        },
-        { capture: true, signal: ctx.signal }
-      );
       ctx.signal.addEventListener(
         "abort",
         () => {
@@ -3271,14 +3332,137 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/dom/src/plugins/viewport-metrics.ts
+  var RESIZE_HUBS = /* @__PURE__ */ new WeakMap();
+  function observeElementResize(target, onResize, signal) {
+    if (signal.aborted) return;
+    const doc = target.ownerDocument;
+    const win = doc.defaultView;
+    const RO = win?.ResizeObserver ?? globalThis.ResizeObserver;
+    if (typeof RO !== "function") return;
+    let hub = RESIZE_HUBS.get(doc);
+    if (!hub) {
+      const targets = /* @__PURE__ */ new Map();
+      const ro = new RO((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const set2 = entry.target ? targets.get(entry.target) : targets.size === 1 ? targets.values().next().value : void 0;
+          if (set2) {
+            for (const cb of [...set2]) cb(entry);
+          }
+        }
+      });
+      RESIZE_HUBS.set(doc, hub = { ro, targets });
+    }
+    let set = hub.targets.get(target);
+    if (!set) {
+      hub.targets.set(target, set = /* @__PURE__ */ new Set());
+      hub.ro.observe(target);
+    }
+    set.add(onResize);
+    signal.addEventListener(
+      "abort",
+      () => {
+        const cur = hub.targets.get(target);
+        if (cur) {
+          cur.delete(onResize);
+          if (cur.size === 0) {
+            hub.targets.delete(target);
+            hub.ro.unobserve(target);
+          }
+        }
+        if (hub.targets.size === 0 && RESIZE_HUBS.get(doc) === hub) {
+          hub.ro.disconnect();
+          RESIZE_HUBS.delete(doc);
+        }
+      },
+      { once: true }
+    );
+  }
+  var SCROLL_END_FALLBACK_MS = 120;
+  var VIEWPORT_HUBS = /* @__PURE__ */ new WeakMap();
+  function subscribeViewportHub(doc, sub, signal) {
+    if (signal.aborted) return;
+    let hub = VIEWPORT_HUBS.get(doc);
+    if (!hub) {
+      const win = doc.defaultView;
+      const vv = win?.visualViewport;
+      const ac = new AbortController();
+      const subs = /* @__PURE__ */ new Set();
+      let fallbackTimer = null;
+      const clearTimer = () => {
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+      };
+      const fireScrollEnd = () => {
+        clearTimer();
+        for (const s of [...subs]) s.onScrollEnd();
+      };
+      const handleScroll = (needsFallback) => {
+        for (const s of [...subs]) s.onScrollDirty();
+        if (needsFallback) {
+          clearTimer();
+          fallbackTimer = setTimeout(fireScrollEnd, SCROLL_END_FALLBACK_MS);
+        }
+      };
+      const onDocScroll = () => handleScroll(!(win && ("onscrollend" in win || "onscrollend" in doc)));
+      const onVvScroll = () => handleScroll(!(vv && "onscrollend" in vv));
+      const onViewportChange = () => {
+        const scale = vv?.scale ?? 1;
+        for (const s of [...subs]) s.onViewportChange(scale);
+      };
+      const onEnvironmentSync = () => {
+        for (const s of [...subs]) s.onEnvironmentSync();
+      };
+      const passive = { passive: true, signal: ac.signal };
+      const capturePassive = { capture: true, passive: true, signal: ac.signal };
+      vv?.addEventListener?.("resize", onViewportChange, passive);
+      vv?.addEventListener?.("scroll", onVvScroll, passive);
+      if (vv && "onscrollend" in vv) vv.addEventListener("scrollend", fireScrollEnd, passive);
+      win?.addEventListener?.("resize", onViewportChange, passive);
+      win?.addEventListener?.("orientationchange", onViewportChange, passive);
+      doc.addEventListener("scroll", onDocScroll, capturePassive);
+      doc.addEventListener("scrollend", fireScrollEnd, capturePassive);
+      doc.addEventListener("fullscreenchange", onEnvironmentSync, passive);
+      let firstDpr = true;
+      observeDevicePixelRatio(
+        win,
+        () => {
+          if (firstDpr) {
+            firstDpr = false;
+            return;
+          }
+          onEnvironmentSync();
+        },
+        { signal: ac.signal }
+      );
+      VIEWPORT_HUBS.set(doc, hub = { subs, ac, clearTimer });
+    }
+    hub.subs.add(sub);
+    signal.addEventListener(
+      "abort",
+      () => {
+        hub.subs.delete(sub);
+        if (hub.subs.size === 0 && VIEWPORT_HUBS.get(doc) === hub) {
+          hub.clearTimer();
+          hub.ac.abort();
+          VIEWPORT_HUBS.delete(doc);
+        }
+      },
+      { once: true }
+    );
+  }
   function viewportMetricsPlugin() {
     return tagPlugin("viewport-metrics", (ctx) => {
       const doc = ctx.target.ownerDocument;
       const win = doc.defaultView;
       const elState = getElementState(ctx.target);
-      const readWritingMode = () => win && typeof win.getComputedStyle === "function" ? normalizeWritingMode(win.getComputedStyle(ctx.target).writingMode) : "horizontal-tb";
-      let writingMode = readWritingMode();
-      let direction = readTextDirection(ctx.target);
+      const readTypography = () => {
+        const cs = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(ctx.target) : null;
+        return [normalizeWritingMode(cs?.writingMode), readTextDirection(ctx.target, cs)];
+      };
+      let [writingMode, direction] = readTypography();
       const usesViewportCoords = () => !elState.projector || elState.projector.id === "viewport";
       const syncBoundsOrigin = () => {
         if (usesViewportCoords()) {
@@ -3295,8 +3479,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       };
       const refreshTypographyMetrics = () => {
-        writingMode = readWritingMode();
-        direction = readTextDirection(ctx.target);
+        [writingMode, direction] = readTypography();
         ctx.session.updateMetrics({ writingMode, direction });
       };
       const initRect = typeof ctx.target.getBoundingClientRect === "function" ? ctx.target.getBoundingClientRect() : null;
@@ -3309,52 +3492,34 @@ a { color: var(--accent); text-underline-offset: 3px; }
         direction
       });
       ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
-      const SCROLL_END_FALLBACK_MS = 120;
-      const vv = win?.visualViewport;
-      const hasScrollEnd = Boolean(win && ("onscrollend" in win || "onscrollend" in doc));
-      const hasVvScrollEnd = Boolean(vv && "onscrollend" in vv);
       let pendingSync = false;
+      let pendingTypography = false;
       let activeDirect = false;
       let syncRafId = null;
-      let scrollFallbackTimer = null;
-      const clearScrollFallback = () => {
-        if (scrollFallbackTimer !== null) {
-          clearTimeout(scrollFallbackTimer);
-          scrollFallbackTimer = null;
-        }
-      };
       const cancelDeferredSync = () => {
         if (syncRafId !== null && win && typeof win.cancelAnimationFrame === "function") {
           win.cancelAnimationFrame(syncRafId);
         }
         syncRafId = null;
-        clearScrollFallback();
       };
       const isStrokeBusy = () => ctx.session.isActive || activeDirect || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
-      const markScrollDirty = (needsFallback) => {
-        pendingSync = true;
-        if (!isStrokeBusy()) elState.projector?.invalidate();
-        if (needsFallback) {
-          clearScrollFallback();
-          scrollFallbackTimer = setTimeout(() => {
-            scrollFallbackTimer = null;
-            if (pendingSync) syncWhenIdle();
-          }, SCROLL_END_FALLBACK_MS);
-        }
-      };
-      const onDocScroll = () => markScrollDirty(!hasScrollEnd);
-      const onVvScroll = () => markScrollDirty(!hasVvScrollEnd);
-      const syncNow = (skipTypography) => {
+      const syncNow = (skipTypography = false) => {
         cancelDeferredSync();
+        const refreshTypo = !skipTypography || pendingTypography;
         pendingSync = false;
+        pendingTypography = false;
         elState.projector?.invalidate();
         elState.projector?.sync?.();
-        if (skipTypography !== true) refreshTypographyMetrics();
+        if (refreshTypo) refreshTypographyMetrics();
         syncBoundsOrigin();
       };
-      const syncWhenIdle = (skipTypography) => {
-        if (isStrokeBusy()) pendingSync = true;
-        else syncNow(skipTypography);
+      const syncWhenIdle = (skipTypography = false) => {
+        if (isStrokeBusy()) {
+          pendingSync = true;
+          if (!skipTypography) pendingTypography = true;
+        } else {
+          syncNow(skipTypography);
+        }
       };
       const schedulePostStrokeSync = () => {
         elState.projector?.invalidate();
@@ -3362,7 +3527,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (win && typeof win.requestAnimationFrame === "function") {
           syncRafId = win.requestAnimationFrame(() => {
             syncRafId = null;
-            if (pendingSync && !isStrokeBusy()) syncNow();
+            if (pendingSync && !isStrokeBusy()) syncNow(!pendingTypography);
           });
         }
       };
@@ -3380,67 +3545,55 @@ a { color: var(--accent); text-underline-offset: 3px; }
         nextUpdate(patch);
         if (!ctx.signal.aborted && "projector" in patch) syncBoundsOrigin();
       };
-      let resizeObserver = null;
-      const RO = win?.ResizeObserver ?? globalThis.ResizeObserver;
-      if (typeof RO === "function") {
-        resizeObserver = new RO((entries) => {
-          const entry = entries[0];
-          const border = entry?.borderBoxSize?.[0];
-          const rect = entry?.contentRect;
+      observeElementResize(
+        ctx.target,
+        (entry) => {
+          const border = entry.borderBoxSize?.[0];
+          const rect = entry.contentRect;
           const refreshed = !isStrokeBusy();
           if (refreshed) refreshTypographyMetrics();
           const isVertical = writingMode !== "horizontal-tb";
           const width = border ? isVertical ? border.blockSize : border.inlineSize : rect?.width;
           const height = border ? isVertical ? border.inlineSize : border.blockSize : rect?.height;
+          if (height !== void 0 && height > 0) elState.cachedPageHeight = height;
           if (width !== void 0 && height !== void 0) ctx.session.updateMetrics({ width, height });
           syncWhenIdle(refreshed);
-        });
-        resizeObserver.observe(ctx.target);
-      }
-      const onViewportChange = () => {
-        ctx.session.updateMetrics({ visualScale: vv?.scale ?? 1 });
-        syncWhenIdle();
-      };
-      vv?.addEventListener?.("resize", onViewportChange, { passive: true, signal: ctx.signal });
-      vv?.addEventListener?.("scroll", onVvScroll, { passive: true, signal: ctx.signal });
-      if (hasVvScrollEnd) vv?.addEventListener?.("scrollend", syncWhenIdle, { passive: true, signal: ctx.signal });
-      win?.addEventListener?.("resize", onViewportChange, { passive: true, signal: ctx.signal });
-      win?.addEventListener?.("orientationchange", onViewportChange, { passive: true, signal: ctx.signal });
-      doc.addEventListener("scroll", onDocScroll, { capture: true, passive: true, signal: ctx.signal });
-      doc.addEventListener("scrollend", syncWhenIdle, { capture: true, passive: true, signal: ctx.signal });
-      doc.addEventListener("fullscreenchange", syncWhenIdle, { passive: true, signal: ctx.signal });
-      if (ctx.target.tagName === "VIDEO") {
-        ctx.target.addEventListener("resize", syncWhenIdle, { passive: true, signal: ctx.signal });
-        ctx.target.addEventListener("loadedmetadata", syncWhenIdle, { passive: true, signal: ctx.signal });
-      }
-      let firstDpr = true;
-      observeDevicePixelRatio(
-        win,
-        () => {
-          if (firstDpr) {
-            firstDpr = false;
-            return;
-          }
-          syncWhenIdle();
         },
-        { signal: ctx.signal }
+        ctx.signal
       );
+      subscribeViewportHub(
+        doc,
+        {
+          onScrollDirty() {
+            pendingSync = true;
+            if (!isStrokeBusy()) elState.projector?.invalidate();
+          },
+          onScrollEnd() {
+            syncWhenIdle(true);
+          },
+          onViewportChange(visualScale) {
+            ctx.session.updateMetrics({ visualScale });
+            syncWhenIdle(false);
+          },
+          onEnvironmentSync() {
+            syncWhenIdle(false);
+          }
+        },
+        ctx.signal
+      );
+      if (ctx.target.tagName === "VIDEO") {
+        const onVideoSync = () => syncWhenIdle(true);
+        ctx.target.addEventListener("resize", onVideoSync, { passive: true, signal: ctx.signal });
+        ctx.target.addEventListener("loadedmetadata", onVideoSync, { passive: true, signal: ctx.signal });
+      }
       ctx.target.addEventListener(
         "pointerdown",
         () => {
-          if (!isStrokeBusy() && pendingSync) syncNow();
+          if (!isStrokeBusy() && pendingSync) syncNow(!pendingTypography);
         },
         { capture: true, passive: true, signal: ctx.signal }
       );
-      ctx.signal.addEventListener(
-        "abort",
-        () => {
-          cancelDeferredSync();
-          resizeObserver?.disconnect();
-          resizeObserver = null;
-        },
-        { once: true }
-      );
+      ctx.signal.addEventListener("abort", cancelDeferredSync, { once: true });
     });
   }
 
@@ -4052,17 +4205,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
           return false;
         };
         if (enableKb) {
+          let compAc = null;
           const resetComposing = () => {
             composing = false;
             composingTarget = null;
             lastCompEnd = -Infinity;
+            compAc?.abort();
+            compAc = null;
           };
-          bindPageVisibilityCancel(target.ownerDocument, resetComposing, ac.signal);
+          ac.signal.addEventListener("abort", () => {
+            compAc?.abort();
+            compAc = null;
+          }, { once: true });
           target.addEventListener(
             "compositionstart",
             (ev) => {
               composing = true;
               composingTarget = eventOrigin(ev);
+              if (!compAc) {
+                compAc = new AbortController();
+                bindPageVisibilityCancel(target.ownerDocument, resetComposing, compAc.signal);
+              }
             },
             { passive: true, signal: ac.signal }
           );
@@ -4599,11 +4762,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const doc = target.ownerDocument;
         const win = doc.defaultView;
         const elState = getElementState(target);
-        const RO = win?.ResizeObserver ?? globalThis.ResizeObserver;
         let listenerAc = null;
+        let activeAc = null;
         let keyMods = null;
-        let resizeObserver = null;
-        let cachedPageHeight = win && win.innerHeight > 0 ? win.innerHeight : 800;
         let sawNativeMomentum = false;
         const history = [0, 0, 0, 0];
         let historyLen = 0;
@@ -4653,6 +4814,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         };
         const finishSession = (phase, timeStamp) => {
           clearIdle();
+          activeAc?.abort();
+          activeAc = null;
           const mode = activeMode;
           if (!mode) return;
           const wasPassthrough = mode === "scroll" && !scrollIntercepted;
@@ -4719,7 +4882,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             if (event.cancelable) event.preventDefault();
             return;
           }
-          const scaleUnit = deltaMode === 1 ? pxPerLine : deltaMode === 2 ? cachedPageHeight : 1;
+          const scaleUnit = deltaMode === 1 ? pxPerLine : deltaMode === 2 ? elState.cachedPageHeight ?? (win && win.innerHeight > 0 ? win.innerHeight : 800) : 1;
           let deltaX = rawX * scaleUnit;
           let deltaY = rawY * scaleUnit;
           if (isCtrl ? deltaY === 0 : deltaX === 0 && deltaY === 0) return;
@@ -4742,6 +4905,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
             sessionTrusted = event.isTrusted;
             scrollIntercepted = null;
             cumulativeScale = 1;
+            activeAc = new AbortController();
+            bindPageVisibilityCancel(doc, (ev) => finishSession("cancel", ev.timeStamp), activeAc.signal);
           } else {
             sessionTrusted = sessionTrusted && event.isTrusted;
           }
@@ -4779,12 +4944,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
         };
         const unbind = () => {
           clearIdle();
+          activeAc?.abort();
+          activeAc = null;
           listenerAc?.abort();
           listenerAc = null;
           keyMods?.[1]();
           keyMods = null;
-          resizeObserver?.disconnect();
-          resizeObserver = null;
         };
         const syncBinding = () => {
           if (signal.aborted) return;
@@ -4792,13 +4957,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (want && !listenerAc) {
             listenerAc = new AbortController();
             keyMods = acquireKeyModifiers(doc);
-            if (RO) {
-              resizeObserver = new RO((entries) => {
-                const height = entries[0]?.contentRect.height;
-                if (height && height > 0) cachedPageHeight = height;
-              });
-              resizeObserver.observe(target);
-            }
             target.addEventListener("wheel", onWheel, { passive: false, signal: listenerAc.signal });
             target.addEventListener(
               "pointerenter",
@@ -4807,7 +4965,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
               },
               { passive: true, signal: listenerAc.signal }
             );
-            bindPageVisibilityCancel(doc, (ev) => finishSession("cancel", ev.timeStamp), listenerAc.signal);
           } else if (!want && listenerAc) {
             finishSession("cancel", docNow(doc));
             unbind();
@@ -5603,17 +5760,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
     };
     const controller = {
-      [MOTION_INTERNAL_TAG]: {
-        get explicitReducedMotion() {
-          return opts.reducedMotion !== void 0;
-        },
-        setAutoReducedMotion(value) {
+      [MOTION_INTERNAL_TAG]: [
+        () => opts.reducedMotion !== void 0,
+        (value) => {
           autoReducedMotion = value;
         },
-        replaceOptions(next) {
+        (next) => {
           applyOptionsUpdate(next, true);
         }
-      },
+      ],
       get state() {
         return snapshot();
       },
@@ -5635,13 +5790,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const ds = finiteOr(delta.deltaScale, 1);
         if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
         raw.rotationRad += finiteOr(delta.deltaRotationRad, 0);
+        const prevScale = pos.scale;
+        let resolved = resolveBounds();
         for (const axis of AXES) {
-          const bounds = resolveBounds()?.[axis];
+          const bounds = resolved?.[axis];
           const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
           const [val, ov] = applyBound(raw[axis], bounds, dim, axisFloor(axis));
           pos[axis] = val;
           if (dim <= 0) raw[axis] = val;
           if (axis !== "rotationRad") over[axis] = ov;
+          if (axis === "scale" && val !== prevScale) resolved = resolveBounds();
         }
         emitUpdate();
       },
@@ -5734,7 +5892,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let sharedOpts = initExternal ? void 0 : optionsOrMotion;
     const activeLeaves = /* @__PURE__ */ new Set();
     let liveLeaves = 0;
-    let explicitRm = initExternal ? motion[MOTION_INTERNAL_TAG].explicitReducedMotion : optionsOrMotion.reducedMotion !== void 0;
+    let explicitRm = initExternal ? motion[MOTION_INTERNAL_TAG][0]() : optionsOrMotion.reducedMotion !== void 0;
     let syncedRm;
     let lastVx = 0;
     let lastVy = 0;
@@ -5765,11 +5923,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const deltaY = isQuickScale ? 0 : numOr2(payload["deltaY"]);
         const deltaScale = numOr2(payload["deltaScale"], 1);
         const deltaRotationRad = numOr2(payload["deltaRotationRad"]);
-        const hasVx = typeof payload["vx"] === "number";
-        const hasVy = typeof payload["vy"] === "number";
-        if (hasVx) lastVx = payload["vx"];
-        if (hasVy) lastVy = payload["vy"];
-        if (hasVx || hasVy) lastVelTime = lastFrameTime;
+        const vx = payload["vx"];
+        const vy = payload["vy"];
+        if (typeof vx === "number") {
+          lastVx = vx;
+          lastVelTime = lastFrameTime;
+        }
+        if (typeof vy === "number") {
+          lastVy = vy;
+          lastVelTime = lastFrameTime;
+        }
         if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
           motion.move({ deltaX, deltaY, deltaScale, deltaRotationRad });
         }
@@ -5818,7 +5981,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const metricRm = ctx?.metrics?.reducedMotion;
         if (metricRm !== void 0 && metricRm !== syncedRm) {
           syncedRm = metricRm;
-          if (!explicitRm) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(metricRm);
+          if (!explicitRm) motion[MOTION_INTERNAL_TAG][1](metricRm);
         }
         return rawRes;
       };
@@ -5853,17 +6016,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
                 if (sharedOpts) motion.dispose();
                 motion = nextExtMotion;
                 sharedOpts = void 0;
-                explicitRm = motion[MOTION_INTERNAL_TAG].explicitReducedMotion;
+                explicitRm = motion[MOTION_INTERNAL_TAG][0]();
                 syncedRm = void 0;
               }
             } else if (nextPhys && nextPhys !== sharedOpts) {
               const wasOwned = sharedOpts !== void 0;
               sharedOpts = nextPhys;
               explicitRm = nextPhys.reducedMotion !== void 0;
-              if (wasOwned) motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
+              if (wasOwned) motion[MOTION_INTERNAL_TAG][2](nextPhys);
               else motion = createMotion(nextPhys);
               if (!explicitRm && syncedRm !== void 0) {
-                motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
+                motion[MOTION_INTERNAL_TAG][1](syncedRm);
               }
             }
           }
@@ -5889,10 +6052,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         } : {},
         onCancel(reason, ctx) {
           inner.onCancel(reason, ctx);
-          if (reason === "disposed") {
-            activeLeaves.delete(leafToken);
-            motion.stop();
-          }
         },
         reset() {
           inner.reset();
