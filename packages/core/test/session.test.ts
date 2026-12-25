@@ -2213,6 +2213,30 @@ describe('Algebra & GestureSession', () => {
     expect(emitted).toEqual(['r10-follower:began', 'r10-follower:ended']);
     expect(captures).toEqual([]);
     s4.dispose();
+
+    // 5. Core R1 (Round 11): semantic 'changed' frame on an already-queued exclusive() slot must NOT cancel the possible blocker or corrupt state
+    const r11Events: string[] = [];
+    const r11Blocker = makeStubRecognizer('r11-blocker', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' }),
+    });
+    const r11Follower = makeStubRecognizer('r11-follower', {
+      onFrame: (f) => {
+        if (f.kind === 'semantic' && f.action === 'nudge') return { state: 'changed', payload: 'nudge' };
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'drag' };
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+    });
+    const s5 = new GestureSession({
+      gestures: exclusive(r11Blocker, r11Follower),
+      onEmit: (ev) => r11Events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    const d5 = makeDownFrame(0, 10, 10, 1);
+    s5.dispatch(d5);
+    s5.dispatch({ ...d5, phase: 'move', timeStamp: 16 }); // follower began -> queued behind possible blocker
+    s5.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 20, isTrusted: true });
+    expect(r11Events).toEqual([]);
+    expect(s5.isActive).toBe(false);
+    s5.dispose();
   });
 });
 
