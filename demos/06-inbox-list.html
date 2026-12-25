@@ -932,9 +932,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#metrics.direction
         ),
         emit: (payload, isTrusted = true) => {
-          if (!this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot)) {
+          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isWinning)) {
             const generation = this.#generation;
+            const outOfBand = this.#activeContacts.length > 0 || !this.#unlocked[slot] || this.#hasBlocker(slot, isPossible);
             this.#runReentrantSafe(() => {
+              if (outOfBand) {
+                this.#callbacks.onEmit?.({
+                  recognizerId: boundRecognizer.id,
+                  kind: boundRecognizer.kind,
+                  state: "ended",
+                  payload,
+                  timeStamp: this.#currentTime(),
+                  isTrusted
+                });
+                const handlers = this.#invokeHandlers && !this.#isStopped() && this.#generation === generation ? boundRecognizer.handlers : void 0;
+                if (handlers) {
+                  handlers.onSync?.(payload, "ended");
+                  if (!this.#isStopped() && this.#generation === generation) handlers.onEnd?.(payload);
+                  if (!this.#isStopped() && this.#generation === generation) handlers.onRecognize?.(payload);
+                }
+                return;
+              }
               this.#commit(slot, "ended", payload, this.#currentTime(), isTrusted);
               if (this.#generation === generation && this.#activeContacts.length === 0) {
                 this.#maybeResetIdle();
@@ -3173,13 +3191,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
             return;
           }
         }
-        if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged)) {
+        if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged) && (rawPtr === void 0 || rawPtr === "mouse")) {
           stack.rightDragged = false;
           if (stack.rightDragTimer !== null) {
             clearTimeout(stack.rightDragTimer);
             stack.rightDragTimer = null;
           }
-          if (rawPtr === void 0 || rawPtr === "mouse") ev.preventDefault();
+          ev.preventDefault();
         }
       },
       opts
@@ -4331,11 +4349,22 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           let outgoing = frame;
           if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
+            const projector = getElementState(ctx.target).projector;
+            let sx = activeShiftX;
+            let sy = activeShiftY;
+            if (projector && projector.id !== "viewport" && projector.id !== "element" && (sx !== 0 || sy !== 0)) {
+              const ev = frame.nativeEvent;
+              const refX = typeof ev?.clientX === "number" ? ev.clientX : 0;
+              const refY = typeof ev?.clientY === "number" ? ev.clientY : 0;
+              const delta = projector.projectDelta(refX, refY, refX + sx, refY + sy);
+              sx = delta.dx;
+              sy = delta.dy;
+            }
             outgoing = {
               ...frame,
-              changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
-              active: shiftContacts(frame.active, activeShiftX, activeShiftY),
-              coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
+              changed: shiftContacts(frame.changed, sx, sy),
+              active: shiftContacts(frame.active, sx, sy),
+              coalesced: shiftContacts(frame.coalesced, sx, sy),
               ...shiftDirty ? { suppressVelocity: true } : {}
             };
             shiftDirty = false;
@@ -5722,7 +5751,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const axisOpt = typeof opt === "object" && opt !== null ? opt[axis] : opt;
     if (axisOpt === false) return 0;
     if (typeof axisOpt === "number") {
-      if (typeof opt === "number" && (axis === "scale" || axis === "rotationRad")) {
+      if (typeof opt === "number" && Number.isFinite(axisOpt) && axisOpt > 0 && (axis === "scale" || axis === "rotationRad")) {
       } else {
         return Number.isFinite(axisOpt) && axisOpt > 0 ? axisOpt : 0;
       }
@@ -7962,7 +7991,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (!refreshing) setPull(Math.max(0, s.y));
       }
     });
+    let retractTimer = null;
+    const clearRetractTimer = () => {
+      if (retractTimer !== null) {
+        clearTimeout(retractTimer);
+        pendingTimers.delete(retractTimer);
+        retractTimer = null;
+      }
+    };
     const startRefresh = () => {
+      clearRetractTimer();
       refreshing = true;
       refreshes++;
       log(`pull-to-refresh #${refreshes}`);
@@ -7976,10 +8014,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
         refreshing = false;
         delete spinner.dataset["loading"];
         setPull(0);
-        scheduleTimeout(() => {
+        clearRetractTimer();
+        retractTimer = setTimeout(() => {
+          pendingTimers.delete(retractTimer);
+          retractTimer = null;
           list.style.transition = "";
           spinner.style.transition = "";
         }, 300);
+        pendingTimers.add(retractTimer);
         sync();
       }, REFRESH_MS);
     };
@@ -7994,6 +8036,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
     });
     let manualScroll = false;
+    let scrollIntent = "none";
+    let startX = 0;
+    let startY = 0;
     let lastY = 0;
     let lastT = 0;
     let fingerVy = 0;
@@ -8033,19 +8078,32 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (frame2.phase === "down" && frame2.active.length === 1 && c) {
           touching = true;
           scrollFling.stop();
+          startX = c.x;
+          startY = c.y;
           lastY = c.y;
           lastT = frame2.timeStamp;
           fingerVy = 0;
+          scrollIntent = "none";
           const primaryAllowed = c.deviceKind !== "mouse" || c.button === 0;
           manualScroll = primaryAllowed && (c.deviceKind !== "touch" || wrapScrollTop <= 0);
         } else if (frame2.active.length > 1) {
           manualScroll = false;
+          scrollIntent = "none";
         } else if (frame2.phase === "move" && frame2.active.length === 1 && c && manualScroll) {
+          if (scrollIntent === "none") {
+            const adx = Math.abs(c.x - startX);
+            const ady = Math.abs(c.y - startY);
+            if (adx > 6 || ady > 6) {
+              scrollIntent = adx > ady ? "horizontal" : "vertical";
+            }
+          }
+          if (scrollIntent === "horizontal") return;
           const dy = c.y - lastY;
           const dt = frame2.timeStamp - lastT;
           if (dt > 0) fingerVy = 0.5 * fingerVy + 0.5 * (dy / dt * 1e3);
           lastY = c.y;
           lastT = frame2.timeStamp;
+          if (scrollIntent !== "vertical") return;
           const pulling = !refreshing && (dy > 0 && wrapScrollTop <= 0 || ptrMotion.state.y > 0);
           if (!pulling) {
             wrapScrollTop = Math.max(0, Math.min(maxScroll, wrapScrollTop - dy));
@@ -8053,10 +8111,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         } else if (frame2.active.length === 0 && touching) {
           touching = false;
-          if (frame2.phase === "up" && manualScroll && ptrMotion.state.y <= 0) {
+          if (frame2.phase === "up" && manualScroll && scrollIntent === "vertical" && ptrMotion.state.y <= 0) {
             releaseScroll(frame2.timeStamp);
           }
           manualScroll = false;
+          scrollIntent = "none";
           syncMode();
         }
       }

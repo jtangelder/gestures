@@ -1147,9 +1147,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#metrics.direction
         ),
         emit: (payload, isTrusted = true) => {
-          if (!this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot)) {
+          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isWinning)) {
             const generation = this.#generation;
+            const outOfBand = this.#activeContacts.length > 0 || !this.#unlocked[slot] || this.#hasBlocker(slot, isPossible);
             this.#runReentrantSafe(() => {
+              if (outOfBand) {
+                this.#callbacks.onEmit?.({
+                  recognizerId: boundRecognizer.id,
+                  kind: boundRecognizer.kind,
+                  state: "ended",
+                  payload,
+                  timeStamp: this.#currentTime(),
+                  isTrusted
+                });
+                const handlers = this.#invokeHandlers && !this.#isStopped() && this.#generation === generation ? boundRecognizer.handlers : void 0;
+                if (handlers) {
+                  handlers.onSync?.(payload, "ended");
+                  if (!this.#isStopped() && this.#generation === generation) handlers.onEnd?.(payload);
+                  if (!this.#isStopped() && this.#generation === generation) handlers.onRecognize?.(payload);
+                }
+                return;
+              }
               this.#commit(slot, "ended", payload, this.#currentTime(), isTrusted);
               if (this.#generation === generation && this.#activeContacts.length === 0) {
                 this.#maybeResetIdle();
@@ -3388,13 +3406,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
             return;
           }
         }
-        if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged)) {
+        if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged) && (rawPtr === void 0 || rawPtr === "mouse")) {
           stack.rightDragged = false;
           if (stack.rightDragTimer !== null) {
             clearTimeout(stack.rightDragTimer);
             stack.rightDragTimer = null;
           }
-          if (rawPtr === void 0 || rawPtr === "mouse") ev.preventDefault();
+          ev.preventDefault();
         }
       },
       opts
@@ -4546,11 +4564,22 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           let outgoing = frame;
           if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
+            const projector = getElementState(ctx.target).projector;
+            let sx = activeShiftX;
+            let sy = activeShiftY;
+            if (projector && projector.id !== "viewport" && projector.id !== "element" && (sx !== 0 || sy !== 0)) {
+              const ev = frame.nativeEvent;
+              const refX = typeof ev?.clientX === "number" ? ev.clientX : 0;
+              const refY = typeof ev?.clientY === "number" ? ev.clientY : 0;
+              const delta = projector.projectDelta(refX, refY, refX + sx, refY + sy);
+              sx = delta.dx;
+              sy = delta.dy;
+            }
             outgoing = {
               ...frame,
-              changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
-              active: shiftContacts(frame.active, activeShiftX, activeShiftY),
-              coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
+              changed: shiftContacts(frame.changed, sx, sy),
+              active: shiftContacts(frame.active, sx, sy),
+              coalesced: shiftContacts(frame.coalesced, sx, sy),
               ...shiftDirty ? { suppressVelocity: true } : {}
             };
             shiftDirty = false;
@@ -7593,6 +7622,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let hoverCount = 0;
     let cam = { x: 0, y: 0, scale: 1, rot: 0 };
     let drawing = false;
+    let drawingEpoch = null;
     let lastPt = null;
     let activeStroke = [];
     const history = [];
@@ -7724,6 +7754,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         strokes = Math.max(0, strokes - 1);
       }
       drawing = false;
+      drawingEpoch = null;
       lastPt = null;
     };
     const shapeMatcher = asyncRecognizer({
@@ -7765,9 +7796,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           taps: 2,
           pointers: 2,
           onRecognize: () => {
-            undoCount++;
             const popped = history.pop();
             if (popped) {
+              undoCount++;
               undone.push(popped);
               redraw();
             }
@@ -7779,9 +7810,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           taps: 2,
           pointers: 3,
           onRecognize: () => {
-            redoCount++;
             const restored = undone.pop();
             if (restored) {
+              redoCount++;
               history.push(restored);
               redraw();
             }
@@ -7821,7 +7852,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           return;
         }
         if (frame.phase === "cancel") {
-          finishStroke(true);
+          if (drawingEpoch !== null && (frame.changed.some((c) => c.epoch === drawingEpoch) || frame.active.length === 0)) {
+            finishStroke(true);
+          }
           return;
         }
         if (frame.active.length === 1) {
@@ -7834,6 +7867,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               return;
             }
             drawing = true;
+            drawingEpoch = c.epoch;
             activeStroke = [];
             filter.reset();
             lastPt = toCanvasPt(c.x, c.y);
@@ -7841,7 +7875,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
             sync();
           } else if (drawing && frame.phase === "move" && ctx2d) {
             if (frame.nativeEvent instanceof PointerEvent) {
-              inkBridge.update(frame.nativeEvent, inkColor(), Math.max(2, (c.pressure || 0.5) * 6));
+              inkBridge.update(
+                frame.nativeEvent,
+                c.isEraser ? eraserColor() : inkColor(),
+                Math.max(2, (c.pressure || 0.5) * 6)
+              );
             }
             for (const sample of frame.coalesced) {
               const raw = toCanvasPt(sample.x, sample.y);

@@ -8,6 +8,7 @@
   --light-color-link: #c83224;
   --light-color-focus-outline: #e63b34;
   --light-color-accent: #e5e7eb;
+  --light-color-ts-reference: #b81d52;
   --light-color-active-menu-item: rgba(230, 59, 52, 0.12);
 
   --dark-color-background: #131416;
@@ -53,7 +54,11 @@ pre,
 .tsd-page-toolbar #tsd-toolbar-links a:focus-visible,
 .tsd-page-toolbar .tsd-widget:focus-visible {
   outline: 2px solid #ffffff;
-  outline-offset: 2px;
+  outline-offset: -2px;
+}
+
+.tsd-page-toolbar .tsd-widget:active {
+  background-color: rgba(0, 0, 0, 0.18);
 }
 
 .tsd-page-toolbar .tsd-widget,
