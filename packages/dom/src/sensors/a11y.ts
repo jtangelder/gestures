@@ -233,17 +233,27 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
       };
 
       if (enableKb) {
+        let compAc: AbortController | null = null;
         const resetComposing = () => {
           composing = false;
           composingTarget = null;
           lastCompEnd = -Infinity;
+          compAc?.abort();
+          compAc = null;
         };
-        bindPageVisibilityCancel(target.ownerDocument, resetComposing, ac.signal);
+        ac.signal.addEventListener('abort', () => {
+          compAc?.abort();
+          compAc = null;
+        }, { once: true });
         target.addEventListener(
           'compositionstart',
           (ev) => {
             composing = true;
             composingTarget = eventOrigin(ev) as Node | null;
+            if (!compAc) {
+              compAc = new AbortController();
+              bindPageVisibilityCancel(target.ownerDocument, resetComposing, compAc.signal);
+            }
           },
           { passive: true, signal: ac.signal },
         );

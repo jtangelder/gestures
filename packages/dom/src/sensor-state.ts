@@ -55,6 +55,8 @@ export interface ElementSensorState {
     holders: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>,
     saved: readonly [value: string, priority: string] | null,
   ];
+  /** Cached element height updated by viewportMetricsPlugin's shared ResizeObserver for trackpad DOM_DELTA_PAGE scaling. */
+  cachedPageHeight?: number;
 }
 
 const ELEMENT_STATES = /* @__PURE__ */ new WeakMap<Element, ElementSensorState>();
@@ -293,9 +295,9 @@ export function normalizeWritingMode(raw: string | null | undefined): WritingMod
 }
 
 /** Resolves effective text direction ('ltr' | 'rtl') across flat DOM / Shadow DOM [dir] attributes and computed CSS. */
-export function readTextDirection(el: Element): TextDirection {
+export function readTextDirection(el: Element, computedStyle?: CSSStyleDeclaration | null): TextDirection {
   const win = el.ownerDocument?.defaultView;
-  const computed = win?.getComputedStyle?.(el).direction;
+  const computed = (computedStyle !== undefined ? computedStyle : win?.getComputedStyle?.(el))?.direction;
   if (computed === 'rtl') return 'rtl';
   for (let cur: Element | null = el; cur; cur = flatParent(cur)) {
     const styleDir = (cur as Partial<HTMLElement>).style?.direction?.toLowerCase();

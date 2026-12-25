@@ -1,7 +1,15 @@
 import type { AbortSignalLike } from '@gestures/core';
 import { getOwnerWindow } from './sensor-state.js';
 
-/** Observes prefers-reduced-motion: reduce and invokes onChange immediately + on OS toggle. */
+interface ReducedMotionHub {
+  readonly mq: MediaQueryList;
+  readonly listeners: Set<(reduced: boolean) => void>;
+  readonly onMediaChange: (ev: MediaQueryListEvent) => void;
+}
+
+const REDUCED_MOTION_HUBS = /* @__PURE__ */ new WeakMap<object, ReducedMotionHub>();
+
+/** Observes prefers-reduced-motion: reduce via one shared per-Window MediaQueryList listener. */
 export function observeReducedMotion(
   win: Pick<Window, 'matchMedia'> | null | undefined,
   onChange: (reduced: boolean) => void,
@@ -10,23 +18,55 @@ export function observeReducedMotion(
     onChange(false);
     return () => {};
   }
-  const mq = win.matchMedia('(prefers-reduced-motion: reduce)');
-  if (!mq) {
-    onChange(false);
-    return () => {};
+  let hub = REDUCED_MOTION_HUBS.get(win);
+  if (!hub) {
+    const mq = win.matchMedia('(prefers-reduced-motion: reduce)');
+    if (!mq) {
+      onChange(false);
+      return () => {};
+    }
+    const listeners = new Set<(reduced: boolean) => void>();
+    const onMediaChange = (ev: MediaQueryListEvent) => {
+      const reduced = Boolean(ev.matches);
+      for (const fn of [...listeners]) fn(reduced);
+    };
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onMediaChange);
+    }
+    REDUCED_MOTION_HUBS.set(win, (hub = { mq, listeners, onMediaChange }));
   }
-  onChange(Boolean(mq.matches));
-  const listener = (ev: MediaQueryListEvent) => onChange(Boolean(ev.matches));
-  if (typeof mq.addEventListener === 'function') {
-    mq.addEventListener('change', listener);
-    return () => mq.removeEventListener('change', listener);
-  }
-  return () => {};
+  hub.listeners.add(onChange);
+  onChange(Boolean(hub.mq.matches));
+  let unsubscribed = false;
+  return () => {
+    if (unsubscribed) return;
+    unsubscribed = true;
+    hub.listeners.delete(onChange);
+    if (hub.listeners.size === 0 && REDUCED_MOTION_HUBS.get(win) === hub) {
+      if (typeof hub.mq.removeEventListener === 'function') {
+        hub.mq.removeEventListener('change', hub.onMediaChange);
+      }
+      REDUCED_MOTION_HUBS.delete(win);
+    }
+  };
 }
 
+interface DprHub {
+  dpr: number;
+  readonly listeners: Set<(dpr: number) => void>;
+  detach(): void;
+}
+
+const DPR_HUBS = /* @__PURE__ */ new WeakMap<object, DprHub>();
+
+const readWindowDpr = (win: { readonly devicePixelRatio?: number }): number =>
+  typeof win.devicePixelRatio === 'number' && Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0
+    ? win.devicePixelRatio
+    : 1;
+
 /**
- * Observes cross-monitor / zoom `devicePixelRatio` transitions via chained `matchMedia('(resolution: Xdppx)')`
- * listeners without polling.
+ * Observes cross-monitor / zoom `devicePixelRatio` transitions via one shared per-Window chained
+ * `matchMedia('(resolution: Xdppx)')` listener without polling.
  */
 export function observeDevicePixelRatio(
   win: (Pick<Window, 'matchMedia'> & { readonly devicePixelRatio?: number }) | null | undefined,
@@ -35,46 +75,71 @@ export function observeDevicePixelRatio(
 ): () => void {
   const signal = options.signal;
   if (!win || signal?.aborted) return () => {};
+
+  const existing = DPR_HUBS.get(win);
+  onChange(existing ? existing.dpr : readWindowDpr(win));
+  if (signal?.aborted) return () => {};
+
+  let hub = DPR_HUBS.get(win);
+  if (!hub) {
+    const listeners = new Set<(dpr: number) => void>();
+    let activeMq: MediaQueryList | null = null;
+    let activeListener: (() => void) | null = null;
+    let closed = false;
+
+    const detach = () => {
+      if (activeMq && activeListener && typeof activeMq.removeEventListener === 'function') {
+        activeMq.removeEventListener('change', activeListener);
+      }
+      activeMq = null;
+      activeListener = null;
+    };
+
+    const currentHub: DprHub = {
+      dpr: readWindowDpr(win),
+      listeners,
+      detach() {
+        closed = true;
+        detach();
+      },
+    };
+
+    const subscribe = (notify: boolean) => {
+      if (closed) return;
+      detach();
+      currentHub.dpr = readWindowDpr(win);
+      if (notify) {
+        for (const fn of [...listeners]) fn(currentHub.dpr);
+      }
+      if (closed || typeof win.matchMedia !== 'function') return;
+      // Safari 15.0–15.6 lacks standard `(resolution: Xdppx)` and requires `(-webkit-device-pixel-ratio: X)`
+      let mq = win.matchMedia(`(resolution: ${currentHub.dpr}dppx)`);
+      if (!mq || !mq.matches) {
+        const webkitMq = win.matchMedia(`(-webkit-device-pixel-ratio: ${currentHub.dpr})`);
+        if (webkitMq?.matches) mq = webkitMq;
+      }
+      if (!mq || typeof mq.addEventListener !== 'function') return;
+      activeMq = mq;
+      activeListener = () => subscribe(true);
+      mq.addEventListener('change', activeListener, { once: true });
+    };
+
+    DPR_HUBS.set(win, (hub = currentHub));
+    subscribe(false);
+  }
+
+  hub.listeners.add(onChange);
+
   let disposed = false;
-  let activeMq: MediaQueryList | null = null;
-  let activeListener: (() => void) | null = null;
-
-  const detach = () => {
-    if (activeMq && activeListener && typeof activeMq.removeEventListener === 'function') {
-      activeMq.removeEventListener('change', activeListener);
-    }
-    activeMq = null;
-    activeListener = null;
-  };
-
-  const subscribe = () => {
-    if (disposed || signal?.aborted) return;
-    detach();
-    const dpr =
-      typeof win.devicePixelRatio === 'number' && Number.isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0
-        ? win.devicePixelRatio
-        : 1;
-    onChange(dpr);
-    if (disposed || signal?.aborted || typeof win.matchMedia !== 'function') return;
-    // Safari 15.0–15.6 lacks standard `(resolution: Xdppx)` and requires `(-webkit-device-pixel-ratio: X)`
-    let mq = win.matchMedia(`(resolution: ${dpr}dppx)`);
-    if (!mq || !mq.matches) {
-      const webkitMq = win.matchMedia(`(-webkit-device-pixel-ratio: ${dpr})`);
-      if (webkitMq?.matches) mq = webkitMq;
-    }
-    if (!mq || typeof mq.addEventListener !== 'function') return;
-    activeMq = mq;
-    activeListener = () => subscribe();
-    mq.addEventListener('change', activeListener, { once: true });
-  };
-
-  subscribe();
-
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
     signal?.removeEventListener('abort', cleanup);
-    detach();
+    hub.listeners.delete(onChange);
+    if (hub.listeners.size === 0 && DPR_HUBS.get(win) === hub) {
+      hub.detach();
+      DPR_HUBS.delete(win);
+    }
   };
   signal?.addEventListener('abort', cleanup, { once: true });
   return cleanup;

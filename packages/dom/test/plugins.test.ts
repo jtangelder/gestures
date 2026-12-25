@@ -548,4 +548,45 @@ describe('AttachPlugins and hoverSensor', () => {
       el.remove();
     }
   });
+
+  it('shares ResizeObserver, matchMedia, and global viewport listeners in O(1) across multiple attachSurface instances', () => {
+    let roCount = 0;
+    let roDisconnects = 0;
+    const origRO = window.ResizeObserver;
+    const origMatchMedia = window.matchMedia;
+    let mqCount = 0;
+    const mockRO = class {
+      constructor() {
+        roCount++;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        roDisconnects++;
+      }
+    };
+    window.ResizeObserver = mockRO as unknown as typeof ResizeObserver;
+    window.matchMedia = ((q: string) => {
+      mqCount++;
+      return origMatchMedia.call(window, q);
+    }) as typeof window.matchMedia;
+
+    const els = Array.from({ length: 10 }, () => {
+      const d = document.createElement('div');
+      document.body.appendChild(d);
+      return d;
+    });
+    const handles = els.map((d) => attachSurface(d, { gestures: [pan({ axis: 'x' }), tap()] }));
+    try {
+      expect(roCount).toBe(1);
+      expect(mqCount).toBeLessThanOrEqual(3);
+      expect(roDisconnects).toBe(0);
+    } finally {
+      for (const h of handles) h.dispose();
+      for (const d of els) d.remove();
+      window.ResizeObserver = origRO;
+      window.matchMedia = origMatchMedia;
+    }
+    expect(roDisconnects).toBe(1);
+  });
 });

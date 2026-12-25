@@ -44,8 +44,29 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     let wasActive = false;
     let hadSelectionAtDown = false;
 
+    // Bind on `target.ownerDocument` (capture phase) lazily ONLY during the 0ms post-drag suppression window:
+    // per UI Events / Blink `MouseEventManager::DispatchMouseClickIfNeeded`, when a drag releases outside `target`,
+    // the UA synthesizes `click` on their lowest common ancestor (e.g. a wrapping `<a href>`), bypassing `target`.
+    const onDocClick = (raw: Event) => {
+      if (!armedClickSuppress) return;
+      const ev = raw as MouseEvent & {
+        readonly pointerId?: number;
+        readonly pointerType?: string;
+        readonly mozInputSource?: number;
+      };
+      // Never suppress keyboard Enter/Space or AT synthetic clicks
+      if (isAssistiveClick(ev)) return;
+      disarmClickSuppress();
+      if (ev.cancelable) ev.preventDefault();
+      // Isolated one-shot post-drag click suppression (NOT cross-tree pointer arbitration)
+      ev.stopImmediatePropagation();
+    };
+
     const disarmClickSuppress = () => {
-      armedClickSuppress = false;
+      if (armedClickSuppress) {
+        armedClickSuppress = false;
+        target.ownerDocument.removeEventListener('click', onDocClick, { capture: true });
+      }
       if (disarmTimer !== null) {
         clearTimeout(disarmTimer);
         disarmTimer = null;
@@ -55,31 +76,9 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     const armClickSuppress = () => {
       disarmClickSuppress();
       armedClickSuppress = true;
+      target.ownerDocument.addEventListener('click', onDocClick, { capture: true });
       disarmTimer = setTimeout(disarmClickSuppress, 0);
     };
-
-    // Bind on `target.ownerDocument` (capture phase) rather than `target`: per UI Events / Blink
-    // `MouseEventManager::DispatchMouseClickIfNeeded`, when a drag starts inside `target` and releases
-    // outside `target`, the UA synthesizes `click` on their lowest common ancestor (e.g. a wrapping `<a href>`),
-    // which never traverses `target`!
-    target.ownerDocument.addEventListener(
-      'click',
-      (raw) => {
-        if (!armedClickSuppress) return;
-        const ev = raw as MouseEvent & {
-          readonly pointerId?: number;
-          readonly pointerType?: string;
-          readonly mozInputSource?: number;
-        };
-        // Never suppress keyboard Enter/Space or AT synthetic clicks
-        if (isAssistiveClick(ev)) return;
-        disarmClickSuppress();
-        if (ev.cancelable) ev.preventDefault();
-        // Isolated one-shot post-drag click suppression (NOT cross-tree pointer arbitration)
-        ev.stopImmediatePropagation();
-      },
-      { capture: true, signal: ctx.signal },
-    );
 
     ctx.signal.addEventListener(
       'abort',

@@ -52,14 +52,10 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const doc = target.ownerDocument;
       const win = doc.defaultView;
       const elState = getElementState(target);
-      const RO = (win as (Window & { ResizeObserver?: typeof ResizeObserver }) | null)?.ResizeObserver ?? globalThis.ResizeObserver;
 
       let listenerAc: AbortController | null = null;
+      let activeAc: AbortController | null = null;
       let keyMods: ReturnType<typeof acquireKeyModifiers> | null = null;
-      let resizeObserver: ResizeObserver | null = null;
-
-      // Cache page height via ResizeObserver — never force layout reflow inside the wheel handler
-      let cachedPageHeight = win && win.innerHeight > 0 ? win.innerHeight : 800;
 
       // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (guarded against Chromium Linux false), else 4-sample ring
       let sawNativeMomentum = false;
@@ -120,6 +116,8 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const finishSession = (phase: 'end' | 'cancel', timeStamp: number) => {
         clearIdle();
+        activeAc?.abort();
+        activeAc = null;
         const mode = activeMode;
         if (!mode) return;
         const wasPassthrough = mode === 'scroll' && !scrollIntercepted;
@@ -208,7 +206,12 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           return;
         }
 
-        const scaleUnit = deltaMode === 1 ? pxPerLine : deltaMode === 2 ? cachedPageHeight : 1;
+        const scaleUnit =
+          deltaMode === 1
+            ? pxPerLine
+            : deltaMode === 2
+              ? (elState.cachedPageHeight ?? (win && win.innerHeight > 0 ? win.innerHeight : 800))
+              : 1;
         let deltaX = rawX * scaleUnit;
         let deltaY = rawY * scaleUnit;
         // Ignore zero-delta wheel pings (macOS smartMagnify / Chromium pinch-end / Tick-#0 phase-began pings) and Ctrl+horizontal wheel
@@ -235,6 +238,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           sessionTrusted = event.isTrusted;
           scrollIntercepted = null;
           cumulativeScale = 1;
+          // Arm blur/pagehide/visibility cancel lazily only while a wheel/pinch stream is active
+          activeAc = new AbortController();
+          bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), activeAc.signal);
         } else {
           sessionTrusted = sessionTrusted && event.isTrusted;
         }
@@ -283,12 +289,12 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const unbind = () => {
         clearIdle();
+        activeAc?.abort();
+        activeAc = null;
         listenerAc?.abort();
         listenerAc = null;
         keyMods?.[1]();
         keyMods = null;
-        resizeObserver?.disconnect();
-        resizeObserver = null;
       };
 
       // Only bind element-scoped { passive: false } wheel listener when a session needs Tick-#1 wheel or Safari pinch
@@ -299,13 +305,6 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         if (want && !listenerAc) {
           listenerAc = new AbortController();
           keyMods = acquireKeyModifiers(doc);
-          if (RO) {
-            resizeObserver = new RO((entries) => {
-              const height = entries[0]?.contentRect.height;
-              if (height && height > 0) cachedPageHeight = height;
-            });
-            resizeObserver.observe(target);
-          }
           // Element-scoped ONLY — never attach passive: false on window or document
           target.addEventListener('wheel', onWheel, { passive: false, signal: listenerAc.signal });
           // Cold-boundary projector sync on cursor entry so wheel never forces a layout reflow
@@ -316,8 +315,6 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
             },
             { passive: true, signal: listenerAc.signal },
           );
-          // Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
-          bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), listenerAc.signal);
         } else if (!want && listenerAc) {
           finishSession('cancel', docNow(doc));
           unbind();
