@@ -42,11 +42,13 @@ export class PalmGuard {
   #penOnly = false;
   #allowMultiTouch = false;
   readonly #pen: PenActivityState;
+  readonly #isSharedPen: boolean;
   #rejectedEpochs = new Set<ContactEpoch>();
   #softRejectedEpochs = new Set<ContactEpoch>();
 
   constructor(options: PalmGuardOptions = {}, sharedPen?: PenActivityState) {
     this.#pen = sharedPen ?? { lastPenTime: -Infinity, penActive: false };
+    this.#isSharedPen = sharedPen !== undefined;
     this.updateOptions(options);
   }
 
@@ -93,20 +95,31 @@ export class PalmGuard {
     return this.#softRejectedEpochs.has(contact.epoch) || this.#penOnly || this.#pen.penActive || now - this.#pen.lastPenTime <= this.#cooldown;
   }
 
-  #keepNonPalm(contacts: readonly DirectContact[], timeStamp: number, validTouchCount: number): DirectContact[] {
-    const kept: DirectContact[] = [];
-    for (const c of contacts) {
+  #keepNonPalm(contacts: readonly DirectContact[], timeStamp: number, validTouchCount: number): readonly DirectContact[] {
+    let kept: DirectContact[] | null = null;
+    for (let i = 0; i < contacts.length; i++) {
+      const c = contacts[i] as DirectContact;
       if (this.isPalm(c, timeStamp, validTouchCount)) {
+        // Lazily allocate only once an actual palm is encountered (no-palm fast path stays zero-alloc)
+        if (kept === null) kept = contacts.slice(0, i);
         // Oversized contacts and touches landing during active pen use are palms for life.
         // Cooldown / pen-only rejections while the pen is lifted are soft-latched so a single finger can't leak
         // through once cooldown expires, yet a 2nd finger joining it can still rescue both into multi-touch.
         if (!this.#allowMultiTouch || this.#isOversized(c) || this.#pen.penActive) this.#rejectedEpochs.add(c.epoch);
         else this.#softRejectedEpochs.add(c.epoch);
-      } else {
+      } else if (kept !== null) {
         kept.push(c);
       }
     }
-    return kept;
+    return kept ?? contacts;
+  }
+
+  #dropEndedEpochs(changed: readonly DirectContact[]): void {
+    for (let i = 0; i < changed.length; i++) {
+      const epoch = (changed[i] as DirectContact).epoch;
+      this.#rejectedEpochs.delete(epoch);
+      this.#softRejectedEpochs.delete(epoch);
+    }
   }
 
   filterFrame(frame: DirectContactFrame): DirectContactFrame | null {
@@ -122,21 +135,12 @@ export class PalmGuard {
     const active = this.#keepNonPalm(frame.active, frame.timeStamp, validTouchCount);
     const changed = this.#keepNonPalm(frame.changed, frame.timeStamp, validTouchCount);
 
-    const dropEndedEpochs = () => {
-      if (isEnd) {
-        for (const c of frame.changed) {
-          this.#rejectedEpochs.delete(c.epoch);
-          this.#softRejectedEpochs.delete(c.epoch);
-        }
-      }
-    };
-
     if (frame.changed.length > 0 && changed.length === 0) {
-      dropEndedEpochs();
+      if (isEnd) this.#dropEndedEpochs(frame.changed);
       return null;
     }
-    if (active.length === frame.active.length && changed.length === frame.changed.length) {
-      dropEndedEpochs();
+    if (active === frame.active && changed === frame.changed) {
+      if (isEnd) this.#dropEndedEpochs(frame.changed);
       return frame;
     }
 
@@ -147,13 +151,13 @@ export class PalmGuard {
       coalesced: frame.coalesced.filter((c) => !this.isPalm(c, frame.timeStamp, validTouchCount)),
       predicted: frame.predicted.filter((c) => !this.isPalm(c, frame.timeStamp, validTouchCount)),
     };
-    dropEndedEpochs();
+    if (isEnd) this.#dropEndedEpochs(frame.changed);
     return result;
   }
 
-  /** Clears active-pen state while preserving lastPenTime so post-lift cooldown survives session idle resets. */
-  resetActive(): void {
-    this.#pen.penActive = false;
+  /** Clears per-leaf rejected epochs; clears active-pen flag only when unshared or explicitly forced on session-wide cancel. */
+  resetActive(forceClearSharedPen = false): void {
+    if (!this.#isSharedPen || forceClearSharedPen) this.#pen.penActive = false;
     this.#rejectedEpochs.clear();
     this.#softRejectedEpochs.clear();
   }
@@ -318,12 +322,12 @@ function wrapPalmGuardLeaf<TPayload>(
     coalesced: changed,
   });
 
-  const clearInternalState = (ctx?: RecognizerContext) => {
+  const clearInternalState = (ctx?: RecognizerContext, forceClearSharedPen = false) => {
     clearDefer(ctx);
     deferredInnerTimers = [];
     passedEpochs.clear();
     innerState = 'idle';
-    guard.resetActive();
+    guard.resetActive(forceClearSharedPen);
   };
 
   const handleFilteredNull = (
@@ -436,7 +440,7 @@ function wrapPalmGuardLeaf<TPayload>(
   };
 
   const preemptBufferedTouchesForPen = (
-    frame: Extract<InputFrame, { kind: 'direct' }>,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
   ): RecognizerResult<TPayload> | undefined => {
     if (buffered.length === 0) return undefined;
@@ -450,7 +454,12 @@ function wrapPalmGuardLeaf<TPayload>(
     }
     clearDefer(ctx);
     const timerRes = drainDeferredTimers(ctx, holdCurrentState());
-    return timerRes.state === 'failed' || timerRes.state === 'cancelled' ? timerRes : undefined;
+    return timerRes.state === 'failed' ||
+      timerRes.state === 'cancelled' ||
+      timerRes.state === 'began' ||
+      timerRes.state === 'ended'
+      ? timerRes
+      : undefined;
   };
 
   const wrapped: Recognizer<TPayload> = {
@@ -490,6 +499,10 @@ function wrapPalmGuardLeaf<TPayload>(
             lastCtx = ctx;
             const validCount = guard.countValidTouches(seed.activeContacts);
             const activeContacts = seed.activeContacts.filter((c) => !guard.isPalm(c, seed.timeStamp, validCount));
+            for (const c of activeContacts) passedEpochs.add(c.epoch);
+            if (activeContacts.length >= (inner.policy.minContacts ?? 1) && innerState === 'idle') {
+              innerState = 'possible';
+            }
             inner.onActivate?.({ ...seed, activeContacts }, ctx);
           },
         }
@@ -543,7 +556,11 @@ function wrapPalmGuardLeaf<TPayload>(
     },
     onCancel(reason, ctx) {
       lastCtx = ctx;
-      clearInternalState(ctx);
+      // Only session-wide cancels (blur/disposed/platform-cancel/yielded) clear shared penActive;
+      // sibling arbitration/escalation/reconfigure cancels leave sharedPen.penActive driven by live frames.
+      const isSessionCancel =
+        reason !== 'arbitration-denied' && reason !== 'escalated' && reason !== 'reconfigured';
+      clearInternalState(ctx, isSessionCancel);
       inner.onCancel(reason, ctx);
     },
     reset() {

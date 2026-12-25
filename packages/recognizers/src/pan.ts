@@ -3,6 +3,7 @@ import type {
   CancelReason,
   DeviceKind,
   DirectContact,
+  DirectContactFrame,
   GestureEmitState,
   IndirectPinchFrame,
   IndirectScrollFrame,
@@ -282,8 +283,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     ctx: RecognizerContext,
     axis: PanAxis,
   ): RecognizerResult<PanPayload> => {
-    const isWheel = frame.modality === 'scroll' && cfg.acceptWheel !== false;
-    const isDelta = frame.modality === 'delta' && cfg.acceptDelta !== false;
+    const isClosing = frame.phase === 'cancel' || frame.phase === 'end';
+    const isWheel = frame.modality === 'scroll' && (cfg.acceptWheel !== false || (isClosing && activeModality === 'wheel'));
+    const isDelta = frame.modality === 'delta' && (cfg.acceptDelta !== false || (isClosing && activeModality === 'delta'));
     if (!isWheel && !isDelta) return holdState();
     const mode = isWheel ? 'wheel' : 'delta';
     if (activeModality && activeModality !== mode) return { state: 'unchanged' };
@@ -295,7 +297,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     const ptrs = isWheel ? 0 : 1;
 
     const isMomentumStop = isWheel && frame.isMomentum && !cfg.acceptMomentum;
-    if (frame.phase === 'cancel' || frame.phase === 'end' || isMomentumStop) {
+    if (isClosing || isMomentumStop) {
       if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
       if (frame.phase === 'cancel') return cancelOrFail(true);
       const velAt = isWheel ? lastWheelTime : frame.timeStamp;
@@ -311,6 +313,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
         pointers: ptrs,
         modality: mode,
         isTrusted: streamTrusted && frame.isTrusted,
+        boundary: undefined,
       });
       reset();
       return result;
@@ -354,13 +357,12 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       pointers: ptrs,
       modality: mode,
       isTrusted: streamTrusted,
+      boundary: undefined,
     });
   };
 
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
-
   const activateDirectPan = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     axis: PanAxis,
     dist: number,
@@ -417,13 +419,16 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     }
   };
 
-  const onDirectDown = (frame: DirectFrame, minPtrs: number, maxPtrs: number): RecognizerResult<PanPayload> => {
+  const onDirectDown = (frame: DirectContactFrame, minPtrs: number, maxPtrs: number): RecognizerResult<PanPayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
       if (phase === 'active') return { state: 'unchanged' };
       reset();
       return { state: 'failed' };
     }
-    if (phase === 'possible' && frame.active.length === frame.changed.length) reset();
+    if (frame.active.length === frame.changed.length) {
+      if (phase === 'active') return cancelOrFail(true);
+      if (phase === 'possible') reset();
+    }
     if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
     if (frame.active.length >= minPtrs) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -439,7 +444,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   };
 
   const onDirectMove = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     axis: PanAxis,
     minPtrs: number,
@@ -497,11 +502,12 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       pointers: frame.active.length,
       modality: 'direct',
       isTrusted: streamTrusted,
+      boundary: undefined,
     });
   };
 
   const onDirectUpOrCancel = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     minPtrs: number,
   ): RecognizerResult<PanPayload> => {
@@ -526,12 +532,13 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       pointers: frame.active.length,
       modality: 'direct',
       isTrusted: streamTrusted && isDirectFrameTrusted(frame),
+      boundary: undefined,
     });
     reset();
     return result;
   };
 
-  const onDirect = (frame: DirectFrame, ctx: RecognizerContext, axis: PanAxis): RecognizerResult<PanPayload> => {
+  const onDirect = (frame: DirectContactFrame, ctx: RecognizerContext, axis: PanAxis): RecognizerResult<PanPayload> => {
     if (activeModality && activeModality !== 'direct') return { state: 'unchanged' };
     const minPtrs = Math.max(1, cfg.pointers ?? 1);
     const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;

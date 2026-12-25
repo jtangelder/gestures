@@ -2,6 +2,7 @@ import type {
   CancelReason,
   ContactEpoch,
   DeviceKind,
+  DirectContactFrame,
   GestureEmitState,
   InputFrame,
   LogicalDeltas,
@@ -178,8 +179,6 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
 
   const holdState = (): RecognizerResult<EdgePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
 
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
-
   const onSemanticEdge = (
     frame: Extract<InputFrame, { kind: 'semantic' }>,
     ctx: RecognizerContext,
@@ -220,7 +219,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     };
   };
 
-  const onDown = (frame: DirectFrame, ctx: RecognizerContext): RecognizerResult<EdgePayload> => {
+  const onDown = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<EdgePayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
       if (phase === 'active') return { state: 'unchanged' };
       reset();
@@ -246,7 +245,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     return { state: 'possible' };
   };
 
-  const onMove = (frame: DirectFrame, ctx: RecognizerContext, phys: PhysicalEdgeSide): RecognizerResult<EdgePayload> => {
+  const onMove = (frame: DirectContactFrame, ctx: RecognizerContext, phys: PhysicalEdgeSide): RecognizerResult<EdgePayload> => {
     if (phase === 'idle') return { state: 'idle' };
     const pt = frame.active.find((c) => c.epoch === trackedEpoch);
     if (!pt || (phase === 'possible' && frame.active.length !== 1)) return cancelOrFail();
@@ -300,7 +299,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
     };
   };
 
-  const onUp = (frame: DirectFrame, ctx: RecognizerContext, phys: PhysicalEdgeSide): RecognizerResult<EdgePayload> => {
+  const onUp = (frame: DirectContactFrame, ctx: RecognizerContext, phys: PhysicalEdgeSide): RecognizerResult<EdgePayload> => {
     if (phase === 'idle') return { state: 'idle' };
     if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
     if (phase === 'active') {

@@ -2,6 +2,7 @@ import type {
   ActivationSeed,
   DeviceKind,
   DirectContact,
+  DirectContactFrame,
   GestureEmitState,
   InputFrame,
   LogicalDeltas,
@@ -106,15 +107,13 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     vel.addSample(timeStamp, pos.x, pos.y);
   };
 
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
-
   const resolveSwipeDirection = (x: number, y: number): SwipeDirection => {
     if (Math.abs(x) >= Math.abs(y)) return x > 0 ? 'right' : 'left';
     return y > 0 ? 'down' : 'up';
   };
 
   const evaluateSwipeRelease = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     targetPtrs: number,
     isFling: boolean,
@@ -135,7 +134,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     const minDist = cfg.minDistancePx ?? 30;
     const minVel = cfg.minVelocityPxPerSec ?? 300;
     const maxDeg = cfg.maxAngleDeg ?? (isFling ? 45 : 35);
-    const tanMax = maxDeg >= 45 ? Infinity : Math.tan((maxDeg * Math.PI) / 180);
+    const tanMax = maxDeg >= 90 ? Infinity : Math.tan((maxDeg * Math.PI) / 180) + 1e-9;
     const dirs = cfg.directions ?? ['left', 'right', 'up', 'down'];
     const alignDisplacement = cfg.requireDisplacementAlignment ?? !isFling;
 
@@ -184,7 +183,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     };
   };
 
-  const onDown = (frame: DirectFrame, targetPtrs: number): RecognizerResult<SwipePayload> => {
+  const onDown = (frame: DirectContactFrame, targetPtrs: number): RecognizerResult<SwipePayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary) || frame.active.length > targetPtrs) {
       reset();
       return { state: 'failed' };
@@ -195,7 +194,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     return { state: 'possible' };
   };
 
-  const onMove = (frame: DirectFrame, targetPtrs: number, maxDur: number): RecognizerResult<SwipePayload> => {
+  const onMove = (frame: DirectContactFrame, targetPtrs: number, maxDur: number): RecognizerResult<SwipePayload> => {
     if (!tracking) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     if (frame.timeStamp - startTime > maxDur) {
@@ -213,7 +212,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   };
 
   const onUp = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     targetPtrs: number,
     isFling: boolean,

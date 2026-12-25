@@ -315,7 +315,7 @@ describe('PalmGuard & withPalmGuard', () => {
     const sPalm2F = new GestureSession({
       gestures: withPalmGuard(
         pinch({ minSpanPx: 10, scaleSlop: 0.05, onCancel: () => { pinchCancelled = true; } }),
-        { touchDeferralMs: 0, maxTouchAreaPx: 80 },
+        { touchDeferralMs: 0, maxTouchDiameterPx: 80 },
       ),
     });
     sPalm2F.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
@@ -323,7 +323,7 @@ describe('PalmGuard & withPalmGuard', () => {
     sPalm2F.dispatch(df('move', 20, [pt(0, 0, 20, 1), pt(150, 0, 20, 2)], [pt(150, 0, 20, 2)]));
     expect(sPalm2F.isActive).toBe(true);
     sPalm2F.dispatch(
-      df('move', 30, [pt(0, 0, 30, 1), pt(150, 0, 30, 2, { width: 100, height: 100 })], [pt(150, 0, 30, 2, { width: 100, height: 100 })]),
+      df('move', 30, [pt(0, 0, 30, 1), pt(150, 0, 30, 2, { width: 85, height: 85 })], [pt(150, 0, 30, 2, { width: 85, height: 85 })]),
     );
     expect(sPalm2F.isActive).toBe(false);
     expect(pinchCancelled).toBe(true);

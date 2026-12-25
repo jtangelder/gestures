@@ -1,6 +1,7 @@
 import type {
   ActivationSeed,
   CancelReason,
+  DirectContactFrame,
   GestureEmitState,
   IndirectPinchFrame,
   IndirectScrollFrame,
@@ -101,8 +102,6 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
 
   const holdState = (): RecognizerResult<PinchPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
 
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
-
   const onSemanticZoom = (
     frame: Extract<InputFrame, { kind: 'semantic' }>,
     ctx: RecognizerContext,
@@ -202,7 +201,11 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     };
   };
 
-  const onDirectDown = (frame: DirectFrame): RecognizerResult<PinchPayload> => {
+  const onDirectDown = (frame: DirectContactFrame): RecognizerResult<PinchPayload> => {
+    if (frame.active.length === frame.changed.length && phase === 'active') {
+      reset();
+      return { state: 'cancelled' };
+    }
     if (frame.active.length >= 2) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       const snap = geom.update(frame.active);
@@ -218,7 +221,7 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     return holdState();
   };
 
-  const onDirectMove = (frame: DirectFrame, ctx: RecognizerContext): RecognizerResult<PinchPayload> => {
+  const onDirectMove = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<PinchPayload> => {
     if (frame.active.length < 2) return holdState();
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     const snap = geom.update(frame.active);
@@ -265,8 +268,8 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     };
   };
 
-  const onDirectUpOrCancel = (frame: DirectFrame): RecognizerResult<PinchPayload> => {
-    if (frame.active.length >= 2) {
+  const onDirectUpOrCancel = (frame: DirectContactFrame): RecognizerResult<PinchPayload> => {
+    if (frame.active.length >= 2 && phase !== 'idle') {
       const snap = geom.update(frame.active);
       lastFocalX = snap.centroidX;
       lastFocalY = snap.centroidY;
@@ -337,7 +340,11 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PinchPayload> {
       if (frame.kind === 'semantic') return onSemanticZoom(frame, ctx);
-      if (frame.kind === 'indirect' && frame.modality === 'pinch' && cfg.acceptIndirect !== false) {
+      if (
+        frame.kind === 'indirect' &&
+        frame.modality === 'pinch' &&
+        (cfg.acceptIndirect !== false || (source === 'indirect' && (frame.phase === 'end' || frame.phase === 'cancel')))
+      ) {
         return onIndirectPinch(frame);
       }
       if (frame.kind !== 'direct' || frame.phase === 'hover' || source === 'indirect') return holdState();

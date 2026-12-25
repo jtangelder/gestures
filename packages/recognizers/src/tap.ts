@@ -1,6 +1,7 @@
 import type {
   DeviceKind,
   DirectContact,
+  DirectContactFrame,
   GestureEmitState,
   InputFrame,
   ModifierMask,
@@ -75,12 +76,14 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
   let streamTrusted = true;
   let durTimer: TimerId | undefined;
   let itiTimer: TimerId | undefined;
+  let lastCtx: RecognizerContext | undefined;
   const downByEpoch = new Map<number, readonly [x: number, y: number]>();
 
   const clearTimers = (ctx?: RecognizerContext) => {
-    if (ctx) {
-      if (durTimer !== undefined) ctx.cancelTimer(durTimer);
-      if (itiTimer !== undefined) ctx.cancelTimer(itiTimer);
+    const targetCtx = ctx ?? lastCtx;
+    if (targetCtx) {
+      if (durTimer !== undefined) targetCtx.cancelTimer(durTimer);
+      if (itiTimer !== undefined) targetCtx.cancelTimer(itiTimer);
     }
     durTimer = undefined;
     itiTimer = undefined;
@@ -107,8 +110,6 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
 
   const idleOrPossible = (): RecognizerResult<TapPayload> => ({ state: tapCount > 0 || downActive ? 'possible' : 'idle' });
 
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
-
   const onSemanticTap = (
     frame: Extract<InputFrame, { kind: 'semantic' }>,
     ctx: RecognizerContext,
@@ -134,7 +135,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
   };
 
   const validateNextTapTiming = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     first: DirectContact,
     pos: { readonly x: number; readonly y: number },
     targetPtrs: number,
@@ -156,7 +157,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
   };
 
   const onDown = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     targetPtrs: number,
     maxDur: number,
@@ -200,7 +201,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
   };
 
   const onMove = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     maxDur: number,
     scale: number,
@@ -219,7 +220,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
   };
 
   const onUp = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     targetTaps: number,
     targetPtrs: number,
@@ -300,6 +301,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       cfg = { ...(next as TapOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TapPayload> {
+      lastCtx = ctx;
       const targetTaps = Math.max(1, cfg.taps ?? 1);
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
 
@@ -324,10 +326,12 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       return idleOrPossible();
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<TapPayload> {
+      lastCtx = ctx;
       if (tid === durTimer || tid === itiTimer) return fail(ctx);
-      return { state: 'possible' };
+      return idleOrPossible();
     },
     onCancel(_reason, ctx) {
+      lastCtx = ctx;
       reset(ctx);
     },
     reset: () => reset(),

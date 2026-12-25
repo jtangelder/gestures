@@ -2,6 +2,7 @@ import type {
   CancelReason,
   ContactEpoch,
   DeviceKind,
+  DirectContactFrame,
   GestureEmitState,
   InputFrame,
   KnownDeviceKind,
@@ -65,27 +66,28 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   let trusted = true;
   let hlTimer: TimerId | undefined;
   let holdTimer: TimerId | undefined;
+  let lastCtx: RecognizerContext | undefined;
   const origins = new Map<number, readonly [number, number]>();
   const trackedEpochs = new Set<ContactEpoch>();
 
   const clearTimers = (ctx?: RecognizerContext) => {
-    if (ctx) {
-      if (hlTimer !== undefined) ctx.cancelTimer(hlTimer);
-      if (holdTimer !== undefined) ctx.cancelTimer(holdTimer);
+    const targetCtx = ctx ?? lastCtx;
+    if (targetCtx) {
+      if (hlTimer !== undefined) targetCtx.cancelTimer(hlTimer);
+      if (holdTimer !== undefined) targetCtx.cancelTimer(holdTimer);
     }
     hlTimer = undefined;
     holdTimer = undefined;
   };
 
   const reset = () => {
+    clearTimers();
     active = false;
     highlighted = false;
     held = false;
     startTime = startX = startY = curX = curY = activePtrs = modifiers = 0;
     primaryEpoch = undefined;
     trusted = true;
-    hlTimer = undefined;
-    holdTimer = undefined;
     origins.clear();
     trackedEpochs.clear();
   };
@@ -112,16 +114,17 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
 
   const resolveDelay = (kind: DeviceKind): number => {
     const raw = cfg.delayMs;
-    if (typeof raw === 'number') return raw;
-    if (raw && typeof raw === 'object') return raw[kind as KnownDeviceKind] ?? 400;
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 400;
+    if (raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, kind)) {
+      const value = raw[kind as KnownDeviceKind];
+      if (typeof value === 'number' && Number.isFinite(value)) return value;
+    }
     return 400;
   };
 
   const holdState = (): RecognizerResult<HoldPayload> => ({ state: held ? 'unchanged' : active ? 'possible' : 'idle' });
 
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
-
-  const hasTrackedContactEnded = (frame: DirectFrame): boolean => {
+  const hasTrackedContactEnded = (frame: DirectContactFrame): boolean => {
     if (frame.changed.some((c) => trackedEpochs.has(c.epoch))) return true;
     for (const epoch of trackedEpochs) {
       if (!frame.active.some((c) => c.epoch === epoch)) return true;
@@ -129,7 +132,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     return false;
   };
 
-  const onDown = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number, hlDelay: number): RecognizerResult<HoldPayload> => {
+  const onDown = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number, hlDelay: number): RecognizerResult<HoldPayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
       if (held) return { state: 'unchanged' };
       abort(ctx, 'platform-cancel', false);
@@ -177,7 +180,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     return { state: 'possible' };
   };
 
-  const onMove = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
+  const onMove = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
     if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
     const tracked = frame.active.filter((c) => trackedEpochs.has(c.epoch));
     if (tracked.length < targetPtrs || frame.changed.every((c) => !trackedEpochs.has(c.epoch))) {
@@ -209,7 +212,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     return { state: 'changed', payload: makePayload('held', frame.timeStamp) };
   };
 
-  const onUp = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
+  const onUp = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
     if (!active) {
       if (frame.active.length === 0) return { state: 'failed' };
       return { state: frame.active.length < targetPtrs ? 'possible' : 'idle' };
@@ -227,7 +230,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     return { state: 'failed' };
   };
 
-  const onCancelFrame = (frame: DirectFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
+  const onCancelFrame = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
     if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'failed' };
     if (!hasTrackedContactEnded(frame)) return holdState();
     const wasHeld = held;
@@ -257,6 +260,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       cfg = { ...(next as HoldOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
+      lastCtx = ctx;
       if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const hlDelay = cfg.highlightDelayMs ?? 100;
@@ -268,6 +272,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       return holdState();
     },
     onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
+      lastCtx = ctx;
       if (tid === hlTimer && active && !held) {
         hlTimer = undefined;
         if (cfg.onHighlight) {
@@ -286,6 +291,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       return holdState();
     },
     onCancel(reason, ctx) {
+      lastCtx = ctx;
       abort(ctx, reason, held);
     },
     reset,

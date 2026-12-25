@@ -1,6 +1,7 @@
 import type {
   CancelReason,
   ContactEpoch,
+  DirectContactFrame,
   GestureEmitState,
   InputFrame,
   ModifierMask,
@@ -91,12 +92,10 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     state: stage === 'scaling' ? 'unchanged' : stage === 'idle' ? 'idle' : 'possible',
   });
 
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
-
   const resolveMaxIti = (kind: typeof deviceKind) => cfg.maxIntervalMs ?? pickByDevice(kind, 500, 400, 300);
 
   const onDown = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     maxTapDur: number,
     scaleFactor: number,
@@ -159,7 +158,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   };
 
   const emitScale = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ptY: number,
     sens: number,
     state: 'began' | 'changed',
@@ -189,7 +188,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   };
 
   const onMove = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     scaleFactor: number,
     dragSlop: number,
@@ -228,7 +227,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
   };
 
   const onUp = (
-    frame: DirectFrame,
+    frame: DirectContactFrame,
     ctx: RecognizerContext,
     maxTapDur: number,
     scaleFactor: number,
@@ -273,7 +272,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     return { state: 'ended', payload };
   };
 
-  const onCancelFrame = (frame: DirectFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> => {
+  const onCancelFrame = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> => {
     if (stage === 'idle') return { state: 'idle' };
     if (stage === 'await-tap2' && frame.active.length > 0) return { state: 'possible' };
     if (stage !== 'await-tap2' && trackedEpoch !== undefined && frame.active.some((c) => c.epoch === trackedEpoch)) {

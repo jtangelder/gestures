@@ -1,6 +1,7 @@
 import type {
   ActivationSeed,
   CancelReason,
+  DirectContactFrame,
   GestureEmitState,
   InputFrame,
   ModifierMask,
@@ -92,8 +93,6 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
   };
 
   const holdState = (): RecognizerResult<RotatePayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
-
-  type DirectFrame = Extract<InputFrame, { kind: 'direct' }>;
   type IndirectRotateOrPinchFrame = Extract<InputFrame, { kind: 'indirect'; modality: 'rotate' | 'pinch' }>;
 
   const onSemanticRotate = (
@@ -189,7 +188,11 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     };
   };
 
-  const onDirectDown = (frame: DirectFrame): RecognizerResult<RotatePayload> => {
+  const onDirectDown = (frame: DirectContactFrame): RecognizerResult<RotatePayload> => {
+    if (frame.active.length === frame.changed.length && phase === 'active') {
+      reset();
+      return { state: 'cancelled' };
+    }
     if (frame.active.length >= 2) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       const snap = geom.update(frame.active);
@@ -204,7 +207,7 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     return holdState();
   };
 
-  const onDirectMove = (frame: DirectFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> => {
+  const onDirectMove = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> => {
     if (frame.active.length < 2) return holdState();
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     const snap = geom.update(frame.active);
@@ -246,8 +249,8 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     };
   };
 
-  const onDirectUpOrCancel = (frame: DirectFrame): RecognizerResult<RotatePayload> => {
-    if (frame.active.length >= 2) {
+  const onDirectUpOrCancel = (frame: DirectContactFrame): RecognizerResult<RotatePayload> => {
+    if (frame.active.length >= 2 && phase !== 'idle') {
       const snap = geom.update(frame.active);
       lastFocalX = snap.centroidX;
       lastFocalY = snap.centroidY;
@@ -310,12 +313,14 @@ export function rotate(options: RotateOptions = {}): Recognizer<RotatePayload> {
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<RotatePayload> {
       if (frame.kind === 'semantic') return onSemanticRotate(frame, ctx);
-      if (
-        frame.kind === 'indirect' &&
-        cfg.acceptIndirect !== false &&
-        (frame.modality === 'rotate' || (frame.modality === 'pinch' && frame.deltaRotationRad !== undefined))
-      ) {
-        return onIndirectRotate(frame);
+      if (frame.kind === 'indirect') {
+        const isClosing = source === 'indirect' && (frame.phase === 'end' || frame.phase === 'cancel');
+        const matchesRotate =
+          frame.modality === 'rotate' ||
+          (frame.modality === 'pinch' && (frame.deltaRotationRad !== undefined || isClosing));
+        if (matchesRotate && (cfg.acceptIndirect !== false || isClosing)) {
+          return onIndirectRotate(frame);
+        }
       }
       if (frame.kind !== 'direct' || frame.phase === 'hover' || source === 'indirect') return holdState();
       lastModifiers = frame.modifiers;

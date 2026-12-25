@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   GestureSession,
+  exclusive,
   sequence,
   type DirectContact,
   type IndirectDeltaFrame,
@@ -319,9 +320,10 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     clock.set(0);
     qs.dispatch(df('down', 0, [c(100, 100, 0, 1)]));
     qs.dispatch(df('up', 20, [], [c(100, 100, 20, 1)]));
-    qs.dispatch(df('down', 50, [c(100, 100, 50, 2)]));
-    qs.dispatch(df('move', 66, [c(100, -10000, 66, 2)]));
-    qs.dispatch(df('move', 82, [c(100, 10000, 82, 2)]));
+    qs.dispatch(df('down', 70, [c(100, 100, 70, 2)]));
+    qs.dispatch(df('move', 86, [c(100, -10000, 86, 2)]));
+    qs.dispatch(df('move', 102, [c(100, 10000, 102, 2)]));
+    expect(qsScales).toHaveLength(2);
     for (const s of qsScales) {
       expect(Number.isFinite(s.scale) && s.scale > 0).toBe(true);
       expect(Number.isFinite(s.deltaScale) && s.deltaScale > 0).toBe(true);
@@ -353,5 +355,185 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     ed.dispatch(df('move', 32, [c(60, 100, 32, 1)]));
     expect(edgeBegan).toBe(false);
     ed.dispose();
+  });
+
+  it('closes active indirect gestures when acceptWheel/acceptIndirect/acceptDelta is toggled false mid-gesture (R15) and when indirect pinch end omits deltaRotationRad (R16)', () => {
+    // 1. pan with acceptWheel toggled false mid-wheel must still process wheel end and not wedge direct pan
+    let panEnded = 0;
+    let panDirectBegan = 0;
+    const sp = new GestureSession({
+      gestures: pan({
+        id: 'p',
+        acceptWheel: true,
+        onEnd: () => { panEnded++; },
+        onStart: (p) => { if (p.modality === 'direct') panDirectBegan++; },
+      }),
+    });
+    const wStart: IndirectScrollFrame = { kind: 'indirect', modality: 'scroll', phase: 'start', x: 10, y: 10, deltaX: 20, deltaY: 0, isMomentum: false, modifiers: 0, timeStamp: 0, isTrusted: true };
+    sp.dispatch(wStart);
+    sp.updateOptions({ gestures: pan({ id: 'p', acceptWheel: false, onEnd: () => { panEnded++; }, onStart: (p) => { if (p.modality === 'direct') panDirectBegan++; } }) });
+    sp.dispatch({ ...wStart, phase: 'end', deltaX: 0, deltaY: 0, timeStamp: 20 });
+    expect(panEnded).toBe(1);
+    expect(sp.isActive).toBe(false);
+    sp.dispatch(df('down', 40, [c(0, 0, 40, 1)]));
+    sp.dispatch(df('move', 56, [c(40, 0, 56, 1)]));
+    expect(panDirectBegan).toBe(1);
+    sp.dispose();
+
+    // 2. rotate with indirect pinch end omitting optional deltaRotationRad must end cleanly
+    let rotEnded = 0;
+    const sr = new GestureSession({
+      gestures: rotate({ onEnd: () => { rotEnded++; } }),
+    });
+    sr.dispatch({ kind: 'indirect', modality: 'pinch', phase: 'start', x: 50, y: 50, scale: 1, deltaScale: 1, deltaRotationRad: 0.4, isDiscrete: false, modifiers: 0, timeStamp: 0, isTrusted: true });
+    expect(sr.isActive).toBe(true);
+    sr.dispatch({ kind: 'indirect', modality: 'pinch', phase: 'end', x: 50, y: 50, scale: 1, deltaScale: 1, isDiscrete: false, modifiers: 0, timeStamp: 20, isTrusted: true });
+    expect(rotEnded).toBe(1);
+    expect(sr.isActive).toBe(false);
+    sr.dispose();
+
+    // 3. pinch with acceptIndirect toggled false mid-pinch still ends cleanly
+    let pinchEnded = 0;
+    const spi = new GestureSession({
+      gestures: pinch({ id: 'z', acceptIndirect: true, onEnd: () => { pinchEnded++; } }),
+    });
+    spi.dispatch({ kind: 'indirect', modality: 'pinch', phase: 'start', x: 50, y: 50, scale: 1.2, deltaScale: 1.2, isDiscrete: false, modifiers: 0, timeStamp: 0, isTrusted: true });
+    expect(spi.isActive).toBe(true);
+    spi.updateOptions({ gestures: pinch({ id: 'z', acceptIndirect: false, onEnd: () => { pinchEnded++; } }) });
+    spi.dispatch({ kind: 'indirect', modality: 'pinch', phase: 'end', x: 50, y: 50, scale: 1.2, deltaScale: 1, isDiscrete: false, modifiers: 0, timeStamp: 20, isTrusted: true });
+    expect(pinchEnded).toBe(1);
+    expect(spi.isActive).toBe(false);
+    spi.dispose();
+  });
+
+  it('guards idle onDirectUpOrCancel in pinch/rotate/transform (R17), allowRotate:false & invalid deltaScale in transform (R18), swipe 45deg hook, hold prototype delayMs, and stale down cancels', () => {
+    // 1. Idle pinch/rotate/transform receiving an up frame with >= minPtrs must stay 'idle' (never enter 'possible')
+    let tapFired = false;
+    const s1 = new GestureSession({
+      gestures: exclusive(
+        pinch({ id: 'z', enabled: false }),
+        rotate({ id: 'r', enabled: false }),
+        transform({ id: 't', enabled: false }),
+        tap({ id: 'tp', pointers: 1, onRecognize: () => { tapFired = true; } }),
+      ),
+    });
+    s1.dispatch(df('down', 0, [c(0, 0, 0, 1), c(50, 0, 0, 2), c(100, 0, 0, 3)]));
+    s1.updateOptions({
+      gestures: exclusive(
+        pinch({ id: 'z', enabled: true }),
+        rotate({ id: 'r', enabled: true }),
+        transform({ id: 't', enabled: true }),
+        tap({ id: 'tp', pointers: 1, onRecognize: () => { tapFired = true; } }),
+      ),
+    });
+    // 3->2 up while pinch/rotate/transform are idle must NOT transition them into 'possible'
+    s1.dispatch(df('up', 10, [c(0, 0, 10, 1), c(50, 0, 10, 2)], [c(100, 0, 10, 3)]));
+    // Single-finger tap on next stroke must commit immediately without being blocked by stale 'possible' pinch/rotate/transform
+    s1.dispatch(df('up', 12, [], [c(0, 0, 12, 1), c(50, 0, 12, 2)]));
+    s1.dispatch(df('down', 30, [c(10, 10, 30, 4)]));
+    s1.dispatch(df('up', 40, [], [c(10, 10, 40, 4)]));
+    expect(tapFired).toBe(true);
+    // Direct unit check on idle up frame returning 'idle' (not 'possible')
+    const dummyCtx = {
+      surfaceId: 's' as never,
+      metrics: { width: 300, height: 300, dpr: 1, visualScale: 1, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const, reducedMotion: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } },
+      scheduleTimer: () => 0 as never,
+      cancelTimer: () => {},
+      yieldBoundary: () => false,
+      requestCapture: () => {},
+      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: -dx, blockAdvance: -dy, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const }),
+      emit: () => {},
+    };
+    const up3to2 = df('up', 10, [c(0, 0, 10, 1), c(50, 0, 10, 2)], [c(100, 0, 10, 3)]);
+    expect(pinch().onFrame(up3to2, dummyCtx).state).toBe('idle');
+    expect(rotate().onFrame(up3to2, dummyCtx).state).toBe('idle');
+    expect(transform().onFrame(up3to2, dummyCtx).state).toBe('idle');
+    s1.dispose();
+
+    // 2. transform({ allowRotate: false }) must NOT steal exclusive sibling rotate() on indirect rotate or emit on semantic rotate / invalid deltaScale
+    let transformHits = 0;
+    let rotHits = 0;
+    const s2 = new GestureSession({
+      gestures: exclusive(
+        transform({ allowRotate: false, onChange: () => { transformHits++; } }),
+        rotate({ onChange: () => { rotHits++; } }),
+      ),
+    });
+    s2.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'start', x: 50, y: 50, deltaRotationRad: 0.5, modifiers: 0, timeStamp: 0, isTrusted: true });
+    expect(transformHits).toBe(0);
+    expect(rotHits).toBe(1);
+    s2.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'end', x: 50, y: 50, deltaRotationRad: 0, modifiers: 0, timeStamp: 20, isTrusted: true });
+    s2.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.5, timeStamp: 30, isTrusted: true });
+    expect(transformHits).toBe(0);
+    s2.dispatch({ kind: 'indirect', modality: 'pinch', phase: 'start', x: 50, y: 50, deltaScale: -1, modifiers: 0, timeStamp: 40, isTrusted: true });
+    expect(transformHits).toBe(0);
+    s2.dispose();
+
+    // 3. swipe({ maxAngleDeg: 45 }) still rejects sharp 80-deg orthogonal end-hook velocity
+    let swiped = false;
+    const s3 = new GestureSession({
+      gestures: swipe({ maxAngleDeg: 45, minDistancePx: 20, minVelocityPxPerSec: 100, onRecognize: () => { swiped = true; } }),
+    });
+    s3.dispatch(df('down', 0, [c(0, 0, 0, 1)]));
+    s3.dispatch(df('move', 20, [c(100, 0, 20, 1)]));
+    s3.dispatch(df('move', 36, [c(106, 60, 36, 1)]));
+    s3.dispatch(df('up', 40, [], [c(106, 60, 40, 1)]));
+    expect(swiped).toBe(false);
+    s3.dispose();
+
+    // 4. hold delayMs record ignores Object.prototype keys like 'toString' for custom DeviceKind
+    const clock = createManualClock(0);
+    let held = false;
+    const s4 = new GestureSession({
+      clock,
+      gestures: hold({ delayMs: { mouse: 100, touch: 400 }, onStart: () => { held = true; } }),
+    });
+    s4.dispatch(df('down', 0, [c(10, 10, 0, 1, 'toString' as DirectContact['deviceKind'])]));
+    clock.advance(410);
+    expect(held).toBe(true);
+    s4.dispose();
+
+    // 5. Active pan cancels cleanly on stale fresh down (active.length === changed.length)
+    let panCancelled = false;
+    const s5 = new GestureSession({
+      gestures: pan({ slopPx: 4, onCancel: () => { panCancelled = true; } }),
+    });
+    s5.dispatch(df('down', 0, [c(0, 0, 0, 1)]));
+    s5.dispatch(df('move', 16, [c(30, 0, 16, 1)]));
+    expect(s5.isActive).toBe(true);
+    // Dropped up; brand-new down arrives with epoch 2 only
+    s5.dispatch(df('down', 32, [c(100, 100, 32, 2)]));
+    expect(panCancelled).toBe(true);
+    s5.dispose();
+  });
+
+  it('preserves shared penActive across sibling leaf cancel in withPalmGuard(combinator) (R4)', () => {
+    const clock = createManualClock(0);
+    let successorSawContacts = -1;
+    const succPan = pan({ id: 'succ', slopPx: 0 });
+    const origActivate = succPan.onActivate;
+    succPan.onActivate = (seed, ctx) => {
+      successorSawContacts = seed.activeContacts.length;
+      origActivate?.(seed, ctx);
+    };
+    const tree = withPalmGuard(
+      exclusive(
+        sequence(pan({ id: 'lead', slopPx: 4 }), succPan),
+        hold({ id: 'h', delayMs: 500 }),
+      ),
+      { touchDeferralMs: 0, allowMultiTouchDuringCooldown: true },
+    );
+    const s = new GestureSession({ clock, gestures: tree });
+    // Pen down + move wins lead pan -> GestureSession cancels sibling hold via onCancel('arbitration-denied').
+    // Sibling cancel must NOT clear sharedPen.penActive while the pen is still pressed!
+    s.dispatch(df('down', 0, [c(0, 0, 0, 1, 'pen')]));
+    // 2 touch fingers resting alongside active pen when lead pan begins and activates succPan
+    const penMoved = c(25, 0, 16, 1, 'pen');
+    const t1 = c(100, 100, 16, 2, 'touch');
+    const t2 = c(140, 100, 16, 3, 'touch');
+    s.dispatch(df('move', 16, [penMoved, t1, t2], [penMoved]));
+    // With penActive still true, both resting touches are rejected as palms, so succPan only sees the 1 pen contact
+    expect(successorSawContacts).toBe(1);
+    s.dispose();
   });
 });

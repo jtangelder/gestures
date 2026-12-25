@@ -333,6 +333,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           modality: 'semantic',
           timeStamp: frame.timeStamp,
           isTrusted: frame.isTrusted,
+          v: ZERO_VEL,
           boundary: frame.boundary,
         }),
       };
@@ -354,10 +355,13 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           modality: 'semantic',
           timeStamp: frame.timeStamp,
           isTrusted: frame.isTrusted,
+          v: ZERO_VEL,
+          boundary: undefined,
         }),
       };
     }
     if (frame.action === 'rotate') {
+      if (cfg.allowRotate === false) return holdState();
       const fx = frame.x ?? defaultFX;
       const fy = frame.y ?? defaultFY;
       const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, originX, originY);
@@ -374,6 +378,8 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
           modality: 'semantic',
           timeStamp: frame.timeStamp,
           isTrusted: frame.isTrusted,
+          v: ZERO_VEL,
+          boundary: undefined,
         }),
       };
     }
@@ -418,10 +424,13 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     ctx: RecognizerContext,
     first: boolean,
   ): RecognizerResult<TransformPayload> {
-    const dScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
-    const dRot = frame.deltaRotationRad ?? 0;
+    const rawScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
+    const dScale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+    const rawRot = frame.deltaRotationRad ?? 0;
+    const dRot = cfg.allowRotate === false || !Number.isFinite(rawRot) ? 0 : rawRot;
     streamTrusted = streamTrusted && frame.isTrusted;
     if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
+      if (frame.modality === 'rotate' && cfg.allowRotate === false) return holdState();
       indirectPossible = true;
       activeIndirectModality = 'pinch-rotate';
       return { state: 'possible' };
@@ -445,6 +454,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         modality: 'indirect',
         timeStamp: frame.timeStamp,
         isTrusted: streamTrusted,
+        v: ZERO_VEL,
       }),
     };
   }
@@ -510,16 +520,21 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   }
 
   function onIndirect(frame: IndirectManipulationFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
-    const isPinchRotate = (frame.modality === 'pinch' || frame.modality === 'rotate') && cfg.acceptIndirect !== false;
+    const isClosing = frame.phase === 'cancel' || frame.phase === 'end';
+    const ownsPinchRotate = activeIndirectModality === 'pinch-rotate' && (activeMode === 'indirect' || indirectPossible);
+    const ownsScroll = activeIndirectModality === 'scroll' && activeMode === 'indirect';
+    const isPinchRotate =
+      (frame.modality === 'pinch' || (frame.modality === 'rotate' && (cfg.allowRotate !== false || (isClosing && ownsPinchRotate)))) &&
+      (cfg.acceptIndirect !== false || (isClosing && ownsPinchRotate));
     const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
-    const isScroll = frame.modality === 'scroll' && wheelAllowed;
+    const isScroll = frame.modality === 'scroll' && (wheelAllowed || (isClosing && ownsScroll));
     if (!isPinchRotate && !isScroll) return holdState();
     if (activeMode === 'direct' || (activeMode === 'none' && geomSeeded)) return holdState();
     const group: 'scroll' | 'pinch-rotate' = isScroll ? 'scroll' : 'pinch-rotate';
     if (activeIndirectModality !== 'none' && activeIndirectModality !== group) return holdState();
     lastModifiers = frame.modifiers;
 
-    if (frame.phase === 'cancel' || frame.phase === 'end') return onIndirectEndOrCancel(frame);
+    if (isClosing) return onIndirectEndOrCancel(frame);
     const first = activeMode === 'none';
     if (frame.modality === 'pinch' || frame.modality === 'rotate') return onIndirectPinchRotate(frame, ctx, first);
     if (frame.modality === 'scroll') return onIndirectScroll(frame, first);
@@ -555,8 +570,14 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       resetGesture();
       return { state: 'failed' };
     }
+    if (frame.active.length === frame.changed.length) {
+      if (activeMode === 'direct') {
+        resetGesture();
+        return { state: 'cancelled' };
+      }
+      resetGesture();
+    }
     lastModifiers = frame.modifiers;
-    if (activeMode === 'none' && frame.active.length === frame.changed.length) resetGesture();
     if (frame.active.length < minPtrs) return holdState();
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     deviceKind = frame.active[0]?.deviceKind ?? 'touch';
@@ -628,7 +649,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
   }
 
   function onDirectUpOrCancel(frame: DirectContactFrame, minPtrs: number): RecognizerResult<TransformPayload> {
-    if (frame.active.length >= minPtrs) {
+    if (frame.active.length >= minPtrs && (activeMode === 'direct' || geomSeeded)) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       const snap = geom.update(frame.active);
       if (activeMode === 'none') startSpan = snap.span;
