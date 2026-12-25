@@ -626,8 +626,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const frameTrusted = frame.isTrusted && (!isDirect || allTrusted(frame.active) && allTrusted(frame.changed));
       this.#lastTrusted = frameTrusted;
       if (isSemantic && frame.action === "cancel") {
+        const hadActive = this.#hasLive();
         this.#stopAll("platform-cancel");
-        return true;
+        return hadActive;
       }
       if (isDirect && phase !== "hover") {
         this.#activeContacts = frame.active;
@@ -6184,20 +6185,30 @@ a { color: var(--accent); text-underline-offset: 3px; }
             nextInner = innerCfg;
             if (nextExtMotion) {
               if (nextExtMotion !== motion) {
-                if (sharedOpts) motion.dispose();
+                const prevMotion = motion;
+                const wasOwned = sharedOpts !== void 0;
+                if (wasOwned) prevMotion.dispose();
+                else if (activeLeaves.size > 0) prevMotion.release();
                 motion = nextExtMotion;
                 sharedOpts = void 0;
                 explicitRm = motion[MOTION_INTERNAL_TAG].hasExplicitReducedMotion();
                 if (!explicitRm && syncedRm !== void 0) {
                   motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
                 }
+                if (activeLeaves.size > 0) motion.grab();
               }
             } else if (nextPhys && nextPhys !== sharedOpts) {
               const wasOwned = sharedOpts !== void 0;
+              const prevMotion = motion;
               sharedOpts = nextPhys;
               explicitRm = nextPhys.reducedMotion !== void 0;
-              if (wasOwned) motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
-              else motion = createMotion(nextPhys);
+              if (wasOwned) {
+                motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
+              } else {
+                if (activeLeaves.size > 0) prevMotion.release();
+                motion = createMotion(nextPhys);
+                if (activeLeaves.size > 0) motion.grab();
+              }
               if (!explicitRm && syncedRm !== void 0) {
                 motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
               }

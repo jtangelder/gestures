@@ -834,8 +834,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const frameTrusted = frame.isTrusted && (!isDirect || allTrusted(frame.active) && allTrusted(frame.changed));
       this.#lastTrusted = frameTrusted;
       if (isSemantic && frame.action === "cancel") {
+        const hadActive = this.#hasLive();
         this.#stopAll("platform-cancel");
-        return true;
+        return hadActive;
       }
       if (isDirect && phase !== "hover") {
         this.#activeContacts = frame.active;
@@ -6590,6 +6591,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (!geomSeeded) {
         geomSeeded = true;
         startSpan = snap.span;
+        deviceKind = p0?.deviceKind ?? "touch";
         return { state: "possible" };
       }
       const minSpan = cfg.minSpanPx ?? 16;
