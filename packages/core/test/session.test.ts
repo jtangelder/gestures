@@ -2323,5 +2323,55 @@ describe('Algebra & GestureSession', () => {
     expect(endedResets).toBe(1);
     session.dispose();
   });
+
+  it('keeps a sequence() successor unlocked when a simultaneous peer timer expires during the inter-stroke gap', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    const dbl = makeStubRecognizer('dbl', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'up') {
+          ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const single = makeStubRecognizer('single', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'tap' };
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+    });
+    const drag = makeStubRecognizer('drag', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'go' };
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: simultaneous(dbl, sequence(single, drag)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    // Stroke 1: single ends (unlocks drag) while dbl schedules a 300ms inter-tap timer
+    const d1 = makeDownFrame(0, 10, 10, 1);
+    session.dispatch(d1);
+    session.dispatch({ ...d1, phase: 'up', active: [], timeStamp: 16 });
+    expect(events).toEqual(['single:ended']);
+
+    // Inter-stroke gap: dbl's timer expires and fails before Stroke 2 starts
+    clock.advance(300);
+
+    // Stroke 2: drag must still be unlocked and recognize
+    const d2 = makeDownFrame(350, 10, 10, 2);
+    session.dispatch(d2);
+    session.dispatch({ ...d2, phase: 'move', timeStamp: 366 });
+    expect(events).toEqual(['single:ended', 'drag:began']);
+    session.dispose();
+  });
 });
+
 

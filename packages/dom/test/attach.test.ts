@@ -677,4 +677,60 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     handle.dispose();
     el.remove();
   });
+
+  it('does not drift a denied parent transform() camera pose while dragging a nested child surface', async () => {
+    const { attachSurface } = await import('../src/index.js');
+    const { transform } = await import('@gestures/recognizers');
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    let lastParentX = 0;
+    const parentHandle = attachSurface(parent, {
+      gestures: [
+        transform({
+          slopPx: 4,
+          onChange: (e) => {
+            lastParentX = e.x;
+          },
+        }),
+      ],
+    });
+    const childHandle = attachSurface(child, {
+      gestures: [pan({ axis: 'both', slopPx: 4 })],
+    });
+
+    // Drag child 100px horizontally across multiple moves
+    const mk = (type: string, x: number, t: number, buttons = 1) => {
+      const ev = new PointerEvent(type, {
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+        buttons,
+        button: 0,
+        clientX: x,
+        clientY: 10,
+        bubbles: true,
+      });
+      Object.defineProperty(ev, 'timeStamp', { value: t });
+      return ev;
+    };
+    child.dispatchEvent(mk('pointerdown', 0, 10));
+    for (let i = 1; i <= 5; i++) {
+      document.dispatchEvent(mk('pointermove', i * 20, 10 + i * 16));
+    }
+    document.dispatchEvent(mk('pointerup', 100, 110, 0));
+
+    // Now drag parent directly by +20px: camera x must start from 0, not accumulated child drift
+    parent.dispatchEvent(mk('pointerdown', 0, 200));
+    document.dispatchEvent(mk('pointermove', 20, 216));
+    document.dispatchEvent(mk('pointerup', 20, 232, 0));
+    expect(lastParentX).toBeCloseTo(20, 0);
+
+    childHandle.dispose();
+    parentHandle.dispose();
+    parent.remove();
+  });
 });
+

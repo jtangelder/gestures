@@ -213,6 +213,7 @@ function gesturable(node: HTMLElement) {
     install: 'pnpm add -D @gestures/devtools',
     code: `// 1. In the browser: capture normalized zero-PII JSONL
 import type { InputFrame } from '@gestures/core';
+import { attachSurface } from '@gestures/dom';
 import { serializeTrace } from '@gestures/devtools/trace';
 const frames: InputFrame[] = [];
 attachSurface(el, { onFrame: (f) => frames.push(f), gestures });

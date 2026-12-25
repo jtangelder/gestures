@@ -115,6 +115,18 @@ export function coordinatorPlugin(): AttachPlugin {
           reanchorEpoch = null;
           outbound = { ...frame, phase: 'down', changed: frame.active, coalesced: frame.active };
         }
+        if (
+          outbound.kind === 'direct' &&
+          (outbound.phase === 'move' || outbound.phase === 'chord') &&
+          !direct.hasActiveDirect() &&
+          activeEpochs.size > 0
+        ) {
+          for (const ep of activeEpochs) {
+            if (!coordinator.canClaim(ep, surfaceId, { minContacts: frame.active.length })) {
+              return false;
+            }
+          }
+        }
       }
       const committed = nextDispatch(outbound);
       if (isDirectContact && (frame.phase === 'up' || frame.phase === 'cancel')) {

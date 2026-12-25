@@ -620,6 +620,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     const p0 = frame.active[0];
     feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
     if (!geomSeeded) {
+      if (frame.active.length < 2) return holdState();
       geomSeeded = true;
       startSpan = snap.span;
       deviceKind = p0?.deviceKind ?? 'touch';

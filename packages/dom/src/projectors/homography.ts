@@ -110,12 +110,15 @@ function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number
   const ch = child as HTMLElement;
   const anc = ancestor as HTMLElement;
   if (ch.offsetParent === anc) {
-    return [(ch.offsetLeft || 0) - (anc.scrollLeft || 0), (ch.offsetTop || 0) - (anc.scrollTop || 0)];
+    return [
+      (ch.offsetLeft || 0) + (anc.clientLeft || 0) - (anc.scrollLeft || 0),
+      (ch.offsetTop || 0) + (anc.clientTop || 0) - (anc.scrollTop || 0),
+    ];
   }
   if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
     return [
-      (ch.offsetLeft || 0) - (anc.offsetLeft || 0) - (anc.clientLeft || 0) - (anc.scrollLeft || 0),
-      (ch.offsetTop || 0) - (anc.offsetTop || 0) - (anc.clientTop || 0) - (anc.scrollTop || 0),
+      (ch.offsetLeft || 0) - (anc.offsetLeft || 0) - (anc.scrollLeft || 0),
+      (ch.offsetTop || 0) - (anc.offsetTop || 0) - (anc.scrollTop || 0),
     ];
   }
   let x = 0;
@@ -126,7 +129,9 @@ function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number
     y += cur.offsetTop || 0;
     const op = cur.offsetParent as HTMLElement | null;
     if (!op) break;
-    if (op === anc) return [x - (anc.scrollLeft || 0), y - (anc.scrollTop || 0)];
+    if (op === anc) {
+      return [x + (anc.clientLeft || 0) - (anc.scrollLeft || 0), y + (anc.clientTop || 0) - (anc.scrollTop || 0)];
+    }
     x += op.clientLeft || 0;
     y += op.clientTop || 0;
     cur = op;

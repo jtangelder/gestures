@@ -344,7 +344,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const wb = await boxOf(page.locator('#inbox-wrap'));
     const cdp = await context.newCDPSession(page);
     const x = Math.round(wb.x + 30);
-    const touchDrag = async (fromY: number, toY: number) => {
+    const touchDrag = async (fromY: number, toY: number, settleMs = 500) => {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: fromY, id: 1 }] });
       const steps = 12;
       for (let i = 1; i <= steps; i++) {
@@ -354,11 +354,11 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
         });
       }
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-      await page.waitForTimeout(500);
+      if (settleMs > 0) await page.waitForTimeout(settleMs);
     };
 
     // Pull down from the top: refresh fires
-    await touchDrag(Math.round(wb.y + 60), Math.round(wb.y + 260));
+    await touchDrag(Math.round(wb.y + 60), Math.round(wb.y + 260), 0);
     const s1 = await getDemoState<{ refreshes: number }>(page);
     expect(s1.refreshes).toBe(1);
     // While loading the spinner is shown; afterwards a new message is prepended and the list retracts.

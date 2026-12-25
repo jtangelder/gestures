@@ -655,17 +655,14 @@ export class GestureSession {
         this.#hasUnlockedSuccessor = false;
         if (!suppressPolicyNotify) this.#syncPolicy(true);
       }
+      this.#pendingStepUnlock = false;
     }
-    this.#pendingStepUnlock = false;
     this.#deferredQueues = [];
     this.#pendingCaptures = [];
   }
 
   #relockIdleSequences(): void {
-    if (this.#pendingStepUnlock) {
-      this.#pendingStepUnlock = false;
-      return;
-    }
+    if (this.#pendingStepUnlock) return;
     const preds = this.#sequencePredecessors;
     const busyTimers = new Set(this.#activeTimers.values());
     const seen = new Set<number>();
@@ -811,6 +808,7 @@ export class GestureSession {
   ): void {
     const generation = this.#generation;
     this.#frameCommitted = true;
+    this.#pendingStepUnlock = false;
     this.#states[slot] = state;
     if (state === 'ended') {
       this.#clearTimers(slot);

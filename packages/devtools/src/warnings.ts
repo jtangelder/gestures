@@ -49,6 +49,7 @@ const REPLACED_INLINE_TAGS = new Set([
   'svg',
 ]);
 const IGNORED_TABLE_DISPLAYS = new Set([
+  'contents',
   'table-row',
   'table-column',
   'table-row-group',

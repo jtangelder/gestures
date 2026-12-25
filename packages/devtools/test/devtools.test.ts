@@ -648,4 +648,18 @@ describe('@gestures/devtools', () => {
     ]);
     expect(anomalies.some((a) => a.code === 'TOUCH_BOUNCE_RAPID_TAP')).toBe(true);
   });
+
+  it('auditSurface flags TOUCH_ACTION_IGNORED_DISPLAY for display: contents elements', () => {
+    const el = document.createElement('div');
+    el.style.display = 'contents';
+    el.style.touchAction = 'none';
+    document.body.appendChild(el);
+    try {
+      const warnings = auditSurface(el);
+      expect(warnings.some((w) => w.code === 'TOUCH_ACTION_IGNORED_DISPLAY')).toBe(true);
+    } finally {
+      el.remove();
+    }
+  });
 });
+
