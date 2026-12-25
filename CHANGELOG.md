@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- **`@gestures/devtools`**: Fast-pathed clean JSONL trace lines past `JSON.parse`'s prototype-pollution reviver (`-85%` `parseTrace` latency, `-75%` `parseDomTrace` latency) while preserving strict key stripping for `__proto__`, `constructor`, `prototype`, and Unicode escapes.
+- **`@gestures/dom`**: Added ref-counted per-Document/per-Window shared hubs for `viewportMetricsPlugin`, `observeReducedMotion`, `observeDevicePixelRatio`, and `ResizeObserver`; merged `writingMode` + `direction` style reads and skipped typography re-reads on `scrollend`; made capture click suppression and page-visibility cancel listeners lazy; eliminated per-event `Set`/array allocations in `DocumentDispatcher.isBlocked()` and `coordinatorPlugin.pruneStaleEpochs()` (`-98.4%` global listeners, `-99.0%` `matchMedia` calls, `-99.5%` `ResizeObserver`s, `-66.7%` `scrollend` layout/style reads, `-19.6%` 100-surface mount+scrollend+dispose latency, `-1.85 MB` alloc, and `-49 B` brotli in `@gestures/dom` full).
+- **`@gestures/physics`**: Cached dynamic `bounds()` resolution across axes in `MotionController.move()` (`4× → 1×` on pans, `4× → 2×` on scale changes; `-29%` dynamic-bounds move latency and `-23 B` brotli in `@gestures/physics/motion`).
+- **`@gestures/core`**: Inlined the re-entrant dispatch guard via `#exitDispatch()` in `GestureSession.dispatch()` to eliminate per-frame closure allocations (`-17.4%` 1F pan move, `-35.8%` 20-layer DAG dispatch, `-194 B/op` heap alloc).
+- **`@gestures/react`**: Bounded `shallowEqual` recursion depth (`MAX_SHALLOW_EQUAL_DEPTH = 4`) and rejected non-plain objects so DOM elements, class instances, and cyclic config objects never stack-overflow or falsely compare equal.
+- **Tooling**: Added reproducible multi-trial benchmark, deterministic counter, and brotli size harness (`pnpm run bench`).
+
 ### Fixed
 
 - **`@gestures/react`**: Preserved simultaneous combinator trees across `useGesture` option updates; exposed `.config`/`onCancel` on wheel and move recognizers; keyed multi-element `bind()` maps by DOM `Element` identity so keyed list reorders retain offsets and active drags; reconciled dynamic `target`, `hover`, and `scroll` bindings cleanly; eliminated `<GestureSurface>` `handleRef` re-render loops and inline-ref teardown churn while preserving React 19 ref cleanup functions.
