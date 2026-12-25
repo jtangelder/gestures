@@ -645,7 +645,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function isSameTopologyPlan(current, nextPlan) {
     return nextPlan.leaves.length === current.leaves.length && sameAdjacency(current.simultaneousWith, nextPlan.simultaneousWith) && sameAdjacency(current.blockedBy, nextPlan.blockedBy) && sameAdjacency(current.sequencePredecessors, nextPlan.sequencePredecessors) && current.leaves.every((existing, i) => {
       const incoming = nextPlan.leaves[i];
-      const matchesIdentity = existing.id === incoming.id || !existing.explicitId && !incoming.explicitId && existing.kind === incoming.kind;
+      const matchesIdentity = existing.kind === incoming.kind && (existing.id === incoming.id || !existing.explicitId && !incoming.explicitId);
       const supportsInPlaceUpdate = existing === incoming || Boolean(existing.updateOptions && incoming.config);
       return matchesIdentity && supportsInPlaceUpdate;
     });
@@ -693,6 +693,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #pendingDispose = false;
     #semanticDispatch = false;
     #frameCommitted = false;
+    #committingBeganSlot = -1;
     /** Incremented whenever the recognizer list is replaced or the session stops/disposes to invalidate stale callbacks. */
     #generation = 0;
     /** Incremented on every gesture-tree updateOptions() call to abort stale outer calls after re-entrant updates. */
@@ -737,16 +738,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return this.#leaves.find((leaf) => leaf.id === id);
     }
     updateMetrics(patch) {
+      if (this.#isStopped()) return;
+      const generation = this.#generation;
       const prevWritingMode = this.#metrics.writingMode;
       this.#metrics = { ...this.#metrics, ...patch };
       let notified = false;
       for (const leaf of this.#leaves) {
+        if (this.#isStopped() || this.#generation !== generation) return;
         if (leaf.onMetricsChange) {
           leaf.onMetricsChange(this.#metrics);
           notified = true;
         }
       }
-      if (notified && this.#metrics.writingMode !== prevWritingMode) {
+      if (notified && !this.#isStopped() && this.#generation === generation && this.#metrics.writingMode !== prevWritingMode) {
         this.#syncPolicy(true);
       }
     }
@@ -824,13 +828,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       const contactCount = isDirect ? frame.active.length : 1;
       const freshDirect = isDirect && phase === "down" && contactCount === frame.changed.length;
-      if (freshDirect || phase === "start" && this.#activeContacts.length === 0) {
+      const isIndirectStart = !isDirect && phase === "start";
+      if (freshDirect || isIndirectStart && this.#activeContacts.length === 0) {
         this.#strokeEpoch++;
         this.#pendingStepUnlock = false;
       }
-      const resetAllDone = (!phase || freshDirect || phase === "start") && !this.#hasLive();
-      if (resetAllDone || isDirect && phase === "down") {
-        this.#resetEligibleDoneSlots(resetAllDone, contactCount);
+      const resetAllDone = (!phase || freshDirect || isIndirectStart) && !this.#hasLive();
+      const resetUnblockedDone = freshDirect || isIndirectStart;
+      if (resetAllDone || resetUnblockedDone || isDirect && phase === "down") {
+        this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount);
       }
       const generation = this.#generation;
       const unlockedBefore = this.#hasSequence ? this.#unlocked.slice() : this.#unlocked;
@@ -882,8 +888,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#exitDispatch();
       }
     }
-    cancelAll(reason) {
-      this.#stopAll(reason);
+    cancelAll(reason, options) {
+      this.#stopAll(reason, false, options?.suppressUncommittedBegan ? this.#committingBeganSlot : -1);
     }
     dispose() {
       if (this.#dispatchDepth === 0) {
@@ -924,7 +930,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#exitDispatch();
       }
     }
-    #stopAll(reason, finalizeDispose) {
+    #stopAll(reason, finalizeDispose, suppressSlot = -1) {
       if (this.#disposed || !finalizeDispose && this.#pendingDispose) return;
       const generation = ++this.#generation;
       if (finalizeDispose) this.#disposed = true;
@@ -932,7 +938,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         for (let slot = 0; slot < this.#leaves.length; slot++) {
           if (this.#generation !== generation) return;
           if (isPendingOrLive(this.#states[slot])) {
-            this.#cancelSlot(slot, reason);
+            this.#cancelSlot(slot, reason, slot === suppressSlot);
             if (this.#generation !== generation) return;
           }
           if (finalizeDispose) {
@@ -947,6 +953,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#clearTimers();
           this.#activeContacts = [];
           if (finalizeDispose) {
+            this.#leaves = [];
+            this.#contexts = [];
+            this.#deferredQueues = [];
             this.#states = [];
             this.#callbacks = {};
             if (this.#ownsClock) this.#clock.dispose();
@@ -1076,15 +1085,23 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#pendingStepUnlock = false;
       this.#deferredQueues = [];
     }
-    #resetEligibleDoneSlots(resetAllDone, contactCount) {
+    #hasLiveSequenceSuccessor(slot) {
+      if (!this.#hasSequence) return false;
+      for (let i = 0; i < this.#leaves.length; i++) {
+        if (isLive(this.#states[i]) && hasSequenceAncestor(this.#sequencePredecessors, i, slot)) return true;
+      }
+      return false;
+    }
+    #resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount) {
       for (let slot = 0; slot < this.#leaves.length; slot++) {
         if (!isDone(this.#states[slot])) {
           if (resetAllDone && this.#states[slot] === "idle") this.#untrusted[slot] = false;
           continue;
         }
         const minContacts = this.#minContactsOf(slot);
+        const canReviveSimultaneous = resetUnblockedDone && this.#unlocked[slot] && !this.#isPeerBlocked(slot, contactCount, isWinning) && !this.#hasLiveSequenceSuccessor(slot);
         const canReenterMultiTouch = this.#unlocked[slot] && minContacts > 1 && contactCount >= minContacts && !this.#isPeerBlocked(slot, contactCount, isLive);
-        if (resetAllDone || canReenterMultiTouch) {
+        if (resetAllDone || canReviveSimultaneous || canReenterMultiTouch) {
           this.#leaves[slot].reset();
           this.#states[slot] = "idle";
           this.#untrusted[slot] = false;
@@ -1149,14 +1166,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#states[slot] = state;
       if (state === "ended") this.#clearTimers(slot);
       const recognizer = this.#leaves[slot];
-      this.#callbacks.onEmit?.({
-        recognizerId: recognizer.id,
-        kind: recognizer.kind,
-        state,
-        payload,
-        timeStamp,
-        isTrusted
-      });
+      const prevBeganSlot = this.#committingBeganSlot;
+      if (state === "began") this.#committingBeganSlot = slot;
+      try {
+        this.#callbacks.onEmit?.({
+          recognizerId: recognizer.id,
+          kind: recognizer.kind,
+          state,
+          payload,
+          timeStamp,
+          isTrusted
+        });
+      } finally {
+        this.#committingBeganSlot = prevBeganSlot;
+      }
       const handlers = this.#invokeHandlers && stillCurrent() ? recognizer.handlers : void 0;
       if (handlers) {
         if (state !== "cancelled") handlers.onSync?.(payload, state);
@@ -1179,13 +1202,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#unlockSuccessors(slot, timeStamp, state === "ended");
       }
     }
-    #cancelSlot(slot, reason) {
+    #cancelSlot(slot, reason, suppressEmit) {
+      const generation = this.#generation;
       const previousState = this.#states[slot];
       this.#states[slot] = "cancelled";
       this.#deferredQueues[slot] = void 0;
       this.#clearTimers(slot);
       this.#leaves[slot].onCancel(reason, this.#contexts[slot]);
-      if (isLive(previousState)) {
+      if (isLive(previousState) && !suppressEmit && this.#generation === generation && this.#states[slot] === "cancelled") {
         this.#commit(slot, "cancelled", { reason }, this.#currentTime(), !this.#untrusted[slot]);
       }
     }
@@ -1251,7 +1275,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (queued) {
           queued[queued.length < MAX_DEFERRED_EVENTS || nextState === "ended" ? queued.length : queued.length - 1] = event;
         }
-        if (!isLive(prevState) && this.#hasBlocker(slot, isPossible)) {
+        if (!isLive(prevState) && !(this.#semanticDispatch && nextState === "changed") && this.#hasBlocker(slot, isPossible)) {
           this.#states[slot] = "possible";
           if (nextState === "ended") this.#clearTimers(slot);
           if (!queued && nextState !== "changed") {
@@ -1300,6 +1324,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var DOC_TOUCH_TIMES = /* @__PURE__ */ new WeakMap();
   var KEY_MOD_TRACKERS = /* @__PURE__ */ new WeakMap();
   var claimedIndirect = /* @__PURE__ */ new WeakSet();
+  var claimedIndirectOwner = /* @__PURE__ */ new WeakMap();
   function getElementState(el2) {
     let state = ELEMENT_STATES.get(el2);
     if (!state) ELEMENT_STATES.set(el2, state = {});
@@ -1975,7 +2000,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
       syncTouch();
       for (const sensor of sensors) {
         if (disposed || options.signal?.aborted) return;
-        sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
+        elState.connectingSession = session;
+        try {
+          sensor.connect(target, (frame) => ctx.dispatch(frame), bindingController.signal);
+        } finally {
+          elState.connectingSession = null;
+        }
       }
     };
     if (disposed) {
@@ -2489,14 +2519,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           if ((snapshot.state === "began" || snapshot.state === "ended") && activeEpochs.size > 0) {
             const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
+            const claimedEpochs = [];
             for (const epoch of [...activeEpochs]) {
               if (ctx.signal.aborted) return;
               const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
               if (outcome === "denied" || outcome === "waiting-barrier") {
+                for (const ep of claimedEpochs) coordinator.leaveEpoch(ep, surfaceId);
                 elState.emitDenied = true;
-                ctx.session.cancelAll("arbitration-denied");
+                ctx.session.cancelAll("arbitration-denied", { suppressUncommittedBegan: snapshot.state === "began" });
                 return;
               }
+              if (outcome === "claimed") claimedEpochs.push(epoch);
             }
           }
         }
@@ -4900,6 +4933,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const doc = target.ownerDocument;
         const win = doc.defaultView;
         const elState = getElementState(target);
+        const ownerSession = elState.connectingSession ?? null;
         let listenerAc = null;
         let activeAc = null;
         let keyMods = null;
@@ -4924,7 +4958,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         };
         const wantsWheel = () => {
-          if (elState.shouldInterceptWheel || !elState.sessions?.size) return true;
+          if (elState.shouldInterceptWheel) return true;
+          if (ownerSession) {
+            return Boolean(ownerSession.policy.requireTick1Wheel || ownerSession.policy.requireSafariGesture);
+          }
+          if (!elState.sessions?.size) return true;
           for (const s of elState.sessions) {
             if (s.policy.requireTick1Wheel || s.policy.requireSafariGesture) return true;
           }
@@ -4932,6 +4970,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         };
         const shouldIntercept = (frame) => {
           if (elState.shouldInterceptWheel?.(frame) === "intercept") return true;
+          if (ownerSession) {
+            return ownerSession.shouldInterceptWheel(frame) === "intercept";
+          }
           if (elState.sessions) {
             for (const s of elState.sessions) {
               if (s.shouldInterceptWheel(frame) === "intercept") return true;
@@ -4945,7 +4986,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             if (!scrollIntercepted) return;
           }
           if (frame.modality === "scroll" && scrollIntercepted || shouldIntercept(frame)) {
-            claimedIndirect.add(nativeEvent);
+            claimedIndirectOwner.set(nativeEvent, target);
             if (nativeEvent.cancelable) nativeEvent.preventDefault();
           }
           sink(frame);
@@ -5044,12 +5085,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const rawX = event.deltaX;
           const rawY = event.deltaY;
           if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
-          if (claimedIndirect.has(event) || activeMode !== null && sessionTrusted && !event.isTrusted) return;
+          const claimedOwner = claimedIndirectOwner.get(event);
+          if (claimedOwner && claimedOwner !== target || activeMode !== null && sessionTrusted && !event.isTrusted) return;
           const trackedMask = keyMods?.[0]() ?? 0;
           const modifiers = readModifiers(event) | trackedMask;
           const isCtrl = (modifiers & CTRL_BIT) !== 0;
           if (isCtrl && (elState.safariGestureActive || event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity) < SAFARI_GESTURE_SUPPRESS_MS)) {
-            claimedIndirect.add(event);
+            claimedIndirectOwner.set(event, target);
             if (event.cancelable) event.preventDefault();
             return;
           }
@@ -5125,8 +5167,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
               { passive: true, signal: listenerAc.signal }
             );
           } else if (!want && listenerAc) {
-            finishSession("cancel", docNow(doc));
             unbind();
+            finishSession("cancel", docNow(doc));
           }
         };
         (elState.sync ??= /* @__PURE__ */ new Set()).add(syncBinding);
@@ -5212,7 +5254,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (isStart && projected === null) return;
           if (isStart && active) {
             cancelActive(event.timeStamp);
-            if (signal.aborted) return;
+            if (signal.aborted || !listenerAc) return;
           }
           if (projected) ({ x: lastX, y: lastY } = projected);
           else if (!elState.projector) {
@@ -5268,8 +5310,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
             WEBKIT_GESTURE_EVENTS.forEach((eventType) => target.addEventListener(eventType, onGesture, opts));
             bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), listenerAc.signal);
           } else if (!want && listenerAc) {
-            cancelActive(docNow(doc));
             unbind();
+            cancelActive(docNow(doc));
           }
         };
         (elState.sync ??= /* @__PURE__ */ new Set()).add(syncBinding);
@@ -6768,7 +6810,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
     };
     const onDirectUpOrCancel = (frame) => {
-      if (frame.active.length >= 2 && phase !== "idle") {
+      if (phase === "idle") return { state: "idle" };
+      if (frame.active.length >= 2) {
         const snap = geom.update(frame.active);
         lastFocalX = snap.centroidX;
         lastFocalY = snap.centroidY;
@@ -6795,7 +6838,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       reset();
       if (frame.phase === "cancel") return { state: wasActive ? "cancelled" : "failed" };
-      return { state: frame.active.length > 0 ? "idle" : "failed" };
+      return { state: "failed" };
     };
     return {
       id,
@@ -7039,7 +7082,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
     };
     const onDirectUpOrCancel = (frame) => {
-      if (frame.active.length >= 2 && phase !== "idle") {
+      if (phase === "idle") return { state: "idle" };
+      if (frame.active.length >= 2) {
         const snap = geom.update(frame.active);
         lastFocalX = snap.centroidX;
         lastFocalY = snap.centroidY;
@@ -7063,7 +7107,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       reset();
       if (frame.phase === "cancel") return { state: wasActive ? "cancelled" : "failed" };
-      return { state: frame.active.length > 0 ? "idle" : "failed" };
+      return { state: "failed" };
     };
     return {
       id,
