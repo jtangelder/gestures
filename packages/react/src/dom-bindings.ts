@@ -114,7 +114,7 @@ export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): v
     const ev = raw as PointerEvent;
     const snapshot = ctx.getSnapshot();
     const mouseOnly = snapshot.config.hover?.mouseOnly !== false;
-    const deviceKind = (ev.pointerType || 'mouse') as DeviceKind;
+    const deviceKind = (ev.pointerType || 'unknown') as DeviceKind;
     if (mouseOnly && deviceKind === 'touch') return;
     if (entering === tracker.active) return;
 
@@ -263,7 +263,7 @@ export function bindScrollListener(ctx: EmitterContext, tracker: ScrollTracker):
   // Reuse @gestures/dom's progressive scrollend helper so browsers with native scrollend never fire prematurely
   tracker.cleanupScrollEnd = onScrollEnd(
     ctx.element,
-    () => finishScroll(tracker.lastTime + idleMs, false),
+    (ev) => finishScroll(ev?.timeStamp ?? tracker.lastTime + idleMs, false),
     { signal, fallbackMs: idleMs },
   );
 }

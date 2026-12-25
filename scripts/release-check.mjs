@@ -11,7 +11,7 @@ const WORKSPACE_DIRS = [
 ];
 
 const REPO_URL = 'git+https://github.com/jtangelder/gestures.git';
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const DIST_TAG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
 const rawArgs = process.argv.slice(2);

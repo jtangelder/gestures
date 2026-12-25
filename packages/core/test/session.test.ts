@@ -2450,6 +2450,81 @@ describe('Algebra & GestureSession', () => {
     expect(seen).not.toContain('lo2:began');
     s3.dispose();
   });
+
+  it('emits out-of-band ctx.emit() without blocking competing peers or unlocking sequence successors mid-stroke', () => {
+    const events: string[] = [];
+    let emitAsync: ((payload: string) => void) | null = null;
+    const tapStep = makeStubRecognizer('tap-step', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') return { state: 'ended', payload: 'tap' };
+        return { state: 'possible' };
+      },
+    });
+    const asyncStep = makeStubRecognizer('async-step', {
+      onFrame(f, ctx) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          emitAsync = (p) => ctx.emit(p, true);
+          return { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+    });
+    const afterStep = makeStubRecognizer('after-step', {
+      onActivate() {
+        events.push('after:unlocked');
+      },
+      onFrame() {
+        return { state: 'idle' };
+      },
+    });
+    let rivalLive = false;
+    const rival = makeStubRecognizer('rival', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'down') {
+          rivalLive = false;
+          return { state: 'possible' };
+        }
+        if (f.phase === 'move') {
+          rivalLive = true;
+          return { state: 'began', payload: 'r' };
+        }
+        if (f.phase === 'up') {
+          if (!rivalLive) return { state: 'failed' };
+          rivalLive = false;
+          return { state: 'ended', payload: 'r' };
+        }
+        return { state: 'possible' };
+      },
+    });
+
+    const session = new GestureSession({
+      gestures: race(rival, sequence(tapStep, asyncStep, afterStep)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    // Stroke 1: tap unlocks async-step
+    session.dispatch(makeDownFrame(0, 10, 10, 1));
+    session.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
+    // Stroke 2: async-step fails and returns session to idle (relocking async-step)
+    session.dispatch(makeDownFrame(32, 10, 10, 2));
+    session.dispatch({ ...makeDownFrame(48, 10, 10, 2), phase: 'up', active: [] });
+    events.length = 0;
+
+    // Stroke 3 starts: async resolves mid-stroke and must NOT block rival or unlock after-step
+    session.dispatch(makeDownFrame(64, 10, 10, 3));
+    expect(emitAsync).not.toBeNull();
+    (emitAsync as unknown as (p: string) => void)('late');
+    session.dispatch({ ...makeDownFrame(80, 40, 10, 3), phase: 'move' });
+    session.dispatch({ ...makeDownFrame(96, 40, 10, 3), phase: 'up', active: [] });
+
+    expect(events).toContain('async-step:ended');
+    expect(events).toContain('rival:began');
+    expect(events).not.toContain('after:unlocked');
+    session.dispose();
+  });
 });
 
 

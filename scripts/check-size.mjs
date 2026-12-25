@@ -3,7 +3,7 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const root = process.cwd();
+const root = resolve(import.meta.dirname, '..');
 // Measure built dist/ bundles (what npm consumers actually tree-shake), never unbundled src/
 export const alias = {
   '@gestures/core/algebra': resolve(root, 'packages/core/dist/algebra.mjs'),

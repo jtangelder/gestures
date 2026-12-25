@@ -29,13 +29,244 @@ export const FORBIDDEN_RUNTIME_APIS = [
   ['Element.prototype.checkVisibility()', /\.\s*checkVisibility\s*\(/],
   ['class static initialization block', /\bstatic\s*\{/],
   ['ergonomic brand check (#x in obj)', /#[A-Za-z_$][\w$]*\s+in\b/],
-  ['delete optional-chaining edge case (Chrome 90)', /\bdelete\s+[^;\n]*\?\./],
+  ['delete optional-chaining edge case (Chrome 90)', /\bdelete\s+[^;[\n]*\?\./],
   ['optional-chaining private field edge case (Chrome 90)', /\?\.\s*#/],
-  [
-    'RegExp /v unicodeSets flag',
-    /(?:[=(,:!&|?]\s*|\b(?:return|throw|yield|await|case|of|in)\s+|=>\s*)\/(?:[^/\\\n]|\\.)+\/[dgimsuy]*v[dgimsuy]*|\bnew\s+RegExp\s*\([^)]*,\s*['"][^'"]*v[^'"]*['"]/,
-  ],
 ];
+
+/** Advances past a quoted string literal starting at `code[i]`; returns index just after closing quote. */
+function skipQuoted(code, start) {
+  const quote = code[start];
+  let i = start + 1;
+  while (i < code.length) {
+    if (code[i] === '\\') {
+      i += 2;
+      continue;
+    }
+    if (code[i] === quote) return i + 1;
+    i++;
+  }
+  return i;
+}
+
+/** Advances past a regex literal starting at `code[start] === '/'`; returns `{ end, flags }` or `null` if not a regex literal. */
+function skipRegexLiteral(code, start) {
+  let i = start + 1;
+  let inClass = false;
+  while (i < code.length) {
+    const c = code[i];
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
+    if (c === '[') inClass = true;
+    else if (c === ']') inClass = false;
+    else if (c === '/' && !inClass) {
+      i++;
+      const flagsStart = i;
+      while (i < code.length && /[a-z]/i.test(code[i])) i++;
+      return { end: i, flags: code.slice(flagsStart, i) };
+    } else if (c === '\n') {
+      return null;
+    }
+    i++;
+  }
+  return { end: i, flags: '' };
+}
+
+/** Returns true when a `/` at `pos` starts a regex literal rather than division. */
+function canStartRegex(prevNonWs, prevIdent) {
+  if (!prevNonWs) return true;
+  if ('=(,:!&|?[{;+*-~%^<>'.includes(prevNonWs)) return true;
+  return /^(?:return|throw|yield|await|case|of|in|typeof|void|delete|new|else|do)$/.test(prevIdent);
+}
+
+/** Advances through a template literal text segment starting after `` ` `` or interpolation `}`. */
+function skipTemplateSegment(code, start, tplBraces, onInterp) {
+  let i = start;
+  while (i < code.length) {
+    const c = code[i];
+    if (c === '\\') {
+      i += 2;
+      continue;
+    }
+    if (c === '$' && code[i + 1] === '{') {
+      tplBraces.push(1);
+      onInterp?.('${');
+      return { next: i + 2, prevNonWs: '{', prevIdent: '' };
+    }
+    if (c === '`') {
+      return { next: i + 1, prevNonWs: '`', prevIdent: '' };
+    }
+    i++;
+  }
+  return { next: i, prevNonWs: '`', prevIdent: '' };
+}
+
+/** Checks whether a `RegExp(...)` call starting at `parenStart` (`code[parenStart] === '('`) passes a `/v` flag literal. */
+function hasUnicodeSetsFlagArg(code, parenStart) {
+  let p = parenStart + 1;
+  let depth = 1;
+  let commaAtDepth1 = -1;
+  let prevNonWs = '(';
+  let prevIdent = '';
+  const tplBraces = [];
+
+  while (p < code.length && depth > 0) {
+    const c = code[p];
+    if (c === "'" || c === '"') {
+      p = skipQuoted(code, p);
+      prevNonWs = c;
+      prevIdent = '';
+      continue;
+    }
+    if (c === '`') {
+      const res = skipTemplateSegment(code, p + 1, tplBraces);
+      p = res.next;
+      prevNonWs = res.prevNonWs;
+      prevIdent = res.prevIdent;
+      continue;
+    }
+    if (c === '}' && tplBraces.length > 0) {
+      const top = tplBraces.length - 1;
+      tplBraces[top]--;
+      if (tplBraces[top] === 0) {
+        tplBraces.pop();
+        const res = skipTemplateSegment(code, p + 1, tplBraces);
+        p = res.next;
+        prevNonWs = res.prevNonWs;
+        prevIdent = res.prevIdent;
+        continue;
+      }
+    }
+    if (c === '{' && tplBraces.length > 0) {
+      tplBraces[tplBraces.length - 1]++;
+      prevNonWs = '{';
+      prevIdent = '';
+      p++;
+      continue;
+    }
+    if (c === '/' && canStartRegex(prevNonWs, prevIdent)) {
+      const rx = skipRegexLiteral(code, p);
+      if (rx) {
+        p = rx.end;
+        prevNonWs = '/';
+        prevIdent = '';
+        continue;
+      }
+    }
+    if (tplBraces.length === 0) {
+      if (c === '(') depth++;
+      else if (c === ')') depth--;
+      else if (c === ',' && depth === 1 && commaAtDepth1 === -1) commaAtDepth1 = p;
+      if (depth === 0) break;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      let j = p + 1;
+      while (j < code.length && /[\w$]/.test(code[j])) j++;
+      prevIdent = code.slice(p, j);
+      prevNonWs = prevIdent[prevIdent.length - 1];
+      p = j;
+      continue;
+    }
+    if (!/\s/.test(c)) {
+      prevNonWs = c;
+      prevIdent = '';
+    }
+    p++;
+  }
+
+  if (commaAtDepth1 === -1) return false;
+  const flagsArg = code.slice(commaAtDepth1 + 1, p).trim();
+  const strMatch = flagsArg.match(/^(['"`])([dgimsuyv]*)\1$/);
+  return Boolean(strMatch && strMatch[2].includes('v'));
+}
+
+/**
+ * Single-pass scanner that strips string/template text contents (keeping `${...}` interpolations
+ * intact) and checks for RegExp `/v` (`unicodeSets`) in both regex literals and `RegExp(...)` calls.
+ */
+function scanCode(code) {
+  let out = '';
+  let hasUnicodeSetsRegExp = false;
+  let i = 0;
+  let prevNonWs = '';
+  let prevIdent = '';
+  // Stack tracks brace depth inside active `${...}` template interpolations
+  const tplBraces = [];
+  const append = (s) => {
+    out += s;
+  };
+
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === "'" || ch === '"') {
+      out += ch + ch;
+      i = skipQuoted(code, i);
+      prevNonWs = ch;
+      prevIdent = '';
+      continue;
+    }
+    if (ch === '`') {
+      out += '``';
+      const res = skipTemplateSegment(code, i + 1, tplBraces, append);
+      i = res.next;
+      prevNonWs = res.prevNonWs;
+      prevIdent = res.prevIdent;
+      continue;
+    }
+    if (ch === '}' && tplBraces.length > 0) {
+      const top = tplBraces.length - 1;
+      tplBraces[top]--;
+      if (tplBraces[top] === 0) {
+        tplBraces.pop();
+        out += '}';
+        const res = skipTemplateSegment(code, i + 1, tplBraces, append);
+        i = res.next;
+        prevNonWs = res.prevNonWs;
+        prevIdent = res.prevIdent;
+        continue;
+      }
+    }
+    if (ch === '{' && tplBraces.length > 0) {
+      tplBraces[tplBraces.length - 1]++;
+    }
+    if (ch === '/' && canStartRegex(prevNonWs, prevIdent)) {
+      const rx = skipRegexLiteral(code, i);
+      if (rx) {
+        if (rx.flags.includes('v')) hasUnicodeSetsRegExp = true;
+        out += '/_/';
+        i = rx.end;
+        prevNonWs = '/';
+        prevIdent = '';
+        continue;
+      }
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      let j = i + 1;
+      while (j < code.length && /[\w$]/.test(code[j])) j++;
+      const ident = code.slice(i, j);
+      if (!hasUnicodeSetsRegExp && ident === 'RegExp' && prevNonWs !== '.') {
+        let k = j;
+        while (k < code.length && /\s/.test(code[k])) k++;
+        if (code[k] === '(' && hasUnicodeSetsFlagArg(code, k)) {
+          hasUnicodeSetsRegExp = true;
+        }
+      }
+      out += ident;
+      prevIdent = ident;
+      prevNonWs = ident[ident.length - 1];
+      i = j;
+      continue;
+    }
+    out += ch;
+    if (!/\s/.test(ch)) {
+      prevNonWs = ch;
+      prevIdent = '';
+    }
+    i++;
+  }
+  return { codeOnly: out, hasUnicodeSetsRegExp };
+}
 
 const PACKAGES = ['core', 'physics', 'recognizers', 'dom', 'react', 'devtools'];
 
@@ -60,10 +291,15 @@ export async function checkCodeCompatibility(code, label, loader = 'js') {
     violations.push(`${label}: uses JS syntax newer than Chrome 90 / Firefox 90 / Safari 15.0`);
   }
 
+  const { codeOnly, hasUnicodeSetsRegExp } = scanCode(es2022.code);
   for (const [apiLabel, pattern] of FORBIDDEN_RUNTIME_APIS) {
-    if (pattern.test(es2022.code)) {
+    if (pattern.test(codeOnly)) {
       violations.push(`${label}: uses ${apiLabel} (unsupported on Chrome 90 / Firefox 90 / Safari 15.0)`);
     }
+  }
+
+  if (hasUnicodeSetsRegExp) {
+    violations.push(`${label}: uses RegExp /v unicodeSets flag (unsupported on Chrome 90 / Firefox 90 / Safari 15.0)`);
   }
 
   return violations;

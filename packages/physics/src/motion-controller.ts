@@ -234,7 +234,7 @@ function resolveRubberDim(opt: RubberBandConfig | undefined, axis: AxisKey, boun
   const axisOpt = typeof opt === 'object' && opt !== null ? opt[axis] : opt;
   if (axisOpt === false) return 0;
   if (typeof axisOpt === 'number') {
-    if (typeof opt === 'number' && (axis === 'scale' || axis === 'rotationRad')) {
+    if (typeof opt === 'number' && Number.isFinite(axisOpt) && axisOpt > 0 && (axis === 'scale' || axis === 'rotationRad')) {
       // Bare numeric rubberBand dimensions are CSS px for x/y; keep axis-appropriate defaults for scale/rotation
     } else {
       return Number.isFinite(axisOpt) && axisOpt > 0 ? axisOpt : 0;

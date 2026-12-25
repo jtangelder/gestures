@@ -1422,4 +1422,88 @@ describe('AttachPlugins and hoverSensor', () => {
       applySpy.mockRestore();
     }
   });
+
+  it('keeps mouse right-drag contextmenu suppression armed when a non-mouse contextmenu arrives first', () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const handle = attachSurface(el, {
+      gestures: [pan({ buttons: [2], slopPx: 4 })],
+      pluginOptions: { surfacePolicy: { suppressRightDragContextMenu: true } },
+    });
+    try {
+      el.dispatchEvent(pe('pointerdown', 0, 0, 100, { pointerId: 1, pointerType: 'mouse', button: 2, buttons: 2 }));
+      document.dispatchEvent(pe('pointermove', 30, 0, 116, { pointerId: 1, pointerType: 'mouse', button: -1, buttons: 2 }));
+      document.dispatchEvent(pe('pointerup', 30, 0, 132, { pointerId: 1, pointerType: 'mouse', button: 2, buttons: 0 }));
+
+      // Keyboard/AT contextmenu (pointerType: '') must not clear the mouse right-drag suppression
+      const kbCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      Object.defineProperty(kbCtx, 'pointerType', { value: '' });
+      el.dispatchEvent(kbCtx);
+      expect(kbCtx.defaultPrevented).toBe(false);
+
+      const mouseCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+      Object.defineProperty(mouseCtx, 'pointerType', { value: 'mouse' });
+      el.dispatchEvent(mouseCtx);
+      expect(mouseCtx.defaultPrevented).toBe(true);
+    } finally {
+      handle.dispose();
+      el.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it('scales visualViewport offset shifts through non-identity projectors in viewportStabilizerPlugin', async () => {
+    const { viewportStabilizerPlugin } = await import('../src/viewport-stabilizer.js');
+    const { contentRectProjector } = await import('../src/projectors.js');
+    const origVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const listeners = new Map<string, Set<() => void>>();
+    const mockVv = {
+      height: 800,
+      offsetTop: 0,
+      offsetLeft: 0,
+      addEventListener(type: string, fn: () => void) {
+        let set = listeners.get(type);
+        if (!set) listeners.set(type, (set = new Set()));
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+    Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
+
+    const video = document.createElement('video');
+    Object.defineProperty(video, 'videoWidth', { value: 1920 });
+    Object.defineProperty(video, 'videoHeight', { value: 1080 });
+    video.getBoundingClientRect = () =>
+      ({ x: 0, y: 0, left: 0, top: 0, right: 480, bottom: 270, width: 480, height: 270, toJSON() {} }) as DOMRect;
+    document.body.appendChild(video);
+
+    const seenY: number[] = [];
+    const proj = contentRectProjector(video, { fit: 'contain' });
+    const handle = attachSurface(video, {
+      projector: proj,
+      plugins: [viewportStabilizerPlugin()],
+      gestures: [pan({ axis: 'both', slopPx: 0 })],
+      onFrame(f) {
+        if (f.kind === 'direct' && f.active[0]) seenY.push(f.active[0].y);
+      },
+    });
+    try {
+      video.dispatchEvent(pe('pointerdown', 100, 100, 10, { pointerId: 1, pointerType: 'touch' }));
+      mockVv.offsetTop = 20;
+      for (const fn of listeners.get('scroll') ?? []) fn();
+      document.dispatchEvent(pe('pointermove', 100, 120, 26, { pointerId: 1, pointerType: 'touch' }));
+      // scaleY = 0.25 -> 120/0.25 - 20/0.25 = 400 intrinsic units (same as initial 100/0.25)
+      expect(seenY[0]).toBeCloseTo(400, 2);
+      expect(seenY[1]).toBeCloseTo(400, 2);
+      document.dispatchEvent(pe('pointerup', 100, 120, 42, { pointerId: 1, pointerType: 'touch' }));
+    } finally {
+      handle.dispose();
+      video.remove();
+      if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
+      else delete (window as unknown as Record<string, unknown>)['visualViewport'];
+    }
+  });
 });

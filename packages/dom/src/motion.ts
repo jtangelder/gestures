@@ -196,7 +196,7 @@ export function regrabAnimation(anim: Animation): number {
 /** Progressive `scrollend` listener with per-target `visualViewport` check (webkit.org/b/300493) and debounced fallback. */
 export function onScrollEnd(
   target: EventTarget,
-  callback: () => void,
+  callback: (event?: Event) => void,
   options: { readonly signal?: AbortSignalLike; readonly fallbackMs?: number } = {},
 ): () => void {
   if (options.signal?.aborted) return () => {};

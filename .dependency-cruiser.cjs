@@ -30,7 +30,7 @@ module.exports = {
       to: { path: '^packages/(?!recognizers/|core/)' },
     },
     {
-      name: 'dom-no-devtools',
+      name: 'dom-core-only',
       severity: 'error',
       comment: '@gestures/dom may depend only on @gestures/core.',
       from: { path: '^packages/dom/src/' },
@@ -49,6 +49,30 @@ module.exports = {
       comment: '@gestures/devtools may depend only on @gestures/core.',
       from: { path: '^packages/devtools/src/' },
       to: { path: '^packages/(?!devtools/|core/)' },
+    },
+    {
+      name: 'devtools-trace-pure',
+      severity: 'error',
+      comment: '@gestures/devtools/trace must stay pure ES2022 with zero DOM module imports.',
+      from: { path: '^packages/devtools/src/(?:trace|trace-log|analysis)\\.ts$' },
+      to: { path: '^packages/devtools/src/(?:dom-recorder|warnings|index)\\.ts$' },
+    },
+    {
+      name: 'no-external-runtime-deps',
+      severity: 'error',
+      comment: 'Only @gestures/react may import react; all other packages must have zero external runtime imports.',
+      from: { path: '^packages/(?!react/)[^/]+/src/' },
+      to: { path: '(?:^|/)node_modules/' },
+    },
+    {
+      name: 'react-external-deps-only-react',
+      severity: 'error',
+      comment: '@gestures/react may only import react as an external runtime dependency.',
+      from: { path: '^packages/react/src/' },
+      to: {
+        path: '(?:^|/)node_modules/',
+        pathNot: '(?:^|/)node_modules/(?:react|@types/react)(?:/|$)',
+      },
     },
   ],
   options: {

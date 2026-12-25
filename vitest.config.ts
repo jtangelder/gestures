@@ -23,10 +23,10 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['packages/**/test/**/*.test.ts', 'tests/fuzz/**/*.test.ts', 'tests/node/**/*.test.ts'],
+    include: ['packages/**/test/**/*.test.{ts,tsx}', 'tests/fuzz/**/*.test.ts', 'tests/node/**/*.test.ts'],
     coverage: {
       provider: 'v8',
-      include: ['packages/*/src/**/*.ts'],
+      include: ['packages/*/src/**/*.{ts,tsx}'],
       exclude: [
         '**/*.test.ts',
         // Exclude pure re-export barrels only; keep packages/dom/src/index.ts measured

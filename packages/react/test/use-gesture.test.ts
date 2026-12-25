@@ -1022,15 +1022,54 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       expect(nativeDrags.at(-1)?.canceled).toBe(false);
       document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', buttons: 0, clientX: 40, clientY: 0, timeStamp: 40 }));
 
-      // Real scrollend ends a subsequent scroll cleanly
-      scrollEl.dispatchEvent(new Event('scroll'));
+      // Real scrollend ends a subsequent scroll cleanly with the native event timestamp
+      const scrollEv = new Event('scroll');
+      Object.defineProperty(scrollEv, 'timeStamp', { value: 132 });
+      scrollEl.dispatchEvent(scrollEv);
       expect(nativeStates.at(-1)?.scrolling).toBe(true);
-      scrollEl.dispatchEvent(new Event('scrollend'));
+      const endEv = new Event('scrollend');
+      Object.defineProperty(endEv, 'timeStamp', { value: 500 });
+      scrollEl.dispatchEvent(endEv);
       expect(nativeStates.at(-1)?.scrolling).toBe(false);
       expect(nativeStates.at(-1)?.last).toBe(true);
+      expect(nativeStates.at(-1)?.timeStamp).toBe(500);
     } finally {
       nativeTree.unmount();
       scrollEl.remove();
+    }
+
+    // wheel.idleMs change without a wheel handler must not recreate the surface handle
+    const boxEl = document.createElement('div');
+    document.body.appendChild(boxEl);
+    const seenHoverKinds: string[] = [];
+    const drags: DragState[] = [];
+    function IdleNoWheel({ idleMs }: { readonly idleMs: number }) {
+      useGesture(
+        {
+          onDrag: (s) => drags.push(s),
+          onHover: (s) => seenHoverKinds.push(s.deviceKind),
+        },
+        { target: boxEl, wheel: { idleMs } },
+      );
+      return null;
+    }
+    const iwTree = mountReact(createElement(IdleNoWheel, { idleMs: 300 }));
+    try {
+      boxEl.dispatchEvent(makePointer('pointerdown', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 10 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 40, clientY: 0, timeStamp: 26 }));
+      expect(drags.at(-1)?.active).toBe(true);
+      iwTree.rerender(createElement(IdleNoWheel, { idleMs: 100 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 60, clientY: 0, timeStamp: 42 }));
+      expect(drags.at(-1)?.active).toBe(true);
+      expect(drags.at(-1)?.movement[0]).toBeGreaterThanOrEqual(40);
+      document.dispatchEvent(makePointer('pointerup', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 60, clientY: 0, timeStamp: 58 }));
+
+      // Empty pointerType on hover must preserve 'unknown', not mislabel as 'mouse'
+      boxEl.dispatchEvent(makePointer('pointerenter', { pointerType: '', clientX: 4, clientY: 4, timeStamp: 70 }));
+      expect(seenHoverKinds).toEqual(['unknown']);
+    } finally {
+      iwTree.unmount();
+      boxEl.remove();
     }
   });
 });

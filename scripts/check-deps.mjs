@@ -24,6 +24,14 @@ for (const pkgPath of findPackageJsons('packages')) {
       }
     }
   }
+  const peers = pkg.peerDependencies ?? {};
+  for (const [dep, version] of Object.entries(peers)) {
+    const isAllowedReact = pkg.name === '@gestures/react' && dep === 'react';
+    const isAllowedInternal = dep.startsWith('@gestures/') && version.startsWith('workspace:');
+    if (!isAllowedReact && !isAllowedInternal) {
+      errors.push(`${pkgPath}: disallowed peerDependencies entry "${dep}": "${version}"`);
+    }
+  }
   for (const field of ['bundledDependencies', 'bundleDependencies']) {
     const bundled = pkg[field];
     if (Array.isArray(bundled) && bundled.length > 0) {

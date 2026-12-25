@@ -2114,6 +2114,22 @@ describe('withPhysics() composition integration', () => {
     expect(mNum.state.scale).toBeLessThan(2.6);
     expect(mNum.state.x).toBeGreaterThan(10);
     mNum.dispose();
+
+    // Bare numeric non-positive / non-finite rubberBand must hard-clamp scale & rotationRad just like x/y
+    for (const bad of [0, -5, Infinity]) {
+      const mZero = createMotion({
+        ticker,
+        initial: { x: 0, y: 0, scale: 1, rotationRad: 0 },
+        bounds: { x: [0, 10], scale: [0.5, 2], rotationRad: [-1, 1] },
+        rubberBand: bad,
+      });
+      mZero.grab();
+      mZero.move({ deltaX: 90, deltaScale: 5, deltaRotationRad: 3 });
+      expect(mZero.state.x).toBe(10);
+      expect(mZero.state.scale).toBe(2);
+      expect(mZero.state.rotationRad).toBe(1);
+      mZero.dispose();
+    }
   });
 });
 

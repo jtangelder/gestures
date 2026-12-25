@@ -148,13 +148,17 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
           return;
         }
       }
-      if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged)) {
+      if (
+        stack.suppressRightDragCtx &&
+        (stack.rightButtonDown || stack.rightDragged) &&
+        (rawPtr === undefined || rawPtr === 'mouse')
+      ) {
         stack.rightDragged = false;
         if (stack.rightDragTimer !== null) {
           clearTimeout(stack.rightDragTimer);
           stack.rightDragTimer = null;
         }
-        if (rawPtr === undefined || rawPtr === 'mouse') ev.preventDefault();
+        ev.preventDefault();
       }
     },
     opts,

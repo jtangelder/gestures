@@ -837,10 +837,18 @@ export function runPure(): number {
         const packedManifest = JSON.parse(packedManifestRaw) as {
           version: string;
           dependencies?: Record<string, string>;
+          peerDependencies?: Record<string, string>;
         };
         for (const [dep, ver] of Object.entries(packedManifest.dependencies ?? {})) {
           expect(dep.startsWith('@gestures/'), `${pkg.name} internal dep ${dep}`).toBe(true);
           expect(ver, `${pkg.name} resolved dep version for ${dep}`).toBe(manifest.version);
+        }
+        for (const [dep, ver] of Object.entries(packedManifest.peerDependencies ?? {})) {
+          if (dep.startsWith('@gestures/')) {
+            expect(ver, `${pkg.name} resolved peerDep version for ${dep}`).toBe(`^${manifest.version}`);
+          } else {
+            expect(pkg.name === '@gestures/react' && dep === 'react', `${pkg.name} allowed peerDep ${dep}`).toBe(true);
+          }
         }
       }
     } finally {
@@ -857,11 +865,38 @@ export function runPure(): number {
     });
   });
 
-  it('flags RegExp /v unicodeSets syntax after keyword prefixes and in new RegExp()', async () => {
+  it('flags RegExp /v unicodeSets syntax across literals, parens, templates, and RegExp() while ignoring strings', async () => {
     const { checkCodeCompatibility } = await import('../../scripts/check-compat.mjs');
-    const returnViolations = await checkCodeCompatibility('export const f = () => { return /[a&&b]/v; };', 'neg-return.ts', 'ts');
-    expect(returnViolations.some((v) => v.includes('unicodeSets'))).toBe(true);
-    const ctorViolations = await checkCodeCompatibility("export const re = new RegExp('[a&&b]', 'gv');", 'neg-ctor.ts', 'ts');
-    expect(ctorViolations.some((v) => v.includes('unicodeSets'))).toBe(true);
+    const cases = [
+      'export const f = () => { return /[a&&b]/v; };',
+      'export const r = /(foo|bar)/v;',
+      'export const r = /([a-z]&&[a-f])/v;',
+      'export const r = new RegExp("(foo|bar)", "v");',
+      'export const r = RegExp("a", "gv");',
+      'export const r = new RegExp(`a`, `v`);',
+      'export const r = new RegExp(/(a,b)/, "v");',
+    ];
+    for (const sample of cases) {
+      const violations = await checkCodeCompatibility(sample, 'neg-v.ts', 'ts');
+      expect(violations.some((v) => v.includes('unicodeSets')), sample).toBe(true);
+    }
+    const safe = await checkCodeCompatibility(
+      'export const msg = "Object.hasOwn(a, b) /[a&&b]/v RegExp(\'a\', \'v\')"; export const d = (o: Record<string, unknown>, k?: { x: string }) => delete o[k?.x ?? ""]; export const q = /[\'"]/;',
+      'safe-str.ts',
+      'ts',
+    );
+    expect(safe).toEqual([]);
+    const safeTplTail = await checkCodeCompatibility(
+      'export const s = (x: string) => `${x} RegExp("a", "v")`;',
+      'safe-tpl-tail.ts',
+      'ts',
+    );
+    expect(safeTplTail).toEqual([]);
+    const tplViolations = await checkCodeCompatibility(
+      'export const s = (a: object, b: string) => `${Object.hasOwn(a, b)}`;',
+      'neg-tpl.ts',
+      'ts',
+    );
+    expect(tplViolations.some((v) => v.includes('Object.hasOwn'))).toBe(true);
   });
 });

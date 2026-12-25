@@ -75,7 +75,7 @@ for (const pkg of PACKAGES) {
   for (const mjsFile of collectFiles(distDir, '.mjs')) {
     const src = readFileSync(mjsFile, 'utf8');
     const rewritten = src.replace(
-      /(\b(?:from|import)\s*['"])(\.\.?\/[^'"]+?)\.js(['"])/g,
+      /(\b(?:from|import)\s*\(?\s*['"])(\.\.?\/[^'"]+?)\.js(['"])/g,
       '$1$2.mjs$3',
     );
     if (rewritten !== src) writeFileSync(mjsFile, rewritten, 'utf8');

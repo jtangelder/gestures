@@ -10,7 +10,7 @@ function makeContact(pointerId: number, x: number, y: number, epoch = pointerId)
 
 function makeSimpleRecognizer(
   id: string,
-  opts: { activateOnMove?: boolean; activateOnUp?: boolean; failOnUp?: boolean } = {},
+  opts: { activateOnMove?: boolean; failOnUp?: boolean } = {},
 ): Recognizer<{ value: number }> {
   return {
     id: asRecognizerId(id),
@@ -25,7 +25,6 @@ function makeSimpleRecognizer(
         }
         if (frame.phase === 'up') {
           if (opts.failOnUp) return { state: 'failed' };
-          if (opts.activateOnUp) return { state: 'ended', payload: { value: frame.timeStamp } };
           return { state: 'ended', payload: { value: frame.timeStamp } };
         }
       }
@@ -160,7 +159,7 @@ describe('Core geometry, velocity, and arbitration browser/OS quirks', () => {
     const runExclusive = (blockerFails: boolean) => {
       const clock = createManualClock();
       const events: string[] = [];
-      const blocker = makeSimpleRecognizer('blocker', blockerFails ? { failOnUp: true } : { activateOnUp: true });
+      const blocker = makeSimpleRecognizer('blocker', blockerFails ? { failOnUp: true } : {});
       const fallback = makeSimpleRecognizer('fallback', { activateOnMove: true });
       const session = new GestureSession({
         clock,

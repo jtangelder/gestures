@@ -634,9 +634,38 @@ export class GestureSession {
           this.#metrics.direction,
         ),
       emit: (payload, isTrusted = true) => {
-        if (!this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot)) {
+        if (
+          boundRecognizer &&
+          !this.#isStopped() &&
+          this.#leaves[slot] === boundRecognizer &&
+          this.#isSlotEnabled(slot) &&
+          !this.#hasBlocker(slot, isWinning)
+        ) {
           const generation = this.#generation;
+          const outOfBand =
+            this.#activeContacts.length > 0 || !this.#unlocked[slot] || this.#hasBlocker(slot, isPossible);
           this.#runReentrantSafe(() => {
+            if (outOfBand) {
+              // Avoid corrupting live-stroke arbitration or unlocking sequence successors mid-stroke
+              this.#callbacks.onEmit?.({
+                recognizerId: boundRecognizer.id,
+                kind: boundRecognizer.kind,
+                state: 'ended',
+                payload,
+                timeStamp: this.#currentTime(),
+                isTrusted,
+              } as GestureSnapshot);
+              const handlers =
+                this.#invokeHandlers && !this.#isStopped() && this.#generation === generation
+                  ? boundRecognizer.handlers
+                  : undefined;
+              if (handlers) {
+                handlers.onSync?.(payload, 'ended');
+                if (!this.#isStopped() && this.#generation === generation) handlers.onEnd?.(payload);
+                if (!this.#isStopped() && this.#generation === generation) handlers.onRecognize?.(payload);
+              }
+              return;
+            }
             this.#commit(slot, 'ended', payload, this.#currentTime(), isTrusted);
             if (this.#generation === generation && this.#activeContacts.length === 0) {
               this.#maybeResetIdle();

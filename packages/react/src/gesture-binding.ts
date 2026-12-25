@@ -115,7 +115,9 @@ export class ElementGestureBinding {
     const nextMask = surfaceHandlerMask(handlers);
     const userTrackpad = config.sensorOptions?.trackpad;
     const effectiveWheelIdleMs =
-      userTrackpad !== false && !(typeof userTrackpad === 'object' && userTrackpad.idleTimeoutMs !== undefined)
+      (nextMask & (1 << 2)) !== 0 &&
+      userTrackpad !== false &&
+      !(typeof userTrackpad === 'object' && userTrackpad.idleTimeoutMs !== undefined)
         ? config.wheel?.idleMs
         : undefined;
     const wheelIdleChanged = this.#handle !== null && effectiveWheelIdleMs !== this.#lastWheelIdleMs;

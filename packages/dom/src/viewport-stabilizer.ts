@@ -1,7 +1,7 @@
 import type { AbortSignalLike, DirectContact, DirectContactFrame } from '@gestures/core';
 import type { AttachPlugin } from './attach.js';
 import { tagPlugin } from './plugin-util.js';
-import { isTextEditableElement } from './sensor-state.js';
+import { getElementState, isTextEditableElement } from './sensor-state.js';
 
 export interface ViewportKeyboardState {
   readonly offsetX: number;
@@ -265,11 +265,22 @@ export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}
         }
         let outgoing: DirectContactFrame = frame;
         if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
+          const projector = getElementState(ctx.target).projector;
+          let sx = activeShiftX;
+          let sy = activeShiftY;
+          if (projector && projector.id !== 'viewport' && projector.id !== 'element' && (sx !== 0 || sy !== 0)) {
+            const ev = frame.nativeEvent as { readonly clientX?: number; readonly clientY?: number } | undefined;
+            const refX = typeof ev?.clientX === 'number' ? ev.clientX : 0;
+            const refY = typeof ev?.clientY === 'number' ? ev.clientY : 0;
+            const delta = projector.projectDelta(refX, refY, refX + sx, refY + sy);
+            sx = delta.dx;
+            sy = delta.dy;
+          }
           outgoing = {
             ...frame,
-            changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
-            active: shiftContacts(frame.active, activeShiftX, activeShiftY),
-            coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
+            changed: shiftContacts(frame.changed, sx, sy),
+            active: shiftContacts(frame.active, sx, sy),
+            coalesced: shiftContacts(frame.coalesced, sx, sy),
             ...(shiftDirty ? { suppressVelocity: true } : {}),
           };
           shiftDirty = false;

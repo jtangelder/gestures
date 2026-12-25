@@ -8,7 +8,7 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
-    files: ['packages/**/*.ts', 'tests/**/*.ts', 'playground/**/*.ts', 'site/**/*.ts'],
+    files: ['packages/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}', 'playground/**/*.{ts,tsx}', 'site/**/*.{ts,tsx}'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],
