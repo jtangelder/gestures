@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement, useRef } from 'react';
+import { act, createElement, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   useDrag,
@@ -339,5 +339,210 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(events).toContain('pinch');
 
     tree.unmount();
+  });
+
+  it('useGesture keeps drag and pinch simultaneous after mount effect (C1)', () => {
+    const events: string[] = [];
+
+    function Canvas() {
+      const bind = useGesture(
+        {
+          onDrag: ({ active }) => {
+            if (active) events.push('drag');
+          },
+          onPinch: ({ pinching }) => {
+            if (pinching) events.push('pinch');
+          },
+        },
+        {
+          drag: { slopPx: 4, maxPointers: 2 },
+          pinch: { scaleSlop: 0.02 },
+        },
+      );
+      return createElement('div', { ...bind(), 'data-testid': 'canvas' });
+    }
+
+    const tree = mountReact(createElement(Canvas));
+    const el = tree.container.querySelector('[data-testid="canvas"]') as HTMLDivElement;
+
+    // Two-finger simultaneous pan + pinch-out
+    el.dispatchEvent(makePointer('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 100, timeStamp: 10 }));
+    el.dispatchEvent(makePointer('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 200, clientY: 100, timeStamp: 12 }));
+    el.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 120, clientY: 140, timeStamp: 24 }));
+    el.dispatchEvent(makePointer('pointermove', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 280, clientY: 140, timeStamp: 24 }));
+
+    expect(events).toContain('drag');
+    expect(events).toContain('pinch');
+
+    tree.unmount();
+  });
+
+  it('useWheel and useMove survive React setState re-renders without cancelling active gestures (C2, R2)', () => {
+    vi.useFakeTimers();
+    const wheelStates: WheelState[] = [];
+    const moveStates: MoveState[] = [];
+
+    function ReactiveBox() {
+      const [, setCount] = useState(0);
+      const bind = useGesture({
+        onWheel: (s) => {
+          wheelStates.push(s);
+          if (s.active) setCount((c) => c + 1);
+        },
+        onMove: (s) => {
+          moveStates.push(s);
+          if (s.active) setCount((c) => c + 1);
+        },
+      });
+      return createElement('div', { ...bind(), 'data-testid': 'reactive-box' });
+    }
+
+    const tree = mountReact(createElement(ReactiveBox));
+    const el = tree.container.querySelector('[data-testid="reactive-box"]') as HTMLDivElement;
+
+    act(() => {
+      el.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 20, timeStamp: 1000 }));
+    });
+    act(() => {
+      el.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 30, timeStamp: 1016 }));
+    });
+    // Second wheel event must continue the same gesture (total movement 50, first: false, not restarted!)
+    expect(wheelStates.length).toBeGreaterThanOrEqual(2);
+    expect(wheelStates[0]?.first).toBe(true);
+    expect(wheelStates[1]?.first).toBe(false);
+    expect(wheelStates[1]?.movement).toEqual([0, 50]);
+
+    // Imperative cancel() on active wheel emits canceled: true, wheeling: false
+    act(() => {
+      wheelStates[1]?.cancel();
+    });
+    expect(wheelStates[wheelStates.length - 1]?.canceled).toBe(true);
+    expect(wheelStates[wheelStates.length - 1]?.wheeling).toBe(false);
+
+    act(() => {
+      el.dispatchEvent(makePointer('pointermove', { clientX: 10, clientY: 10, buttons: 0, timeStamp: 2000 }));
+    });
+    act(() => {
+      el.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 20, buttons: 0, timeStamp: 2016 }));
+    });
+    expect(moveStates.length).toBeGreaterThanOrEqual(2);
+    expect(moveStates[0]?.first).toBe(true);
+    expect(moveStates[1]?.first).toBe(false);
+    expect(moveStates[1]?.movement).toEqual([20, 10]);
+
+    // Imperative cancel() on active move emits canceled: true, moving: false
+    act(() => {
+      moveStates[1]?.cancel();
+    });
+    expect(moveStates[moveStates.length - 1]?.canceled).toBe(true);
+    expect(moveStates[moveStates.length - 1]?.moving).toBe(false);
+
+    tree.unmount();
+  });
+
+  it('useGesture disposes old bindings on target toggle, preserves keyed list offsets on reorder, reconciles dynamic handlers, and emits cancel from onDragStart (C3, R2)', () => {
+    // 1. Target toggle disposes inactive mode bindings (no listener leak)
+    const calls: string[] = [];
+    const extEl = document.createElement('div');
+    document.body.appendChild(extEl);
+
+    function ToggleTarget({ useExternal }: { readonly useExternal: boolean }) {
+      const bind = useDrag(
+        ({ active, movement: [mx] }) => {
+          if (active) calls.push(`${useExternal ? 'ext' : 'ref'}:${Math.round(mx)}`);
+        },
+        { slopPx: 4, ...(useExternal ? { target: extEl } : {}) },
+      );
+      return createElement('div', { ...bind(), 'data-testid': 'ref-el' });
+    }
+
+    const toggleTree = mountReact(createElement(ToggleTarget, { useExternal: false }));
+    const refEl = toggleTree.container.querySelector('[data-testid="ref-el"]') as HTMLDivElement;
+
+    // Switch to external target -> refEl binding must be disposed!
+    toggleTree.rerender(createElement(ToggleTarget, { useExternal: true }));
+    calls.length = 0;
+    refEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    refEl.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 20 }));
+    refEl.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 30 }));
+    expect(calls).toEqual([]);
+
+    // Switch back to ref mode -> extEl binding must be disposed!
+    toggleTree.rerender(createElement(ToggleTarget, { useExternal: false }));
+    calls.length = 0;
+    extEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 50 }));
+    extEl.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 60 }));
+    extEl.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 70 }));
+    expect(calls).toEqual([]);
+    toggleTree.unmount();
+    extEl.remove();
+
+    // 2. Keyed list removal preserves surviving item's accumulated offset
+    const offsets = new Map<string, number>();
+    function KeyedList({ items }: { readonly items: readonly string[] }) {
+      const bind = useDrag(
+        ({ args: [id], offset: [ox] }) => {
+          offsets.set(String(id), ox);
+        },
+        { slopPx: 4 },
+      );
+      return createElement(
+        'div',
+        null,
+        ...items.map((id) => createElement('div', { key: id, ...bind(id), 'data-testid': `item-${id}` })),
+      );
+    }
+
+    const listTree = mountReact(createElement(KeyedList, { items: ['a', 'b'] }));
+    const elB = listTree.container.querySelector('[data-testid="item-b"]') as HTMLDivElement;
+    elB.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    elB.dispatchEvent(makePointer('pointermove', { clientX: 40, clientY: 0, timeStamp: 20 }));
+    elB.dispatchEvent(makePointer('pointerup', { clientX: 40, clientY: 0, timeStamp: 30 }));
+    const firstOffset = offsets.get('b') ?? 0;
+    expect(firstOffset).toBeGreaterThan(35);
+
+    // Remove 'a' -> 'b' shifts to index 0, must keep accumulated offset!
+    listTree.rerender(createElement(KeyedList, { items: ['b'] }));
+    elB.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 100 }));
+    elB.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 110 }));
+    elB.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 120 }));
+    expect(offsets.get('b') ?? 0).toBeGreaterThan(firstOffset + 25);
+    listTree.unmount();
+
+    // 3. Dynamically adding onDrag / onHover after mount + cancelling inside onDragStart
+    const dynLog: string[] = [];
+    function DynamicSurface({ withDrag, cancelOnStart }: { readonly withDrag: boolean; readonly cancelOnStart?: boolean }) {
+      const bind = useGesture(
+        {
+          onHover: ({ hovering }) => dynLog.push(hovering ? 'hover:in' : 'hover:out'),
+          ...(withDrag
+            ? {
+                onDragStart: (s) => {
+                  dynLog.push('drag:start');
+                  if (cancelOnStart) s.cancel();
+                },
+                onDrag: (s) => {
+                  if (s.canceled) dynLog.push('drag:canceled');
+                },
+                onDragEnd: (s) => dynLog.push(`drag:end:${s.canceled}`),
+              }
+            : {}),
+        },
+        { drag: { slopPx: 4 } },
+      );
+      return createElement('div', { ...bind(), 'data-testid': 'dyn-el' });
+    }
+
+    const dynTree = mountReact(createElement(DynamicSurface, { withDrag: false }));
+    const dynEl = dynTree.container.querySelector('[data-testid="dyn-el"]') as HTMLDivElement;
+
+    // Now dynamically add onDrag with cancelOnStart
+    dynTree.rerender(createElement(DynamicSurface, { withDrag: true, cancelOnStart: true }));
+    dynEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    dynEl.dispatchEvent(makePointer('pointermove', { clientX: 20, clientY: 0, timeStamp: 20 }));
+    expect(dynLog).toContain('drag:start');
+    expect(dynLog).toContain('drag:canceled');
+    expect(dynLog).toContain('drag:end:true');
+    dynTree.unmount();
   });
 });

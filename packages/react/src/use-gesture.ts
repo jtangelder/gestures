@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, type RefCallback } from 'react';
 import {
   asRecognizerId,
+  type CancelReason,
   type DeviceKind,
   type GestureNode,
   type InputFrame,
@@ -89,6 +90,7 @@ function createWheelRecognizer(opts: {
   readonly onStart?: (p: WheelRecognizerPayload) => void;
   readonly onChange?: (p: WheelRecognizerPayload) => void;
   readonly onEnd?: (p: WheelRecognizerPayload) => void;
+  readonly onCancel?: (reason: CancelReason) => void;
 }): Recognizer<WheelRecognizerPayload> {
   let active = false;
   let totalX = 0;
@@ -141,6 +143,9 @@ function createWheelRecognizer(opts: {
     explicitId: true,
     kind: 'wheel',
     policy: { requireTick1Wheel: true },
+    get config() {
+      return cfg as Readonly<Record<string, unknown>>;
+    },
     shouldInterceptWheel(frame) {
       if (frame.modality !== 'scroll') return 'passthrough';
       if (frame.isMomentum && cfg.acceptMomentum === false) return 'passthrough';
@@ -191,12 +196,13 @@ function createWheelRecognizer(opts: {
       reset();
     },
     updateOptions(next: unknown) {
-      cfg = next as typeof opts;
+      if (next && typeof next === 'object') cfg = next as typeof opts;
     },
     handlers: {
       onStart: (p) => cfg.onStart?.(p),
       onChange: (p) => cfg.onChange?.(p),
       onEnd: (p) => cfg.onEnd?.(p),
+      onCancel: (p) => cfg.onCancel?.(p.reason),
     },
   };
 }
@@ -207,6 +213,7 @@ function createMoveRecognizer(opts: {
   readonly onStart?: (p: MoveRecognizerPayload) => void;
   readonly onChange?: (p: MoveRecognizerPayload) => void;
   readonly onEnd?: (p: MoveRecognizerPayload) => void;
+  readonly onCancel?: (reason: CancelReason) => void;
 }): Recognizer<MoveRecognizerPayload> {
   let active = false;
   let lastX = 0;
@@ -240,6 +247,9 @@ function createMoveRecognizer(opts: {
     explicitId: true,
     kind: 'move',
     policy: { requireHoverFrames: true },
+    get config() {
+      return cfg as Readonly<Record<string, unknown>>;
+    },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<MoveRecognizerPayload> {
       if (frame.kind !== 'direct' || frame.phase !== 'hover') {
         return { state: active ? 'unchanged' : 'idle' };
@@ -307,12 +317,13 @@ function createMoveRecognizer(opts: {
       reset();
     },
     updateOptions(next: unknown) {
-      cfg = next as typeof opts;
+      if (next && typeof next === 'object') cfg = next as typeof opts;
     },
     handlers: {
       onStart: (p) => cfg.onStart?.(p),
       onChange: (p) => cfg.onChange?.(p),
       onEnd: (p) => cfg.onEnd?.(p),
+      onCancel: (p) => cfg.onCancel?.(p.reason),
     },
   };
 }
@@ -322,13 +333,74 @@ interface BindingSnapshot {
   readonly config: UseGestureConfig;
 }
 
+function shallowEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const key = keysA[i] as string;
+    if (!Object.prototype.hasOwnProperty.call(recB, key)) return false;
+    if (!shallowEqual(recA[key], recB[key])) return false;
+  }
+  return true;
+}
+
+function surfaceHandlerMask(h: UseGestureHandlers): number {
+  let mask = 0;
+  if (h.onDrag || h.onDragStart || h.onDragEnd) mask |= 1 << 0;
+  if (h.onPinch || h.onPinchStart || h.onPinchEnd) mask |= 1 << 1;
+  if (h.onWheel || h.onWheelStart || h.onWheelEnd) mask |= 1 << 2;
+  if (h.onMove || h.onMoveStart || h.onMoveEnd) mask |= 1 << 3;
+  if (h.onRotate || h.onRotateStart || h.onRotateEnd) mask |= 1 << 4;
+  if (h.onTap) mask |= 1 << 5;
+  if (h.onHold || h.onHoldStart || h.onHoldEnd) mask |= 1 << 6;
+  if (h.onSwipe) mask |= 1 << 7;
+  if (h.onTransform || h.onTransformStart || h.onTransformEnd) mask |= 1 << 8;
+  if (h.onQuickScale || h.onQuickScaleStart || h.onQuickScaleEnd) mask |= 1 << 9;
+  if (h.onEdge || h.onEdgeStart || h.onEdgeEnd) mask |= 1 << 10;
+  return mask;
+}
+
+function surfaceConfigEqual(a: UseGestureConfig, b: UseGestureConfig): boolean {
+  return (
+    a.touchActionMode === b.touchActionMode &&
+    a.projector === b.projector &&
+    shallowEqual(a.drag, b.drag) &&
+    shallowEqual(a.pinch, b.pinch) &&
+    shallowEqual(a.wheel, b.wheel) &&
+    shallowEqual(a.move, b.move) &&
+    shallowEqual(a.rotate, b.rotate) &&
+    shallowEqual(a.tap, b.tap) &&
+    shallowEqual(a.hold, b.hold) &&
+    shallowEqual(a.swipe, b.swipe) &&
+    shallowEqual(a.transform, b.transform) &&
+    shallowEqual(a.quickScale, b.quickScale) &&
+    shallowEqual(a.edge, b.edge)
+  );
+}
+
 /** Per-element live gesture binding encapsulating attachSurface() + hover/scroll listeners and offset/memo state. */
 class ElementGestureBinding {
   readonly element: Element;
   args: readonly unknown[];
   #snapshot: BindingSnapshot;
   #handle: GestureHandle | null = null;
-  #abort: AbortController;
+  #hoverAbort: AbortController | null = null;
+  #scrollAbort: AbortController | null = null;
+  #hasHoverSensor = false;
+  #lastSurfaceMask = 0;
+  #lastSurfaceConfig: UseGestureConfig;
 
   // Persistent per-gesture accumulators preserved across gesture sessions and React re-renders
   #dragOffset: Vector2 = [0, 0];
@@ -336,23 +408,29 @@ class ElementGestureBinding {
   #dragInitial: Vector2 = [0, 0];
   #dragStartTime = 0;
   #dragMemo: unknown = undefined;
+  #dragFirstPending = false;
   #dragLastPayload: PanPayload | null = null;
 
   #pinchOffset: Vector2 = [1, 0];
   #pinchBaseScale = 1;
   #pinchStartTime = 0;
   #pinchMemo: unknown = undefined;
+  #pinchFirstPending = false;
   #pinchLastPayload: PinchPayload | null = null;
 
   #wheelOffset: Vector2 = [0, 0];
   #wheelBase: Vector2 = [0, 0];
   #wheelStartTime = 0;
   #wheelMemo: unknown = undefined;
+  #wheelFirstPending = false;
+  #wheelLastPayload: WheelRecognizerPayload | null = null;
 
   #moveOffset: Vector2 = [0, 0];
   #moveBase: Vector2 = [0, 0];
   #moveStartTime = 0;
   #moveMemo: unknown = undefined;
+  #moveFirstPending = false;
+  #moveLastPayload: MoveRecognizerPayload | null = null;
 
   #hoverMemo: unknown = undefined;
   #hoverStartTime = 0;
@@ -369,71 +447,123 @@ class ElementGestureBinding {
   constructor(element: Element, snapshot: BindingSnapshot, args: readonly unknown[]) {
     this.element = element;
     this.#snapshot = snapshot;
+    this.#lastSurfaceConfig = snapshot.config;
     this.args = args;
-    this.#abort = new AbortController();
 
-    this.#attachDom();
+    this.#reconcile(true);
   }
 
   update(snapshot: BindingSnapshot, args: readonly unknown[]): void {
     this.#snapshot = snapshot;
     this.args = args;
-    if (this.#handle && !this.#handle.isDisposed) {
-      const gestures = this.#buildGestures();
-      this.#handle.update({
-        gestures,
-        ...(snapshot.config.touchActionMode !== undefined
-          ? { touchActionMode: snapshot.config.touchActionMode }
-          : {}),
-        projector: snapshot.config.projector,
-      });
-    }
+    this.#reconcile(false);
   }
 
   dispose(): void {
-    if (this.#scrollTimer !== undefined) {
-      clearTimeout(this.#scrollTimer);
-      this.#scrollTimer = undefined;
-    }
-    this.#abort.abort();
+    this.#unbindScroll();
+    this.#unbindHover();
     if (this.#handle) {
       this.#handle.dispose();
       this.#handle = null;
     }
+    this.#hasHoverSensor = false;
+    this.#lastSurfaceMask = 0;
   }
 
   #cancel = (): void => {
     this.#handle?.trigger({ action: 'cancel' });
   };
 
-  #attachDom(): void {
+  #buildGestureTree(): GestureNode | undefined {
     const gestures = this.#buildGestures();
-    const { config, handlers } = this.#snapshot;
-    const hasMove = !!(handlers.onMove || handlers.onMoveStart || handlers.onMoveEnd);
-
     const firstNode = gestures[0];
-    if (firstNode) {
-      const sensorOptions: StandardSensorsOptions = {
-        ...config.sensorOptions,
-        ...(hasMove ? { hover: config.sensorOptions?.hover ?? true } : {}),
-      };
-      const secondNode = gestures[1];
-      const gestureTree = secondNode ? simultaneous(firstNode, secondNode, ...gestures.slice(2)) : firstNode;
-      this.#handle = attachSurface(this.element, {
-        gestures: gestureTree,
-        sensorOptions,
-        ...(config.pluginOptions !== undefined ? { pluginOptions: config.pluginOptions } : {}),
-        ...(config.projector !== undefined ? { projector: config.projector } : {}),
-        ...(config.touchActionMode !== undefined ? { touchActionMode: config.touchActionMode } : {}),
-      });
+    if (!firstNode) return undefined;
+    const secondNode = gestures[1];
+    return secondNode ? simultaneous(firstNode, secondNode, ...gestures.slice(2)) : firstNode;
+  }
+
+  #reconcile(initial: boolean): void {
+    const { config, handlers } = this.#snapshot;
+    const nextMask = surfaceHandlerMask(handlers);
+    const hasMove = !!(handlers.onMove || handlers.onMoveStart || handlers.onMoveEnd);
+    const needsHoverSensor = hasMove && config.sensorOptions?.hover !== false;
+
+    if (nextMask === 0) {
+      if (this.#handle) {
+        this.#handle.dispose();
+        this.#handle = null;
+        this.#hasHoverSensor = false;
+      }
+      this.#lastSurfaceMask = 0;
+      this.#lastSurfaceConfig = config;
+    } else if (!this.#handle || this.#handle.isDisposed || (needsHoverSensor && !this.#hasHoverSensor)) {
+      if (this.#handle) {
+        this.#handle.dispose();
+        this.#handle = null;
+      }
+      const gestureTree = this.#buildGestureTree();
+      if (gestureTree) {
+        const sensorOptions: StandardSensorsOptions = {
+          ...config.sensorOptions,
+          ...(hasMove ? { hover: config.sensorOptions?.hover ?? true } : {}),
+        };
+        this.#hasHoverSensor = Boolean(sensorOptions.hover);
+        this.#handle = attachSurface(this.element, {
+          gestures: gestureTree,
+          sensorOptions,
+          ...(config.pluginOptions !== undefined ? { pluginOptions: config.pluginOptions } : {}),
+          ...(config.projector !== undefined ? { projector: config.projector } : {}),
+          ...(config.touchActionMode !== undefined ? { touchActionMode: config.touchActionMode } : {}),
+        });
+      }
+      this.#lastSurfaceMask = nextMask;
+      this.#lastSurfaceConfig = config;
+    } else if (!initial && (nextMask !== this.#lastSurfaceMask || !surfaceConfigEqual(this.#lastSurfaceConfig, config))) {
+      const gestureTree = this.#buildGestureTree();
+      if (gestureTree) {
+        this.#handle.update({
+          gestures: gestureTree,
+          ...(config.touchActionMode !== undefined ? { touchActionMode: config.touchActionMode } : {}),
+          projector: config.projector,
+        });
+      }
+      this.#lastSurfaceMask = nextMask;
+      this.#lastSurfaceConfig = config;
     }
 
-    if (handlers.onHover) {
+    const wantsHover = Boolean(handlers.onHover);
+    if (wantsHover && !this.#hoverAbort) {
       this.#bindHover();
+    } else if (!wantsHover && this.#hoverAbort) {
+      this.#unbindHover();
     }
-    if (handlers.onScroll || handlers.onScrollStart || handlers.onScrollEnd) {
+
+    const wantsScroll = Boolean(handlers.onScroll || handlers.onScrollStart || handlers.onScrollEnd);
+    if (wantsScroll && !this.#scrollAbort) {
       this.#bindScroll();
+    } else if (!wantsScroll && this.#scrollAbort) {
+      this.#unbindScroll();
     }
+  }
+
+  #unbindHover(): void {
+    if (this.#hoverAbort) {
+      this.#hoverAbort.abort();
+      this.#hoverAbort = null;
+    }
+    this.#hoverActive = false;
+  }
+
+  #unbindScroll(): void {
+    if (this.#scrollTimer !== undefined) {
+      clearTimeout(this.#scrollTimer);
+      this.#scrollTimer = undefined;
+    }
+    if (this.#scrollAbort) {
+      this.#scrollAbort.abort();
+      this.#scrollAbort = null;
+    }
+    this.#scrollActive = false;
   }
 
   #buildGestures(): GestureNode[] {
@@ -490,6 +620,7 @@ class ElementGestureBinding {
           onStart: (p) => this.#emitWheel(p, 'start'),
           onChange: (p) => this.#emitWheel(p, 'change'),
           onEnd: (p) => this.#emitWheel(p, 'end'),
+          onCancel: () => this.#emitWheelCancel(),
         }),
       );
     }
@@ -502,6 +633,7 @@ class ElementGestureBinding {
           onStart: (p) => this.#emitMove(p, 'start'),
           onChange: (p) => this.#emitMove(p, 'change'),
           onEnd: (p) => this.#emitMove(p, 'end'),
+          onCancel: () => this.#emitMoveCancel(),
         }),
       );
     }
@@ -600,11 +732,7 @@ class ElementGestureBinding {
       this.#dragInitial = [p.x - p.totalX, p.y - p.totalY];
       this.#dragStartTime = p.timeStamp;
       this.#dragMemo = undefined;
-    }
-
-    // GestureSession dispatches onStart followed by onChange on 'began'; avoid emitting duplicate first=true to onDrag.
-    if (phase === 'change' && this.#dragLastPayload === null && this.#dragStartTime === p.timeStamp) {
-      // Fall through only for the initial onChange right after onStart: emit with first=true
+      this.#dragFirstPending = true;
     }
 
     const rawOffsetX = this.#dragBase[0] + p.totalX;
@@ -612,7 +740,7 @@ class ElementGestureBinding {
     const offset = clampVector(rawOffsetX, rawOffsetY, dragCfg?.bounds);
     this.#dragOffset = offset;
 
-    const first = isStart || (phase === 'change' && this.#dragLastPayload === null);
+    const first = isStart || this.#dragFirstPending;
     const active = !isEnd;
     const state: DragState = {
       active,
@@ -639,19 +767,21 @@ class ElementGestureBinding {
       payload: p,
     };
 
+    // Store start payload immediately so cancel() called inside onDragStart still emits canceled state
+    this.#dragLastPayload = p;
     if (isStart) {
-      this.#dragLastPayload = null;
       const ret = this.#snapshot.handlers.onDragStart?.(state);
       if (ret !== undefined) this.#dragMemo = ret;
       return;
     }
 
-    this.#dragLastPayload = p;
+    this.#dragFirstPending = false;
     const ret = this.#snapshot.handlers.onDrag?.(state);
     if (ret !== undefined) this.#dragMemo = ret;
     if (isEnd) {
       this.#snapshot.handlers.onDragEnd?.({ ...state, memo: this.#dragMemo });
       this.#dragLastPayload = null;
+      this.#dragFirstPending = false;
     }
   }
 
@@ -683,6 +813,7 @@ class ElementGestureBinding {
       payload: p,
     };
     this.#dragLastPayload = null;
+    this.#dragFirstPending = false;
     const ret = this.#snapshot.handlers.onDrag?.(state);
     if (ret !== undefined) this.#dragMemo = ret;
     this.#snapshot.handlers.onDragEnd?.({ ...state, memo: this.#dragMemo });
@@ -698,14 +829,14 @@ class ElementGestureBinding {
       this.#pinchBaseScale = from[0];
       this.#pinchStartTime = p.timeStamp;
       this.#pinchMemo = undefined;
-      this.#pinchLastPayload = null;
+      this.#pinchFirstPending = true;
     }
 
     const nextScale = clamp(this.#pinchBaseScale * p.scale, pinchCfg?.scaleBounds?.min, pinchCfg?.scaleBounds?.max);
     const offset: Vector2 = [nextScale, 0];
     this.#pinchOffset = offset;
 
-    const first = isStart || (phase === 'change' && this.#pinchLastPayload === null);
+    const first = isStart || this.#pinchFirstPending;
     const active = !isEnd;
     const state: PinchState = {
       active,
@@ -732,18 +863,20 @@ class ElementGestureBinding {
       payload: p,
     };
 
+    this.#pinchLastPayload = p;
     if (isStart) {
       const ret = this.#snapshot.handlers.onPinchStart?.(state);
       if (ret !== undefined) this.#pinchMemo = ret;
       return;
     }
 
-    this.#pinchLastPayload = p;
+    this.#pinchFirstPending = false;
     const ret = this.#snapshot.handlers.onPinch?.(state);
     if (ret !== undefined) this.#pinchMemo = ret;
     if (isEnd) {
       this.#snapshot.handlers.onPinchEnd?.({ ...state, memo: this.#pinchMemo });
       this.#pinchLastPayload = null;
+      this.#pinchFirstPending = false;
     }
   }
 
@@ -775,6 +908,7 @@ class ElementGestureBinding {
       payload: p,
     };
     this.#pinchLastPayload = null;
+    this.#pinchFirstPending = false;
     const ret = this.#snapshot.handlers.onPinch?.(state);
     if (ret !== undefined) this.#pinchMemo = ret;
     this.#snapshot.handlers.onPinchEnd?.({ ...state, memo: this.#pinchMemo });
@@ -789,11 +923,12 @@ class ElementGestureBinding {
       this.#wheelBase = resolveFrom(wheelCfg?.from, this.#wheelOffset);
       this.#wheelStartTime = p.timeStamp;
       this.#wheelMemo = undefined;
+      this.#wheelFirstPending = true;
     }
 
     const offset = clampVector(this.#wheelBase[0] + p.totalX, this.#wheelBase[1] + p.totalY, wheelCfg?.bounds);
     this.#wheelOffset = offset;
-    const first = isStart || (phase === 'change' && this.#wheelStartTime === p.timeStamp && p.totalX === p.deltaX && p.totalY === p.deltaY);
+    const first = isStart || this.#wheelFirstPending;
     const active = !isEnd;
     const state: WheelState = {
       active,
@@ -816,17 +951,51 @@ class ElementGestureBinding {
       momentum: p.momentum,
     };
 
+    this.#wheelLastPayload = p;
     if (isStart) {
       const ret = this.#snapshot.handlers.onWheelStart?.(state);
       if (ret !== undefined) this.#wheelMemo = ret;
       return;
     }
 
+    this.#wheelFirstPending = false;
     const ret = this.#snapshot.handlers.onWheel?.(state);
     if (ret !== undefined) this.#wheelMemo = ret;
     if (isEnd) {
       this.#snapshot.handlers.onWheelEnd?.({ ...state, memo: this.#wheelMemo });
+      this.#wheelLastPayload = null;
+      this.#wheelFirstPending = false;
     }
+  }
+
+  #emitWheelCancel(): void {
+    const p = this.#wheelLastPayload;
+    if (!p) return;
+    const state: WheelState = {
+      active: false,
+      first: false,
+      last: true,
+      canceled: true,
+      cancel: this.#cancel,
+      target: this.element,
+      timeStamp: p.timeStamp,
+      elapsedTime: Math.max(0, p.timeStamp - this.#wheelStartTime),
+      args: this.args,
+      memo: this.#wheelMemo,
+      ...decodeModifiers(p.modifiers),
+      delta: [0, 0],
+      movement: [p.totalX, p.totalY],
+      offset: this.#wheelOffset,
+      direction: [0, 0],
+      velocity: [0, 0],
+      wheeling: false,
+      momentum: p.momentum,
+    };
+    this.#wheelLastPayload = null;
+    this.#wheelFirstPending = false;
+    const ret = this.#snapshot.handlers.onWheel?.(state);
+    if (ret !== undefined) this.#wheelMemo = ret;
+    this.#snapshot.handlers.onWheelEnd?.({ ...state, memo: this.#wheelMemo });
   }
 
   #emitMove(p: MoveRecognizerPayload, phase: 'start' | 'change' | 'end'): void {
@@ -838,11 +1007,12 @@ class ElementGestureBinding {
       this.#moveBase = resolveFrom(moveCfg?.from, this.#moveOffset);
       this.#moveStartTime = p.timeStamp;
       this.#moveMemo = undefined;
+      this.#moveFirstPending = true;
     }
 
     const offset = clampVector(this.#moveBase[0] + p.totalX, this.#moveBase[1] + p.totalY, moveCfg?.bounds);
     this.#moveOffset = offset;
-    const first = isStart || (phase === 'change' && this.#moveStartTime === p.timeStamp && p.totalX === 0 && p.totalY === 0);
+    const first = isStart || this.#moveFirstPending;
     const active = !isEnd;
     const state: MoveState = {
       active,
@@ -866,21 +1036,57 @@ class ElementGestureBinding {
       deviceKind: p.deviceKind,
     };
 
+    this.#moveLastPayload = p;
     if (isStart) {
       const ret = this.#snapshot.handlers.onMoveStart?.(state);
       if (ret !== undefined) this.#moveMemo = ret;
       return;
     }
 
+    this.#moveFirstPending = false;
     const ret = this.#snapshot.handlers.onMove?.(state);
     if (ret !== undefined) this.#moveMemo = ret;
     if (isEnd) {
       this.#snapshot.handlers.onMoveEnd?.({ ...state, memo: this.#moveMemo });
+      this.#moveLastPayload = null;
+      this.#moveFirstPending = false;
     }
   }
 
+  #emitMoveCancel(): void {
+    const p = this.#moveLastPayload;
+    if (!p) return;
+    const state: MoveState = {
+      active: false,
+      first: false,
+      last: true,
+      canceled: true,
+      cancel: this.#cancel,
+      target: this.element,
+      timeStamp: p.timeStamp,
+      elapsedTime: Math.max(0, p.timeStamp - this.#moveStartTime),
+      args: this.args,
+      memo: this.#moveMemo,
+      ...decodeModifiers(p.modifiers),
+      xy: [p.x, p.y],
+      delta: [0, 0],
+      movement: [p.totalX, p.totalY],
+      offset: this.#moveOffset,
+      direction: [0, 0],
+      velocity: [0, 0],
+      moving: false,
+      deviceKind: p.deviceKind,
+    };
+    this.#moveLastPayload = null;
+    this.#moveFirstPending = false;
+    const ret = this.#snapshot.handlers.onMove?.(state);
+    if (ret !== undefined) this.#moveMemo = ret;
+    this.#snapshot.handlers.onMoveEnd?.({ ...state, memo: this.#moveMemo });
+  }
+
   #bindHover(): void {
-    const signal = this.#abort.signal;
+    this.#hoverAbort = new AbortController();
+    const signal = this.#hoverAbort.signal;
     const handlePointer = (entering: boolean) => (raw: Event) => {
       const ev = raw as PointerEvent;
       const mouseOnly = this.#snapshot.config.hover?.mouseOnly !== false;
@@ -923,7 +1129,8 @@ class ElementGestureBinding {
   }
 
   #bindScroll(): void {
-    const signal = this.#abort.signal;
+    this.#scrollAbort = new AbortController();
+    const signal = this.#scrollAbort.signal;
     const endScroll = (timeStamp: number) => {
       if (!this.#scrollActive) return;
       this.#scrollActive = false;
@@ -1036,7 +1243,6 @@ interface BindSlot {
   readonly ref: RefCallback<Element>;
   args: readonly unknown[];
   element: Element | null;
-  binding: ElementGestureBinding | null;
 }
 
 function resolveExternalTarget(target: SurfaceTarget<Element>): Element | null {
@@ -1057,43 +1263,51 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
   const renderSlotIdxRef = useRef(0);
   renderSlotIdxRef.current = 0;
 
+  // Key live bindings by DOM Element identity so keyed list reorders preserve offsets & active gestures
+  const bindingsByElRef = useRef<Map<Element, ElementGestureBinding>>(new Map());
+  const pendingDetachRef = useRef<Set<Element>>(new Set());
   const targetBindingRef = useRef<ElementGestureBinding | null>(null);
 
-  const syncSlot = useCallback((slot: BindSlot, el: Element | null) => {
-    slot.element = el;
+  const attachElement = useCallback((el: Element, args: readonly unknown[]) => {
+    pendingDetachRef.current.delete(el);
     const snap = snapshotRef.current;
-    if (!el || snap.config.enabled === false) {
-      if (slot.binding) {
-        slot.binding.dispose();
-        slot.binding = null;
+    const existing = bindingsByElRef.current.get(el);
+    if (snap.config.enabled === false) {
+      if (existing) {
+        existing.dispose();
+        bindingsByElRef.current.delete(el);
       }
       return;
     }
-    if (slot.binding && slot.binding.element === el) {
-      slot.binding.update(snap, slot.args);
+    if (existing) {
+      existing.update(snap, args);
       return;
     }
-    if (slot.binding) slot.binding.dispose();
-    slot.binding = new ElementGestureBinding(el, snap, slot.args);
+    bindingsByElRef.current.set(el, new ElementGestureBinding(el, snap, args));
+  }, []);
+
+  const disposeRefBindings = useCallback(() => {
+    for (const binding of bindingsByElRef.current.values()) {
+      binding.dispose();
+    }
+    bindingsByElRef.current.clear();
+    pendingDetachRef.current.clear();
   }, []);
 
   const disposeAll = useCallback(() => {
-    for (const slot of slotsRef.current) {
-      if (slot.binding) {
-        slot.binding.dispose();
-        slot.binding = null;
-      }
-    }
+    disposeRefBindings();
     if (targetBindingRef.current) {
       targetBindingRef.current.dispose();
       targetBindingRef.current = null;
     }
-  }, []);
+  }, [disposeRefBindings]);
 
   // Sync updated handlers/config/args on every commit without detaching live listeners or losing offsets.
   useEffect(() => {
     const snap = snapshotRef.current;
     if (snap.config.target !== undefined) {
+      // Entering target mode: dispose any ref-mode bindings so no stale listeners leak
+      disposeRefBindings();
       const el = resolveExternalTarget(snap.config.target);
       if (!el || snap.config.enabled === false) {
         if (targetBindingRef.current) {
@@ -1109,8 +1323,24 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
       return;
     }
 
+    // Entering/staying in ref mode: dispose any external target binding
+    if (targetBindingRef.current) {
+      targetBindingRef.current.dispose();
+      targetBindingRef.current = null;
+    }
+
+    // Dispose elements whose refs detached and did NOT re-attach to another slot during this commit
+    for (const detachedEl of pendingDetachRef.current) {
+      const binding = bindingsByElRef.current.get(detachedEl);
+      if (binding) {
+        binding.dispose();
+        bindingsByElRef.current.delete(detachedEl);
+      }
+    }
+    pendingDetachRef.current.clear();
+
     for (const slot of slotsRef.current) {
-      if (slot.element) syncSlot(slot, slot.element);
+      if (slot.element) attachElement(slot.element, slot.args);
     }
   });
 
@@ -1125,10 +1355,14 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
         const created: BindSlot = {
           args,
           element: null,
-          binding: null,
           ref: (node: Element | null): void => {
-            if (snapshotRef.current.config.target === undefined) {
-              syncSlot(created, node);
+            const prevEl = created.element;
+            created.element = node;
+            if (prevEl && prevEl !== node) {
+              pendingDetachRef.current.add(prevEl);
+            }
+            if (node && snapshotRef.current.config.target === undefined) {
+              attachElement(node, created.args);
             }
           },
         };
@@ -1136,11 +1370,14 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
         slot = created;
       } else {
         slot.args = args;
-        if (slot.binding) slot.binding.args = args;
+        if (slot.element) {
+          const existing = bindingsByElRef.current.get(slot.element);
+          if (existing) existing.args = args;
+        }
       }
       return { ref: slot.ref };
     },
-    [syncSlot],
+    [attachElement],
   );
 
   return bind;

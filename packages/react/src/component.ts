@@ -3,6 +3,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useRef,
   type ComponentPropsWithoutRef,
   type ElementType,
   type MutableRefObject,
@@ -27,13 +28,15 @@ export type GestureSurfaceProps<T extends keyof HTMLElementTagNameMap = 'div'> =
     readonly as?: T;
   };
 
-function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
-  if (!ref) return;
+function assignRef<T>(ref: Ref<T> | undefined, value: T | null): (() => void) | undefined {
+  if (!ref) return undefined;
   if (typeof ref === 'function') {
-    ref(value);
-  } else {
-    (ref as MutableRefObject<T | null>).current = value;
+    const cleanup = ref(value);
+    if (typeof cleanup === 'function') return cleanup;
+    return undefined;
   }
+  (ref as MutableRefObject<T | null>).current = value;
+  return undefined;
 }
 
 /**
@@ -74,21 +77,74 @@ export const GestureSurface = forwardRef<Element, GestureSurfaceProps<keyof HTML
       ...(enabled !== undefined ? { enabled } : {}),
     });
 
-    // Sync external handleRef after mount/updates and clear on unmount
+    const syncedHandleRef = useRef<{
+      ref: SurfaceOnlyProps['handleRef'];
+      handle: GestureHandle | null;
+    }>({ ref: undefined, handle: null });
+
+    // Sync external handleRef only when the live GestureHandle changes or a non-function ref object is swapped
     useEffect(() => {
-      if (!externalHandleRef) return;
-      assignRef(externalHandleRef, handleRef.current);
-      return () => {
-        assignRef(externalHandleRef, null);
-      };
+      const currentHandle = handleRef.current;
+      const prev = syncedHandleRef.current;
+      if (!externalHandleRef) {
+        if (prev.ref && prev.handle !== null) assignRef(prev.ref, null);
+        syncedHandleRef.current = { ref: undefined, handle: null };
+        return;
+      }
+      if (prev.handle !== currentHandle) {
+        if (prev.ref && prev.ref !== externalHandleRef && prev.handle !== null && typeof prev.ref !== 'function') {
+          assignRef(prev.ref, null);
+        }
+        syncedHandleRef.current = { ref: externalHandleRef, handle: currentHandle };
+        assignRef(externalHandleRef, currentHandle);
+      } else if (prev.ref !== externalHandleRef) {
+        if (typeof prev.ref !== 'function' && prev.ref && prev.handle !== null) assignRef(prev.ref, null);
+        if (typeof externalHandleRef !== 'function' && currentHandle !== null) assignRef(externalHandleRef, currentHandle);
+        syncedHandleRef.current = { ref: externalHandleRef, handle: currentHandle };
+      }
     });
+
+    // Clear external handleRef on unmount
+    useEffect(
+      () => () => {
+        const prev = syncedHandleRef.current;
+        if (prev.ref && prev.handle !== null) {
+          assignRef(prev.ref, null);
+        }
+        syncedHandleRef.current = { ref: undefined, handle: null };
+      },
+      [],
+    );
+
+    const forwardedRefRef = useRef(forwardedRef);
+    forwardedRefRef.current = forwardedRef;
+    const forwardedCleanupRef = useRef<(() => void) | null>(null);
 
     const mergedRef = useCallback(
       (node: Element | null) => {
+        const curForwarded = forwardedRefRef.current;
+        if (node === null) {
+          surfaceRef(null);
+          const cleanup = forwardedCleanupRef.current;
+          forwardedCleanupRef.current = null;
+          if (cleanup) cleanup();
+          else assignRef(curForwarded, null);
+          return;
+        }
         surfaceRef(node);
-        assignRef(forwardedRef, node);
+        const cleanup = assignRef(curForwarded, node);
+        if (typeof cleanup === 'function') {
+          forwardedCleanupRef.current = cleanup;
+          return () => {
+            surfaceRef(null);
+            const fn = forwardedCleanupRef.current;
+            forwardedCleanupRef.current = null;
+            fn?.();
+          };
+        }
+        return undefined;
       },
-      [surfaceRef, forwardedRef],
+      [surfaceRef],
     );
 
     return createElement(as as ElementType, { ...restProps, ref: mergedRef }, children);

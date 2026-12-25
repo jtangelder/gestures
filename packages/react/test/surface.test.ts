@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement, createRef, StrictMode, useRef } from 'react';
+import { createElement, createRef, StrictMode, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { GestureHandle } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
@@ -150,5 +150,47 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     tree.unmount();
     expect(handle?.isDisposed).toBe(true);
     expect(handleRef.current).toBeNull();
+  });
+
+  it('<GestureSurface> does not churn handleRef on re-renders (safe with state setter) and runs React 19 ref cleanup', () => {
+    const handleHistory: Array<GestureHandle | null> = [];
+    const onRefCleanup = vi.fn();
+    let renderCount = 0;
+
+    function Host({ tick }: { readonly tick: number }) {
+      renderCount++;
+      const [handle, setHandle] = useState<GestureHandle | null>(null);
+      return createElement(
+        GestureSurface,
+        {
+          'data-testid': 'stable-surface',
+          'data-tick': String(tick),
+          'data-has-handle': String(handle !== null),
+          gestures: [tap()],
+          ref: () => onRefCleanup,
+          handleRef: (next) => {
+            handleHistory.push(next);
+            setHandle(next);
+          },
+        },
+        null,
+      );
+    }
+
+    const tree = mountReact(createElement(Host, { tick: 1 }));
+    expect(renderCount).toBeLessThanOrEqual(3);
+    expect(handleHistory).toHaveLength(1);
+    expect(handleHistory[0]).not.toBeNull();
+
+    // Parent re-renders must NOT null out handleRef or re-invoke it when handle is unchanged
+    tree.rerender(createElement(Host, { tick: 2 }));
+    tree.rerender(createElement(Host, { tick: 3 }));
+    expect(handleHistory).toHaveLength(1);
+    expect(onRefCleanup).not.toHaveBeenCalled();
+
+    tree.unmount();
+    expect(handleHistory).toHaveLength(2);
+    expect(handleHistory[1]).toBeNull();
+    expect(onRefCleanup).toHaveBeenCalledTimes(1);
   });
 });
