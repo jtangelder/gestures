@@ -229,18 +229,131 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   POLICY_STACKS.delete(el);
 }
 
-function syncPolicyFlags(
+interface PolicyFlagsContext {
+  readonly stack: PolicyStack;
+  readonly elState: ElementSensorState;
+  readonly merged: SurfacePolicyRequirements;
+  readonly selMode: NonNullable<SurfacePolicyRequirements['suppressSelection']>;
+  readonly dragMode: NonNullable<SurfacePolicyRequirements['suppressNativeDrag']>;
+  readonly editable: boolean;
+  readonly anyActive: boolean;
+  readonly optMiddle: boolean;
+  readonly optSide: boolean;
+  readonly optRightDrag: boolean;
+}
+
+interface AggregatedLeases {
+  readonly merged: SurfacePolicyRequirements;
+  readonly managedMerged: SurfacePolicyRequirements | null;
+  readonly cssMode: Exclude<TouchActionMode, 'manual'>;
+  readonly anyActive: boolean;
+  readonly optMiddle: boolean;
+  readonly optSide: boolean;
+  readonly optRightDrag: boolean;
+}
+
+function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
+  const allReqs: SurfacePolicyRequirements[] = [];
+  const managedReqs: SurfacePolicyRequirements[] = [];
+  let hasAuto = false;
+  let hasPanY = false;
+  let hasPanX = false;
+  let anyActive = false;
+  let optMiddle = false;
+  let optSide = false;
+  let optRightDrag = false;
+
+  for (const lease of leases) {
+    allReqs.push(lease.req);
+    if (lease.mode !== 'manual') {
+      managedReqs.push(lease.req);
+      if (lease.mode === 'auto') hasAuto = true;
+      else if (lease.mode === 'pan-y') hasPanY = true;
+      else if (lease.mode === 'pan-x') hasPanX = true;
+    }
+    if (lease.active) anyActive = true;
+    if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
+    if (lease.opts.suppressSideButtonNavigation) optSide = true;
+    if (lease.opts.suppressRightDragContextMenu) optRightDrag = true;
+  }
+
+  let cssMode: Exclude<TouchActionMode, 'manual'> = 'auto';
+  if (!hasAuto && !(hasPanY && hasPanX)) {
+    if (hasPanY) cssMode = 'pan-y';
+    else if (hasPanX) cssMode = 'pan-x';
+  }
+
+  return {
+    merged: mergePolicies(allReqs),
+    managedMerged: managedReqs.length > 0 ? mergePolicies(managedReqs) : null,
+    cssMode,
+    anyActive,
+    optMiddle,
+    optSide,
+    optRightDrag,
+  };
+}
+
+function syncTouchActionStyle(
+  el: StyleableElement,
+  stack: PolicyStack,
+  managedMerged: SurfacePolicyRequirements | null,
+  cssMode: Exclude<TouchActionMode, 'manual'>,
+  editable: boolean,
+): void {
+  let taChanged = false;
+  // Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
+  if (managedMerged && !editable) {
+    stack.managedTouchAction = true;
+    taChanged = applyOrRestoreProp(el.style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
+  } else if (stack.managedTouchAction) {
+    stack.managedTouchAction = false;
+    taChanged = applyOrRestoreProp(el.style, stack.saved, 'touch-action', '');
+  }
+  // iOS/iPadOS WebKit caches `touch-action` in `RenderLayer::EventRegion` inside the UIProcess compositor and
+  // only flushes `invalidateEventRegion` during `Page::updateRendering()`: schedule a coalesced rAF when
+  // `touch-action` mutates post-mount (e.g. `quickScale` Tap #1 -> Tap #2 or `handle.update()`) so WebKit commits
+  // the new region before the next `touchstart` arrives.
+  if (!taChanged || !stack.mounted || stack.touchActionRafId !== null) return;
+  const win = el.ownerDocument?.defaultView;
+  if (win && typeof win.requestAnimationFrame === 'function' && isWebKitTouchEngine(win)) {
+    stack.touchActionRafWin = win;
+    stack.touchActionRafId = win.requestAnimationFrame(() => {
+      stack.touchActionRafId = null;
+      stack.touchActionRafWin = null;
+    });
+  }
+}
+
+function maybeSeedTap2Lock(
   stack: PolicyStack,
   elState: ElementSensorState,
-  merged: SurfacePolicyRequirements,
-  selMode: NonNullable<SurfacePolicyRequirements['suppressSelection']>,
-  dragMode: NonNullable<SurfacePolicyRequirements['suppressNativeDrag']>,
-  editable: boolean,
-  anyActive: boolean,
-  optMiddle: boolean,
-  optSide: boolean,
-  optRightDrag: boolean,
+  fromUpdate: boolean | undefined,
+  wasTap2Lock: boolean,
 ): void {
+  if (
+    !fromUpdate ||
+    wasTap2Lock ||
+    !stack.touchNeedTap2Lock ||
+    (elState.activeTouchCount ?? 0) > 0 ||
+    elState.lastPointerType !== 'touch' ||
+    elState.lastPointerUpTime === undefined
+  ) {
+    return;
+  }
+  if (stack.lastTapEnd && elState.lastPointerUpTime <= stack.lastTapEnd.t) return;
+
+  // Two-step recognizer (e.g. quickScale) armed after Tap #1 lifted: seed Tap #1 end timestamp & coordinates
+  // so Tap #2 touchstart locks scroll within 80px without locking distant touches or mouse clicks.
+  const tapX = stack.tap1Down?.x ?? elState.lastPointerUpX;
+  const tapY = stack.tap1Down?.y ?? elState.lastPointerUpY;
+  if (tapX !== undefined && tapY !== undefined && Number.isFinite(tapX) && Number.isFinite(tapY)) {
+    stack.lastTapEnd = { x: tapX, y: tapY, t: elState.lastPointerUpTime };
+  }
+}
+
+function syncPolicyFlags(ctx: PolicyFlagsContext): void {
+  const { stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag } = ctx;
   stack.dragMode = dragMode;
   stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
   // 'while-active' preserves idle double-click word selection on readable cards/lists,
@@ -251,7 +364,12 @@ function syncPolicyFlags(
 
   // Track right-button drag suppression state specifically (button 2) and auto-disarm after release
   stack.suppressRightDragCtx = optRightDrag;
-  if (optRightDrag && anyActive && elState.lastPointerType === 'mouse' && (elState.lastMouseButton === 2 || elState.lastMouseButton === undefined)) {
+  const isRightMouseActive =
+    optRightDrag &&
+    anyActive &&
+    elState.lastPointerType === 'mouse' &&
+    (elState.lastMouseButton === 2 || elState.lastMouseButton === undefined);
+  if (isRightMouseActive) {
     if (stack.rightDragTimer !== null) {
       clearTimeout(stack.rightDragTimer);
       stack.rightDragTimer = null;
@@ -272,59 +390,12 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
     return;
   }
 
-  const allReqs: SurfacePolicyRequirements[] = [];
-  const managedReqs: SurfacePolicyRequirements[] = [];
-  let hasAuto = false;
-  let hasPanY = false;
-  let hasPanX = false;
-  let anyActive = false;
-  let optMiddle = false;
-  let optSide = false;
-  let optRightDrag = false;
-  for (const lease of stack.leases) {
-    allReqs.push(lease.req);
-    if (lease.mode !== 'manual') {
-      managedReqs.push(lease.req);
-      if (lease.mode === 'auto') hasAuto = true;
-      else if (lease.mode === 'pan-y') hasPanY = true;
-      else if (lease.mode === 'pan-x') hasPanX = true;
-    }
-    if (lease.active) anyActive = true;
-    if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
-    if (lease.opts.suppressSideButtonNavigation) optSide = true;
-    if (lease.opts.suppressRightDragContextMenu) optRightDrag = true;
-  }
-  const merged = mergePolicies(allReqs);
+  const { merged, managedMerged, cssMode, anyActive, optMiddle, optSide, optRightDrag } = aggregateLeases(stack.leases);
   const editable = isEditableElement(el);
   const style = el.style;
   stack.anyActive = anyActive;
 
-  // Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
-  const cssMode: Exclude<TouchActionMode, 'manual'> =
-    hasAuto || (hasPanY && hasPanX) ? 'auto' : hasPanY ? 'pan-y' : hasPanX ? 'pan-x' : 'auto';
-  const managedMerged = managedReqs.length > 0 ? mergePolicies(managedReqs) : null;
-  let taChanged = false;
-  if (managedMerged && !editable) {
-    stack.managedTouchAction = true;
-    taChanged = applyOrRestoreProp(style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
-  } else if (stack.managedTouchAction) {
-    stack.managedTouchAction = false;
-    taChanged = applyOrRestoreProp(style, stack.saved, 'touch-action', '');
-  }
-  // iOS/iPadOS WebKit caches `touch-action` in `RenderLayer::EventRegion` inside the UIProcess compositor and
-  // only flushes `invalidateEventRegion` during `Page::updateRendering()`: schedule a coalesced rAF when
-  // `touch-action` mutates post-mount (e.g. `quickScale` Tap #1 -> Tap #2 or `handle.update()`) so WebKit commits
-  // the new region before the next `touchstart` arrives.
-  if (taChanged && stack.mounted && stack.touchActionRafId === null) {
-    const win = el.ownerDocument?.defaultView;
-    if (win && typeof win.requestAnimationFrame === 'function' && isWebKitTouchEngine(win)) {
-      stack.touchActionRafWin = win;
-      stack.touchActionRafId = win.requestAnimationFrame(() => {
-        stack.touchActionRafId = null;
-        stack.touchActionRafWin = null;
-      });
-    }
-  }
+  syncTouchActionStyle(el, stack, managedMerged, cssMode, editable);
 
   const elState = getElementState(el);
   const wasTap2Lock = stack.touchNeedTap2Lock;
@@ -340,27 +411,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
   stack.touchNeedTap2Lock = Boolean(managedMerged?.claimPinchZoom);
   syncTouchScrollGuard(el, stack, needTouchGuard);
-  if (
-    fromUpdate &&
-    !wasTap2Lock &&
-    stack.touchNeedTap2Lock &&
-    !(elState.activeTouchCount ?? 0) &&
-    elState.lastPointerType === 'touch' &&
-    elState.lastPointerUpTime !== undefined &&
-    (!stack.lastTapEnd || elState.lastPointerUpTime > stack.lastTapEnd.t)
-  ) {
-    // Two-step recognizer (e.g. quickScale) armed after Tap #1 lifted: seed Tap #1 end timestamp & coordinates
-    // so Tap #2 touchstart locks scroll within 80px without locking distant touches or mouse clicks.
-    const tapX = stack.tap1Down?.x ?? elState.lastPointerUpX;
-    const tapY = stack.tap1Down?.y ?? elState.lastPointerUpY;
-    if (tapX !== undefined && tapY !== undefined && Number.isFinite(tapX) && Number.isFinite(tapY)) {
-      stack.lastTapEnd = {
-        x: tapX,
-        y: tapY,
-        t: elState.lastPointerUpTime,
-      };
-    }
-  }
+  maybeSeedTap2Lock(stack, elState, fromUpdate, wasTap2Lock);
 
   // Never suppress selection or iOS callout inside editable fields (<input>, <textarea>, [contenteditable])
   const selMode = merged.suppressSelection ?? 'none';
@@ -382,7 +433,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   const dragMode = merged.suppressNativeDrag ?? 'none';
   applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
 
-  syncPolicyFlags(stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag);
+  syncPolicyFlags({ stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag });
 }
 
 /** Applies ref-counted SurfacePolicy on HTMLElement, SVGElement, or MathMLElement, restoring exact inline styles & !important on final release. */

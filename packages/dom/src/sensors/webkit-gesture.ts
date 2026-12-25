@@ -57,29 +57,29 @@ export function webkitGestureSensor(): Sensor<Element> {
       // an unordered NSSet (swapping 3+ finger pairs), so multi-touch screens always use PointerEvent geometry instead.
       const hasActiveTouch = (): boolean => (elState.activeTouchCount ?? 0) > 0 || getDocumentTouchCount(doc) > 0;
 
-      const emitPinch = (
-        phase: IndirectPinchFrame['phase'],
-        timeStamp: number,
-        deltaScale: number,
-        scale: number,
-        deltaRotationRad: number,
-        modifiers: number,
-        nativeEvent?: Event,
-      ) =>
+      const emitPinch = (p: {
+        readonly phase: IndirectPinchFrame['phase'];
+        readonly timeStamp: number;
+        readonly deltaScale: number;
+        readonly scale: number;
+        readonly deltaRotationRad: number;
+        readonly modifiers: number;
+        readonly nativeEvent?: Event;
+      }) =>
         sink({
           kind: 'indirect',
           modality: 'pinch',
-          phase,
-          timeStamp,
+          phase: p.phase,
+          timeStamp: p.timeStamp,
           x: lastX,
           y: lastY,
-          deltaScale,
-          scale,
-          deltaRotationRad,
+          deltaScale: p.deltaScale,
+          scale: p.scale,
+          deltaRotationRad: p.deltaRotationRad,
           isDiscrete: false,
           isTrusted: sessionTrusted,
-          modifiers,
-          ...(nativeEvent ? { nativeEvent } : {}),
+          modifiers: p.modifiers,
+          ...(p.nativeEvent ? { nativeEvent: p.nativeEvent } : {}),
         });
 
       const endActive = (timeStamp: number) => {
@@ -91,7 +91,7 @@ export function webkitGestureSensor(): Sensor<Element> {
       const cancelActive = (timeStamp: number) => {
         if (active) {
           endActive(timeStamp);
-          emitPinch('cancel', timeStamp, 1, prevScale, 0, 0);
+          emitPinch({ phase: 'cancel', timeStamp, deltaScale: 1, scale: prevScale, deltaRotationRad: 0, modifiers: 0 });
         }
       };
 
@@ -142,22 +142,28 @@ export function webkitGestureSensor(): Sensor<Element> {
           if (isEnd) endActive(event.timeStamp);
         }
 
-        const scale = event.scale > 0 ? event.scale : isStart ? 1 : prevScale;
-        const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : isStart ? 0 : prevRotationDeg;
+        const fallbackScale = isStart ? 1 : prevScale;
+        const scale = event.scale > 0 ? event.scale : fallbackScale;
+        const fallbackRotation = isStart ? 0 : prevRotationDeg;
+        const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : fallbackRotation;
         const deltaScale = isStart ? 1 : scale / prevScale;
         const deltaRotationRad = isStart ? 0 : (rotationDeg - prevRotationDeg) * DEG_TO_RAD;
         prevScale = scale;
         prevRotationDeg = rotationDeg;
 
-        emitPinch(
-          isStart ? 'start' : isEnd ? 'end' : 'move',
-          event.timeStamp,
+        let phase: IndirectPinchFrame['phase'] = 'move';
+        if (isStart) phase = 'start';
+        else if (isEnd) phase = 'end';
+
+        emitPinch({
+          phase,
+          timeStamp: event.timeStamp,
           deltaScale,
           scale,
           deltaRotationRad,
-          readModifiers(event) | (keyMods?.[0]() ?? 0),
-          event,
-        );
+          modifiers: readModifiers(event) | (keyMods?.[0]() ?? 0),
+          nativeEvent: event,
+        });
       };
 
       const unbind = () => {

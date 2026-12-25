@@ -310,6 +310,12 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             timeStamp: ev.timeStamp,
             isTrusted: ev.isTrusted,
           });
+          const pageNudge = (dir: 1 | -1): { frame: SemanticActionFrame; shouldPrevent: boolean } | null => {
+            if (!isSlider) return null;
+            const dx = isVerticalSlider ? 0 : dir * pageStep * increaseSign;
+            const dy = isVerticalSlider ? -dir * pageStep : 0;
+            return { frame: nudge(dx, dy), shouldPrevent: true };
+          };
 
           switch (ev.key) {
             case 'ArrowLeft':
@@ -335,13 +341,9 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
                 shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanY)),
               };
             case 'PageUp':
-              return isSlider
-                ? { frame: nudge(isVerticalSlider ? 0 : pageStep * increaseSign, isVerticalSlider ? -pageStep : 0), shouldPrevent: true }
-                : null;
+              return pageNudge(1);
             case 'PageDown':
-              return isSlider
-                ? { frame: nudge(isVerticalSlider ? 0 : -pageStep * increaseSign, isVerticalSlider ? pageStep : 0), shouldPrevent: true }
-                : null;
+              return pageNudge(-1);
             case 'Home':
               return isSlider ? { frame: nudge(0, 0, 'min'), shouldPrevent: true } : null;
             case 'End':
@@ -362,9 +364,8 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
               const originEl = origin && typeof origin === 'object' && 'tagName' in origin ? (origin as Element) : null;
               const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);
-              return nativeTarget
-                ? null
-                : { frame: { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }, shouldPrevent: true };
+              if (nativeTarget) return null;
+              return { frame: { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }, shouldPrevent: true };
             }
             case 'Escape':
               // Only prevent Escape default when a gesture is actively running so dialogs/popovers still close

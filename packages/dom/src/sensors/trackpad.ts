@@ -181,6 +181,77 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         return lethargyMomentum;
       };
 
+      const resolveScaleUnit = (deltaMode: number): number => {
+        if (deltaMode === 1) return pxPerLine;
+        if (deltaMode === 2) {
+          return elState.cachedPageHeight ?? (win && win.innerHeight > 0 ? win.innerHeight : 800);
+        }
+        return 1;
+      };
+
+      const dispatchPinchWheel = (
+        base: {
+          readonly kind: 'indirect';
+          readonly phase: 'start' | 'move';
+          readonly timeStamp: number;
+          readonly x: number;
+          readonly y: number;
+          readonly isTrusted: boolean;
+          readonly modifiers: number;
+          readonly nativeEvent: WheelEvent;
+        },
+        event: NativeMomentumWheelEvent,
+        deltaMode: number,
+        trackedMask: number,
+        deltaY: number,
+      ) => {
+        // Physical Ctrl key (tracked via keydown, unlike OS-synthesized trackpad pinch ctrlKey) + >=40px notch = discrete mouse wheel zoom
+        const isDiscrete = deltaMode !== 0 || ((trackedMask & CTRL_BIT) !== 0 && Math.abs(deltaY) >= DISCRETE_CTRL_WHEEL_PX);
+        let deltaScale: number;
+        if (isDiscrete) {
+          deltaScale = deltaY < 0 ? discreteFactor : 1 / discreteFactor;
+        } else {
+          const clamped = Math.max(-MAX_SMOOTH_PINCH_DELTA_PX, Math.min(MAX_SMOOTH_PINCH_DELTA_PX, deltaY));
+          deltaScale = Math.exp(-clamped / 100);
+        }
+        cumulativeScale *= deltaScale;
+        dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
+      };
+
+      const dispatchScrollWheel = (
+        base: {
+          readonly kind: 'indirect';
+          readonly phase: 'start' | 'move';
+          readonly timeStamp: number;
+          readonly x: number;
+          readonly y: number;
+          readonly isTrusted: boolean;
+          readonly modifiers: number;
+          readonly nativeEvent: WheelEvent;
+        },
+        event: NativeMomentumWheelEvent,
+        deltaMode: number,
+        clientX: number,
+        clientY: number,
+        dx: number,
+        dy: number,
+      ) => {
+        let deltaX = dx;
+        let deltaY = dy;
+        // Normalize desktop & iPadOS Magic Keyboard Shift+Wheel vertical ticks to horizontal scroll before projection
+        if ((base.modifiers & SHIFT_BIT) !== 0 && deltaX === 0 && deltaY !== 0) {
+          deltaX = deltaY;
+          deltaY = 0;
+        }
+        const isDiscrete = deltaMode !== 0;
+        // Classify trackpad momentum in CSS px BEFORE projector.projectDelta rescales into world/media coordinates
+        const isMomentum = isDiscrete ? false : classifyMomentum(event, deltaX, deltaY);
+        if (elState.projector) {
+          ({ dx: deltaX, dy: deltaY } = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
+        }
+        dispatchIndirect({ ...base, modality: 'scroll', deltaX, deltaY, isMomentum, isDiscrete }, event);
+      };
+
       const onWheel = (raw: Event) => {
         const event = raw as NativeMomentumWheelEvent;
         // CRITICAL: Line 1 MUST read `deltaMode` BEFORE `deltaX`/`deltaY`/`deltaZ` — Firefox `WheelEvent::DeltaX()`
@@ -206,14 +277,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           return;
         }
 
-        const scaleUnit =
-          deltaMode === 1
-            ? pxPerLine
-            : deltaMode === 2
-              ? (elState.cachedPageHeight ?? (win && win.innerHeight > 0 ? win.innerHeight : 800))
-              : 1;
-        let deltaX = rawX * scaleUnit;
-        let deltaY = rawY * scaleUnit;
+        const scaleUnit = resolveScaleUnit(deltaMode);
+        const deltaX = rawX * scaleUnit;
+        const deltaY = rawY * scaleUnit;
         // Ignore zero-delta wheel pings (macOS smartMagnify / Chromium pinch-end / Tick-#0 phase-began pings) and Ctrl+horizontal wheel
         if (isCtrl ? deltaY === 0 : deltaX === 0 && deltaY === 0) return;
 
@@ -258,28 +324,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         };
 
         if (isCtrl) {
-          // Physical Ctrl key (tracked via keydown, unlike OS-synthesized trackpad pinch ctrlKey) + >=40px notch = discrete mouse wheel zoom
-          const isDiscrete = deltaMode !== 0 || ((trackedMask & CTRL_BIT) !== 0 && Math.abs(deltaY) >= DISCRETE_CTRL_WHEEL_PX);
-          const deltaScale = isDiscrete
-            ? deltaY < 0
-              ? discreteFactor
-              : 1 / discreteFactor
-            : Math.exp(-Math.max(-MAX_SMOOTH_PINCH_DELTA_PX, Math.min(MAX_SMOOTH_PINCH_DELTA_PX, deltaY)) / 100);
-          cumulativeScale *= deltaScale;
-          dispatchIndirect({ ...base, modality: 'pinch', deltaScale, scale: cumulativeScale, isDiscrete }, event);
+          dispatchPinchWheel(base, event, deltaMode, trackedMask, deltaY);
         } else {
-          // Normalize desktop & iPadOS Magic Keyboard Shift+Wheel vertical ticks to horizontal scroll before projection
-          if ((modifiers & SHIFT_BIT) !== 0 && deltaX === 0 && deltaY !== 0) {
-            deltaX = deltaY;
-            deltaY = 0;
-          }
-          const isDiscrete = deltaMode !== 0;
-          // Classify trackpad momentum in CSS px BEFORE projector.projectDelta rescales into world/media coordinates
-          const isMomentum = isDiscrete ? false : classifyMomentum(event, deltaX, deltaY);
-          if (elState.projector) {
-            ({ dx: deltaX, dy: deltaY } = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
-          }
-          dispatchIndirect({ ...base, modality: 'scroll', deltaX, deltaY, isMomentum, isDiscrete }, event);
+          dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
         }
 
         if (signal.aborted) return;

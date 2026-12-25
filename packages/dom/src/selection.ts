@@ -139,6 +139,51 @@ export function isPointDirectlyOnTextGlyph(
  * Checks whether `(x, y)` intersects an active non-collapsed selection or lies within the
  * `handleZonePx` (default 44 px) touch selection-handle hit zone.
  */
+function hitStaticRange(doc: Document, sr: StaticRange, x: number, y: number, pad: number): 'hit' | 'miss' | 'cross-root-miss' {
+  const sameRoot = sr.startContainer.getRootNode?.() === sr.endContainer.getRootNode?.();
+  if (sameRoot) {
+    const r = doc.createRange();
+    r.setStart(sr.startContainer, sr.startOffset);
+    r.setEnd(sr.endContainer, sr.endOffset);
+    return hitRange(r, x, y, pad) ? 'hit' : 'miss';
+  }
+  // Cross-shadow StaticRange collapses in doc.createRange(): test root-local start and end endpoint sub-ranges
+  const rStart = doc.createRange();
+  rStart.setStart(sr.startContainer, sr.startOffset);
+  rStart.setEnd(sr.startContainer, nodeMaxOffset(sr.startContainer));
+  if (hitRange(rStart, x, y, pad)) return 'hit';
+
+  const rEnd = doc.createRange();
+  rEnd.setStart(sr.endContainer, 0);
+  rEnd.setEnd(sr.endContainer, sr.endOffset);
+  return hitRange(rEnd, x, y, pad) ? 'hit' : 'cross-root-miss';
+}
+
+function hitComposedSelection(
+  doc: Document,
+  sel: SelectionWithComposed,
+  shadowRoots: readonly ShadowRoot[],
+  x: number,
+  y: number,
+  pad: number,
+): boolean | null {
+  if (typeof sel.getComposedRanges !== 'function') return null;
+  try {
+    const composed = sel.getComposedRanges({ shadowRoots });
+    let sawCrossRoot = false;
+    for (const sr of composed) {
+      if (sr.collapsed) continue;
+      const res = hitStaticRange(doc, sr, x, y, pad);
+      if (res === 'hit') return true;
+      if (res === 'cross-root-miss') sawCrossRoot = true;
+    }
+    return sawCrossRoot ? null : false;
+  } catch {
+    // Fall through to standard getRangeAt when composed range spans disconnected shadow nodes
+    return null;
+  }
+}
+
 export function isPointInOrNearActiveSelection(
   doc: Document | null | undefined,
   x: number,
@@ -153,34 +198,8 @@ export function isPointInOrNearActiveSelection(
   // Prefer Selection.getComposedRanges() BEFORE checking sel.isCollapsed: when a selection is confined inside a
   // ShadowRoot, document.getSelection().isCollapsed reports `true` while getComposedRanges({ shadowRoots }) exposes it.
   if (options.shadowRoots?.length && typeof sel.getComposedRanges === 'function' && typeof doc.createRange === 'function') {
-    try {
-      const composed = sel.getComposedRanges({ shadowRoots: options.shadowRoots });
-      let sawCrossRoot = false;
-      for (const sr of composed) {
-        if (sr.collapsed) continue;
-        const sameRoot = sr.startContainer.getRootNode?.() === sr.endContainer.getRootNode?.();
-        if (sameRoot) {
-          const r = doc.createRange();
-          r.setStart(sr.startContainer, sr.startOffset);
-          r.setEnd(sr.endContainer, sr.endOffset);
-          if (hitRange(r, x, y, pad)) return true;
-        } else {
-          // Cross-shadow StaticRange collapses in doc.createRange(): test root-local start and end endpoint sub-ranges
-          sawCrossRoot = true;
-          const rStart = doc.createRange();
-          rStart.setStart(sr.startContainer, sr.startOffset);
-          rStart.setEnd(sr.startContainer, nodeMaxOffset(sr.startContainer));
-          if (hitRange(rStart, x, y, pad)) return true;
-          const rEnd = doc.createRange();
-          rEnd.setStart(sr.endContainer, 0);
-          rEnd.setEnd(sr.endContainer, sr.endOffset);
-          if (hitRange(rEnd, x, y, pad)) return true;
-        }
-      }
-      if (!sawCrossRoot) return false;
-    } catch {
-      // Fall through to standard getRangeAt when composed range spans disconnected shadow nodes
-    }
+    const composedHit = hitComposedSelection(doc, sel, options.shadowRoots, x, y, pad);
+    if (composedHit !== null) return composedHit;
   }
 
   if (sel.isCollapsed) return false;

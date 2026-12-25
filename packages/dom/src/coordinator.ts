@@ -30,6 +30,20 @@ interface EpochRecord {
 
 const MAX_EPOCHS = 64;
 
+function findOwnedEntry(entries: ReadonlySet<SurfaceEntry>, owner: SurfaceId | null): SurfaceEntry | undefined {
+  for (const candidate of entries) {
+    if (owner === candidate.id) return candidate;
+  }
+  return undefined;
+}
+
+function hasThirdPartyBarrier(barriers: ReadonlySet<SurfaceId>, ownerId: SurfaceId, ancestorId: SurfaceId): boolean {
+  for (const b of barriers) {
+    if (b !== ancestorId && b !== ownerId) return true;
+  }
+  return false;
+}
+
 /** Per-ownerDocument Transferable Ownership Coordinator (zero stopPropagation, GC-safe WeakRef surfaces, 64-epoch LRU). */
 export class DocumentCoordinator {
   #byEl = new WeakMap<Element, Set<SurfaceEntry>>();
@@ -151,42 +165,27 @@ export class DocumentCoordinator {
     const rec = this.#epochs.get(epoch);
     const fromEntries = this.#byEl.get(fromEl);
     if (!rec || !fromEntries) return false;
-    let fromEntry: SurfaceEntry | undefined;
-    for (const candidate of fromEntries) {
-      if (rec.owner === candidate.id) {
-        fromEntry = candidate;
-        break;
-      }
-    }
+
+    const fromEntry = findOwnedEntry(fromEntries, rec.owner);
     if (!fromEntry) return false;
 
-    let cur = flatParent(fromEl);
-    while (cur) {
+    for (let cur = flatParent(fromEl); cur; cur = flatParent(cur)) {
       const ancSet = this.#byEl.get(cur);
-      if (ancSet) {
-        for (const anc of ancSet) {
-          if (!rec.states.has(anc.id)) continue;
-          const st = rec.states.get(anc.id);
-          if (st === 'observing' || st === 'denied' || st === 'waiting-barrier') {
-            let blockedByPeer = false;
-            for (const b of rec.barriers) {
-              if (b !== anc.id && b !== fromEntry.id) {
-                blockedByPeer = true;
-                break;
-              }
-            }
-            if (blockedByPeer) continue;
-            rec.states.set(fromEntry.id, 'yielded');
-            rec.owner = anc.id;
-            // Reset ownerMinContacts to 1 so a yielded ancestor can still be escalated by 2F gestures
-            rec.ownerMinContacts = Math.min(rec.ownerMinContacts, 1);
-            rec.states.set(anc.id, 'claimed');
-            anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
-            return true;
-          }
-        }
+      if (!ancSet) continue;
+
+      for (const anc of ancSet) {
+        const st = rec.states.get(anc.id);
+        if (st !== 'observing' && st !== 'denied' && st !== 'waiting-barrier') continue;
+        if (hasThirdPartyBarrier(rec.barriers, fromEntry.id, anc.id)) continue;
+
+        rec.states.set(fromEntry.id, 'yielded');
+        rec.owner = anc.id;
+        // Reset ownerMinContacts to 1 so a yielded ancestor can still be escalated by 2F gestures
+        rec.ownerMinContacts = Math.min(rec.ownerMinContacts, 1);
+        rec.states.set(anc.id, 'claimed');
+        anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
+        return true;
       }
-      cur = flatParent(cur);
     }
     return false;
   }

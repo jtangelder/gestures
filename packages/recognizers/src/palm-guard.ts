@@ -435,6 +435,24 @@ function wrapPalmGuardLeaf<TPayload>(
     return null;
   };
 
+  const preemptBufferedTouchesForPen = (
+    frame: Extract<InputFrame, { kind: 'direct' }>,
+    ctx: RecognizerContext,
+  ): RecognizerResult<TPayload> | undefined => {
+    if (buffered.length === 0) return undefined;
+    const hasPen = frame.active.some((c) => c.deviceKind === 'pen') || frame.changed.some((c) => c.deviceKind === 'pen');
+    if (!hasPen) return undefined;
+
+    for (const bf of buffered) {
+      for (const c of bf.active) {
+        if (c.deviceKind === 'touch') guard.rejectEpoch(c.epoch);
+      }
+    }
+    clearDefer(ctx);
+    const timerRes = drainDeferredTimers(ctx, holdCurrentState());
+    return timerRes.state === 'failed' || timerRes.state === 'cancelled' ? timerRes : undefined;
+  };
+
   const wrapped: Recognizer<TPayload> = {
     ...inner,
     kind: `palm-guard:${inner.kind}`,
@@ -479,20 +497,7 @@ function wrapPalmGuardLeaf<TPayload>(
     onFrame(frame: InputFrame, ctx) {
       lastCtx = ctx;
       if (frame.kind === 'direct') {
-        let preemptTimerRes: RecognizerResult<TPayload> | undefined;
-        if (
-          buffered.length > 0 &&
-          (frame.active.some((c) => c.deviceKind === 'pen') || frame.changed.some((c) => c.deviceKind === 'pen'))
-        ) {
-          for (const bf of buffered) {
-            for (const c of bf.active) {
-              if (c.deviceKind === 'touch') guard.rejectEpoch(c.epoch);
-            }
-          }
-          clearDefer(ctx);
-          const timerRes = drainDeferredTimers(ctx, holdCurrentState());
-          if (timerRes.state === 'failed' || timerRes.state === 'cancelled') preemptTimerRes = timerRes;
-        }
+        const preemptTimerRes = preemptBufferedTouchesForPen(frame, ctx);
 
         const filtered = guard.filterFrame(frame);
         if (!filtered) return handleFilteredNull(frame, ctx, preemptTimerRes);
