@@ -2129,6 +2129,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // packages/dom/src/coordinator.ts
   var MAX_EPOCHS = 64;
+  function findOwnedEntry(entries, owner) {
+    for (const candidate of entries) {
+      if (owner === candidate.id) return candidate;
+    }
+    return void 0;
+  }
+  function hasThirdPartyBarrier(barriers, ownerId, ancestorId) {
+    for (const b of barriers) {
+      if (b !== ancestorId && b !== ownerId) return true;
+    }
+    return false;
+  }
   var DocumentCoordinator = class {
     #byEl = /* @__PURE__ */ new WeakMap();
     #byId = /* @__PURE__ */ new Map();
@@ -2221,40 +2233,22 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const rec = this.#epochs.get(epoch);
       const fromEntries = this.#byEl.get(fromEl);
       if (!rec || !fromEntries) return false;
-      let fromEntry;
-      for (const candidate of fromEntries) {
-        if (rec.owner === candidate.id) {
-          fromEntry = candidate;
-          break;
-        }
-      }
+      const fromEntry = findOwnedEntry(fromEntries, rec.owner);
       if (!fromEntry) return false;
-      let cur = flatParent(fromEl);
-      while (cur) {
+      for (let cur = flatParent(fromEl); cur; cur = flatParent(cur)) {
         const ancSet = this.#byEl.get(cur);
-        if (ancSet) {
-          for (const anc of ancSet) {
-            if (!rec.states.has(anc.id)) continue;
-            const st = rec.states.get(anc.id);
-            if (st === "observing" || st === "denied" || st === "waiting-barrier") {
-              let blockedByPeer = false;
-              for (const b of rec.barriers) {
-                if (b !== anc.id && b !== fromEntry.id) {
-                  blockedByPeer = true;
-                  break;
-                }
-              }
-              if (blockedByPeer) continue;
-              rec.states.set(fromEntry.id, "yielded");
-              rec.owner = anc.id;
-              rec.ownerMinContacts = Math.min(rec.ownerMinContacts, 1);
-              rec.states.set(anc.id, "claimed");
-              anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
-              return true;
-            }
-          }
+        if (!ancSet) continue;
+        for (const anc of ancSet) {
+          const st = rec.states.get(anc.id);
+          if (st !== "observing" && st !== "denied" && st !== "waiting-barrier") continue;
+          if (hasThirdPartyBarrier(rec.barriers, fromEntry.id, anc.id)) continue;
+          rec.states.set(fromEntry.id, "yielded");
+          rec.owner = anc.id;
+          rec.ownerMinContacts = Math.min(rec.ownerMinContacts, 1);
+          rec.states.set(anc.id, "claimed");
+          anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
+          return true;
         }
-        cur = flatParent(cur);
       }
       return false;
     }
@@ -3032,14 +3026,84 @@ a { color: var(--accent); text-underline-offset: 3px; }
     stack.listenersAc.abort();
     POLICY_STACKS.delete(el2);
   }
-  function syncPolicyFlags(stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag) {
+  function aggregateLeases(leases) {
+    const allReqs = [];
+    const managedReqs = [];
+    let hasAuto = false;
+    let hasPanY = false;
+    let hasPanX = false;
+    let anyActive = false;
+    let optMiddle = false;
+    let optSide = false;
+    let optRightDrag = false;
+    for (const lease of leases) {
+      allReqs.push(lease.req);
+      if (lease.mode !== "manual") {
+        managedReqs.push(lease.req);
+        if (lease.mode === "auto") hasAuto = true;
+        else if (lease.mode === "pan-y") hasPanY = true;
+        else if (lease.mode === "pan-x") hasPanX = true;
+      }
+      if (lease.active) anyActive = true;
+      if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
+      if (lease.opts.suppressSideButtonNavigation) optSide = true;
+      if (lease.opts.suppressRightDragContextMenu) optRightDrag = true;
+    }
+    let cssMode = "auto";
+    if (!hasAuto && !(hasPanY && hasPanX)) {
+      if (hasPanY) cssMode = "pan-y";
+      else if (hasPanX) cssMode = "pan-x";
+    }
+    return {
+      merged: mergePolicies(allReqs),
+      managedMerged: managedReqs.length > 0 ? mergePolicies(managedReqs) : null,
+      cssMode,
+      anyActive,
+      optMiddle,
+      optSide,
+      optRightDrag
+    };
+  }
+  function syncTouchActionStyle(el2, stack, managedMerged, cssMode, editable) {
+    let taChanged = false;
+    if (managedMerged && !editable) {
+      stack.managedTouchAction = true;
+      taChanged = applyOrRestoreProp(el2.style, stack.saved, "touch-action", computeTouchAction(managedMerged, cssMode));
+    } else if (stack.managedTouchAction) {
+      stack.managedTouchAction = false;
+      taChanged = applyOrRestoreProp(el2.style, stack.saved, "touch-action", "");
+    }
+    if (!taChanged || !stack.mounted || stack.touchActionRafId !== null) return;
+    const win = el2.ownerDocument?.defaultView;
+    if (win && typeof win.requestAnimationFrame === "function" && isWebKitTouchEngine(win)) {
+      stack.touchActionRafWin = win;
+      stack.touchActionRafId = win.requestAnimationFrame(() => {
+        stack.touchActionRafId = null;
+        stack.touchActionRafWin = null;
+      });
+    }
+  }
+  function maybeSeedTap2Lock(stack, elState, fromUpdate, wasTap2Lock) {
+    if (!fromUpdate || wasTap2Lock || !stack.touchNeedTap2Lock || (elState.activeTouchCount ?? 0) > 0 || elState.lastPointerType !== "touch" || elState.lastPointerUpTime === void 0) {
+      return;
+    }
+    if (stack.lastTapEnd && elState.lastPointerUpTime <= stack.lastTapEnd.t) return;
+    const tapX = stack.tap1Down?.x ?? elState.lastPointerUpX;
+    const tapY = stack.tap1Down?.y ?? elState.lastPointerUpY;
+    if (tapX !== void 0 && tapY !== void 0 && Number.isFinite(tapX) && Number.isFinite(tapY)) {
+      stack.lastTapEnd = { x: tapX, y: tapY, t: elState.lastPointerUpTime };
+    }
+  }
+  function syncPolicyFlags(ctx) {
+    const { stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag } = ctx;
     stack.dragMode = dragMode;
     stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
     stack.suppressDblClick = !editable && (selMode === "surface" || selMode === "while-active" && anyActive);
     stack.suppressMiddleClick = !editable && (Boolean(merged.suppressMiddleClickAutoscroll) || optMiddle);
     stack.suppressSideButtons = optSide;
     stack.suppressRightDragCtx = optRightDrag;
-    if (optRightDrag && anyActive && elState.lastPointerType === "mouse" && (elState.lastMouseButton === 2 || elState.lastMouseButton === void 0)) {
+    const isRightMouseActive = optRightDrag && anyActive && elState.lastPointerType === "mouse" && (elState.lastMouseButton === 2 || elState.lastMouseButton === void 0);
+    if (isRightMouseActive) {
       if (stack.rightDragTimer !== null) {
         clearTimeout(stack.rightDragTimer);
         stack.rightDragTimer = null;
@@ -3057,52 +3121,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
       teardownPolicyStack(el2, stack);
       return;
     }
-    const allReqs = [];
-    const managedReqs = [];
-    let hasAuto = false;
-    let hasPanY = false;
-    let hasPanX = false;
-    let anyActive = false;
-    let optMiddle = false;
-    let optSide = false;
-    let optRightDrag = false;
-    for (const lease of stack.leases) {
-      allReqs.push(lease.req);
-      if (lease.mode !== "manual") {
-        managedReqs.push(lease.req);
-        if (lease.mode === "auto") hasAuto = true;
-        else if (lease.mode === "pan-y") hasPanY = true;
-        else if (lease.mode === "pan-x") hasPanX = true;
-      }
-      if (lease.active) anyActive = true;
-      if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
-      if (lease.opts.suppressSideButtonNavigation) optSide = true;
-      if (lease.opts.suppressRightDragContextMenu) optRightDrag = true;
-    }
-    const merged = mergePolicies(allReqs);
+    const { merged, managedMerged, cssMode, anyActive, optMiddle, optSide, optRightDrag } = aggregateLeases(stack.leases);
     const editable = isEditableElement(el2);
     const style = el2.style;
     stack.anyActive = anyActive;
-    const cssMode = hasAuto || hasPanY && hasPanX ? "auto" : hasPanY ? "pan-y" : hasPanX ? "pan-x" : "auto";
-    const managedMerged = managedReqs.length > 0 ? mergePolicies(managedReqs) : null;
-    let taChanged = false;
-    if (managedMerged && !editable) {
-      stack.managedTouchAction = true;
-      taChanged = applyOrRestoreProp(style, stack.saved, "touch-action", computeTouchAction(managedMerged, cssMode));
-    } else if (stack.managedTouchAction) {
-      stack.managedTouchAction = false;
-      taChanged = applyOrRestoreProp(style, stack.saved, "touch-action", "");
-    }
-    if (taChanged && stack.mounted && stack.touchActionRafId === null) {
-      const win = el2.ownerDocument?.defaultView;
-      if (win && typeof win.requestAnimationFrame === "function" && isWebKitTouchEngine(win)) {
-        stack.touchActionRafWin = win;
-        stack.touchActionRafId = win.requestAnimationFrame(() => {
-          stack.touchActionRafId = null;
-          stack.touchActionRafWin = null;
-        });
-      }
-    }
+    syncTouchActionStyle(el2, stack, managedMerged, cssMode, editable);
     const elState = getElementState(el2);
     const wasTap2Lock = stack.touchNeedTap2Lock;
     const wantsGuard = Boolean(managedMerged) && !editable && (Boolean(managedMerged?.deferTouch) || cssMode === "pan-y" && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY) || cssMode === "pan-x" && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX));
@@ -3110,17 +3133,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     stack.touchNeedMultiLock = Boolean(managedMerged?.claimPinchZoom || (managedMerged?.minContacts ?? 1) >= 2);
     stack.touchNeedTap2Lock = Boolean(managedMerged?.claimPinchZoom);
     syncTouchScrollGuard(el2, stack, needTouchGuard);
-    if (fromUpdate && !wasTap2Lock && stack.touchNeedTap2Lock && !(elState.activeTouchCount ?? 0) && elState.lastPointerType === "touch" && elState.lastPointerUpTime !== void 0 && (!stack.lastTapEnd || elState.lastPointerUpTime > stack.lastTapEnd.t)) {
-      const tapX = stack.tap1Down?.x ?? elState.lastPointerUpX;
-      const tapY = stack.tap1Down?.y ?? elState.lastPointerUpY;
-      if (tapX !== void 0 && tapY !== void 0 && Number.isFinite(tapX) && Number.isFinite(tapY)) {
-        stack.lastTapEnd = {
-          x: tapX,
-          y: tapY,
-          t: elState.lastPointerUpTime
-        };
-      }
-    }
+    maybeSeedTap2Lock(stack, elState, fromUpdate, wasTap2Lock);
     const selMode = merged.suppressSelection ?? "none";
     const suppressSel = !editable && (selMode === "surface" || selMode === "while-active" && anyActive);
     const selValue = suppressSel ? "none" : "";
@@ -3135,7 +3148,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     const dragMode = merged.suppressNativeDrag ?? "none";
     applyOrRestoreProp(style, stack.saved, "-webkit-user-drag", dragMode !== "none" && !editable ? "none" : "");
-    syncPolicyFlags(stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag);
+    syncPolicyFlags({ stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag });
   }
   function applySurfacePolicy(el2, req, options = {}) {
     let stack = POLICY_STACKS.get(el2);
@@ -3670,38 +3683,47 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return false;
     }
   }
+  function hitStaticRange(doc, sr, x, y, pad) {
+    const sameRoot = sr.startContainer.getRootNode?.() === sr.endContainer.getRootNode?.();
+    if (sameRoot) {
+      const r = doc.createRange();
+      r.setStart(sr.startContainer, sr.startOffset);
+      r.setEnd(sr.endContainer, sr.endOffset);
+      return hitRange(r, x, y, pad) ? "hit" : "miss";
+    }
+    const rStart = doc.createRange();
+    rStart.setStart(sr.startContainer, sr.startOffset);
+    rStart.setEnd(sr.startContainer, nodeMaxOffset(sr.startContainer));
+    if (hitRange(rStart, x, y, pad)) return "hit";
+    const rEnd = doc.createRange();
+    rEnd.setStart(sr.endContainer, 0);
+    rEnd.setEnd(sr.endContainer, sr.endOffset);
+    return hitRange(rEnd, x, y, pad) ? "hit" : "cross-root-miss";
+  }
+  function hitComposedSelection(doc, sel, shadowRoots, x, y, pad) {
+    if (typeof sel.getComposedRanges !== "function") return null;
+    try {
+      const composed = sel.getComposedRanges({ shadowRoots });
+      let sawCrossRoot = false;
+      for (const sr of composed) {
+        if (sr.collapsed) continue;
+        const res = hitStaticRange(doc, sr, x, y, pad);
+        if (res === "hit") return true;
+        if (res === "cross-root-miss") sawCrossRoot = true;
+      }
+      return sawCrossRoot ? null : false;
+    } catch {
+      return null;
+    }
+  }
   function isPointInOrNearActiveSelection(doc, x, y, options = {}) {
     if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return false;
     const sel = getDocSelection(doc);
     if (!sel) return false;
     const pad = options.handleZonePx ?? TOUCH_HANDLE_ZONE_PX;
     if (options.shadowRoots?.length && typeof sel.getComposedRanges === "function" && typeof doc.createRange === "function") {
-      try {
-        const composed = sel.getComposedRanges({ shadowRoots: options.shadowRoots });
-        let sawCrossRoot = false;
-        for (const sr of composed) {
-          if (sr.collapsed) continue;
-          const sameRoot = sr.startContainer.getRootNode?.() === sr.endContainer.getRootNode?.();
-          if (sameRoot) {
-            const r = doc.createRange();
-            r.setStart(sr.startContainer, sr.startOffset);
-            r.setEnd(sr.endContainer, sr.endOffset);
-            if (hitRange(r, x, y, pad)) return true;
-          } else {
-            sawCrossRoot = true;
-            const rStart = doc.createRange();
-            rStart.setStart(sr.startContainer, sr.startOffset);
-            rStart.setEnd(sr.startContainer, nodeMaxOffset(sr.startContainer));
-            if (hitRange(rStart, x, y, pad)) return true;
-            const rEnd = doc.createRange();
-            rEnd.setStart(sr.endContainer, 0);
-            rEnd.setEnd(sr.endContainer, sr.endOffset);
-            if (hitRange(rEnd, x, y, pad)) return true;
-          }
-        }
-        if (!sawCrossRoot) return false;
-      } catch {
-      }
+      const composedHit = hitComposedSelection(doc, sel, options.shadowRoots, x, y, pad);
+      if (composedHit !== null) return composedHit;
     }
     if (sel.isCollapsed) return false;
     for (let i = 0; i < sel.rangeCount; i++) {
@@ -4286,6 +4308,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
               timeStamp: ev.timeStamp,
               isTrusted: ev.isTrusted
             });
+            const pageNudge = (dir) => {
+              if (!isSlider) return null;
+              const dx = isVerticalSlider ? 0 : dir * pageStep * increaseSign;
+              const dy = isVerticalSlider ? -dir * pageStep : 0;
+              return { frame: nudge(dx, dy), shouldPrevent: true };
+            };
             switch (ev.key) {
               case "ArrowLeft":
                 return {
@@ -4308,9 +4336,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
                   shouldPrevent: isSlider || sessionClaims((p) => Boolean(p.claimPanY))
                 };
               case "PageUp":
-                return isSlider ? { frame: nudge(isVerticalSlider ? 0 : pageStep * increaseSign, isVerticalSlider ? -pageStep : 0), shouldPrevent: true } : null;
+                return pageNudge(1);
               case "PageDown":
-                return isSlider ? { frame: nudge(isVerticalSlider ? 0 : -pageStep * increaseSign, isVerticalSlider ? pageStep : 0), shouldPrevent: true } : null;
+                return pageNudge(-1);
               case "Home":
                 return isSlider ? { frame: nudge(0, 0, "min"), shouldPrevent: true } : null;
               case "End":
@@ -4330,7 +4358,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
                 if (ev.repeat) return null;
                 const originEl = origin && typeof origin === "object" && "tagName" in origin ? origin : null;
                 const nativeTarget = originEl && isActivatableElement(originEl) || hasNativeActivatableAncestor(origin, target);
-                return nativeTarget ? null : { frame: { kind: "semantic", action: "tap", timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }, shouldPrevent: true };
+                if (nativeTarget) return null;
+                return { frame: { kind: "semantic", action: "tap", timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }, shouldPrevent: true };
               }
               case "Escape":
                 return {
@@ -4878,6 +4907,39 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (historyLen < MOMENTUM_WINDOW) historyLen++;
           return lethargyMomentum;
         };
+        const resolveScaleUnit = (deltaMode) => {
+          if (deltaMode === 1) return pxPerLine;
+          if (deltaMode === 2) {
+            return elState.cachedPageHeight ?? (win && win.innerHeight > 0 ? win.innerHeight : 800);
+          }
+          return 1;
+        };
+        const dispatchPinchWheel = (base, event, deltaMode, trackedMask, deltaY) => {
+          const isDiscrete = deltaMode !== 0 || (trackedMask & CTRL_BIT) !== 0 && Math.abs(deltaY) >= DISCRETE_CTRL_WHEEL_PX;
+          let deltaScale;
+          if (isDiscrete) {
+            deltaScale = deltaY < 0 ? discreteFactor : 1 / discreteFactor;
+          } else {
+            const clamped = Math.max(-MAX_SMOOTH_PINCH_DELTA_PX, Math.min(MAX_SMOOTH_PINCH_DELTA_PX, deltaY));
+            deltaScale = Math.exp(-clamped / 100);
+          }
+          cumulativeScale *= deltaScale;
+          dispatchIndirect({ ...base, modality: "pinch", deltaScale, scale: cumulativeScale, isDiscrete }, event);
+        };
+        const dispatchScrollWheel = (base, event, deltaMode, clientX, clientY, dx, dy) => {
+          let deltaX = dx;
+          let deltaY = dy;
+          if ((base.modifiers & SHIFT_BIT) !== 0 && deltaX === 0 && deltaY !== 0) {
+            deltaX = deltaY;
+            deltaY = 0;
+          }
+          const isDiscrete = deltaMode !== 0;
+          const isMomentum = isDiscrete ? false : classifyMomentum(event, deltaX, deltaY);
+          if (elState.projector) {
+            ({ dx: deltaX, dy: deltaY } = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
+          }
+          dispatchIndirect({ ...base, modality: "scroll", deltaX, deltaY, isMomentum, isDiscrete }, event);
+        };
         const onWheel = (raw) => {
           const event = raw;
           const deltaMode = event.deltaMode;
@@ -4893,9 +4955,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
             if (event.cancelable) event.preventDefault();
             return;
           }
-          const scaleUnit = deltaMode === 1 ? pxPerLine : deltaMode === 2 ? elState.cachedPageHeight ?? (win && win.innerHeight > 0 ? win.innerHeight : 800) : 1;
-          let deltaX = rawX * scaleUnit;
-          let deltaY = rawY * scaleUnit;
+          const scaleUnit = resolveScaleUnit(deltaMode);
+          const deltaX = rawX * scaleUnit;
+          const deltaY = rawY * scaleUnit;
           if (isCtrl ? deltaY === 0 : deltaX === 0 && deltaY === 0) return;
           const clientX = event.clientX || 0;
           const clientY = event.clientY || 0;
@@ -4933,21 +4995,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
             nativeEvent: event
           };
           if (isCtrl) {
-            const isDiscrete = deltaMode !== 0 || (trackedMask & CTRL_BIT) !== 0 && Math.abs(deltaY) >= DISCRETE_CTRL_WHEEL_PX;
-            const deltaScale = isDiscrete ? deltaY < 0 ? discreteFactor : 1 / discreteFactor : Math.exp(-Math.max(-MAX_SMOOTH_PINCH_DELTA_PX, Math.min(MAX_SMOOTH_PINCH_DELTA_PX, deltaY)) / 100);
-            cumulativeScale *= deltaScale;
-            dispatchIndirect({ ...base, modality: "pinch", deltaScale, scale: cumulativeScale, isDiscrete }, event);
+            dispatchPinchWheel(base, event, deltaMode, trackedMask, deltaY);
           } else {
-            if ((modifiers & SHIFT_BIT) !== 0 && deltaX === 0 && deltaY !== 0) {
-              deltaX = deltaY;
-              deltaY = 0;
-            }
-            const isDiscrete = deltaMode !== 0;
-            const isMomentum = isDiscrete ? false : classifyMomentum(event, deltaX, deltaY);
-            if (elState.projector) {
-              ({ dx: deltaX, dy: deltaY } = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
-            }
-            dispatchIndirect({ ...base, modality: "scroll", deltaX, deltaY, isMomentum, isDiscrete }, event);
+            dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
           }
           if (signal.aborted) return;
           clearIdle();
@@ -5017,20 +5067,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
         let sessionTrusted = true;
         const wantsSafariGesture = () => !elState.sessions?.size || [...elState.sessions].some((s) => !!(s.policy.requireSafariGesture && !s.policy.preservePinchZoom));
         const hasActiveTouch = () => (elState.activeTouchCount ?? 0) > 0 || getDocumentTouchCount(doc) > 0;
-        const emitPinch = (phase, timeStamp, deltaScale, scale, deltaRotationRad, modifiers, nativeEvent) => sink({
+        const emitPinch = (p) => sink({
           kind: "indirect",
           modality: "pinch",
-          phase,
-          timeStamp,
+          phase: p.phase,
+          timeStamp: p.timeStamp,
           x: lastX,
           y: lastY,
-          deltaScale,
-          scale,
-          deltaRotationRad,
+          deltaScale: p.deltaScale,
+          scale: p.scale,
+          deltaRotationRad: p.deltaRotationRad,
           isDiscrete: false,
           isTrusted: sessionTrusted,
-          modifiers,
-          ...nativeEvent ? { nativeEvent } : {}
+          modifiers: p.modifiers,
+          ...p.nativeEvent ? { nativeEvent: p.nativeEvent } : {}
         });
         const endActive = (timeStamp) => {
           active = false;
@@ -5040,7 +5090,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const cancelActive = (timeStamp) => {
           if (active) {
             endActive(timeStamp);
-            emitPinch("cancel", timeStamp, 1, prevScale, 0, 0);
+            emitPinch({ phase: "cancel", timeStamp, deltaScale: 1, scale: prevScale, deltaRotationRad: 0, modifiers: 0 });
           }
         };
         const onGesture = (raw) => {
@@ -5083,21 +5133,26 @@ a { color: var(--accent); text-underline-offset: 3px; }
             sessionTrusted = sessionTrusted && event.isTrusted;
             if (isEnd) endActive(event.timeStamp);
           }
-          const scale = event.scale > 0 ? event.scale : isStart ? 1 : prevScale;
-          const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : isStart ? 0 : prevRotationDeg;
+          const fallbackScale = isStart ? 1 : prevScale;
+          const scale = event.scale > 0 ? event.scale : fallbackScale;
+          const fallbackRotation = isStart ? 0 : prevRotationDeg;
+          const rotationDeg = Number.isFinite(event.rotation) ? event.rotation : fallbackRotation;
           const deltaScale = isStart ? 1 : scale / prevScale;
           const deltaRotationRad = isStart ? 0 : (rotationDeg - prevRotationDeg) * DEG_TO_RAD2;
           prevScale = scale;
           prevRotationDeg = rotationDeg;
-          emitPinch(
-            isStart ? "start" : isEnd ? "end" : "move",
-            event.timeStamp,
+          let phase = "move";
+          if (isStart) phase = "start";
+          else if (isEnd) phase = "end";
+          emitPinch({
+            phase,
+            timeStamp: event.timeStamp,
             deltaScale,
             scale,
             deltaRotationRad,
-            readModifiers(event) | (keyMods?.[0]() ?? 0),
-            event
-          );
+            modifiers: readModifiers(event) | (keyMods?.[0]() ?? 0),
+            nativeEvent: event
+          });
         };
         const unbind = () => {
           listenerAc?.abort();
@@ -5483,6 +5538,128 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
     const exceedsSlop = (contacts, slop) => exceedsOriginLimit(downByEpoch, contacts, slop);
     const idleOrPossible = () => ({ state: tapCount > 0 || downActive ? "possible" : "idle" });
+    const onSemanticTap = (frame, ctx, targetTaps) => {
+      if (frame.action !== "tap" || cfg.acceptSemantic === false) return idleOrPossible();
+      if (targetTaps !== 1) return fail(ctx);
+      reset(ctx);
+      const center = surfaceCenter(ctx.metrics);
+      return {
+        state: "ended",
+        payload: {
+          x: frame.x ?? center.x,
+          y: frame.y ?? center.y,
+          taps: 1,
+          pointers: 1,
+          deviceKind: "semantic",
+          modifiers: 0,
+          timeStamp: frame.timeStamp,
+          isTrusted: frame.isTrusted
+        }
+      };
+    };
+    const validateNextTapTiming = (frame, first, pos, targetPtrs, interSlop, maxIti) => {
+      if (first.deviceKind !== deviceKind) return false;
+      const iti = frame.timeStamp - lastUpTime;
+      const minIti = cfg.minIntervalMs ?? (deviceKind === "touch" ? 40 : 0);
+      if (iti < minIti || iti > maxIti) return false;
+      if (targetPtrs === 1 || frame.active.length === targetPtrs) {
+        return Math.hypot(pos.x - lastTapX, pos.y - lastTapY) <= interSlop;
+      }
+      pendingInterCheck = true;
+      return true;
+    };
+    const onDown = (frame, ctx, targetPtrs, maxDur, scale, maxIti) => {
+      if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return fail(ctx);
+      if (downActive && frame.active.length === frame.changed.length) reset(ctx);
+      if (frame.active.length > targetPtrs) return fail(ctx);
+      const first = frame.active[0];
+      if (!first) return { state: "idle" };
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const pos = centroidOf(frame.active);
+      const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
+      if (!downActive) {
+        if (tapCount > 0) {
+          if (!validateNextTapTiming(frame, first, pos, targetPtrs, interSlop, maxIti)) return fail(ctx);
+        } else {
+          deviceKind = first.deviceKind;
+        }
+        clearTimers(ctx);
+        downByEpoch.clear();
+        downActive = true;
+        downTime = frame.timeStamp;
+        maxPtrs = frame.active.length;
+        durTimer = ctx.scheduleTimer(maxDur);
+      } else {
+        maxPtrs = Math.max(maxPtrs, frame.active.length);
+        if (pendingInterCheck && frame.active.length === targetPtrs) {
+          pendingInterCheck = false;
+          if (Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop) return fail(ctx);
+        }
+      }
+      lastX = pos.x;
+      lastY = pos.y;
+      for (const contact of frame.changed) downByEpoch.set(contact.epoch, [contact.x, contact.y]);
+      return { state: "possible" };
+    };
+    const onMove = (frame, ctx, maxDur, scale) => {
+      if (!downActive) return idleOrPossible();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      if (frame.timeStamp - downTime > maxDur) return fail(ctx);
+      const pos = centroidOf(frame.active);
+      if (frame.active.length === maxPtrs) {
+        lastX = pos.x;
+        lastY = pos.y;
+      }
+      const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+      if (exceedsSlop(frame.active, slop)) return fail(ctx);
+      return { state: "possible" };
+    };
+    const onUp = (frame, ctx, targetTaps, targetPtrs, maxDur, scale, maxIti) => {
+      if (!downActive) return idleOrPossible();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+      if (exceedsSlop(frame.changed, slop)) return fail(ctx);
+      if (targetPtrs === 1) {
+        const lifted = frame.changed[0];
+        if (lifted) {
+          lastX = lifted.x;
+          lastY = lifted.y;
+        }
+      }
+      if (frame.active.length > 0) return { state: "possible" };
+      clearTimers(ctx);
+      downActive = false;
+      pendingInterCheck = false;
+      downByEpoch.clear();
+      if (frame.timeStamp - downTime > maxDur || maxPtrs !== targetPtrs) return fail();
+      const b = cfg.bounds;
+      if (b) {
+        const pad = cfg.boundsHysteresisPx ?? 0;
+        if (lastX < b.minX - pad || lastX > b.maxX + pad || lastY < b.minY - pad || lastY > b.maxY + pad) {
+          return fail();
+        }
+      }
+      tapCount++;
+      lastUpTime = frame.timeStamp;
+      lastTapX = lastX;
+      lastTapY = lastY;
+      if (tapCount >= targetTaps) {
+        const payload = {
+          x: lastX,
+          y: lastY,
+          taps: tapCount,
+          pointers: targetPtrs,
+          deviceKind,
+          modifiers: frame.modifiers,
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted
+        };
+        reset();
+        return { state: "ended", payload };
+      }
+      itiTimer = ctx.scheduleTimer(maxIti);
+      return { state: "possible" };
+    };
     return {
       id,
       explicitId,
@@ -5509,132 +5686,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
       onFrame(frame, ctx) {
         const targetTaps = Math.max(1, cfg.taps ?? 1);
         const targetPtrs = Math.max(1, cfg.pointers ?? 1);
-        if (frame.kind === "semantic") {
-          if (frame.action === "tap" && cfg.acceptSemantic !== false) {
-            if (targetTaps !== 1) return fail(ctx);
-            reset(ctx);
-            const center = surfaceCenter(ctx.metrics);
-            return {
-              state: "ended",
-              payload: {
-                x: frame.x ?? center.x,
-                y: frame.y ?? center.y,
-                taps: 1,
-                pointers: 1,
-                deviceKind: "semantic",
-                modifiers: 0,
-                timeStamp: frame.timeStamp,
-                isTrusted: frame.isTrusted
-              }
-            };
-          }
-          return idleOrPossible();
-        }
+        if (frame.kind === "semantic") return onSemanticTap(frame, ctx, targetTaps);
         if (frame.kind !== "direct") return idleOrPossible();
         const maxDur = cfg.maxDurationMs ?? 500;
         const scale = Math.max(1, ctx.metrics.visualScale);
         const maxIti = cfg.maxIntervalMs ?? pickByDevice(deviceKind, 500, 400, 300);
-        if (frame.phase === "down") {
-          if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return fail(ctx);
-          if (downActive && frame.active.length === frame.changed.length) reset(ctx);
-          if (frame.active.length > targetPtrs) return fail(ctx);
-          const first = frame.active[0];
-          if (!first) return { state: "idle" };
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          const pos = centroidOf(frame.active);
-          const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
-          const tooFarFromLastTap = () => Math.hypot(pos.x - lastTapX, pos.y - lastTapY) > interSlop;
-          if (!downActive) {
-            if (tapCount > 0) {
-              if (first.deviceKind !== deviceKind) return fail(ctx);
-              const iti = frame.timeStamp - lastUpTime;
-              const minIti = cfg.minIntervalMs ?? (deviceKind === "touch" ? 40 : 0);
-              if (iti < minIti || iti > maxIti) return fail(ctx);
-              if (targetPtrs === 1 || frame.active.length === targetPtrs) {
-                if (tooFarFromLastTap()) return fail(ctx);
-              } else {
-                pendingInterCheck = true;
-              }
-            } else {
-              deviceKind = first.deviceKind;
-            }
-            clearTimers(ctx);
-            downByEpoch.clear();
-            downActive = true;
-            downTime = frame.timeStamp;
-            maxPtrs = frame.active.length;
-            durTimer = ctx.scheduleTimer(maxDur);
-          } else {
-            maxPtrs = Math.max(maxPtrs, frame.active.length);
-            if (pendingInterCheck && frame.active.length === targetPtrs) {
-              pendingInterCheck = false;
-              if (tooFarFromLastTap()) return fail(ctx);
-            }
-          }
-          lastX = pos.x;
-          lastY = pos.y;
-          for (const contact of frame.changed) downByEpoch.set(contact.epoch, [contact.x, contact.y]);
-          return { state: "possible" };
-        }
-        if (frame.phase === "move" || frame.phase === "chord") {
-          if (!downActive) return idleOrPossible();
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          if (frame.timeStamp - downTime > maxDur) return fail(ctx);
-          const pos = centroidOf(frame.active);
-          if (frame.active.length === maxPtrs) {
-            lastX = pos.x;
-            lastY = pos.y;
-          }
-          const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
-          if (exceedsSlop(frame.active, slop)) return fail(ctx);
-          return { state: "possible" };
-        }
-        if (frame.phase === "up") {
-          if (!downActive) return idleOrPossible();
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
-          if (exceedsSlop(frame.changed, slop)) return fail(ctx);
-          if (targetPtrs === 1) {
-            const lifted = frame.changed[0];
-            if (lifted) {
-              lastX = lifted.x;
-              lastY = lifted.y;
-            }
-          }
-          if (frame.active.length > 0) return { state: "possible" };
-          clearTimers(ctx);
-          downActive = false;
-          pendingInterCheck = false;
-          downByEpoch.clear();
-          if (frame.timeStamp - downTime > maxDur || maxPtrs !== targetPtrs) return fail();
-          const b = cfg.bounds;
-          if (b) {
-            const pad = cfg.boundsHysteresisPx ?? 0;
-            if (lastX < b.minX - pad || lastX > b.maxX + pad || lastY < b.minY - pad || lastY > b.maxY + pad) {
-              return fail();
-            }
-          }
-          tapCount++;
-          lastUpTime = frame.timeStamp;
-          lastTapX = lastX;
-          lastTapY = lastY;
-          if (tapCount >= targetTaps) {
-            const payload = {
-              x: lastX,
-              y: lastY,
-              taps: tapCount,
-              pointers: targetPtrs,
-              deviceKind,
-              modifiers: frame.modifiers,
-              timeStamp: frame.timeStamp,
-              isTrusted: streamTrusted
-            };
-            reset();
-            return { state: "ended", payload };
-          }
-          itiTimer = ctx.scheduleTimer(maxIti);
-          return { state: "possible" };
-        }
+        if (frame.phase === "down") return onDown(frame, ctx, targetPtrs, maxDur, scale, maxIti);
+        if (frame.phase === "move" || frame.phase === "chord") return onMove(frame, ctx, maxDur, scale);
+        if (frame.phase === "up") return onUp(frame, ctx, targetTaps, targetPtrs, maxDur, scale, maxIti);
         if (frame.phase === "cancel") {
           if (downActive && frame.active.length > 0 && !frame.changed.some((c) => downByEpoch.has(c.epoch))) {
             return { state: "possible" };
@@ -5720,36 +5779,36 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const mode = override ?? lockedAxis ?? (cfg.axis === "x" || cfg.axis === "y" ? cfg.axis : "both");
       return mode === "x" ? [dx, 0] : mode === "y" ? [0, dy] : [dx, dy];
     };
-    const buildResult = (state, ctx, frame, x, y, deltaX, deltaY, vel, pointers, modality, isTrusted, boundary) => {
+    const buildResult = (p) => {
       const physical = Boolean(cfg.physical);
-      let [vx, vy] = projectAxis(vel.vx, vel.vy);
-      if (modality === "direct" && (lockedAxis === "x" && vx * lastDirX < 0 || lockedAxis === "y" && vy * lastDirY < 0)) {
+      let [vx, vy] = projectAxis(p.vel.vx, p.vel.vy);
+      if (p.modality === "direct" && (lockedAxis === "x" && vx * lastDirX < 0 || lockedAxis === "y" && vy * lastDirY < 0)) {
         vx = vy = 0;
       }
-      const { writingMode, direction, reducedMotion } = ctx.metrics;
+      const { writingMode, direction, reducedMotion } = p.ctx.metrics;
       return {
-        state,
+        state: p.state,
         payload: {
-          x,
-          y,
-          deltaX,
-          deltaY,
+          x: p.x,
+          y: p.y,
+          deltaX: p.deltaX,
+          deltaY: p.deltaY,
           totalX,
           totalY,
           vx,
           vy,
           speed: Math.hypot(vx, vy),
           lockedAxis,
-          logical: physical ? { inlineHandle: deltaX, blockHandle: deltaY, inlineAdvance: -deltaX, blockAdvance: -deltaY, writingMode, direction } : ctx.projectLogical(deltaX, deltaY),
+          logical: physical ? { inlineHandle: p.deltaX, blockHandle: p.deltaY, inlineAdvance: -p.deltaX, blockAdvance: -p.deltaY, writingMode, direction } : p.ctx.projectLogical(p.deltaX, p.deltaY),
           physical,
           reducedMotion,
-          pointers,
-          modality,
-          deviceKind: modality === "direct" ? deviceKind : modality,
-          modifiers: "modifiers" in frame ? frame.modifiers : 0,
-          ...boundary !== void 0 ? { boundary } : {},
-          timeStamp: frame.timeStamp,
-          isTrusted
+          pointers: p.pointers,
+          modality: p.modality,
+          deviceKind: p.modality === "direct" ? deviceKind : p.modality,
+          modifiers: "modifiers" in p.frame ? p.frame.modifiers : 0,
+          ...p.boundary !== void 0 ? { boundary: p.boundary } : {},
+          timeStamp: p.frame.timeStamp,
+          isTrusted: p.isTrusted
         }
       };
     };
@@ -5779,7 +5838,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (dx === 0 && dy === 0 && frame.boundary === void 0) return holdState();
       totalX += dx;
       totalY += dy;
-      return buildResult("changed", ctx, frame, 0, 0, dx, dy, ZERO_VEL, 1, "semantic", frame.isTrusted, frame.boundary);
+      return buildResult({
+        state: "changed",
+        ctx,
+        frame,
+        x: 0,
+        y: 0,
+        deltaX: dx,
+        deltaY: dy,
+        vel: ZERO_VEL,
+        pointers: 1,
+        modality: "semantic",
+        isTrusted: frame.isTrusted,
+        boundary: frame.boundary
+      });
     };
     const onIndirect = (frame, ctx, axis) => {
       const isWheel = frame.modality === "scroll" && cfg.acceptWheel !== false;
@@ -5797,19 +5869,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (!isActive) return { state: frame.phase === "cancel" ? "failed" : "idle" };
         if (frame.phase === "cancel") return cancelOrFail(true);
         const velAt = isWheel ? lastWheelTime : frame.timeStamp;
-        const result = buildResult(
-          "ended",
+        const result = buildResult({
+          state: "ended",
           ctx,
           frame,
-          px,
-          py,
-          0,
-          0,
-          velocity.compute(velAt),
-          ptrs,
-          mode,
-          streamTrusted && frame.isTrusted
-        );
+          x: px,
+          y: py,
+          deltaX: 0,
+          deltaY: 0,
+          vel: velocity.compute(velAt),
+          pointers: ptrs,
+          modality: mode,
+          isTrusted: streamTrusted && frame.isTrusted
+        });
         reset();
         return result;
       }
@@ -5837,151 +5909,176 @@ a { color: var(--accent); text-underline-offset: 3px; }
       velocity.addSample(frame.timeStamp, totalX, totalY);
       activeModality = mode;
       phase = "active";
-      return buildResult(isActive ? "changed" : "began", ctx, frame, px, py, dx, dy, velocity.compute(frame.timeStamp), ptrs, mode, streamTrusted);
+      return buildResult({
+        state: isActive ? "changed" : "began",
+        ctx,
+        frame,
+        x: px,
+        y: py,
+        deltaX: dx,
+        deltaY: dy,
+        vel: velocity.compute(frame.timeStamp),
+        pointers: ptrs,
+        modality: mode,
+        isTrusted: streamTrusted
+      });
+    };
+    const activateDirectPan = (frame, ctx, axis, dist) => {
+      const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
+      if (dist === 0 || dist < slop) return "possible";
+      const angleDeg = cfg.lockAngleDeg ?? 30;
+      const tanCone = angleDeg >= 90 ? Infinity : Math.tan(Math.max(1, angleDeg) * Math.PI / 180);
+      const absX = Math.abs(rawX);
+      const absY = Math.abs(rawY);
+      if (axis === "x" && absY > absX * tanCone || axis === "y" && absX > absY * tanCone) {
+        return "failed";
+      }
+      if (axis === "lock") {
+        lockedAxis = absX >= absY ? "x" : "y";
+        lockRawX = rawX;
+        lockRawY = rawY;
+        railAlong = 0;
+      } else {
+        lockedAxis = axis;
+      }
+      slopDist = slop;
+      catchUpMax = dist;
+      slopX = rawX / dist * slop;
+      slopY = rawY / dist * slop;
+      totalX = 0;
+      totalY = 0;
+      phase = "active";
+      activeModality = "direct";
+      const primary = frame.active[0];
+      if (primary) ctx.requestCapture(primary.epoch);
+      return "activated";
+    };
+    const maybeBreakoutRail = (prevRX, prevRY, dRawX, dRawY) => {
+      if (lockedAxis === "both" || cfg.breakoutDistancePx === void 0) return;
+      const isX = lockedAxis === "x";
+      const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
+      railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
+      const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
+      const orthogonal = Math.abs(dLock);
+      if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
+        const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
+        if (isX) {
+          railOffsetY = lockRawY + offset;
+          slopY = 0;
+        } else {
+          railOffsetX = lockRawX + offset;
+          slopX = 0;
+        }
+        lockedAxis = "both";
+      }
+    };
+    const onDirectDown = (frame, minPtrs, maxPtrs) => {
+      if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+        if (phase === "active") return { state: "unchanged" };
+        reset();
+        return { state: "failed" };
+      }
+      if (phase === "possible" && frame.active.length === frame.changed.length) reset();
+      if (frame.active.length > maxPtrs) return cancelOrFail(phase === "active");
+      if (frame.active.length >= minPtrs) {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        updateCentroid(frame.active);
+        deviceKind = frame.active[0]?.deviceKind ?? "touch";
+        if (phase === "idle") {
+          totalX = totalY = 0;
+          phase = "possible";
+          velocity.addSample(frame.timeStamp, rawX, rawY);
+        }
+      }
+      return holdState();
+    };
+    const onDirectMove = (frame, ctx, axis, minPtrs) => {
+      if (phase === "idle" || frame.active.length < minPtrs) return holdState();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const prevRX = rawX;
+      const prevRY = rawY;
+      const center = updateCentroid(frame.active);
+      const dRawX = rawX - prevRX;
+      const dRawY = rawY - prevRY;
+      if (Math.abs(dRawX) >= 0.5) lastDirX = dRawX;
+      if (Math.abs(dRawY) >= 0.5) lastDirY = dRawY;
+      feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
+      const dist = Math.hypot(rawX, rawY);
+      const isFirstActive = phase === "possible";
+      if (isFirstActive) {
+        const outcome = activateDirectPan(frame, ctx, axis, dist);
+        if (outcome === "possible") return { state: "possible" };
+        if (outcome === "failed") return cancelOrFail(false);
+      } else if (axis === "lock") {
+        maybeBreakoutRail(prevRX, prevRY, dRawX, dRawY);
+      }
+      if (dist > catchUpMax) catchUpMax = dist;
+      const catchUp = cfg.catchUpDistancePx ?? 32;
+      const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
+      const blend = t * t * (3 - 2 * t);
+      const [targetX, targetY] = projectAxis(
+        rawX - railOffsetX - slopX * (1 - blend),
+        rawY - railOffsetY - slopY * (1 - blend)
+      );
+      const stepX = targetX - prevTargetX;
+      const stepY = targetY - prevTargetY;
+      prevTargetX = targetX;
+      prevTargetY = targetY;
+      const consumed = tryConsumeOrYield(ctx, stepX, stepY);
+      if (!consumed) {
+        reset();
+        return { state: "cancelled", cancelReason: "yielded" };
+      }
+      const [dx, dy] = consumed;
+      totalX += dx;
+      totalY += dy;
+      return buildResult({
+        state: isFirstActive ? "began" : "changed",
+        ctx,
+        frame,
+        x: center.x,
+        y: center.y,
+        deltaX: dx,
+        deltaY: dy,
+        vel: velocity.compute(frame.timeStamp, deviceKind === "mouse"),
+        pointers: frame.active.length,
+        modality: "direct",
+        isTrusted: streamTrusted
+      });
+    };
+    const onDirectUpOrCancel = (frame, ctx, minPtrs) => {
+      if (frame.active.length >= minPtrs && phase !== "idle") {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        updateCentroid(frame.active);
+        return holdState();
+      }
+      if (frame.phase === "cancel" || phase !== "active") return cancelOrFail(phase === "active");
+      const isMouse = deviceKind === "mouse";
+      velocity.endSample(frame.timeStamp, isMouse);
+      const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
+      const result = buildResult({
+        state: "ended",
+        ctx,
+        frame,
+        x: endCenter.x,
+        y: endCenter.y,
+        deltaX: 0,
+        deltaY: 0,
+        vel: velocity.compute(frame.timeStamp, isMouse),
+        pointers: frame.active.length,
+        modality: "direct",
+        isTrusted: streamTrusted && isDirectFrameTrusted(frame)
+      });
+      reset();
+      return result;
     };
     const onDirect = (frame, ctx, axis) => {
       if (activeModality && activeModality !== "direct") return { state: "unchanged" };
       const minPtrs = Math.max(1, cfg.pointers ?? 1);
       const maxPtrs = cfg.maxPointers !== void 0 ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
-      if (frame.phase === "down") {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          if (phase === "active") return { state: "unchanged" };
-          reset();
-          return { state: "failed" };
-        }
-        if (phase === "possible" && frame.active.length === frame.changed.length) reset();
-        if (frame.active.length > maxPtrs) return cancelOrFail(phase === "active");
-        if (frame.active.length >= minPtrs) {
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          updateCentroid(frame.active);
-          deviceKind = frame.active[0]?.deviceKind ?? "touch";
-          if (phase === "idle") {
-            totalX = totalY = 0;
-            phase = "possible";
-            velocity.addSample(frame.timeStamp, rawX, rawY);
-          }
-        }
-        return holdState();
-      }
-      if (frame.phase === "move" || frame.phase === "chord") {
-        if (phase === "idle" || frame.active.length < minPtrs) return holdState();
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        const prevRX = rawX;
-        const prevRY = rawY;
-        const center = updateCentroid(frame.active);
-        const dRawX = rawX - prevRX;
-        const dRawY = rawY - prevRY;
-        if (Math.abs(dRawX) >= 0.5) lastDirX = dRawX;
-        if (Math.abs(dRawY) >= 0.5) lastDirY = dRawY;
-        feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
-        const dist = Math.hypot(rawX, rawY);
-        const isFirstActive = phase === "possible";
-        if (isFirstActive) {
-          const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-          if (dist === 0 || dist < slop) return { state: "possible" };
-          const angleDeg = cfg.lockAngleDeg ?? 30;
-          const tanCone = angleDeg >= 90 ? Infinity : Math.tan(Math.max(1, angleDeg) * Math.PI / 180);
-          const absX = Math.abs(rawX);
-          const absY = Math.abs(rawY);
-          if (axis === "x" && absY > absX * tanCone || axis === "y" && absX > absY * tanCone) {
-            return cancelOrFail(false);
-          }
-          if (axis === "lock") {
-            lockedAxis = absX >= absY ? "x" : "y";
-            lockRawX = rawX;
-            lockRawY = rawY;
-            railAlong = 0;
-          } else {
-            lockedAxis = axis;
-          }
-          slopDist = slop;
-          catchUpMax = dist;
-          slopX = rawX / dist * slop;
-          slopY = rawY / dist * slop;
-          totalX = 0;
-          totalY = 0;
-          phase = "active";
-          activeModality = "direct";
-          const primary = frame.active[0];
-          if (primary) ctx.requestCapture(primary.epoch);
-        } else if (axis === "lock" && lockedAxis !== "both" && cfg.breakoutDistancePx !== void 0) {
-          const isX = lockedAxis === "x";
-          const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
-          railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
-          const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
-          const orthogonal = Math.abs(dLock);
-          if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
-            const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
-            if (isX) {
-              railOffsetY = lockRawY + offset;
-              slopY = 0;
-            } else {
-              railOffsetX = lockRawX + offset;
-              slopX = 0;
-            }
-            lockedAxis = "both";
-          }
-        }
-        if (dist > catchUpMax) catchUpMax = dist;
-        const catchUp = cfg.catchUpDistancePx ?? 32;
-        const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
-        const blend = t * t * (3 - 2 * t);
-        const [targetX, targetY] = projectAxis(
-          rawX - railOffsetX - slopX * (1 - blend),
-          rawY - railOffsetY - slopY * (1 - blend)
-        );
-        const stepX = targetX - prevTargetX;
-        const stepY = targetY - prevTargetY;
-        prevTargetX = targetX;
-        prevTargetY = targetY;
-        const consumed = tryConsumeOrYield(ctx, stepX, stepY);
-        if (!consumed) {
-          reset();
-          return { state: "cancelled", cancelReason: "yielded" };
-        }
-        const [dx, dy] = consumed;
-        totalX += dx;
-        totalY += dy;
-        return buildResult(
-          isFirstActive ? "began" : "changed",
-          ctx,
-          frame,
-          center.x,
-          center.y,
-          dx,
-          dy,
-          velocity.compute(frame.timeStamp, deviceKind === "mouse"),
-          frame.active.length,
-          "direct",
-          streamTrusted
-        );
-      }
-      if (frame.phase === "up" || frame.phase === "cancel") {
-        if (frame.active.length >= minPtrs && phase !== "idle") {
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          updateCentroid(frame.active);
-          return holdState();
-        }
-        if (frame.phase === "cancel" || phase !== "active") return cancelOrFail(phase === "active");
-        const isMouse = deviceKind === "mouse";
-        velocity.endSample(frame.timeStamp, isMouse);
-        const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
-        const result = buildResult(
-          "ended",
-          ctx,
-          frame,
-          endCenter.x,
-          endCenter.y,
-          0,
-          0,
-          velocity.compute(frame.timeStamp, isMouse),
-          frame.active.length,
-          "direct",
-          streamTrusted && isDirectFrameTrusted(frame)
-        );
-        reset();
-        return result;
-      }
+      if (frame.phase === "down") return onDirectDown(frame, minPtrs, maxPtrs);
+      if (frame.phase === "move" || frame.phase === "chord") return onDirectMove(frame, ctx, axis, minPtrs);
+      if (frame.phase === "up" || frame.phase === "cancel") return onDirectUpOrCancel(frame, ctx, minPtrs);
       return holdState();
     };
     return {
@@ -6070,17 +6167,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let lastFocalY = 0;
     let lastModifiers = 0;
     let streamTrusted = true;
-    const makePayload = (rotationRad, deltaRotationRad, focalX, focalY, pointers, modality, timeStamp, isTrusted) => ({
-      rotationRad,
-      deltaRotationRad,
-      rotationDeg: rotationRad * RAD_TO_DEG,
-      focalX,
-      focalY,
-      pointers,
-      modality,
-      modifiers: modality === "semantic" ? 0 : lastModifiers,
-      timeStamp,
-      isTrusted
+    const makePayload = (p) => ({
+      rotationRad: p.rotationRad,
+      deltaRotationRad: p.deltaRotationRad,
+      rotationDeg: p.rotationRad * RAD_TO_DEG,
+      focalX: p.focalX,
+      focalY: p.focalY,
+      pointers: p.pointers,
+      modality: p.modality,
+      modifiers: p.modality === "semantic" ? 0 : lastModifiers,
+      timeStamp: p.timeStamp,
+      isTrusted: p.isTrusted
     });
     let semanticRot = 0;
     const reset = () => {
@@ -6091,6 +6188,173 @@ a { color: var(--accent); text-underline-offset: 3px; }
       streamTrusted = true;
     };
     const holdState = () => ({ state: phase === "active" ? "unchanged" : phase });
+    const onSemanticRotate = (frame, ctx) => {
+      if (frame.action !== "rotate" || cfg.acceptSemantic === false) return holdState();
+      const dRot = frame.deltaRotationRad;
+      lastRot += dRot;
+      if (phase !== "idle") {
+        semanticRot += dRot;
+        emittedRot += dRot;
+      }
+      const center = surfaceCenter(ctx.metrics);
+      return {
+        state: "changed",
+        payload: makePayload({
+          rotationRad: lastRot,
+          deltaRotationRad: dRot,
+          focalX: frame.x ?? center.x,
+          focalY: frame.y ?? center.y,
+          pointers: 0,
+          modality: "semantic",
+          timeStamp: frame.timeStamp,
+          isTrusted: frame.isTrusted
+        })
+      };
+    };
+    const onIndirectRotate = (frame) => {
+      if (source === "direct") return holdState();
+      lastModifiers = frame.modifiers;
+      const indirectActive = source === "indirect" && phase === "active";
+      const dRot = frame.deltaRotationRad ?? 0;
+      if (frame.phase === "cancel") {
+        if (source !== "indirect") return holdState();
+        reset();
+        return { state: indirectActive ? "cancelled" : "failed" };
+      }
+      if (frame.phase === "end") {
+        if (!indirectActive) {
+          const wasPossible = source === "indirect";
+          if (wasPossible) reset();
+          return { state: wasPossible ? "failed" : "idle" };
+        }
+        const finalRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : lastRot + dRot;
+        const payload = makePayload({
+          rotationRad: finalRot,
+          deltaRotationRad: finalRot - emittedRot,
+          focalX: frame.x,
+          focalY: frame.y,
+          pointers: 0,
+          modality: "indirect",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted && frame.isTrusted
+        });
+        reset();
+        return { state: "ended", payload };
+      }
+      streamTrusted = streamTrusted && frame.isTrusted;
+      const baseRot = indirectActive ? lastRot : semanticRot;
+      const nextRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : baseRot + dRot;
+      const hasRotChange = Math.abs(dRot) > 1e-6 || frame.modality === "rotate" && Math.abs(frame.rotationRad) > 1e-6;
+      if (!indirectActive && !hasRotChange) {
+        if (phase === "idle") lastRot = 0;
+        source = "indirect";
+        phase = "possible";
+        lastFocalX = frame.x;
+        lastFocalY = frame.y;
+        return { state: "possible" };
+      }
+      const first = !indirectActive;
+      source = "indirect";
+      phase = "active";
+      const deltaRot = nextRot - emittedRot;
+      emittedRot = lastRot = nextRot;
+      lastFocalX = frame.x;
+      lastFocalY = frame.y;
+      return {
+        state: first ? "began" : "changed",
+        payload: makePayload({
+          rotationRad: lastRot,
+          deltaRotationRad: deltaRot,
+          focalX: frame.x,
+          focalY: frame.y,
+          pointers: 0,
+          modality: "indirect",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted
+        })
+      };
+    };
+    const onDirectDown = (frame) => {
+      if (frame.active.length >= 2) {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        const snap = geom.update(frame.active);
+        if (phase === "idle") {
+          phase = "possible";
+          source = "direct";
+          lastRot = 0;
+        }
+        lastFocalX = snap.centroidX;
+        lastFocalY = snap.centroidY;
+      }
+      return holdState();
+    };
+    const onDirectMove = (frame, ctx) => {
+      if (frame.active.length < 2) return holdState();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const snap = geom.update(frame.active);
+      lastFocalX = snap.centroidX;
+      lastFocalY = snap.centroidY;
+      const effectiveRot = snap.rotationRad + semanticRot;
+      if (phase === "idle") {
+        phase = "possible";
+        source = "direct";
+        lastRot = 0;
+        return { state: "possible" };
+      }
+      const first = phase === "possible";
+      if (first) {
+        const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
+        const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD3;
+        const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD3;
+        const radius = Math.max(snap.span * 0.5, 1);
+        const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
+        if (Math.abs(snap.rotationRad) < limit) return { state: "possible" };
+        phase = "active";
+        for (const c of frame.active) ctx.requestCapture(c.epoch);
+      }
+      const deltaRot = effectiveRot - emittedRot;
+      emittedRot = lastRot = effectiveRot;
+      return {
+        state: first ? "began" : "changed",
+        payload: makePayload({
+          rotationRad: effectiveRot,
+          deltaRotationRad: deltaRot,
+          focalX: snap.centroidX,
+          focalY: snap.centroidY,
+          pointers: frame.active.length,
+          modality: "direct",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted
+        })
+      };
+    };
+    const onDirectUpOrCancel = (frame) => {
+      if (frame.active.length >= 2) {
+        const snap = geom.update(frame.active);
+        lastFocalX = snap.centroidX;
+        lastFocalY = snap.centroidY;
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        return { state: phase === "active" ? "unchanged" : "possible" };
+      }
+      const wasActive = phase === "active";
+      if (frame.phase === "up" && wasActive) {
+        const payload = makePayload({
+          rotationRad: lastRot,
+          deltaRotationRad: 0,
+          focalX: lastFocalX,
+          focalY: lastFocalY,
+          pointers: frame.active.length,
+          modality: "direct",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted && isDirectFrameTrusted(frame)
+        });
+        reset();
+        return { state: "ended", payload };
+      }
+      reset();
+      if (frame.phase === "cancel") return { state: wasActive ? "cancelled" : "failed" };
+      return { state: frame.active.length > 0 ? "idle" : "failed" };
+    };
     return {
       id,
       explicitId,
@@ -6126,169 +6390,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       },
       onFrame(frame, ctx) {
-        if (frame.kind === "semantic") {
-          if (frame.action === "rotate" && cfg.acceptSemantic !== false) {
-            const dRot = frame.deltaRotationRad;
-            lastRot += dRot;
-            if (phase !== "idle") {
-              semanticRot += dRot;
-              emittedRot += dRot;
-            }
-            const center = surfaceCenter(ctx.metrics);
-            return {
-              state: "changed",
-              payload: makePayload(
-                lastRot,
-                dRot,
-                frame.x ?? center.x,
-                frame.y ?? center.y,
-                0,
-                "semantic",
-                frame.timeStamp,
-                frame.isTrusted
-              )
-            };
-          }
-          return holdState();
-        }
+        if (frame.kind === "semantic") return onSemanticRotate(frame, ctx);
         if (frame.kind === "indirect" && cfg.acceptIndirect !== false && (frame.modality === "rotate" || frame.modality === "pinch" && frame.deltaRotationRad !== void 0)) {
-          if (source === "direct") return holdState();
-          lastModifiers = frame.modifiers;
-          const indirectActive = source === "indirect" && phase === "active";
-          const dRot = frame.deltaRotationRad ?? 0;
-          if (frame.phase === "cancel") {
-            if (source !== "indirect") return holdState();
-            reset();
-            return { state: indirectActive ? "cancelled" : "failed" };
-          }
-          if (frame.phase === "end") {
-            if (!indirectActive) {
-              const wasPossible = source === "indirect";
-              if (wasPossible) reset();
-              return { state: wasPossible ? "failed" : "idle" };
-            }
-            const finalRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : lastRot + dRot;
-            const payload = makePayload(
-              finalRot,
-              finalRot - emittedRot,
-              frame.x,
-              frame.y,
-              0,
-              "indirect",
-              frame.timeStamp,
-              streamTrusted && frame.isTrusted
-            );
-            reset();
-            return { state: "ended", payload };
-          }
-          streamTrusted = streamTrusted && frame.isTrusted;
-          const baseRot = indirectActive ? lastRot : semanticRot;
-          const nextRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : baseRot + dRot;
-          const hasRotChange = Math.abs(dRot) > 1e-6 || frame.modality === "rotate" && Math.abs(frame.rotationRad) > 1e-6;
-          if (!indirectActive && !hasRotChange) {
-            if (phase === "idle") lastRot = 0;
-            source = "indirect";
-            phase = "possible";
-            lastFocalX = frame.x;
-            lastFocalY = frame.y;
-            return { state: "possible" };
-          }
-          const first = !indirectActive;
-          source = "indirect";
-          phase = "active";
-          const deltaRot = nextRot - emittedRot;
-          emittedRot = lastRot = nextRot;
-          lastFocalX = frame.x;
-          lastFocalY = frame.y;
-          return {
-            state: first ? "began" : "changed",
-            payload: makePayload(lastRot, deltaRot, frame.x, frame.y, 0, "indirect", frame.timeStamp, streamTrusted)
-          };
+          return onIndirectRotate(frame);
         }
-        if (frame.kind !== "direct" || frame.phase === "hover") return holdState();
-        if (source === "indirect") return holdState();
+        if (frame.kind !== "direct" || frame.phase === "hover" || source === "indirect") return holdState();
         lastModifiers = frame.modifiers;
-        if (frame.phase === "down") {
-          if (frame.active.length >= 2) {
-            streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-            const snap = geom.update(frame.active);
-            if (phase === "idle") {
-              phase = "possible";
-              source = "direct";
-              lastRot = 0;
-            }
-            lastFocalX = snap.centroidX;
-            lastFocalY = snap.centroidY;
-          }
-          return holdState();
-        }
-        if (frame.phase === "move" || frame.phase === "chord") {
-          if (frame.active.length < 2) return holdState();
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          const snap = geom.update(frame.active);
-          lastFocalX = snap.centroidX;
-          lastFocalY = snap.centroidY;
-          const effectiveRot = snap.rotationRad + semanticRot;
-          if (phase === "idle") {
-            phase = "possible";
-            source = "direct";
-            lastRot = 0;
-            return { state: "possible" };
-          }
-          const first = phase === "possible";
-          if (first) {
-            const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
-            const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD3;
-            const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD3;
-            const radius = Math.max(snap.span * 0.5, 1);
-            const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
-            if (Math.abs(snap.rotationRad) < limit) return { state: "possible" };
-            phase = "active";
-            for (const c of frame.active) ctx.requestCapture(c.epoch);
-          }
-          const deltaRot = effectiveRot - emittedRot;
-          emittedRot = lastRot = effectiveRot;
-          return {
-            state: first ? "began" : "changed",
-            payload: makePayload(
-              effectiveRot,
-              deltaRot,
-              snap.centroidX,
-              snap.centroidY,
-              frame.active.length,
-              "direct",
-              frame.timeStamp,
-              streamTrusted
-            )
-          };
-        }
-        if (frame.phase === "up" || frame.phase === "cancel") {
-          if (frame.active.length >= 2) {
-            const snap = geom.update(frame.active);
-            lastFocalX = snap.centroidX;
-            lastFocalY = snap.centroidY;
-            streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-            return { state: phase === "active" ? "unchanged" : "possible" };
-          }
-          const wasActive = phase === "active";
-          if (frame.phase === "up" && wasActive) {
-            const payload = makePayload(
-              lastRot,
-              0,
-              lastFocalX,
-              lastFocalY,
-              frame.active.length,
-              "direct",
-              frame.timeStamp,
-              streamTrusted && isDirectFrameTrusted(frame)
-            );
-            reset();
-            return { state: "ended", payload };
-          }
-          reset();
-          if (frame.phase === "cancel") return { state: wasActive ? "cancelled" : "failed" };
-          return { state: frame.active.length > 0 ? "idle" : "failed" };
-        }
+        if (frame.phase === "down") return onDirectDown(frame);
+        if (frame.phase === "move" || frame.phase === "chord") return onDirectMove(frame, ctx);
+        if (frame.phase === "up" || frame.phase === "cancel") return onDirectUpOrCancel(frame);
         return holdState();
       },
       onCancel() {
@@ -6390,29 +6500,32 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const holdState = () => ({
       state: activeMode !== "none" ? "unchanged" : geomSeeded || indirectPossible ? "possible" : "idle"
     });
-    const makePayload = (dx, dy, dScale, dRot, fx, fy, pointers, modality, timeStamp, isTrusted, v = ZERO_VEL2, boundary) => ({
-      x: camX,
-      y: camY,
-      scale: camScale,
-      rotationRad: camRot,
-      rotationDeg: camRot * RAD_TO_DEG2,
-      deltaX: dx,
-      deltaY: dy,
-      deltaScale: dScale,
-      deltaRotationRad: dRot,
-      vx: v.vx,
-      vy: v.vy,
-      speed: v.speed,
-      focalX: fx,
-      focalY: fy,
-      pointers,
-      modality,
-      deviceKind: modality === "direct" ? deviceKind : modality,
-      modifiers: modality === "semantic" ? 0 : lastModifiers,
-      ...boundary !== void 0 ? { boundary } : {},
-      timeStamp,
-      isTrusted
-    });
+    const makePayload = (p) => {
+      const v = p.v ?? ZERO_VEL2;
+      return {
+        x: camX,
+        y: camY,
+        scale: camScale,
+        rotationRad: camRot,
+        rotationDeg: camRot * RAD_TO_DEG2,
+        deltaX: p.dx,
+        deltaY: p.dy,
+        deltaScale: p.dScale,
+        deltaRotationRad: p.dRot,
+        vx: v.vx,
+        vy: v.vy,
+        speed: v.speed,
+        focalX: p.fx,
+        focalY: p.fy,
+        pointers: p.pointers,
+        modality: p.modality,
+        deviceKind: p.modality === "direct" ? deviceKind : p.modality,
+        modifiers: p.modality === "semantic" ? 0 : lastModifiers,
+        ...p.boundary !== void 0 ? { boundary: p.boundary } : {},
+        timeStamp: p.timeStamp,
+        isTrusted: p.isTrusted
+      };
+    };
     return {
       id,
       explicitId,
@@ -6488,22 +6601,178 @@ a { color: var(--accent); text-underline-offset: 3px; }
         camY += dy;
         return {
           state: "changed",
-          payload: makePayload(dx, dy, 1, 0, defaultFX, defaultFY, 0, "semantic", frame.timeStamp, frame.isTrusted, ZERO_VEL2, frame.boundary)
+          payload: makePayload({
+            dx,
+            dy,
+            dScale: 1,
+            dRot: 0,
+            fx: defaultFX,
+            fy: defaultFY,
+            pointers: 0,
+            modality: "semantic",
+            timeStamp: frame.timeStamp,
+            isTrusted: frame.isTrusted,
+            boundary: frame.boundary
+          })
         };
       }
       if (frame.action === "zoom") {
         const fx = frame.x ?? defaultFX;
         const fy = frame.y ?? defaultFY;
         const s = applyStep(fx, fy, fx, fy, frame.scaleFactor, 0, originX, originY);
-        return { state: "changed", payload: makePayload(s.dx, s.dy, s.effScale, 0, fx, fy, 0, "semantic", frame.timeStamp, frame.isTrusted) };
+        return {
+          state: "changed",
+          payload: makePayload({
+            dx: s.dx,
+            dy: s.dy,
+            dScale: s.effScale,
+            dRot: 0,
+            fx,
+            fy,
+            pointers: 0,
+            modality: "semantic",
+            timeStamp: frame.timeStamp,
+            isTrusted: frame.isTrusted
+          })
+        };
       }
       if (frame.action === "rotate") {
         const fx = frame.x ?? defaultFX;
         const fy = frame.y ?? defaultFY;
         const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, originX, originY);
-        return { state: "changed", payload: makePayload(s.dx, s.dy, 1, s.effRot, fx, fy, 0, "semantic", frame.timeStamp, frame.isTrusted) };
+        return {
+          state: "changed",
+          payload: makePayload({
+            dx: s.dx,
+            dy: s.dy,
+            dScale: 1,
+            dRot: s.effRot,
+            fx,
+            fy,
+            pointers: 0,
+            modality: "semantic",
+            timeStamp: frame.timeStamp,
+            isTrusted: frame.isTrusted
+          })
+        };
       }
       return holdState();
+    }
+    function onIndirectEndOrCancel(frame) {
+      if (activeMode !== "indirect") {
+        const wasPossible = indirectPossible;
+        if (wasPossible) resetGesture();
+        return { state: wasPossible ? "failed" : "idle" };
+      }
+      if (frame.phase === "cancel") {
+        resetGesture();
+        return { state: "cancelled" };
+      }
+      const v = frame.modality === "scroll" ? vel.compute(lastWheelTime) : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
+      const fx = "x" in frame ? frame.x : 0;
+      const fy = "y" in frame ? frame.y : 0;
+      const payload = makePayload({
+        dx: 0,
+        dy: 0,
+        dScale: 1,
+        dRot: 0,
+        fx,
+        fy,
+        pointers: 0,
+        modality: "indirect",
+        timeStamp: frame.timeStamp,
+        isTrusted: streamTrusted && frame.isTrusted,
+        v
+      });
+      resetGesture();
+      return { state: "ended", payload };
+    }
+    function onIndirectPinchRotate(frame, ctx, first) {
+      const dScale = frame.modality === "pinch" ? frame.deltaScale : 1;
+      const dRot = frame.deltaRotationRad ?? 0;
+      streamTrusted = streamTrusted && frame.isTrusted;
+      if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
+        indirectPossible = true;
+        activeIndirectModality = "pinch-rotate";
+        return { state: "possible" };
+      }
+      if (first) syncExternalState();
+      indirectPossible = false;
+      activeMode = "indirect";
+      activeIndirectModality = "pinch-rotate";
+      resolveOrigin(ctx);
+      const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
+      return {
+        state: first ? "began" : "changed",
+        payload: makePayload({
+          dx: s.dx,
+          dy: s.dy,
+          dScale: s.effScale,
+          dRot: s.effRot,
+          fx: frame.x,
+          fy: frame.y,
+          pointers: 0,
+          modality: "indirect",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted
+        })
+      };
+    }
+    function onIndirectScroll(frame, first) {
+      if (frame.isMomentum && !cfg.acceptMomentum) {
+        if (activeMode === "indirect") {
+          const v = vel.compute(lastWheelTime);
+          const payload = makePayload({
+            dx: 0,
+            dy: 0,
+            dScale: 1,
+            dRot: 0,
+            fx: frame.x,
+            fy: frame.y,
+            pointers: 0,
+            modality: "indirect",
+            timeStamp: frame.timeStamp,
+            isTrusted: streamTrusted && frame.isTrusted,
+            v
+          });
+          resetGesture();
+          return { state: "ended", payload };
+        }
+        return { state: "idle" };
+      }
+      if (first && frame.deltaX === 0 && frame.deltaY === 0) return { state: "idle" };
+      if (first || frame.timeStamp - lastWheelTime > 160) {
+        vel.reset();
+        indX = indY = 0;
+      }
+      lastWheelTime = frame.timeStamp;
+      if (first) syncExternalState();
+      streamTrusted = streamTrusted && frame.isTrusted;
+      activeMode = "indirect";
+      activeIndirectModality = "scroll";
+      const dx = -finiteOr(frame.deltaX, 0);
+      const dy = -finiteOr(frame.deltaY, 0);
+      camX += dx;
+      camY += dy;
+      indX += dx;
+      indY += dy;
+      vel.addSample(frame.timeStamp, indX, indY);
+      return {
+        state: first ? "began" : "changed",
+        payload: makePayload({
+          dx,
+          dy,
+          dScale: 1,
+          dRot: 0,
+          fx: frame.x,
+          fy: frame.y,
+          pointers: 0,
+          modality: "indirect",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted,
+          v: vel.compute(frame.timeStamp)
+        })
+      };
     }
     function onIndirect(frame, ctx) {
       const isPinchRotate = (frame.modality === "pinch" || frame.modality === "rotate") && cfg.acceptIndirect !== false;
@@ -6514,194 +6783,139 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const group = isScroll ? "scroll" : "pinch-rotate";
       if (activeIndirectModality !== "none" && activeIndirectModality !== group) return holdState();
       lastModifiers = frame.modifiers;
-      if (frame.phase === "cancel" || frame.phase === "end") {
-        if (activeMode !== "indirect") {
-          const wasPossible = indirectPossible;
-          if (wasPossible) resetGesture();
-          return { state: wasPossible ? "failed" : "idle" };
-        }
-        if (frame.phase === "cancel") {
-          resetGesture();
-          return { state: "cancelled" };
-        }
-        const v = frame.modality === "scroll" ? vel.compute(lastWheelTime) : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
-        const fx = "x" in frame ? frame.x : 0;
-        const fy = "y" in frame ? frame.y : 0;
-        const payload = makePayload(0, 0, 1, 0, fx, fy, 0, "indirect", frame.timeStamp, streamTrusted && frame.isTrusted, v);
+      if (frame.phase === "cancel" || frame.phase === "end") return onIndirectEndOrCancel(frame);
+      const first = activeMode === "none";
+      if (frame.modality === "pinch" || frame.modality === "rotate") return onIndirectPinchRotate(frame, ctx, first);
+      if (frame.modality === "scroll") return onIndirectScroll(frame, first);
+      return holdState();
+    }
+    function isDirectSlopMet(frame, ctx, snap) {
+      if (slopBypassed || cfg.slopPx === 0) {
+        return !(snap.totalX === 0 && snap.totalY === 0 && snap.span === startSpan && snap.rotationRad === 0);
+      }
+      const vis = Math.max(1, ctx.metrics.visualScale);
+      const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
+      if (Math.hypot(snap.totalX, snap.totalY) >= panSlop) return true;
+      if (frame.active.length < 2) return false;
+      const pinchSlop = (cfg.slopPx ?? 8) / vis;
+      const sSlop = cfg.scaleSlop ?? 0.05;
+      if (Math.abs(snap.span - startSpan) >= pinchSlop && Math.abs(snap.rmsScale - 1) >= sSlop) return true;
+      const radius = Math.max(snap.span * 0.5, 1);
+      const rotLimit = Math.min(45 * DEG_TO_RAD4, Math.max(6 * DEG_TO_RAD4, 12 / vis / radius));
+      return cfg.allowRotate !== false && Math.abs(snap.rotationRad) >= rotLimit;
+    }
+    function onDirectDown(frame, minPtrs) {
+      if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+        if (activeMode === "direct") return { state: "unchanged" };
+        resetGesture();
+        return { state: "failed" };
+      }
+      lastModifiers = frame.modifiers;
+      if (activeMode === "none" && frame.active.length === frame.changed.length) resetGesture();
+      if (frame.active.length < minPtrs) return holdState();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      deviceKind = frame.active[0]?.deviceKind ?? "touch";
+      const snap = geom.update(frame.active);
+      if (!geomSeeded) {
+        geomSeeded = true;
+        startSpan = snap.span;
+        vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
+      } else if (activeMode === "none" && frame.active.length >= 2) {
+        startSpan = snap.span;
+      }
+      return { state: activeMode === "direct" ? "unchanged" : "possible" };
+    }
+    function onDirectMove(frame, ctx, minPtrs) {
+      if (frame.active.length < minPtrs) return holdState();
+      lastModifiers = frame.modifiers;
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      const snap = geom.update(frame.active);
+      const p0 = frame.active[0];
+      feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
+      if (!geomSeeded) {
+        geomSeeded = true;
+        startSpan = snap.span;
+        return { state: "possible" };
+      }
+      const minSpan = cfg.minSpanPx ?? 16;
+      if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
+      const first = activeMode === "none";
+      if (first) {
+        if (!isDirectSlopMet(frame, ctx, snap)) return { state: "possible" };
+        syncExternalState();
+      }
+      const pFX = first ? snap.centroidX - snap.totalX : snap.centroidX - snap.deltaX;
+      const pFY = first ? snap.centroidY - snap.totalY : snap.centroidY - snap.deltaY;
+      const dScale = first ? snap.rmsScale : snap.deltaRmsScale;
+      const dRot = first ? snap.rotationRad : snap.deltaRotationRad;
+      resolveOrigin(ctx);
+      const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, dScale, dRot, originX, originY);
+      lastFX = snap.centroidX;
+      lastFY = snap.centroidY;
+      activeMode = "direct";
+      if (first) {
+        for (const c of frame.active) ctx.requestCapture(c.epoch);
+      }
+      const v = vel.compute(frame.timeStamp, deviceKind === "mouse");
+      return {
+        state: first ? "began" : "changed",
+        payload: makePayload({
+          dx: s.dx,
+          dy: s.dy,
+          dScale: s.effScale,
+          dRot: s.effRot,
+          fx: snap.centroidX,
+          fy: snap.centroidY,
+          pointers: frame.active.length,
+          modality: "direct",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted,
+          v
+        })
+      };
+    }
+    function onDirectUpOrCancel(frame, minPtrs) {
+      if (frame.active.length >= minPtrs) {
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        const snap = geom.update(frame.active);
+        if (activeMode === "none") startSpan = snap.span;
+        lastFX = snap.centroidX;
+        lastFY = snap.centroidY;
+        return { state: activeMode === "direct" ? "unchanged" : "possible" };
+      }
+      const wasActive = activeMode === "direct";
+      if (frame.phase === "up" && wasActive) {
+        lastModifiers = frame.modifiers;
+        const isMouse = deviceKind === "mouse";
+        vel.endSample(frame.timeStamp, isMouse);
+        const v = vel.compute(frame.timeStamp, isMouse);
+        const payload = makePayload({
+          dx: 0,
+          dy: 0,
+          dScale: 1,
+          dRot: 0,
+          fx: lastFX,
+          fy: lastFY,
+          pointers: frame.active.length,
+          modality: "direct",
+          timeStamp: frame.timeStamp,
+          isTrusted: streamTrusted && isDirectFrameTrusted(frame),
+          v
+        });
         resetGesture();
         return { state: "ended", payload };
       }
-      const first = activeMode === "none";
-      if (isPinchRotate) {
-        const dScale = frame.modality === "pinch" ? frame.deltaScale : 1;
-        const dRot = frame.deltaRotationRad ?? 0;
-        streamTrusted = streamTrusted && frame.isTrusted;
-        if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
-          indirectPossible = true;
-          activeIndirectModality = group;
-          return { state: "possible" };
-        }
-        if (first) syncExternalState();
-        indirectPossible = false;
-        activeMode = "indirect";
-        activeIndirectModality = group;
-        resolveOrigin(ctx);
-        const s = applyStep(frame.x, frame.y, frame.x, frame.y, dScale, dRot, originX, originY);
-        return {
-          state: first ? "began" : "changed",
-          payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, frame.x, frame.y, 0, "indirect", frame.timeStamp, streamTrusted)
-        };
-      }
-      if (isScroll) {
-        if (frame.isMomentum && !cfg.acceptMomentum) {
-          if (activeMode === "indirect") {
-            const v = vel.compute(lastWheelTime);
-            const payload = makePayload(0, 0, 1, 0, frame.x, frame.y, 0, "indirect", frame.timeStamp, streamTrusted && frame.isTrusted, v);
-            resetGesture();
-            return { state: "ended", payload };
-          }
-          return { state: "idle" };
-        }
-        if (first && frame.deltaX === 0 && frame.deltaY === 0) return { state: "idle" };
-        if (first || frame.timeStamp - lastWheelTime > 160) {
-          vel.reset();
-          indX = indY = 0;
-        }
-        lastWheelTime = frame.timeStamp;
-        if (first) syncExternalState();
-        streamTrusted = streamTrusted && frame.isTrusted;
-        activeMode = "indirect";
-        activeIndirectModality = group;
-        const dx = -finiteOr(frame.deltaX, 0);
-        const dy = -finiteOr(frame.deltaY, 0);
-        camX += dx;
-        camY += dy;
-        indX += dx;
-        indY += dy;
-        vel.addSample(frame.timeStamp, indX, indY);
-        return {
-          state: first ? "began" : "changed",
-          payload: makePayload(dx, dy, 1, 0, frame.x, frame.y, 0, "indirect", frame.timeStamp, streamTrusted, vel.compute(frame.timeStamp))
-        };
-      }
-      return holdState();
+      resetGesture();
+      if (frame.phase === "cancel") return { state: wasActive ? "cancelled" : "failed" };
+      return { state: frame.active.length > 0 ? "idle" : "failed" };
     }
     function onDirect(frame, ctx) {
       if (frame.phase === "hover") return holdState();
       if (activeMode === "indirect") return { state: "unchanged" };
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
-      if (frame.phase === "down") {
-        if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-          if (activeMode === "direct") return { state: "unchanged" };
-          resetGesture();
-          return { state: "failed" };
-        }
-        lastModifiers = frame.modifiers;
-        if (activeMode === "none" && frame.active.length === frame.changed.length) resetGesture();
-        if (frame.active.length < minPtrs) return holdState();
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        deviceKind = frame.active[0]?.deviceKind ?? "touch";
-        const snap = geom.update(frame.active);
-        if (!geomSeeded) {
-          geomSeeded = true;
-          startSpan = snap.span;
-          vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
-        } else if (activeMode === "none" && frame.active.length >= 2) {
-          startSpan = snap.span;
-        }
-        return { state: activeMode === "direct" ? "unchanged" : "possible" };
-      }
-      if (frame.phase === "move" || frame.phase === "chord") {
-        if (frame.active.length < minPtrs) return holdState();
-        lastModifiers = frame.modifiers;
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        const snap = geom.update(frame.active);
-        const p0 = frame.active[0];
-        feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
-        if (!geomSeeded) {
-          geomSeeded = true;
-          startSpan = snap.span;
-          return { state: "possible" };
-        }
-        const minSpan = cfg.minSpanPx ?? 16;
-        if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
-        const first = activeMode === "none";
-        if (first) {
-          if (slopBypassed || cfg.slopPx === 0) {
-            if (snap.totalX === 0 && snap.totalY === 0 && snap.span === startSpan && snap.rotationRad === 0) {
-              return { state: "possible" };
-            }
-          } else {
-            const vis = Math.max(1, ctx.metrics.visualScale);
-            const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
-            const panReady = Math.hypot(snap.totalX, snap.totalY) >= panSlop;
-            let multiReady = false;
-            if (frame.active.length >= 2) {
-              const pinchSlop = (cfg.slopPx ?? 8) / vis;
-              const sSlop = cfg.scaleSlop ?? 0.05;
-              const pinchReady = Math.abs(snap.span - startSpan) >= pinchSlop && Math.abs(snap.rmsScale - 1) >= sSlop;
-              const radius = Math.max(snap.span * 0.5, 1);
-              const rotLimit = Math.min(45 * DEG_TO_RAD4, Math.max(6 * DEG_TO_RAD4, 12 / vis / radius));
-              const rotReady = cfg.allowRotate !== false && Math.abs(snap.rotationRad) >= rotLimit;
-              multiReady = pinchReady || rotReady;
-            }
-            if (!panReady && !multiReady) return { state: "possible" };
-          }
-          syncExternalState();
-        }
-        const pFX = first ? snap.centroidX - snap.totalX : snap.centroidX - snap.deltaX;
-        const pFY = first ? snap.centroidY - snap.totalY : snap.centroidY - snap.deltaY;
-        const dScale = first ? snap.rmsScale : snap.deltaRmsScale;
-        const dRot = first ? snap.rotationRad : snap.deltaRotationRad;
-        resolveOrigin(ctx);
-        const s = applyStep(pFX, pFY, snap.centroidX, snap.centroidY, dScale, dRot, originX, originY);
-        lastFX = snap.centroidX;
-        lastFY = snap.centroidY;
-        activeMode = "direct";
-        if (first) {
-          for (const c of frame.active) ctx.requestCapture(c.epoch);
-        }
-        const v = vel.compute(frame.timeStamp, deviceKind === "mouse");
-        return {
-          state: first ? "began" : "changed",
-          payload: makePayload(s.dx, s.dy, s.effScale, s.effRot, snap.centroidX, snap.centroidY, frame.active.length, "direct", frame.timeStamp, streamTrusted, v)
-        };
-      }
-      if (frame.phase === "up" || frame.phase === "cancel") {
-        if (frame.active.length >= minPtrs) {
-          streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-          const snap = geom.update(frame.active);
-          if (activeMode === "none") startSpan = snap.span;
-          lastFX = snap.centroidX;
-          lastFY = snap.centroidY;
-          return { state: activeMode === "direct" ? "unchanged" : "possible" };
-        }
-        const wasActive = activeMode === "direct";
-        if (frame.phase === "up" && wasActive) {
-          lastModifiers = frame.modifiers;
-          const isMouse = deviceKind === "mouse";
-          vel.endSample(frame.timeStamp, isMouse);
-          const v = vel.compute(frame.timeStamp, isMouse);
-          const payload = makePayload(
-            0,
-            0,
-            1,
-            0,
-            lastFX,
-            lastFY,
-            frame.active.length,
-            "direct",
-            frame.timeStamp,
-            streamTrusted && isDirectFrameTrusted(frame),
-            v
-          );
-          resetGesture();
-          return { state: "ended", payload };
-        }
-        resetGesture();
-        if (frame.phase === "cancel") return { state: wasActive ? "cancelled" : "failed" };
-        return { state: frame.active.length > 0 ? "idle" : "failed" };
-      }
+      if (frame.phase === "down") return onDirectDown(frame, minPtrs);
+      if (frame.phase === "move" || frame.phase === "chord") return onDirectMove(frame, ctx, minPtrs);
+      if (frame.phase === "up" || frame.phase === "cancel") return onDirectUpOrCancel(frame, minPtrs);
       return holdState();
     }
   }
