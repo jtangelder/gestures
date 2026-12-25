@@ -72,18 +72,22 @@ function makeNumber(
   input.min = String(min);
   input.max = String(max);
   input.step = String(step);
-  input.value = String(value);
+  let current = value;
+  input.value = String(current);
   input.disabled = disabled;
   input.addEventListener('change', () => {
     const raw = input.value.trim();
     const n = raw === '' ? Number.NaN : Number(raw);
     if (!Number.isFinite(n)) {
-      input.value = String(value);
+      input.value = String(current);
       return;
     }
     const clamped = Math.max(min, Math.min(max, n));
     input.value = String(clamped);
-    if (clamped !== value) onChange(clamped);
+    if (clamped !== current) {
+      current = clamped;
+      onChange(clamped);
+    }
   });
   wrap.append(title, input);
   return wrap;

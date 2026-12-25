@@ -676,7 +676,7 @@ function boot(): void {
     return sensors;
   };
 
-  const mountEngine = () => {
+  const mountEngine = (rebuildPanel = true) => {
     handle?.dispose();
     activeContacts = [];
     renderPointerOverlay(pointerOverlay, stageWidth, stageHeight, []);
@@ -736,7 +736,7 @@ function boot(): void {
       : 'Custom setup — live configuration active.';
 
     syncPresetUi();
-    renderConfigPanel(configPanelBody, config, patchConfig);
+    if (rebuildPanel) renderConfigPanel(configPanelBody, config, patchConfig);
     renderEnvAndAudit();
   };
 
@@ -766,11 +766,13 @@ function boot(): void {
     mountEngine();
   };
 
+  const NUMERIC_ONLY_KEYS = new Set<keyof PlaygroundConfig>(['holdHighlightMs', 'holdDelayMs', 'panBreakoutPx']);
   const patchConfig = (patch: Partial<PlaygroundConfig>) => {
     const next: PlaygroundConfig = { ...config, ...patch, preset: 'custom' };
     // Ensure sequence(hold, pan) cannot stay stranded when Hold is disabled
     config = next.enableHold ? next : { ...next, sequenceHoldToPan: false };
-    mountEngine();
+    const numericOnly = Object.keys(patch).every((k) => NUMERIC_ONLY_KEYS.has(k as keyof PlaygroundConfig));
+    mountEngine(!numericOnly);
   };
 
   // Populate preset select + quick preset chips
@@ -812,6 +814,15 @@ function boot(): void {
       logSeq = 0;
       lastPayloadJson = '';
       lastPayloadMeta = 'No events yet';
+      if (flashTimer !== null) {
+        clearTimeout(flashTimer);
+        flashTimer = null;
+      }
+      delete stage.dataset['flash'];
+      if (logRenderRaf !== null) {
+        cancelAnimationFrame(logRenderRaf);
+        logRenderRaf = null;
+      }
       if (payloadRenderRaf !== null) {
         cancelAnimationFrame(payloadRenderRaf);
         payloadRenderRaf = null;
@@ -911,6 +922,10 @@ function boot(): void {
   clearLogBtn.addEventListener(
     'click',
     () => {
+      if (logRenderRaf !== null) {
+        cancelAnimationFrame(logRenderRaf);
+        logRenderRaf = null;
+      }
       logs.length = 0;
       recordedFrames.length = 0;
       recorder.clear();

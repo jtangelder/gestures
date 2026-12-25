@@ -31,6 +31,7 @@ interface ModeCopy {
   readonly title: string;
   readonly hint: string;
   readonly idleHud: string;
+  readonly stageLabel: string;
   readonly desc: readonly (string | readonly ['code', string])[];
 }
 
@@ -46,6 +47,8 @@ const MODE_COPY: Record<DemoMode, ModeCopy> = {
     title: 'Try a gesture',
     hint: 'Touch, trackpad, mouse, or pen',
     idleHud: 'Drag, flick, pinch, rotate, double-tap, or scroll',
+    stageLabel:
+      'Interactive gesture canvas. Drag, swipe, pinch, rotate, double-tap, scroll on a trackpad, or use arrow, plus, minus, and bracket keys.',
     desc: [
       ['code', 'simultaneous(pan, swipe, pinch, rotate)'],
       ' + ',
@@ -58,12 +61,16 @@ const MODE_COPY: Record<DemoMode, ModeCopy> = {
     title: 'Hold 300ms → Drag',
     hint: 'Press & hold 300ms to lift, then drag or flick',
     idleHud: 'Hold 300ms to lift card, then drag or flick',
+    stageLabel:
+      'Hold-to-drag sequence stage. Press and hold 300ms to lift, then drag or flick, or use the single-pointer controls below.',
     desc: [['code', 'sequence(hold({ delayMs: 300 }), simultaneous(pan, swipe))']],
   },
   fling: {
     title: '',
     hint: '',
     idleHud: 'Drag past a wall or flick the puck',
+    stageLabel:
+      'Interactive horizontal spring track. Drag or flick the puck past the soft walls, use arrow keys, or use the fling buttons below.',
     desc: [['code', "withPhysics(pan({ axis: 'x' }), createMotion({ bounds }))"]],
   },
 };
@@ -569,6 +576,7 @@ function mountShowcase(): () => void {
 
     pose = { ...ZERO_POSE };
     renderPose();
+    els.stage.setAttribute('aria-label', copy.stageLabel);
     els.cardTitle.textContent = copy.title;
     els.cardHint.textContent = copy.hint;
     setHud(copy.idleHud, 'idle', 'idle');
@@ -637,18 +645,24 @@ function mountShowcase(): () => void {
 
         if (!handled && semantic) {
           cancelSpring();
-          if (semantic.action === 'zoom') applyPoseDelta({ scale: pose.scale * semantic.scaleFactor });
+          if (semantic.action === 'nudge') applyPoseDelta({ x: semantic.deltaX ?? 0, y: semantic.deltaY ?? 0 });
+          else if (semantic.action === 'zoom') applyPoseDelta({ scale: pose.scale * semantic.scaleFactor });
           else if (semantic.action === 'rotate') applyPoseDelta({ rotDeg: semantic.deltaRotationRad * RAD_TO_DEG });
         }
         const label = btn.getAttribute('aria-label') ?? (key || 'Transform');
         if (!handled) {
           els.cardTitle.textContent = label;
-          setHud(`${label} (${Math.round(pose.x)}, ${Math.round(pose.y)})`, 'changed', 'recognized');
-        } else {
-          announcePolite(
-            `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
-          );
+          const summary =
+            semantic?.action === 'zoom'
+              ? `${pose.scale.toFixed(2)}×`
+              : semantic?.action === 'rotate'
+                ? `${Math.round(pose.rotDeg)}°`
+                : `(${Math.round(pose.x)}, ${Math.round(pose.y)})`;
+          setHud(`${label} ${summary}`, 'changed', 'recognized');
         }
+        announcePolite(
+          `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
+        );
       },
       btnOpts,
     );
@@ -663,42 +677,61 @@ function mountShowcase(): () => void {
   };
 }
 
-function mountHeroInstallCopy(): void {
+function mountHeroInstallCopy(): () => void {
   const btn = byId<HTMLButtonElement>('heroCopyInstallBtn');
   const tag = byId('heroCopyInstallTag');
-  if (!btn || !tag) return;
+  if (!btn || !tag) return () => {};
+  const ac = new AbortController();
   const announcePolite = createPoliteAnnouncer([byId('heroAnnouncer'), byId('heroAnnouncerB')]);
   let timer: ReturnType<typeof setTimeout> | null = null;
-  btn.addEventListener('click', () => {
-    const cmd = btn.dataset['copy'] ?? 'pnpm add @gestures/dom @gestures/recognizers';
-    const setStatusLabel = (label: string, copied: boolean, announcement: string) => {
-      tag.textContent = label;
-      if (copied) btn.dataset['copied'] = 'true';
-      else delete btn.dataset['copied'];
-      announcePolite(announcement);
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        tag.textContent = 'Copy';
-        delete btn.dataset['copied'];
-      }, 1600);
-    };
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(cmd).then(
-        () => setStatusLabel('Copied', true, 'Copied install command'),
-        () => setStatusLabel('Copy failed', false, 'Failed to copy install command'),
-      );
-    } else {
-      setStatusLabel('Unavailable', false, 'Clipboard unavailable');
+  btn.addEventListener(
+    'click',
+    () => {
+      const cmd = btn.dataset['copy'] ?? 'pnpm add @gestures/dom @gestures/recognizers';
+      const setStatusLabel = (label: string, copied: boolean, announcement: string) => {
+        tag.textContent = label;
+        if (copied) btn.dataset['copied'] = 'true';
+        else delete btn.dataset['copied'];
+        announcePolite(announcement);
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = null;
+          tag.textContent = 'Copy';
+          delete btn.dataset['copied'];
+        }, 1600);
+      };
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(cmd).then(
+          () => setStatusLabel('Copied', true, 'Copied install command'),
+          () => setStatusLabel('Copy failed', false, 'Failed to copy install command'),
+        );
+      } else {
+        setStatusLabel('Unavailable', false, 'Clipboard unavailable');
+      }
+    },
+    { signal: ac.signal },
+  );
+  return () => {
+    ac.abort();
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
     }
-  });
+  };
 }
 
 function boot(): void {
-  mountHeroInstallCopy();
-  mountShowcase();
+  const cleanups: Array<() => void> = [];
+  cleanups.push(mountHeroInstallCopy());
+  const showcaseCleanup = mountShowcase();
+  if (showcaseCleanup) cleanups.push(showcaseCleanup);
   const codeTabsRoot = byId('codeTabsRoot');
-  if (codeTabsRoot) mountCodeTabs(codeTabsRoot);
+  if (codeTabsRoot) cleanups.push(mountCodeTabs(codeTabsRoot));
+  window.addEventListener('pagehide', (ev) => {
+    if (ev.persisted) return;
+    for (const fn of cleanups) fn();
+    cleanups.length = 0;
+  });
 }
 
 if (document.readyState === 'loading') {

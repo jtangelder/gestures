@@ -24,8 +24,6 @@
   --ink-btn-fg-dark: #111110;
   --accent-light: #c83224;
   --accent-dark: #ff6b63;
-  --accent-ink-light: #ffffff;
-  --accent-ink-dark: #111110;
   --accent-soft-light: rgba(200, 50, 36, 0.085);
   --accent-soft-dark: rgba(255, 107, 99, 0.14);
   --ok-light: #15803d;
@@ -36,10 +34,18 @@
   --danger-dark: #f87171;
   --code-inline-light: rgba(22, 22, 20, 0.055);
   --code-inline-dark: rgba(255, 255, 255, 0.08);
-  --grid-light: rgba(22, 22, 20, 0.065);
-  --grid-dark: rgba(255, 255, 255, 0.075);
   --dot-light: rgba(22, 22, 20, 0.13);
   --dot-dark: rgba(255, 255, 255, 0.14);
+  --ov-0-light: #c2410c;
+  --ov-1-light: #166534;
+  --ov-2-light: #0369a1;
+  --ov-3-light: #854d0e;
+  --ov-4-light: #7e22ce;
+  --ov-0-dark: #fb923c;
+  --ov-1-dark: #4ade80;
+  --ov-2-dark: #38bdf8;
+  --ov-3-dark: #facc15;
+  --ov-4-dark: #c084fc;
 
   --bg: var(--bg-light);
   --bg-tint: var(--bg-tint-light);
@@ -52,14 +58,18 @@
   --ink-btn-bg: var(--ink-btn-bg-light);
   --ink-btn-fg: var(--ink-btn-fg-light);
   --accent: var(--accent-light);
-  --accent-ink: var(--accent-ink-light);
   --accent-soft: var(--accent-soft-light);
   --ok: var(--ok-light);
   --warn: var(--warn-light);
   --danger: var(--danger-light);
   --code-inline: var(--code-inline-light);
-  --grid: var(--grid-light);
   --dot: var(--dot-light);
+  --ov-0: var(--ov-0-light);
+  --ov-1: var(--ov-1-light);
+  --ov-2: var(--ov-2-light);
+  --ov-3: var(--ov-3-light);
+  --ov-4: var(--ov-4-light);
+  --stage-halo: var(--bg-tint-light);
 
   --radius-sm: 4px;
   --radius-md: 6px;
@@ -82,14 +92,18 @@
     --ink-btn-bg: var(--ink-btn-bg-dark);
     --ink-btn-fg: var(--ink-btn-fg-dark);
     --accent: var(--accent-dark);
-    --accent-ink: var(--accent-ink-dark);
     --accent-soft: var(--accent-soft-dark);
     --ok: var(--ok-dark);
     --warn: var(--warn-dark);
     --danger: var(--danger-dark);
     --code-inline: var(--code-inline-dark);
-    --grid: var(--grid-dark);
     --dot: var(--dot-dark);
+    --ov-0: var(--ov-0-dark);
+    --ov-1: var(--ov-1-dark);
+    --ov-2: var(--ov-2-dark);
+    --ov-3: var(--ov-3-dark);
+    --ov-4: var(--ov-4-dark);
+    --stage-halo: var(--bg-tint-dark);
   }
 }
 
@@ -106,14 +120,18 @@
     --ink-btn-bg: light-dark(var(--ink-btn-bg-light), var(--ink-btn-bg-dark));
     --ink-btn-fg: light-dark(var(--ink-btn-fg-light), var(--ink-btn-fg-dark));
     --accent: light-dark(var(--accent-light), var(--accent-dark));
-    --accent-ink: light-dark(var(--accent-ink-light), var(--accent-ink-dark));
     --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
     --ok: light-dark(var(--ok-light), var(--ok-dark));
     --warn: light-dark(var(--warn-light), var(--warn-dark));
     --danger: light-dark(var(--danger-light), var(--danger-dark));
     --code-inline: light-dark(var(--code-inline-light), var(--code-inline-dark));
-    --grid: light-dark(var(--grid-light), var(--grid-dark));
     --dot: light-dark(var(--dot-light), var(--dot-dark));
+    --ov-0: light-dark(var(--ov-0-light), var(--ov-0-dark));
+    --ov-1: light-dark(var(--ov-1-light), var(--ov-1-dark));
+    --ov-2: light-dark(var(--ov-2-light), var(--ov-2-dark));
+    --ov-3: light-dark(var(--ov-3-light), var(--ov-3-dark));
+    --ov-4: light-dark(var(--ov-4-light), var(--ov-4-dark));
+    --stage-halo: light-dark(var(--bg-tint-light), var(--bg-tint-dark));
   }
 }
 
@@ -139,9 +157,11 @@ body {
   line-height: 1.5;
   color: var(--text);
   background: var(--bg);
+  min-block-size: 100vh;
   min-block-size: 100svb;
   display: flex;
   flex-direction: column;
+  overflow-x: hidden;
   overflow-x: clip;
 }
 
@@ -517,12 +537,14 @@ summary:focus-visible {
 .stage {
   position: relative;
   inline-size: 100%;
+  min-block-size: clamp(290px, 44vh, 430px);
   min-block-size: clamp(290px, 44svh, 430px);
   background-color: var(--bg-tint);
   background-image: radial-gradient(circle, var(--dot) 1px, transparent 1px);
   background-size: 20px 20px;
   display: grid;
   place-items: center;
+  overflow: hidden;
   overflow: clip;
   cursor: grab;
   transition: background-color 120ms ease;
@@ -590,6 +612,7 @@ summary:focus-visible {
 }
 
 .hud-name {
+  font-size: clamp(0.9rem, 2.2vw, 1.08rem);
   font-size: clamp(0.9rem, 2.2cqi, 1.08rem);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -626,6 +649,7 @@ summary:focus-visible {
   position: relative;
   z-index: 2;
   padding: 1rem 1.35rem;
+  min-inline-size: min(260px, 82vw);
   min-inline-size: min(260px, 82cqi);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -970,11 +994,19 @@ summary:focus-visible {
   .preset-bar {
     flex-wrap: nowrap;
     overflow-x: auto;
+    padding: 4px;
     scrollbar-width: none;
     margin-block-end: 0.8rem;
   }
 
   .preset-bar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@supports not selector(:popover-open) {
+  .stage-popover,
+  #popoverTrigger {
     display: none;
   }
 }

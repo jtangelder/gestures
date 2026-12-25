@@ -2,7 +2,13 @@ import type { DirectContact } from '@gestures/core';
 import { Spring, SPRING_SNAPPY } from '@gestures/physics';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const PALETTE = ['#ea580c', '#15803d', '#0284c7', '#a16207', '#9333ea'];
+const PALETTE = [
+  'var(--ov-0, #c2410c)',
+  'var(--ov-1, #166534)',
+  'var(--ov-2, #0369a1)',
+  'var(--ov-3, #854d0e)',
+  'var(--ov-4, #7e22ce)',
+];
 
 function svgEl<K extends keyof SVGElementTagNameMap>(
   tag: K,
@@ -78,7 +84,7 @@ export function renderPointerOverlay(
   );
 
   for (const c of contacts) {
-    const color = PALETTE[Math.abs(c.pointerId) % PALETTE.length] ?? '#0ea5e9';
+    const color = PALETTE[Math.abs(c.pointerId) % PALETTE.length] ?? 'var(--ov-2, #0369a1)';
     const radius = 16 + Math.min(1, Math.max(0, c.pressure)) * 12;
     svg.appendChild(
       svgEl('circle', {
@@ -94,7 +100,11 @@ export function renderPointerOverlay(
     const label = svgEl('text', {
       x: c.x + radius + 6,
       y: c.y - 6,
-      fill: color,
+      fill: 'currentColor',
+      stroke: 'var(--stage-halo, transparent)',
+      'stroke-width': 3,
+      'stroke-linejoin': 'round',
+      style: 'paint-order: stroke',
       'font-size': 11,
       'font-family': 'ui-monospace, monospace',
       'font-weight': 600,

@@ -1,5 +1,6 @@
 import { attach, pointerSensor, selectionArbiterPlugin } from '@gestures/dom';
 import { swipe } from '@gestures/recognizers';
+import { createPoliteAnnouncer } from '../playground/overlay.js';
 
 export interface ExampleTab {
   readonly id: string;
@@ -297,10 +298,13 @@ export function mountCodeTabs(root: HTMLElement): () => void {
   const panelsHost = document.createElement('div');
   panelsHost.className = 'tab-panels';
 
-  const statusLive = document.createElement('span');
-  statusLive.className = 'sr-only';
-  statusLive.setAttribute('role', 'status');
-  statusLive.setAttribute('aria-live', 'polite');
+  const statusSlotA = document.createElement('span');
+  statusSlotA.className = 'sr-only';
+  statusSlotA.setAttribute('role', 'status');
+  statusSlotA.setAttribute('aria-live', 'polite');
+  statusSlotA.setAttribute('aria-atomic', 'true');
+  const statusSlotB = statusSlotA.cloneNode(false) as HTMLSpanElement;
+  const announcePolite = createPoliteAnnouncer([statusSlotA, statusSlotB]);
 
   const tabButtons: HTMLButtonElement[] = [];
   const panelEls: HTMLDivElement[] = [];
@@ -383,7 +387,7 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     let resetCopyTimer: ReturnType<typeof setTimeout> | null = null;
     const setCopyFeedback = (label: string, announcement: string) => {
       copyBtn.textContent = label;
-      statusLive.textContent = announcement;
+      announcePolite(announcement);
       if (resetCopyTimer) {
         clearTimeout(resetCopyTimer);
         copyTimers.delete(resetCopyTimer);
@@ -424,7 +428,7 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     preEls.push(pre);
   });
 
-  root.append(tablist, panelsHost, statusLive);
+  root.append(tablist, panelsHost, statusSlotA, statusSlotB);
 
   // Touch/pen swipe between example tabs while preserving active text selection
   const swipeHandle = attach(panelsHost, {

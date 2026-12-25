@@ -6,7 +6,6 @@
   --splash-dark: #d42f28;
   --splash-ink: #ffffff;
   --splash-muted: #ffffff;
-  --splash-hairline: rgba(255, 255, 255, 0.24);
 
   --bg-light: #ffffff;
   --bg-dark: #131416;
@@ -18,6 +17,13 @@
   --stage-dark: #1b2328;
   --stage-dot-light: rgba(20, 52, 66, 0.14);
   --stage-dot-dark: rgba(255, 255, 255, 0.11);
+
+  --ov-0: #c2410c;
+  --ov-1: #166534;
+  --ov-2: #0369a1;
+  --ov-3: #854d0e;
+  --ov-4: #7e22ce;
+  --stage-halo: var(--stage-light);
 
   --text-light: #1a1b1e;
   --text-dark: #eceef2;
@@ -68,6 +74,12 @@
     --surface-subtle: var(--surface-subtle-dark);
     --stage: var(--stage-dark);
     --stage-dot: var(--stage-dot-dark);
+    --ov-0: #fb923c;
+    --ov-1: #4ade80;
+    --ov-2: #38bdf8;
+    --ov-3: #facc15;
+    --ov-4: #c084fc;
+    --stage-halo: var(--stage-dark);
     --text: var(--text-dark);
     --muted: var(--muted-dark);
     --border: var(--border-dark);
@@ -102,7 +114,9 @@ body {
   line-height: 1.65;
   color: var(--text);
   background: var(--bg);
+  min-block-size: 100vh;
   min-block-size: 100svb;
+  overflow-x: hidden;
   overflow-x: clip;
 }
 
@@ -506,6 +520,7 @@ a {
   background-color: var(--stage);
   background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px);
   background-size: 22px 22px;
+  overflow: hidden;
   overflow: clip;
   cursor: grab;
   user-select: none;
@@ -604,6 +619,7 @@ a {
   border-radius: 8px;
   border: 1px solid rgba(20, 40, 50, 0.1);
   background: var(--surface);
+  overflow: hidden;
   overflow: clip;
   cursor: grab;
   user-select: none;
@@ -627,7 +643,6 @@ a {
   inset-block: 16px;
   inline-size: 1px;
   border-inline-start: 1.5px dashed var(--warn);
-  opacity: 0.8;
   pointer-events: none;
 }
 

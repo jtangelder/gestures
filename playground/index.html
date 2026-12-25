@@ -13,15 +13,13 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
-          <a href="./" class="brand-link" aria-label="@gestures home — back to overview">
-            <h1><span class="brand-name">@gestures</span></h1>
-          </a>
+          <h1><a href="./" class="brand-link"><span class="brand-name">@gestures</span></a></h1>
           <span class="brand-sep" aria-hidden="true">/</span>
           <span class="brand-page">Playground</span>
         </div>
         <div class="toolbar-controls">
           <label class="sr-only" for="presetSelect">Setup preset</label>
-          <select id="presetSelect" aria-label="Setup preset"></select>
+          <select id="presetSelect"></select>
           <button id="resetAllBtn" type="button" class="btn btn-secondary">Reset</button>
           <a href="./" class="topbar-link">Overview</a>
           <a
@@ -37,7 +35,7 @@
     </header>
 
     <main id="main-content" class="page" tabindex="-1">
-      <nav class="preset-bar" aria-label="Quick setup presets" id="presetChips"></nav>
+      <div class="preset-bar" role="group" aria-label="Quick setup presets" id="presetChips"></div>
 
       <div class="playground-grid">
         <section class="stage-column" aria-label="Gesture test surface and live event data">
