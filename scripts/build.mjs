@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
-import { copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { copyFileSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 
 const PACKAGES = [
   'packages/core',
@@ -21,12 +21,24 @@ function collectFiles(dir, ext) {
   return files;
 }
 
-function stripDtsMaps(dir) {
+function pruneStaleDist(dir, distRoot, expectedFiles) {
+  let remaining = 0;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
-    if (entry.isDirectory()) stripDtsMaps(full);
-    else if (entry.name.endsWith('.d.ts.map')) rmSync(full, { force: true });
+    if (entry.isDirectory()) {
+      const childRemaining = pruneStaleDist(full, distRoot, expectedFiles);
+      if (childRemaining === 0) rmdirSync(full);
+      else remaining += childRemaining;
+    } else {
+      const rel = relative(distRoot, full);
+      if (!expectedFiles.has(rel)) {
+        rmSync(full, { force: true });
+      } else {
+        remaining++;
+      }
+    }
   }
+  return remaining;
 }
 
 let totalModules = 0;
@@ -37,6 +49,14 @@ for (const pkg of PACKAGES) {
   const distDir = resolve(pkg, 'dist');
   const entryPoints = collectFiles(srcDir, '.ts');
   totalModules += entryPoints.length;
+
+  const expectedFiles = new Set();
+  for (const entry of entryPoints) {
+    const stem = relative(srcDir, entry).slice(0, -3);
+    expectedFiles.add(`${stem}.mjs`);
+    expectedFiles.add(`${stem}.mjs.map`);
+    expectedFiles.add(`${stem}.d.ts`);
+  }
 
   // Unbundled per-module ESM preserves native `export { ... } from ...` barrels so downstream bundlers
   // tree-shake at 100% file granularity without retaining unused external imports or duplicating shared state.
@@ -61,9 +81,9 @@ for (const pkg of PACKAGES) {
     if (rewritten !== src) writeFileSync(mjsFile, rewritten, 'utf8');
   }
 
-  // Keep every publishable workspace package self-contained with root MIT LICENSE and no dangling .d.ts.map files
+  // Keep every publishable workspace package self-contained with root MIT LICENSE and prune orphaned outputs / .d.ts.map files
   copyFileSync(rootLicense, resolve(pkg, 'LICENSE'));
-  stripDtsMaps(distDir);
+  pruneStaleDist(distDir, distDir, expectedFiles);
 }
 
 console.log(`Built ${totalModules} preserved ESM modules across ${PACKAGES.length} packages cleanly.`);

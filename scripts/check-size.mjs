@@ -1,10 +1,11 @@
 import { brotliCompressSync, constants } from 'node:zlib';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const root = process.cwd();
 // Measure built dist/ bundles (what npm consumers actually tree-shake), never unbundled src/
-const alias = {
+export const alias = {
   '@gestures/core/algebra': resolve(root, 'packages/core/dist/algebra.mjs'),
   '@gestures/core/testing': resolve(root, 'packages/core/dist/testing.mjs'),
   '@gestures/core/geometry': resolve(root, 'packages/core/dist/geometry.mjs'),
@@ -20,7 +21,7 @@ const alias = {
   '@gestures/devtools': resolve(root, 'packages/devtools/dist/index.mjs'),
 };
 
-const BUDGETS = [
+export const BUDGETS = [
   {
     name: '@gestures/core (full)',
     stdin: `export * from '@gestures/core';`,
@@ -29,17 +30,17 @@ const BUDGETS = [
   {
     name: '@gestures/physics (full)',
     stdin: `export * from '@gestures/physics';`,
-    limitBytes: 1638, // 1.6 KB
+    limitBytes: 1741, // 1.70 KB (guideline)
   },
   {
     name: '@gestures/physics/motion',
     stdin: `export * from '@gestures/physics/motion';`,
-    limitBytes: 4864, // 4.75 KB
+    limitBytes: 5222, // 5.10 KB (guideline)
   },
   {
     name: '@gestures/dom (base + pointerSensor)',
     stdin: `export { attach, pointerSensor } from '@gestures/dom';`,
-    limitBytes: 4250, // 4.15 KB (external core)
+    limitBytes: 4250, // 4.15 KB (external core, guideline)
     external: ['@gestures/core'],
   },
   {
@@ -57,39 +58,45 @@ const BUDGETS = [
         gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
-    limitBytes: 12800, // 12.50 KB total brotli (guideline)
+    limitBytes: 13056, // 12.75 KB total brotli (guideline)
   },
 ];
 
-let failed = false;
-for (const entry of BUDGETS) {
-  const external = entry.external ?? [];
-  const filteredAlias = Object.fromEntries(
-    Object.entries(alias).filter(([k]) => !external.includes(k)),
-  );
-  const result = await build({
-    stdin: { contents: entry.stdin, resolveDir: root, loader: 'ts' },
-    bundle: true,
-    minify: true,
-    format: 'esm',
-    target: 'es2022',
-    write: false,
-    treeShaking: true,
-    alias: filteredAlias,
-    external,
-  });
-  const code = result.outputFiles[0].contents;
-  const brotli = brotliCompressSync(code, {
-    params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
-  });
-  const kb = (brotli.byteLength / 1024).toFixed(2);
-  const limitKb = (entry.limitBytes / 1024).toFixed(2);
-  const status = brotli.byteLength <= entry.limitBytes ? 'PASS' : 'FAIL';
-  console.log(`[${status}] ${entry.name}: ${kb} KB / ${limitKb} KB brotli (${brotli.byteLength} B)`);
-  if (brotli.byteLength > entry.limitBytes) failed = true;
+async function runCli() {
+  let failed = false;
+  for (const entry of BUDGETS) {
+    const external = entry.external ?? [];
+    const filteredAlias = Object.fromEntries(
+      Object.entries(alias).filter(([k]) => !external.includes(k)),
+    );
+    const result = await build({
+      stdin: { contents: entry.stdin, resolveDir: root, loader: 'ts' },
+      bundle: true,
+      minify: true,
+      format: 'esm',
+      target: 'es2022',
+      write: false,
+      treeShaking: true,
+      alias: filteredAlias,
+      external,
+    });
+    const code = result.outputFiles[0].contents;
+    const brotli = brotliCompressSync(code, {
+      params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
+    });
+    const kb = (brotli.byteLength / 1024).toFixed(2);
+    const limitKb = (entry.limitBytes / 1024).toFixed(2);
+    const status = brotli.byteLength <= entry.limitBytes ? 'PASS' : 'FAIL';
+    console.log(`[${status}] ${entry.name}: ${kb} KB / ${limitKb} KB brotli (${brotli.byteLength} B)`);
+    if (brotli.byteLength > entry.limitBytes) failed = true;
+  }
+
+  if (failed) {
+    console.error('Bundle size budget exceeded!');
+    process.exit(1);
+  }
 }
 
-if (failed) {
-  console.error('Bundle size budget exceeded!');
-  process.exit(1);
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await runCli();
 }

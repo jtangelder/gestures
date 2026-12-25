@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
-import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { build } from 'esbuild';
 import { Window } from 'happy-dom';
+import { alias as SIZE_ALIAS, BUDGETS as SIZE_BUDGETS } from './check-size.mjs';
 import {
   asContactEpoch,
   exclusive,
@@ -708,53 +708,10 @@ function collectBenchmarks() {
 async function collectBundleSizes() {
   if (SKIP_SIZE) return [];
   const root = process.cwd();
-  const alias = {
-    '@gestures/core/algebra': resolve(root, 'packages/core/dist/algebra.mjs'),
-    '@gestures/core/testing': resolve(root, 'packages/core/dist/testing.mjs'),
-    '@gestures/core/geometry': resolve(root, 'packages/core/dist/geometry.mjs'),
-    '@gestures/core/velocity': resolve(root, 'packages/core/dist/velocity.mjs'),
-    '@gestures/core': resolve(root, 'packages/core/dist/index.mjs'),
-    '@gestures/physics/motion': resolve(root, 'packages/physics/dist/motion.mjs'),
-    '@gestures/physics': resolve(root, 'packages/physics/dist/index.mjs'),
-    '@gestures/recognizers': resolve(root, 'packages/recognizers/dist/index.mjs'),
-    '@gestures/dom/projectors': resolve(root, 'packages/dom/dist/projectors.mjs'),
-    '@gestures/dom/helpers': resolve(root, 'packages/dom/dist/helpers.mjs'),
-    '@gestures/dom': resolve(root, 'packages/dom/dist/index.mjs'),
-    '@gestures/devtools/trace': resolve(root, 'packages/devtools/dist/trace.mjs'),
-    '@gestures/devtools': resolve(root, 'packages/devtools/dist/index.mjs'),
-  };
-  const specs = [
-    { name: '@gestures/core (full)', stdin: `export * from '@gestures/core';`, limitBytes: 4301 },
-    { name: '@gestures/physics (full)', stdin: `export * from '@gestures/physics';`, limitBytes: 1638 },
-    { name: '@gestures/physics/motion', stdin: `export * from '@gestures/physics/motion';`, limitBytes: 4864 },
-    {
-      name: '@gestures/dom (base + pointerSensor)',
-      stdin: `export { attach, pointerSensor } from '@gestures/dom';`,
-      limitBytes: 4250,
-      external: ['@gestures/core'],
-    },
-    {
-      name: '@gestures/dom (base + pointer + trackpad + webkit)',
-      stdin: `export { attach, pointerSensor, trackpadSensor, webkitGestureSensor } from '@gestures/dom';`,
-      limitBytes: 6298,
-      external: ['@gestures/core'],
-    },
-    {
-      name: 'Minimal app (core + pointer + pan + tap)',
-      stdin: `
-        import { attach } from '@gestures/dom';
-        import { pan, tap } from '@gestures/recognizers';
-        export const boot = (el) => attach(el, {
-          gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
-        });
-      `,
-      limitBytes: 12544,
-    },
-  ];
   const out = [];
-  for (const s of specs) {
+  for (const s of SIZE_BUDGETS) {
     const ext = s.external ?? [];
-    const filteredAlias = Object.fromEntries(Object.entries(alias).filter(([k]) => !ext.includes(k)));
+    const filteredAlias = Object.fromEntries(Object.entries(SIZE_ALIAS).filter(([k]) => !ext.includes(k)));
     const res = await build({
       stdin: { contents: s.stdin, resolveDir: root, loader: 'ts' },
       bundle: true,

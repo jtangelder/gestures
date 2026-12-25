@@ -11,7 +11,10 @@ const FORBIDDEN_PATTERNS = [
   { name: 'coverage-ignore', regex: /(?:v8|c8|istanbul)\s+ignore/ },
   { name: 'not-implemented-stub', regex: /throw\s+new\s+Error\s*\(\s*['"`]Not implemented/i },
   { name: 'skipped-or-focused-test', regex: /\b(?:it|test|describe)\.(?:skip|only|todo|fixme)\s*\(/ },
-  { name: 'empty-catch', regex: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/ },
+];
+
+const MULTILINE_FORBIDDEN_PATTERNS = [
+  { name: 'empty-catch', regex: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g },
 ];
 
 const SECRET_PATTERNS = [
@@ -46,22 +49,39 @@ function walk(dir, out = []) {
   return out;
 }
 
+function lineNumberAt(content, index) {
+  let line = 1;
+  for (let i = 0; i < index; i++) {
+    if (content.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
 const findings = [];
 for (const root of ROOTS) {
   for (const file of walk(root)) {
     const content = readFileSync(file, 'utf8');
+    const relFile = relative(process.cwd(), file);
     const lines = content.split('\n');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       for (const rule of FORBIDDEN_PATTERNS) {
         if (rule.regex.test(line)) {
-          findings.push(`${relative(process.cwd(), file)}:${i + 1} [${rule.name}] ${line.trim()}`);
+          findings.push(`${relFile}:${i + 1} [${rule.name}] ${line.trim()}`);
         }
       }
       for (const rule of SECRET_PATTERNS) {
         if (rule.regex.test(line)) {
-          findings.push(`${relative(process.cwd(), file)}:${i + 1} [${rule.name}] [REDACTED]`);
+          findings.push(`${relFile}:${i + 1} [${rule.name}] [REDACTED]`);
         }
+      }
+    }
+    for (const rule of MULTILINE_FORBIDDEN_PATTERNS) {
+      rule.regex.lastIndex = 0;
+      let match;
+      while ((match = rule.regex.exec(content)) !== null) {
+        const lineNum = lineNumberAt(content, match.index);
+        findings.push(`${relFile}:${lineNum} [${rule.name}] ${match[0].replace(/\s+/g, ' ').trim()}`);
       }
     }
   }

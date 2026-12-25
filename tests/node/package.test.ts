@@ -74,7 +74,7 @@ function withExternalConsumer<T>(fn: (consumerDir: string) => T | Promise<T>): P
 }
 
 describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts', () => {
-  it('verifies manifest contract, ESM dist artifacts, source maps, and .d.ts freshness for all 5 packages', () => {
+  it('verifies manifest contract, ESM dist artifacts, source maps, and .d.ts freshness for all 6 packages', () => {
     for (const pkg of WORKSPACE_PACKAGES) {
       const pkgDir = path.join(rootDir, pkg.dir);
       const manifest = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')) as {
@@ -151,7 +151,7 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
     }
   });
 
-  it('imports all 5 built ESM packages cleanly in plain Node 22+ SSR without DOM globals or global pollution', async () => {
+  it('imports all 6 built ESM packages cleanly in plain Node 22+ SSR without DOM globals or global pollution', async () => {
     await withExternalConsumer((consumerDir) => {
       const probeScript = path.join(consumerDir, 'ssr-probe.mjs');
       writeFileSync(
@@ -406,7 +406,7 @@ export function makeTapSession(cb) {
 
   it('compiles external TypeScript consumers under NodeNext, Bundler, and pure ES2022 zero-DOM modes, and rejects invalid types', async () => {
     await withExternalConsumer((consumerDir) => {
-      // 1. Valid full-stack consumer exercising all 5 core/browser packages + subpaths + combinators
+      // 1. Valid full-stack consumer exercising all 6 core/browser packages + subpaths + combinators
       writeFileSync(
         path.join(consumerDir, 'valid-full.ts'),
         `
@@ -723,7 +723,7 @@ export function runPure(): number {
       const resPure = runTsc(pureCfg);
       expect(resPure.status, `Pure ES2022 zero-DOM consumer tsc failed:\n${resPure.stdout}\n${resPure.stderr}`).toBe(0);
 
-      // Negative type checks (verify published .d.ts catches all 5 invalid consumer patterns in one tsc run)
+      // Negative type checks (verify published .d.ts catches all 6 invalid consumer patterns in one tsc run)
       const negativeCases: ReadonlyArray<{ name: string; code: string; expectedCode: string }> = [
         {
           name: 'invalid-option.ts',
@@ -786,7 +786,7 @@ export function runPure(): number {
     });
   }, 60_000);
 
-  it('packs clean npm tarballs for all 5 packages with LICENSE, README, provenance metadata, and resolved workspace deps', () => {
+  it('packs clean npm tarballs for all 6 packages with LICENSE, README, provenance metadata, and resolved workspace deps', () => {
     const packDir = mkdtempSync(path.join(os.tmpdir(), 'gestures-pack-check-'));
     try {
       for (const pkg of WORKSPACE_PACKAGES) {
