@@ -297,7 +297,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const nextMode: 'scroll' | 'pinch' = isCtrl ? 'pinch' : 'scroll';
         if (activeMode !== null && activeMode !== nextMode) {
           finishSession('end', event.timeStamp);
-          if (signal.aborted) return;
+          if (signal.aborted || !listenerAc) return;
         }
         const isFirst = activeMode === null;
         if (isFirst) {

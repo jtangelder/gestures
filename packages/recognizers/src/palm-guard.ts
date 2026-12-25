@@ -514,6 +514,14 @@ function wrapPalmGuardLeaf<TPayload>(
 
         const filtered = guard.filterFrame(frame);
         if (!filtered) return handleFilteredNull(frame, ctx, preemptTimerRes);
+        if (
+          preemptTimerRes &&
+          (preemptTimerRes.state === 'began' ||
+            preemptTimerRes.state === 'ended' ||
+            preemptTimerRes.state === 'cancelled')
+        ) {
+          return preemptTimerRes;
+        }
 
         const strippedRes = handleStrippedPassed(frame, filtered, ctx);
         if (strippedRes) return strippedRes;

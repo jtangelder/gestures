@@ -112,21 +112,39 @@ function validateInputFrame(value: unknown): string | null {
     }
     if (
       modality === 'scroll' &&
-      (!isFiniteNum(f['deltaX']) || !isFiniteNum(f['deltaY']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))
+      (!isFiniteNum(f['deltaX']) ||
+        !isFiniteNum(f['deltaY']) ||
+        !isFiniteNum(f['x']) ||
+        !isFiniteNum(f['y']) ||
+        typeof f['isMomentum'] !== 'boolean' ||
+        typeof f['isDiscrete'] !== 'boolean')
     ) {
-      return 'indirect scroll frame requires finite deltaX, deltaY, x, and y';
+      return 'indirect scroll frame requires finite deltaX, deltaY, x, y and boolean isMomentum/isDiscrete';
     }
     if (
       modality === 'pinch' &&
-      (!isFiniteNum(f['scale']) || !isFiniteNum(f['deltaScale']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))
+      (!isFiniteNum(f['scale']) ||
+        !isFiniteNum(f['deltaScale']) ||
+        !isFiniteNum(f['x']) ||
+        !isFiniteNum(f['y']) ||
+        typeof f['isDiscrete'] !== 'boolean')
     ) {
-      return 'indirect pinch frame requires finite scale, deltaScale, x, and y';
+      return 'indirect pinch frame requires finite scale, deltaScale, x, y and boolean isDiscrete';
     }
-    if (modality === 'rotate' && (!isFiniteNum(f['deltaRotationRad']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))) {
-      return 'indirect rotate frame requires finite deltaRotationRad, x, and y';
+    if (
+      modality === 'rotate' &&
+      (!isFiniteNum(f['rotationRad']) || !isFiniteNum(f['deltaRotationRad']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))
+    ) {
+      return 'indirect rotate frame requires finite rotationRad, deltaRotationRad, x, and y';
     }
-    if (modality === 'force' && (!isFiniteNum(f['force']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))) {
-      return 'indirect force frame requires finite force, x, and y';
+    if (
+      modality === 'force' &&
+      ((f['stage'] !== 0 && f['stage'] !== 1 && f['stage'] !== 2) ||
+        !isFiniteNum(f['stageProgress']) ||
+        !isFiniteNum(f['x']) ||
+        !isFiniteNum(f['y']))
+    ) {
+      return 'indirect force frame requires stage (0|1|2) and finite stageProgress, x, and y';
     }
     if (modality === 'delta' && (!isFiniteNum(f['deltaX']) || !isFiniteNum(f['deltaY']))) {
       return 'indirect delta frame requires finite deltaX and deltaY';

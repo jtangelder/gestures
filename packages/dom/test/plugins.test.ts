@@ -633,50 +633,68 @@ describe('AttachPlugins and hoverSensor', () => {
     unsub1();
     unsub2();
 
-    // 3. DocumentDispatcher isolates throwing subscriber on pointerup so sibling surfaces still receive pointerup
-    const elA = document.createElement('div');
-    const elB = document.createElement('div');
-    document.body.appendChild(elA);
-    document.body.appendChild(elB);
-    let bEnded = false;
-    const hA = attachSurface(elA, {
+    // 3. DocumentDispatcher isolates throwing subscriber on shared pointerup and window blur broadcastCancel
+    const elOuter = document.createElement('div');
+    const elInner = document.createElement('div');
+    elOuter.appendChild(elInner);
+    document.body.appendChild(elOuter);
+    let outerEnded = false;
+    let outerCancelled = false;
+    const hInner = attachSurface(elInner, {
+      pluginOptions: { coordinator: false },
       gestures: [
         pan({
           slopPx: 2,
           onEnd: () => {
-            throw new Error('surface A boom');
+            throw new Error('inner pointerup boom');
+          },
+          onCancel: () => {
+            throw new Error('inner blur boom');
           },
         }),
       ],
     });
-    const hB = attachSurface(elB, {
+    const hOuter = attachSurface(elOuter, {
+      pluginOptions: { coordinator: false },
       gestures: [
         pan({
           slopPx: 2,
           onEnd: () => {
-            bEnded = true;
+            outerEnded = true;
+          },
+          onCancel: () => {
+            outerCancelled = true;
           },
         }),
       ],
     });
-    elA.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
+    // Shared pointerId 1 bubbles from elInner to elOuter; both start tracking it
+    elInner.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
     document.dispatchEvent(pe('pointermove', 20, 0, 16, { pointerId: 1 }));
-    elB.dispatchEvent(pe('pointerdown', 0, 0, 16, { pointerId: 2 }));
-    document.dispatchEvent(pe('pointermove', 20, 0, 32, { pointerId: 2 }));
-    // Dispatch pointerup for pointer 1 on document (triggers A's throw); also verify window blur cancels B even when A throws
-    let caught: unknown;
+    // Single pointerup(pointerId: 1) triggers inner's throw; outer MUST still receive the same pointerup
+    let upErr: unknown;
     try {
-      document.dispatchEvent(pe('pointerup', 20, 0, 48, { pointerId: 1 }));
+      document.dispatchEvent(pe('pointerup', 20, 0, 32, { pointerId: 1 }));
     } catch (err) {
-      caught = err;
+      upErr = err;
     }
-    expect(caught).toBeInstanceOf(Error);
-    document.dispatchEvent(pe('pointerup', 20, 0, 64, { pointerId: 2 }));
-    expect(bEnded).toBe(true);
-    hA.dispose();
-    hB.dispose();
-    elA.remove();
-    elB.remove();
+    expect(upErr).toBeInstanceOf(Error);
+    expect(outerEnded).toBe(true);
+
+    // Start a second drag and dispatch window blur -> broadcastCancel must notify outer even though inner throws
+    elInner.dispatchEvent(pe('pointerdown', 0, 0, 48, { pointerId: 2 }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 64, { pointerId: 2 }));
+    let blurErr: unknown;
+    try {
+      window.dispatchEvent(new Event('blur'));
+    } catch (err) {
+      blurErr = err;
+    }
+    expect(blurErr).toBeInstanceOf(Error);
+    expect(outerCancelled).toBe(true);
+    hInner.dispose();
+    hOuter.dispose();
+    elOuter.remove();
 
     // 4. DocumentCoordinator.registerSurface cleanup is idempotent and never purges a superseded registration's claims
     const coord = getDocumentCoordinator(document);
@@ -684,9 +702,9 @@ describe('AttachPlugins and hoverSensor', () => {
     document.body.appendChild(box);
     const id = 'dup-surface' as unknown as SurfaceId;
     const epoch = 42 as unknown as ContactEpoch;
-    const unreg1 = coord.registerSurface(box, id, { onPreempt: () => {}, onDeny: () => {}, onYieldGrant: () => {} });
+    const unreg1 = coord.registerSurface(box, id, { onPreempt: () => {}, onDeny: () => {}, onYieldReceive: () => {} });
     unreg1();
-    const unreg2 = coord.registerSurface(box, id, { onPreempt: () => {}, onDeny: () => {}, onYieldGrant: () => {} });
+    const unreg2 = coord.registerSurface(box, id, { onPreempt: () => {}, onDeny: () => {}, onYieldReceive: () => {} });
     expect(coord.claim(epoch, id)).toBe('claimed');
     // Calling stale unreg1 a second time must NOT purge unreg2's active claim
     unreg1();

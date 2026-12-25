@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, useRef, useState } from 'react';
+import { act, createElement, StrictMode, useMemo, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   useDrag,
@@ -724,5 +724,65 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(lastWheel?.last).toBe(true);
 
     tree.unmount();
+  });
+
+  it('preserves active bindings and bind() args under React StrictMode, memoized bind() slots, and custom useWheel({ idleMs })', () => {
+    vi.useFakeTimers();
+
+    // 1. StrictMode double-effect mount must keep ref-mode binding active and preserve bind() args
+    const strictArgs: (readonly unknown[])[] = [];
+    function StrictCard() {
+      const bind = useDrag((s) => {
+        strictArgs.push(s.args);
+      });
+      return createElement('div', { ...bind('card-42'), 'data-testid': 'strict-card' });
+    }
+    const strictTree = mountReact(createElement(StrictMode, null, createElement(StrictCard)));
+    const strictEl = strictTree.container.querySelector('[data-testid="strict-card"]') as HTMLElement;
+    strictEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 25, clientY: 0, timeStamp: 26 }));
+    document.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 42 }));
+    expect(strictArgs.length).toBeGreaterThan(0);
+    expect(strictArgs[0]).toEqual(['card-42']);
+    strictTree.unmount();
+
+    // 2. Parent re-render must NOT wipe args of a live memoized bind() slot
+    const memoArgs: (readonly unknown[])[] = [];
+    function MemoHost({ tick }: { readonly tick: number }) {
+      const bind = useDrag((s) => {
+        memoArgs.push(s.args);
+      });
+      const memoBind = useMemo(() => bind('card-99'), [bind]);
+      return createElement('div', { ...memoBind, 'data-testid': 'memo-card', 'data-tick': tick });
+    }
+    const memoTree = mountReact(createElement(MemoHost, { tick: 1 }));
+    memoTree.rerender(createElement(MemoHost, { tick: 2 }));
+    const memoEl = memoTree.container.querySelector('[data-testid="memo-card"]') as HTMLElement;
+    memoEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 25, clientY: 0, timeStamp: 26 }));
+    document.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 42 }));
+    expect(memoArgs.length).toBeGreaterThan(0);
+    expect(memoArgs[0]).toEqual(['card-99']);
+    memoTree.unmount();
+
+    // 3. useWheel({ idleMs: 300 }) forwards idleTimeoutMs to trackpadSensor (stays active past default 150ms)
+    const wheelEvents: WheelState[] = [];
+    function WheelIdleBox({ idleMs }: { readonly idleMs: number }) {
+      const bind = useWheel(
+        (s) => {
+          wheelEvents.push(s);
+        },
+        { idleMs },
+      );
+      return createElement('div', { ...bind(), 'data-testid': 'wheel-idle' });
+    }
+    const wheelTree = mountReact(createElement(WheelIdleBox, { idleMs: 300 }));
+    const wheelEl = wheelTree.container.querySelector('[data-testid="wheel-idle"]') as HTMLElement;
+    wheelEl.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 20, timeStamp: 10 }));
+    vi.advanceTimersByTime(200);
+    expect(wheelEvents[wheelEvents.length - 1]?.last).toBe(false);
+    vi.advanceTimersByTime(150);
+    expect(wheelEvents[wheelEvents.length - 1]?.last).toBe(true);
+    wheelTree.unmount();
   });
 });

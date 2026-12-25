@@ -632,8 +632,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     return Number.isFinite(clamped) ? clamped : undefined;
   };
 
-  const targetBoundsFor = (target: Partial<MotionPose>): MotionBounds | undefined => {
-    const base = resolveBounds();
+  const targetBoundsFor = (target: Partial<MotionPose>, baseBounds?: MotionBounds): MotionBounds | undefined => {
+    const base = baseBounds ?? resolveBounds();
     if (typeof opts.bounds !== 'function') return base;
     const nextScale =
       target.scale !== undefined && Number.isFinite(target.scale) ? clampTarget('scale', target.scale, base) : pos.scale;
@@ -645,28 +645,49 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     });
   };
 
-  const reconcileAxisBounds = (b: MotionBounds | undefined): void => {
+  const reconcileAxis = (axis: AxisKey, b: MotionBounds | undefined, now: number): boolean => {
+    const nextBound = b?.[axis];
+    const anim = anims[axis];
+    if (anim?.isDecay) {
+      const boundsChanged = !sameAxisBounds(anim.bounds, nextBound);
+      if (boundsChanged && (isOut(pos[axis], nextBound) || isOut(anim.target, nextBound) || anim.bounds !== undefined)) {
+        planAxisRelease(axis, vel[axis], now, b, true);
+        return true;
+      }
+      return false;
+    }
+    if (anim) {
+      if (isOut(anim.target, nextBound)) {
+        settleAxisTo(axis, clampToBounds(anim.target, nextBound), vel[axis], now);
+        return true;
+      }
+      return false;
+    }
+    if (isOut(pos[axis], nextBound)) {
+      settleAxisTo(axis, clampToBounds(pos[axis], nextBound), 0, now);
+      return true;
+    }
+    return false;
+  };
+
+  const reconcileAxisBounds = (curBounds: MotionBounds | undefined): void => {
     const now = curTime();
     let changed = false;
-    for (const axis of AXES) {
-      const nextBound = b?.[axis];
-      const anim = anims[axis];
-      if (anim?.isDecay) {
-        const boundsChanged = !sameAxisBounds(anim.bounds, nextBound);
-        if (boundsChanged && (isOut(pos[axis], nextBound) || isOut(anim.target, nextBound) || anim.bounds !== undefined)) {
-          planAxisRelease(axis, vel[axis], now, b, true);
-          changed = true;
-        }
-      } else if (anim) {
-        if (isOut(anim.target, nextBound)) {
-          settleAxisTo(axis, clampToBounds(anim.target, nextBound), vel[axis], now);
-          changed = true;
-        }
-      } else if (isOut(pos[axis], nextBound)) {
-        settleAxisTo(axis, clampToBounds(pos[axis], nextBound), 0, now);
-        changed = true;
-      }
-    }
+    // Reconcile scale and rotation first so dynamic bounds(pose) for x/y uses their planned resting targets
+    if (reconcileAxis('scale', curBounds, now)) changed = true;
+    if (reconcileAxis('rotationRad', curBounds, now)) changed = true;
+    const spatialBounds =
+      typeof opts.bounds === 'function' && (anims.scale !== undefined || anims.rotationRad !== undefined)
+        ? targetBoundsFor(
+            {
+              scale: anims.scale?.target ?? pos.scale,
+              rotationRad: anims.rotationRad?.target ?? pos.rotationRad,
+            },
+            curBounds,
+          )
+        : curBounds;
+    if (reconcileAxis('x', spatialBounds, now)) changed = true;
+    if (reconcileAxis('y', spatialBounds, now)) changed = true;
     if (changed) {
       animGen++;
       ensureRunning();

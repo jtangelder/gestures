@@ -202,9 +202,12 @@ export function pinch(options: PinchOptions = {}): Recognizer<PinchPayload> {
   };
 
   const onDirectDown = (frame: DirectContactFrame): RecognizerResult<PinchPayload> => {
-    if (frame.active.length === frame.changed.length && phase === 'active') {
-      reset();
-      return { state: 'cancelled' };
+    if (frame.active.length === frame.changed.length) {
+      if (phase === 'active') {
+        reset();
+        return { state: 'cancelled' };
+      }
+      if (phase === 'possible') reset();
     }
     if (frame.active.length >= 2) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);

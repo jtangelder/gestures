@@ -92,18 +92,16 @@ export const GestureSurface = forwardRef<Element, GestureSurfaceProps<keyof HTML
         syncedHandleRef.current = { ref: undefined, handle: null };
         return;
       }
+      const bothFunctions = typeof prev.ref === 'function' && typeof externalHandleRef === 'function';
       if (prev.handle !== currentHandle) {
-        if (prev.ref && prev.ref !== externalHandleRef && prev.handle !== null && typeof prev.ref !== 'function') {
+        if (prev.ref && prev.ref !== externalHandleRef && prev.handle !== null && !bothFunctions) {
           assignRef(prev.ref, null);
         }
         syncedHandleRef.current = { ref: externalHandleRef, handle: currentHandle };
         assignRef(externalHandleRef, currentHandle);
       } else if (prev.ref !== externalHandleRef) {
-        if (typeof prev.ref !== 'function' && prev.ref && prev.handle !== null) assignRef(prev.ref, null);
-        if (
-          currentHandle !== null &&
-          (typeof externalHandleRef !== 'function' || typeof prev.ref !== 'function')
-        ) {
+        if (prev.ref && prev.handle !== null && !bothFunctions) assignRef(prev.ref, null);
+        if (currentHandle !== null && !bothFunctions) {
           assignRef(externalHandleRef, currentHandle);
         }
         syncedHandleRef.current = { ref: externalHandleRef, handle: currentHandle };

@@ -107,10 +107,6 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
       targetBindingRef.current.dispose();
       targetBindingRef.current = null;
     }
-    for (const slot of slotsRef.current) {
-      slot.element = null;
-      slot.args = EMPTY_ARGS;
-    }
   }, [disposeRefBindings]);
 
   // Sync updated handlers/config/args on every commit without detaching live listeners or losing offsets.
@@ -119,7 +115,7 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
     const activeSlotCount = renderSlotIdxRef.current;
     for (let i = activeSlotCount; i < slotsRef.current.length; i++) {
       const staleSlot = slotsRef.current[i];
-      if (staleSlot) staleSlot.args = EMPTY_ARGS;
+      if (staleSlot && staleSlot.element === null) staleSlot.args = EMPTY_ARGS;
     }
     while (slotsRef.current.length > activeSlotCount && slotsRef.current[slotsRef.current.length - 1]?.element === null) {
       slotsRef.current.pop();

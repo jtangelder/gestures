@@ -98,15 +98,15 @@ export function createWheelRecognizer(opts: {
       if (frame.kind !== 'indirect' || frame.modality !== 'scroll') {
         return { state: active ? 'unchanged' : 'idle' };
       }
-      if (frame.isMomentum && cfg.acceptMomentum === false) {
-        return { state: active ? 'unchanged' : 'idle' };
-      }
-
       if (frame.phase === 'cancel') {
         clearTimer(ctx);
         const wasActive = active;
         reset();
         return { state: wasActive ? 'cancelled' : 'idle' };
+      }
+
+      if (frame.isMomentum && cfg.acceptMomentum === false) {
+        return { state: active ? 'unchanged' : 'idle' };
       }
 
       if (frame.phase === 'end') {

@@ -536,4 +536,62 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(successorSawContacts).toBe(1);
     s.dispose();
   });
+
+  it('propagates ended/began deferred timer results on pen down preemption and resets stale possible state in pinch/rotate', () => {
+    // 1. Pen down preempting a deferred touch preserves an expired inner timer's 'ended' emission
+    const clock = createManualClock(0);
+    let endedCount = 0;
+    const timerEndingRec: Recognizer<{ readonly n: number }> = {
+      id: 'timer-end',
+      kind: 'custom',
+      policy: { minContacts: 1 },
+      handlers: {
+        onEnd: () => {
+          endedCount++;
+        },
+      },
+      onFrame(frame, ctx) {
+        if (frame.kind === 'direct' && frame.phase === 'down') {
+          ctx.scheduleTimer(20);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer() {
+        return { state: 'ended', payload: { n: 1 } };
+      },
+      reset() {
+        // stateless stub
+      },
+    };
+    const s1 = new GestureSession({
+      clock,
+      gestures: withPalmGuard(timerEndingRec, { touchDeferralMs: 50 }),
+    });
+    // First non-touch mouse down schedules the 20ms inner timer
+    s1.dispatch(df('down', 0, [c(0, 0, 0, 1, 'mouse')]));
+    s1.dispatch(df('up', 5, [], [c(0, 0, 5, 1, 'mouse')]));
+    // Single touch down enters deferral buffer at t=10 (deferTimer at t=60)
+    s1.dispatch(df('down', 10, [c(10, 10, 10, 2, 'touch')]));
+    // Advance clock to t=25: inner timer fires while buffered and gets queued in deferredInnerTimers
+    clock.advance(25);
+    // Pen down arrives at t=30 -> preempts buffered touch and must propagate 'ended' (not clobber it via inner.onFrame)
+    s1.dispatch(df('down', 30, [c(20, 20, 30, 3, 'pen')]));
+    expect(endedCount).toBe(1);
+    s1.dispose();
+
+    // 2. Stale 'possible' state in pinch() / rotate() is cleared on fresh 1-finger down so exclusive pan isn't blocked
+    let panBegan = false;
+    const s2 = new GestureSession({
+      clock: createManualClock(0),
+      gestures: exclusive(pinch({ id: 'p' }), rotate({ id: 'r' }), pan({ id: 'pan', slopPx: 4, onStart: () => { panBegan = true; } })),
+    });
+    // Two fingers touch down -> pinch & rotate enter 'possible', then platform drops up/cancel
+    s2.dispatch(df('down', 0, [c(0, 0, 0, 1), c(50, 0, 0, 2)]));
+    // Fresh 1-finger drag arrives (active.length === changed.length === 1)
+    s2.dispatch(df('down', 20, [c(10, 10, 20, 3)]));
+    s2.dispatch(df('move', 36, [c(30, 10, 36, 3)]));
+    expect(panBegan).toBe(true);
+    s2.dispose();
+  });
 });

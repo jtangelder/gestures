@@ -99,6 +99,7 @@ export class ElementGestureBinding {
   #snapshot: BindingSnapshot;
   #handle: GestureHandle | null = null;
   #hasHoverSensor = false;
+  #lastWheelIdleMs: number | undefined = undefined;
   #lastSurfaceMask = 0;
   #lastSurfaceConfig: UseGestureConfig;
 
@@ -141,6 +142,7 @@ export class ElementGestureBinding {
       this.#handle = null;
     }
     this.#hasHoverSensor = false;
+    this.#lastWheelIdleMs = undefined;
     this.#lastSurfaceMask = 0;
   }
 
@@ -217,27 +219,37 @@ export class ElementGestureBinding {
     const nextMask = surfaceHandlerMask(handlers);
     const hasMove = !!(handlers.onMove || handlers.onMoveStart || handlers.onMoveEnd);
     const needsHoverSensor = hasMove && config.sensorOptions?.hover !== false;
+    const userTrackpad = config.sensorOptions?.trackpad;
+    const effectiveWheelIdleMs =
+      userTrackpad !== false && !(typeof userTrackpad === 'object' && userTrackpad.idleTimeoutMs !== undefined)
+        ? config.wheel?.idleMs
+        : undefined;
+    const wheelIdleChanged = this.#handle !== null && effectiveWheelIdleMs !== this.#lastWheelIdleMs;
 
     if (nextMask === 0) {
       if (this.#handle) {
         this.#handle.dispose();
         this.#handle = null;
         this.#hasHoverSensor = false;
+        this.#lastWheelIdleMs = undefined;
       }
       this.#lastSurfaceMask = 0;
       this.#lastSurfaceConfig = config;
-    } else if (!this.#handle || this.#handle.isDisposed || (needsHoverSensor && !this.#hasHoverSensor)) {
+    } else if (
+      !this.#handle ||
+      this.#handle.isDisposed ||
+      (needsHoverSensor && !this.#hasHoverSensor) ||
+      wheelIdleChanged
+    ) {
       if (this.#handle) {
         this.#handle.dispose();
         this.#handle = null;
       }
       const gestureTree = this.#buildGestureTree();
       if (gestureTree) {
-        const wheelIdleMs = config.wheel?.idleMs;
-        const userTrackpad = config.sensorOptions?.trackpad;
         const mergedTrackpad =
-          wheelIdleMs !== undefined && userTrackpad !== false
-            ? { idleTimeoutMs: wheelIdleMs, ...(typeof userTrackpad === 'object' ? userTrackpad : {}) }
+          effectiveWheelIdleMs !== undefined
+            ? { idleTimeoutMs: effectiveWheelIdleMs, ...(typeof userTrackpad === 'object' ? userTrackpad : {}) }
             : userTrackpad;
         const sensorOptions: StandardSensorsOptions = {
           ...config.sensorOptions,
@@ -245,6 +257,7 @@ export class ElementGestureBinding {
           ...(hasMove ? { hover: config.sensorOptions?.hover ?? true } : {}),
         };
         this.#hasHoverSensor = Boolean(sensorOptions.hover);
+        this.#lastWheelIdleMs = effectiveWheelIdleMs;
         this.#handle = attachSurface(this.element, {
           gestures: gestureTree,
           sensorOptions,

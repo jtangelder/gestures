@@ -1858,6 +1858,26 @@ describe('withPhysics() composition integration', () => {
     expect(m.state.x).toBeCloseTo(100, 1);
     m.dispose();
   });
+
+  it('reconciles dynamic spatial bounds against planned resting scale/rotation during zoomTo() re-renders', () => {
+    const t = createTestTicker();
+    const dynBounds = (s: { scale: number }) => ({
+      x: [-100 * s.scale, 100 * s.scale] as const,
+      y: [-100 * s.scale, 100 * s.scale] as const,
+      scale: [1, 3] as const,
+    });
+    const m = createMotion({ ticker: t, bounds: dynBounds });
+    // Focal zoom to scale=2 at focal x=180 targets x=-180 (valid at scale=2 -> [-200, 200], out of bounds at scale=1)
+    m.zoomTo(2, { x: 180, y: 0 });
+    t.advance(16);
+    expect(m.state.scale).toBeLessThan(1.5);
+    // Unchanged options update mid-flight (e.g., React re-render) must NOT clamp x to transient scale's bounds
+    m.updateOptions({ bounds: dynBounds });
+    t.drain(500);
+    expect(m.state.scale).toBeCloseTo(2, 2);
+    expect(m.state.x).toBeCloseTo(-180, 1);
+    m.dispose();
+  });
 });
 
 

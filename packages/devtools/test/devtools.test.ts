@@ -506,11 +506,36 @@ describe('@gestures/devtools', () => {
     expect(parseDomTrace(midStreamHeader).entries).toHaveLength(2);
     expect(() => parseDomTrace(`{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false}\n{"v":1,"meta":{"injected":true}}`, { mode: 'strict' })).toThrow(TraceParseError);
 
-    // 6. Strict validateInputFrame rejects missing required numeric fields on indirect and semantic frames
+    // 6. Strict validateInputFrame validates IndirectForceFrame (stage/stageProgress), IndirectRotateFrame, and rejects malformed fields
+    const forceFrame: InputFrame = {
+      kind: 'indirect',
+      modality: 'force',
+      phase: 'move',
+      stage: 1,
+      stageProgress: 0.65,
+      x: 12,
+      y: 34,
+      modifiers: 0,
+      timeStamp: 15,
+      isTrusted: true,
+    };
+    expect(parseTrace(serializeTrace([forceFrame]), { mode: 'strict' })).toEqual([forceFrame]);
+    const badForceStage = `{"v":1,"frame":{"kind":"indirect","modality":"force","phase":"move","stage":3,"stageProgress":0.5,"x":0,"y":0,"modifiers":0,"timeStamp":10,"isTrusted":true}}`;
+    expect(() => parseTrace(badForceStage, { mode: 'strict' })).toThrow(TraceParseError);
     const missingZoomFactor = `{"v":1,"frame":{"kind":"semantic","action":"zoom","timeStamp":10,"isTrusted":true}}`;
     expect(() => parseTrace(missingZoomFactor, { mode: 'strict' })).toThrow(TraceParseError);
     const missingScrollDeltas = `{"v":1,"frame":{"kind":"indirect","modality":"scroll","phase":"start","timeStamp":10,"isTrusted":true,"modifiers":0}}`;
     expect(() => parseTrace(missingScrollDeltas, { mode: 'strict' })).toThrow(TraceParseError);
+
+    // 7. DYNAMIC_VP_RE handles pathological long digit strings in linear time (no ReDoS backtracking)
+    const bigDigitsEl = document.createElement('div');
+    bigDigitsEl.style.height = `${'1'.repeat(2000)}px`;
+    document.body.appendChild(bigDigitsEl);
+    const t0 = performance.now();
+    const bigWarnings = auditSurface(bigDigitsEl);
+    expect(performance.now() - t0).toBeLessThan(100);
+    expect(bigWarnings.some((w) => w.code === 'dynamic-viewport-unit')).toBe(false);
+    bigDigitsEl.remove();
   });
 });
 

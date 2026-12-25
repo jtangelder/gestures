@@ -233,8 +233,15 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(handleCbs[0]).not.toBeNull();
     expect(node.style.getPropertyValue('touch-action')).toBe('pan-y');
 
+    // Swap handleRef from callback -> RefObject: old callback must be detached with null and new RefObject populated
+    const handleObjRef2 = createRef<GestureHandle | null>();
+    tree.rerender(createElement(Host, { targetRef: refB, hRef: handleObjRef2 }));
+    expect(handleCbs).toHaveLength(2);
+    expect(handleCbs[1]).toBeNull();
+    expect(handleObjRef2.current).not.toBeNull();
+
     tree.unmount();
     expect(refB.current).toBeNull();
-    expect(handleCbs[handleCbs.length - 1]).toBeNull();
+    expect(handleObjRef2.current).toBeNull();
   });
 });
