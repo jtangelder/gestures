@@ -74,9 +74,15 @@ export function coordinatorPlugin(): AttachPlugin {
     );
 
     const pruneStaleEpochs = (active: readonly { readonly epoch: ContactEpoch }[]) => {
-      const liveSet = new Set(active.map((c) => c.epoch));
-      for (const e of [...activeEpochs]) {
-        if (!liveSet.has(e)) {
+      for (const e of activeEpochs) {
+        let live = false;
+        for (let i = 0; i < active.length; i++) {
+          if ((active[i] as { readonly epoch: ContactEpoch }).epoch === e) {
+            live = true;
+            break;
+          }
+        }
+        if (!live) {
           activeEpochs.delete(e);
           coordinator.leaveEpoch(e, surfaceId);
         }

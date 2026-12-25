@@ -64,7 +64,12 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         guards.delete(guard);
       };
     },
-    isBlocked: (event, target) => [...guards].some((g) => g(event, target)),
+    isBlocked(event, target) {
+      for (const guard of guards) {
+        if (guard(event, target)) return true;
+      }
+      return false;
+    },
     broadcastCancel,
     setActive(listener, active, target) {
       if (active) activeListeners.set(listener, target);
