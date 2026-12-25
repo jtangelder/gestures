@@ -23,7 +23,6 @@
   --accent: #e63b34;
   --accent-soft: #fdecea;
   --ok: #15803d;
-  --warn: #b45309;
   --note-bg: #fef3c7;
   --note-border: #f59e0b;
   --note-text: #1a1b1e;
@@ -50,7 +49,6 @@
     --accent: #ff6b63;
     --accent-soft: rgba(255, 107, 99, 0.16);
     --ok: #4ade80;
-    --warn: #fbbf24;
     --note-bg: #3b3216;
     --note-border: #a16207;
     --note-text: #fef3c7;
@@ -139,7 +137,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .kanban-card[data-dragging="true"] { box-shadow: 0 10px 24px rgba(0, 0, 0, 0.18); z-index: 20; position: relative; }
 .ink-wrap { position: relative; width: 100%; height: 380px; background: var(--surface); overflow: hidden; }
 .ink-canvas { width: 100%; height: 100%; display: block; }
-.ink-cursor { position: absolute; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
+.ink-cursor { position: absolute; top: 0; left: 0; width: 16px; height: 16px; border: 2px solid var(--accent); border-radius: 50%; pointer-events: none; transform: translate(-50%, -50%); opacity: 0; }
 .shell-stage { position: relative; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; overflow: hidden; }
 .shell-drawer { position: absolute; top: 0; bottom: 0; inset-inline-start: 0; width: 220px; background: #202327; color: #fff; padding: 16px; transform: translateX(-220px); will-change: transform; z-index: 4; }
 .shell-sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 320px; background: var(--surface); border-top: 1px solid var(--border); border-radius: 10px 10px 0 0; box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column; will-change: transform; z-index: 3; }
@@ -265,6 +263,55 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function isCombinatorNode(node) {
     return "combinator" in node && Array.isArray(node.children);
   }
+  function buildSequenceClosureAndComponents(leafCount, sequencePredecessors) {
+    const sequenceAncestors = Array.from({ length: leafCount }, () => /* @__PURE__ */ new Set());
+    const sequenceSuccessors = Array.from({ length: leafCount }, () => []);
+    let hasAnyEdge = false;
+    for (let i = 0; i < leafCount; i++) {
+      const preds = sequencePredecessors[i];
+      if (preds.size === 0) continue;
+      hasAnyEdge = true;
+      for (const p of preds) sequenceSuccessors[p].push(i);
+    }
+    if (!hasAnyEdge) return { sequenceAncestors, sequenceComponents: [] };
+    const collectAncestors = (slot, out) => {
+      for (const p of sequencePredecessors[slot]) {
+        if (!out.has(p)) {
+          out.add(p);
+          collectAncestors(p, out);
+        }
+      }
+    };
+    for (let i = 0; i < leafCount; i++) {
+      collectAncestors(i, sequenceAncestors[i]);
+    }
+    const seen = new Uint8Array(leafCount);
+    const sequenceComponents = [];
+    for (let i = 0; i < leafCount; i++) {
+      const preds = sequencePredecessors[i];
+      const succs = sequenceSuccessors[i];
+      if (seen[i] || preds.size === 0 && succs.length === 0) continue;
+      const comp = [i];
+      seen[i] = 1;
+      for (let idx = 0; idx < comp.length; idx++) {
+        const cur = comp[idx];
+        for (const p of sequencePredecessors[cur]) {
+          if (!seen[p]) {
+            seen[p] = 1;
+            comp.push(p);
+          }
+        }
+        for (const s of sequenceSuccessors[cur]) {
+          if (!seen[s]) {
+            seen[s] = 1;
+            comp.push(s);
+          }
+        }
+      }
+      sequenceComponents.push(comp);
+    }
+    return { sequenceAncestors, sequenceComponents };
+  }
   function wireSequence(childGroups, sequencePredecessors, hasSequenceSuccessor) {
     let previousExitLeaves;
     for (const group of childGroups) {
@@ -341,7 +388,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     } else {
       visit(root);
     }
-    return { leaves, simultaneousWith, blockedBy, sequencePredecessors };
+    const { sequenceAncestors, sequenceComponents } = buildSequenceClosureAndComponents(leaves.length, sequencePredecessors);
+    return { leaves, simultaneousWith, blockedBy, sequencePredecessors, sequenceAncestors, sequenceComponents };
   }
 
   // packages/core/src/clock.ts
@@ -417,21 +465,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return set.size === other.size && [...set].every((v) => other.has(v));
     });
   }
-  function hasSequenceAncestor(sequencePredecessors, node, target, seen) {
-    const preds = sequencePredecessors[node];
-    if (preds.size === 0) return false;
-    if (preds.has(target)) return true;
-    const visited = seen ?? /* @__PURE__ */ new Set();
-    for (const pred of preds) {
-      if (!visited.has(pred)) {
-        visited.add(pred);
-        if (hasSequenceAncestor(sequencePredecessors, pred, target, visited)) return true;
-      }
-    }
-    return false;
+  function hasSequenceAncestor(sequenceAncestors, node, target) {
+    return sequenceAncestors[node].has(target);
   }
-  function isCompetingSlots(simultaneousWith, sequencePredecessors, a, b) {
-    return a !== b && !simultaneousWith[a].has(b) && !hasSequenceAncestor(sequencePredecessors, a, b) && !hasSequenceAncestor(sequencePredecessors, b, a);
+  function isCompetingSlots(simultaneousWith, sequenceAncestors, a, b) {
+    return a !== b && !simultaneousWith[a].has(b) && !sequenceAncestors[a].has(b) && !sequenceAncestors[b].has(a);
   }
   function hasBlockerState(blockedBy, states, slot, predicate) {
     for (const blockerSlot of blockedBy[slot]) {
@@ -439,11 +477,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return false;
   }
-  function isPeerBlockedSlot(simultaneousWith, sequencePredecessors, blockedBy, states, leafMinContacts, slot, contactCount, matchPeer) {
+  function isPeerBlockedSlot(simultaneousWith, sequenceAncestors, blockedBy, states, leafMinContacts, slot, contactCount, matchPeer) {
     const minContacts = leafMinContacts[slot] ?? 1;
     const blockers = blockedBy[slot];
     for (let peerSlot = 0; peerSlot < states.length; peerSlot++) {
-      if (matchPeer(states[peerSlot]) && isCompetingSlots(simultaneousWith, sequencePredecessors, slot, peerSlot) && (minContacts < 2 || contactCount < minContacts || (leafMinContacts[peerSlot] ?? 1) >= minContacts || blockers.has(peerSlot))) {
+      if (matchPeer(states[peerSlot]) && isCompetingSlots(simultaneousWith, sequenceAncestors, slot, peerSlot) && (minContacts < 2 || contactCount < minContacts || (leafMinContacts[peerSlot] ?? 1) >= minContacts || blockers.has(peerSlot))) {
         return true;
       }
     }
@@ -483,6 +521,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #simultaneousWith = [];
     #blockedBy = [];
     #sequencePredecessors = [];
+    #sequenceAncestors = [];
+    #sequenceComponents = [];
     #hasSequence = false;
     #contexts = [];
     #leafMinContacts = [];
@@ -574,7 +614,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           leaves: this.#leaves,
           simultaneousWith: this.#simultaneousWith,
           blockedBy: this.#blockedBy,
-          sequencePredecessors: this.#sequencePredecessors
+          sequencePredecessors: this.#sequencePredecessors,
+          sequenceAncestors: this.#sequenceAncestors,
+          sequenceComponents: this.#sequenceComponents
         },
         nextPlan
       );
@@ -645,8 +687,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#strokeEpoch++;
         this.#pendingStepUnlock = false;
       }
-      const resetAllDone = (!phase || freshDirect || isIndirectStart) && !this.#hasLive();
-      const resetUnblockedDone = !phase || freshDirect || isIndirectStart;
+      const resetPhaseless = isSemantic || !phase && this.#activeContacts.length === 0;
+      const resetAllDone = (resetPhaseless || freshDirect || isIndirectStart) && !this.#hasLive();
+      const resetUnblockedDone = resetPhaseless || freshDirect || isIndirectStart;
       if (resetAllDone || resetUnblockedDone || isDirect && phase === "down") {
         this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
       }
@@ -687,7 +730,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           });
           if (isSemantic && this.#activeContacts.length === 0) {
             if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
-              this.#resetAllSlots(true);
+              this.#resetNonIdleSlots();
             }
           } else if ((isEndPhase || frame.kind === "custom") && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
@@ -804,7 +847,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #isPeerBlocked(slot, contactCount, matchPeer) {
       return isPeerBlockedSlot(
         this.#simultaneousWith,
-        this.#sequencePredecessors,
+        this.#sequenceAncestors,
         this.#blockedBy,
         this.#states,
         this.#leafMinContacts,
@@ -902,53 +945,91 @@ a { color: var(--accent); text-underline-offset: 3px; }
         syncPolicy: () => this.#syncPolicy(true)
       };
     }
+    #resetNonIdleSlots() {
+      let relocked = false;
+      for (let slot = 0; slot < this.#leaves.length; slot++) {
+        if (this.#states[slot] !== "idle") {
+          this.#leaves[slot].reset();
+          this.#states[slot] = "idle";
+        }
+        this.#untrusted[slot] = false;
+        this.#deferredQueues[slot] = void 0;
+        this.#pendingCaptures[slot] = void 0;
+        if (!this.#pendingStepUnlock) {
+          const expected = this.#sequencePredecessors[slot].size === 0;
+          if (this.#unlocked[slot] !== expected) {
+            this.#unlocked[slot] = expected;
+            relocked = true;
+          }
+        }
+      }
+      if (!this.#pendingStepUnlock) {
+        if (this.#hasUnlockedSuccessor) {
+          this.#hasUnlockedSuccessor = false;
+          this.#syncPolicy(true);
+        } else if (relocked) {
+          this.#syncPolicy(true);
+        }
+        this.#pendingStepUnlock = false;
+      }
+    }
     #resetAllSlots(resetRecognizers, suppressPolicyNotify) {
-      this.#states = this.#leaves.map((recognizer) => {
-        if (resetRecognizers) recognizer.reset();
-        return "idle";
-      });
-      this.#untrusted = [];
+      const len = this.#leaves.length;
+      if (this.#states.length === len) {
+        this.#states.fill("idle");
+      } else {
+        this.#states = new Array(len).fill("idle");
+      }
+      if (resetRecognizers) {
+        for (let slot = 0; slot < len; slot++) {
+          this.#leaves[slot].reset();
+        }
+      }
+      if (this.#untrusted.length === len) {
+        this.#untrusted.fill(false);
+      } else {
+        this.#untrusted = new Array(len).fill(false);
+      }
       if (!resetRecognizers || !this.#pendingStepUnlock) {
-        this.#unlocked = this.#sequencePredecessors.map((preds) => preds.size === 0);
+        if (this.#unlocked.length !== len) this.#unlocked = new Array(len);
+        for (let slot = 0; slot < len; slot++) {
+          this.#unlocked[slot] = this.#sequencePredecessors[slot].size === 0;
+        }
         if (this.#hasUnlockedSuccessor) {
           this.#hasUnlockedSuccessor = false;
           if (!suppressPolicyNotify) this.#syncPolicy(true);
         }
         this.#pendingStepUnlock = false;
       }
-      this.#deferredQueues = [];
-      this.#pendingCaptures = [];
+      if (this.#deferredQueues.length === len) {
+        this.#deferredQueues.fill(void 0);
+      } else {
+        this.#deferredQueues = new Array(len);
+      }
+      if (this.#pendingCaptures.length === len) {
+        this.#pendingCaptures.fill(void 0);
+      } else {
+        this.#pendingCaptures = new Array(len);
+      }
     }
     #relockIdleSequences() {
-      if (this.#pendingStepUnlock) return;
+      if (this.#pendingStepUnlock || this.#sequenceComponents.length === 0) return;
       const preds = this.#sequencePredecessors;
-      const busyTimers = new Set(this.#activeTimers.values());
-      const seen = /* @__PURE__ */ new Set();
+      const busyTimers = this.#activeTimers.size > 0 ? new Set(this.#activeTimers.values()) : null;
       let changed = false;
-      for (let slot = 0; slot < this.#leaves.length; slot++) {
-        if (seen.has(slot) || !preds[slot].size || !this.#unlocked[slot]) continue;
-        const comp = [slot];
-        seen.add(slot);
-        for (let idx = 0; idx < comp.length; idx++) {
-          const cur = comp[idx];
-          for (const p of preds[cur]) {
-            if (!seen.has(p)) {
-              seen.add(p);
-              comp.push(p);
-            }
-          }
-          for (let i = 0; i < this.#leaves.length; i++) {
-            if (!seen.has(i) && preds[i].has(cur)) {
-              seen.add(i);
-              comp.push(i);
-            }
-          }
-        }
-        if (comp.some((k) => isPendingOrLive(this.#states[k]) || Boolean(this.#deferredQueues[k]) || busyTimers.has(k))) {
-          continue;
-        }
+      for (const comp of this.#sequenceComponents) {
+        let hasUnlockedSucc = false;
+        let busy = false;
         for (const k of comp) {
-          this.#unlocked[k] = !preds[k].size;
+          if (preds[k].size > 0 && this.#unlocked[k]) hasUnlockedSucc = true;
+          if (isPendingOrLive(this.#states[k]) || Boolean(this.#deferredQueues[k]) || busyTimers?.has(k)) {
+            busy = true;
+            break;
+          }
+        }
+        if (!hasUnlockedSucc || busy) continue;
+        for (const k of comp) {
+          this.#unlocked[k] = preds[k].size === 0;
           if (this.#states[k] !== "idle") {
             this.#leaves[k].reset();
             this.#states[k] = "idle";
@@ -965,7 +1046,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #hasLiveSequenceSuccessor(slot) {
       if (!this.#hasSequence) return false;
       for (let i = 0; i < this.#leaves.length; i++) {
-        if (isLive(this.#states[i]) && hasSequenceAncestor(this.#sequencePredecessors, i, slot)) return true;
+        if (isLive(this.#states[i]) && hasSequenceAncestor(this.#sequenceAncestors, i, slot)) return true;
       }
       return false;
     }
@@ -989,7 +1070,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#simultaneousWith = plan.simultaneousWith;
       this.#blockedBy = plan.blockedBy;
       this.#sequencePredecessors = plan.sequencePredecessors;
-      this.#hasSequence = plan.sequencePredecessors.some((preds) => preds.size > 0);
+      this.#sequenceAncestors = plan.sequenceAncestors;
+      this.#sequenceComponents = plan.sequenceComponents;
+      this.#hasSequence = plan.sequenceComponents.length > 0;
       if (!preserveLeaves) {
         const prevLeaves = this.#leaves;
         this.#generation++;
@@ -1113,7 +1196,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       let cancelledPossible = false;
       for (let peerSlot = 0; peerSlot < this.#leaves.length; peerSlot++) {
         if (this.#generation !== generation) return;
-        if (!isCompetingSlots(this.#simultaneousWith, this.#sequencePredecessors, winnerSlot, peerSlot)) continue;
+        if (!isCompetingSlots(this.#simultaneousWith, this.#sequenceAncestors, winnerSlot, peerSlot)) continue;
         const peerState = this.#states[peerSlot];
         const peerQueue = this.#deferredQueues[peerSlot];
         const isHistoricalEnd = Boolean(peerQueue) && this.#deferredEpoch[peerSlot] < this.#strokeEpoch && hasEnded(peerQueue);
@@ -1133,7 +1216,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       for (let i = 0; i < queue.length; i++) {
         const event = queue[i];
         if (this.#generation !== generation || !this.#isSlotEnabled(slot)) return;
-        if (i > 0 && !isLive(this.#states[slot])) break;
+        if (i === 0 ? isTerminal(this.#states[slot]) : !isLive(this.#states[slot])) break;
         this.#commit(slot, ...event);
         if (historicalEnd !== void 0 && event[0] === "ended" && this.#generation === generation) {
           this.#leaves[slot].reset();
@@ -3377,6 +3460,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const elState = getElementState(target);
       const direct = trackDirectActivity(ctx);
       let activeMode = SESSION_TOUCH_ACTION_MODES.get(ctx.session) ?? options.touchActionMode ?? ctx.touchActionMode;
+      let syncedMode = activeMode;
       ctx.claimTouchActionOwnership();
       const lease = applySurfacePolicy(target, ctx.session.policy, {
         ...options,
@@ -3384,6 +3468,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       });
       ctx.session.updateOptions({
         onPolicyChange: (policy) => {
+          syncedMode = activeMode;
           lease.update(policy, { touchActionMode: activeMode });
           elState.sync?.forEach((fn) => fn());
         }
@@ -3490,7 +3575,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
           SESSION_TOUCH_ACTION_MODES.set(ctx.session, activeMode);
         }
         nextUpdate(patch);
-        lease.update(ctx.session.policy, { touchActionMode: activeMode });
+        if (activeMode !== syncedMode) {
+          syncedMode = activeMode;
+          lease.update(ctx.session.policy, { touchActionMode: activeMode });
+        }
         syncActiveState();
       };
     });
@@ -5575,7 +5663,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/physics/src/motion-controller.ts
-  var MOTION_INTERNAL_TAG = Symbol("gestures.motion");
+  var MOTION_BRIDGES = /* @__PURE__ */ new WeakMap();
   var DEFAULT_RUBBER_DIM = 80;
   var MAX_FLING_VEL = 3600;
   var MIN_DECAY_LAUNCH_VEL = 60;
@@ -5631,8 +5719,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
     return opt === "fast" ? IOS_DECEL_FAST : typeof opt === "object" && opt !== null ? Math.max(1e-6, finiteOr(opt.rate, IOS_DECEL_NORMAL)) : IOS_DECEL_NORMAL;
   }
   function resolveRubberDim(opt, axis, bounds) {
-    if (opt === false) return 0;
-    if (typeof opt === "number") return Number.isFinite(opt) && opt > 0 ? opt : 0;
+    const axisOpt = typeof opt === "object" && opt !== null ? opt[axis] : opt;
+    if (axisOpt === false) return 0;
+    if (typeof axisOpt === "number") {
+      if (typeof opt === "number" && (axis === "scale" || axis === "rotationRad")) {
+      } else {
+        return Number.isFinite(axisOpt) && axisOpt > 0 ? axisOpt : 0;
+      }
+    }
     if (axis === "scale" && bounds) {
       const span = bounds[1] - bounds[0];
       return Number.isFinite(span) ? Math.max(0.25, span * 0.4) : 1;
@@ -5645,19 +5739,28 @@ a { color: var(--accent); text-underline-offset: 3px; }
     return value < bounds[0] ? bounds[0] : value > bounds[1] ? bounds[1] : value;
   }
   var clampFloor = (value, minFloor) => minFloor !== void 0 && value < minFloor ? minFloor : value;
+  var boundVal = 0;
+  var boundOver = 0;
   function applyBound(raw, bounds, rubberDim, minFloor) {
-    if (!bounds) return [clampFloor(raw, minFloor), 0];
+    if (!bounds) {
+      boundVal = clampFloor(raw, minFloor);
+      boundOver = 0;
+      return;
+    }
     const [min, max] = bounds;
     if (raw > max) {
-      const over = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
-      return [max + over, over];
+      boundOver = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
+      boundVal = max + boundOver;
+      return;
     }
     if (raw < min) {
       const over = rubberDim > 0 ? rubberBand(raw - min, rubberDim) : 0;
-      const value = clampFloor(min + over, minFloor);
-      return [value, value - min];
+      boundVal = clampFloor(min + over, minFloor);
+      boundOver = boundVal - min;
+      return;
     }
-    return [raw, 0];
+    boundVal = raw;
+    boundOver = 0;
   }
   var MAX_INVERT_RATIO = 0.9;
   function invertBound(value, bounds, rubberDim, minFloor) {
@@ -5718,7 +5821,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
     return Math.abs(sample.velocity) < DECAY_STOP_VEL ? { value: sample.value, velocity: 0, done: true } : { value: sample.value, velocity: sample.velocity, done: false };
   }
   function isMotionController(v) {
-    return typeof v === "object" && v !== null && MOTION_INTERNAL_TAG in v;
+    return typeof v === "object" && v !== null && MOTION_BRIDGES.has(v);
+  }
+  function setMotionAutoReducedMotion(controller, value) {
+    MOTION_BRIDGES.get(controller)?.setAutoReducedMotion(value);
+  }
+  function replaceMotionOptions(controller, options) {
+    MOTION_BRIDGES.get(controller)?.replaceOptions(options);
+  }
+  function moveMotionWithFocal(controller, delta, focal) {
+    MOTION_BRIDGES.get(controller)?.moveWithFocal(delta, focal);
   }
   function createMotion(options = {}) {
     let opts = { ...options };
@@ -6022,15 +6134,70 @@ a { color: var(--accent); text-underline-offset: 3px; }
         reconcileAxisBounds(b);
       }
     };
-    const controller = {
-      [MOTION_INTERNAL_TAG]: {
-        setAutoReducedMotion: (value) => {
-          autoReducedMotion = value;
-        },
-        replaceOptions: (next) => {
-          applyOptionsUpdate(next, true);
+    const applyAxisBound = (axis, resolved) => {
+      const bounds = resolved?.[axis];
+      const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
+      applyBound(raw[axis], bounds, dim, axisFloor(axis));
+      pos[axis] = boundVal;
+      if (dim <= 0) raw[axis] = boundVal;
+      if (axis !== "rotationRad") over[axis] = boundOver;
+    };
+    const applyMove = (delta, focal) => {
+      if (disposed) return;
+      if (phase !== "dragging") {
+        clearAnims();
+        syncRawFromPos();
+      }
+      phase = "dragging";
+      const dx = finiteOr(delta.deltaX, 0);
+      const dy = finiteOr(delta.deltaY, 0);
+      const ds = finiteOr(delta.deltaScale, 1);
+      const dRot = finiteOr(delta.deltaRotationRad, 0);
+      const prevPosX = pos.x;
+      const prevPosY = pos.y;
+      const prevScale = pos.scale;
+      const prevRot = pos.rotationRad;
+      if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
+      raw.rotationRad += dRot;
+      let resolved = resolveBounds();
+      applyAxisBound("scale", resolved);
+      applyAxisBound("rotationRad", resolved);
+      if (pos.scale !== prevScale || pos.rotationRad !== prevRot) {
+        resolved = resolveBounds();
+      }
+      let effDx = dx;
+      let effDy = dy;
+      if (focal && ds > 0 && prevScale > 0) {
+        const actualRatio = pos.scale / prevScale;
+        const actualDRot = pos.rotationRad - prevRot;
+        const camPrevX = focal.payloadX - dx;
+        const camPrevY = focal.payloadY - dy;
+        if (actualRatio !== ds || actualDRot !== dRot || (actualRatio !== 1 || actualDRot !== 0) && (camPrevX !== prevPosX || camPrevY !== prevPosY)) {
+          const ux = focal.payloadX - focal.anchorX;
+          const uy = focal.payloadY - focal.anchorY;
+          const invCos = Math.cos(dRot);
+          const invSin = Math.sin(dRot);
+          const pDx = (ux * invCos + uy * invSin) / ds;
+          const pDy = (-ux * invSin + uy * invCos) / ds;
+          const vx = prevPosX - camPrevX + pDx;
+          const vy = prevPosY - camPrevY + pDy;
+          const actCos = Math.cos(actualDRot);
+          const actSin = Math.sin(actualDRot);
+          const nextX = focal.anchorX + (vx * actCos - vy * actSin) * actualRatio;
+          const nextY = focal.anchorY + (vx * actSin + vy * actCos) * actualRatio;
+          if (Number.isFinite(nextX) && Number.isFinite(nextY)) {
+            effDx = nextX - prevPosX;
+            effDy = nextY - prevPosY;
+          }
         }
-      },
+      }
+      raw.x += effDx;
+      raw.y += effDy;
+      applyAxisBound("x", resolved);
+      applyAxisBound("y", resolved);
+      emitUpdate();
+    };
+    const controller = {
       get state() {
         return snapshot();
       },
@@ -6041,32 +6208,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         phase = "dragging";
       },
       move(delta) {
-        if (disposed) return;
-        if (phase !== "dragging") {
-          clearAnims();
-          syncRawFromPos();
-        }
-        phase = "dragging";
-        raw.x += finiteOr(delta.deltaX, 0);
-        raw.y += finiteOr(delta.deltaY, 0);
-        const ds = finiteOr(delta.deltaScale, 1);
-        if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
-        raw.rotationRad += finiteOr(delta.deltaRotationRad, 0);
-        const prevScale = pos.scale;
-        const prevRot = pos.rotationRad;
-        let resolved = resolveBounds();
-        for (const axis of AXES) {
-          const bounds = resolved?.[axis];
-          const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
-          const [val, ov] = applyBound(raw[axis], bounds, dim, axisFloor(axis));
-          pos[axis] = val;
-          if (dim <= 0) raw[axis] = val;
-          if (axis !== "rotationRad") over[axis] = ov;
-          if (axis === "rotationRad" && (pos.scale !== prevScale || pos.rotationRad !== prevRot)) {
-            resolved = resolveBounds();
-          }
-        }
-        emitUpdate();
+        applyMove(delta);
       },
       release(velocity = {}) {
         if (disposed) return;
@@ -6142,6 +6284,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
         opts = {};
       }
     };
+    MOTION_BRIDGES.set(controller, {
+      setAutoReducedMotion: (value) => {
+        autoReducedMotion = value;
+      },
+      replaceOptions: (next) => {
+        applyOptionsUpdate(next, true);
+      },
+      moveWithFocal: (delta, focal) => {
+        applyMove(delta, focal);
+      }
+    });
     return controller;
   }
 
@@ -6160,6 +6313,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const activeLeaves = /* @__PURE__ */ new Set();
     let liveLeaves = 0;
     let syncedRm;
+    let metricW = 0;
+    let metricH = 0;
+    let metricOriginX = 0;
+    let metricOriginY = 0;
     let lastVx = 0;
     let lastVy = 0;
     let lastFrameTime = -Infinity;
@@ -6168,11 +6325,23 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const getMotion = () => {
       if (!motion) {
         motion = createMotion(sharedOpts ?? {});
-        if (syncedRm !== void 0) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
+        if (syncedRm !== void 0) setMotionAutoReducedMotion(motion, syncedRm);
       }
       return motion;
     };
     const motionGetState = Object.assign(() => getMotion().state, { [AUTO_GET_STATE_TAG]: true });
+    const captureMetrics = (metrics) => {
+      if (!metrics) return;
+      if (metrics.width !== void 0) metricW = metrics.width;
+      if (metrics.height !== void 0) metricH = metrics.height;
+      if (metrics.originX !== void 0) metricOriginX = metrics.originX;
+      if (metrics.originY !== void 0) metricOriginY = metrics.originY;
+      const metricRm = metrics.reducedMotion;
+      if (metricRm !== void 0 && metricRm !== syncedRm) {
+        syncedRm = metricRm;
+        if (motion) setMotionAutoReducedMotion(motion, metricRm);
+      }
+    };
     const wrapLeaf = (inner) => {
       liveLeaves++;
       const leafToken = {};
@@ -6190,6 +6359,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
       ensureTransformStateSync(inner.config);
       let lastInnerH;
       let cachedHandlers;
+      let cachedCfg;
+      let lastCfgInner;
+      let lastCfgOpts;
+      let lastCfgMotion;
+      const resolveTransformOrigin = () => {
+        const origin = unwrapLeafConfig(inner.config)?.["origin"];
+        if (origin === "top-left") return { ox: metricOriginX, oy: metricOriginY };
+        if (typeof origin === "object" && origin !== null) {
+          const o = origin;
+          return { ox: metricOriginX + numOr2(o.x), oy: metricOriginY + numOr2(o.y) };
+        }
+        return { ox: metricOriginX + metricW * 0.5, oy: metricOriginY + metricH * 0.5 };
+      };
       const applyPayload = (payload) => {
         if (!payload) return false;
         const deltaX = isQuickScale ? 0 : numOr2(payload["deltaX"]);
@@ -6207,7 +6389,22 @@ a { color: var(--accent); text-underline-offset: 3px; }
           lastVelTime = lastFrameTime;
         }
         if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
-          getMotion().move({ deltaX, deltaY, deltaScale, deltaRotationRad });
+          const delta = { deltaX, deltaY, deltaScale, deltaRotationRad };
+          const focalX = payload["focalX"];
+          const focalY = payload["focalY"];
+          const payloadX = payload["x"];
+          const payloadY = payload["y"];
+          if (isTransform && (deltaScale !== 1 || deltaRotationRad !== 0) && typeof focalX === "number" && typeof focalY === "number" && typeof payloadX === "number" && typeof payloadY === "number") {
+            const { ox, oy } = resolveTransformOrigin();
+            moveMotionWithFocal(getMotion(), delta, {
+              anchorX: focalX - ox,
+              anchorY: focalY - oy,
+              payloadX,
+              payloadY
+            });
+          } else {
+            getMotion().move(delta);
+          }
           return true;
         }
         return false;
@@ -6251,12 +6448,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
         lastInnerH?.onCancel?.(cancelPayload);
       };
-      const syncReducedMotion = (rawRes, ctx) => {
-        const metricRm = ctx?.metrics?.reducedMotion;
-        if (metricRm !== void 0 && metricRm !== syncedRm) {
-          syncedRm = metricRm;
-          motion?.[MOTION_INTERNAL_TAG].setAutoReducedMotion(metricRm);
-        }
+      const syncMetrics = (rawRes, ctx) => {
+        captureMetrics(ctx?.metrics);
         return rawRes;
       };
       return {
@@ -6274,10 +6467,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
           return cachedHandlers;
         },
         get config() {
-          return {
-            ...inner.config && "enabled" in inner.config ? { enabled: inner.config["enabled"] } : {},
-            [PHYSICS_CONFIG_TAG]: [inner.config, sharedOpts, sharedOpts ? void 0 : motion]
-          };
+          const innerCfg = inner.config;
+          const extMotion = sharedOpts ? void 0 : motion;
+          if (!cachedCfg || innerCfg !== lastCfgInner || sharedOpts !== lastCfgOpts || extMotion !== lastCfgMotion) {
+            lastCfgInner = innerCfg;
+            lastCfgOpts = sharedOpts;
+            lastCfgMotion = extMotion;
+            cachedCfg = {
+              ...innerCfg && "enabled" in innerCfg ? { enabled: innerCfg["enabled"] } : {},
+              [PHYSICS_CONFIG_TAG]: [innerCfg, sharedOpts, extMotion]
+            };
+          }
+          return cachedCfg;
         },
         updateOptions(next) {
           const wrappedNext = next;
@@ -6293,7 +6494,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
                 else if (activeLeaves.size > 0) prevMotion?.release();
                 motion = nextExtMotion;
                 sharedOpts = void 0;
-                if (syncedRm !== void 0) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
+                if (syncedRm !== void 0) setMotionAutoReducedMotion(motion, syncedRm);
                 if (activeLeaves.size > 0) motion.grab();
               }
             } else if (nextPhys && nextPhys !== sharedOpts) {
@@ -6302,8 +6503,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
               sharedOpts = nextPhys;
               if (wasOwned) {
                 if (motion) {
-                  if (syncedRm !== void 0) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
-                  motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
+                  if (syncedRm !== void 0) setMotionAutoReducedMotion(motion, syncedRm);
+                  replaceMotionOptions(motion, nextPhys);
                 }
               } else {
                 if (activeLeaves.size > 0) prevMotion?.release();
@@ -6316,20 +6517,32 @@ a { color: var(--accent); text-underline-offset: 3px; }
             inner.updateOptions?.(nextInner);
             ensureTransformStateSync(nextInner);
           }
+          cachedCfg = void 0;
         },
+        ...inner.shouldInterceptWheel ? {
+          shouldInterceptWheel(frame, ctx) {
+            return inner.shouldInterceptWheel ? inner.shouldInterceptWheel(frame, ctx) : "passthrough";
+          }
+        } : {},
+        ...inner.onActivate ? {
+          onActivate(seed, ctx) {
+            captureMetrics(ctx?.metrics);
+            inner.onActivate?.(seed, ctx);
+          }
+        } : {},
         onMetricsChange(metrics) {
-          syncReducedMotion(void 0, { metrics });
+          captureMetrics(metrics);
           inner.onMetricsChange?.(metrics);
         },
         onFrame(frame, ctx) {
           const ts = frame?.timeStamp;
           if (typeof ts === "number" && Number.isFinite(ts)) lastFrameTime = ts;
-          return syncReducedMotion(inner.onFrame(frame, ctx), ctx);
+          return syncMetrics(inner.onFrame(frame, ctx), ctx);
         },
         ...inner.onTimer ? {
           onTimer(timerId, now, ctx) {
             if (Number.isFinite(now)) lastFrameTime = now;
-            return syncReducedMotion(inner.onTimer?.(timerId, now, ctx), ctx);
+            return syncMetrics(inner.onTimer?.(timerId, now, ctx), ctx);
           }
         } : {},
         onCancel(reason, ctx) {
@@ -6926,7 +7139,16 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const center = centroidOf(contacts);
       lastCenterX = center.x;
       lastCenterY = center.y;
-      if (contacts.length !== epochs.length || !contacts.every((c) => epochs.includes(c.epoch))) {
+      let sameEpochs = contacts.length === epochs.length;
+      if (sameEpochs) {
+        for (let i = 0; i < contacts.length; i++) {
+          if (!epochs.includes(contacts[i].epoch)) {
+            sameEpochs = false;
+            break;
+          }
+        }
+      }
+      if (!sameEpochs) {
         epochs = contacts.map((c) => c.epoch);
         baseX = rawX;
         baseY = rawY;
@@ -6950,13 +7172,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
       streamTrusted = true;
     };
     const resolveWheelAxis = (axis, dx, dy) => axis === "lock" ? Math.abs(dx) >= Math.abs(dy) ? "x" : "y" : axis;
+    let projX = 0;
+    let projY = 0;
+    let consX = 0;
+    let consY = 0;
     const projectAxis = (dx, dy, override) => {
       const mode = override ?? lockedAxis ?? (cfg.axis === "x" || cfg.axis === "y" ? cfg.axis : "both");
-      return mode === "x" ? [dx, 0] : mode === "y" ? [0, dy] : [dx, dy];
+      projX = mode === "y" ? 0 : dx;
+      projY = mode === "x" ? 0 : dy;
     };
     const buildResult = (p) => {
       const physical = Boolean(cfg.physical);
-      let [vx, vy] = projectAxis(p.vel.vx, p.vel.vy);
+      projectAxis(p.vel.vx, p.vel.vy);
+      let vx = projX;
+      let vy = projY;
       if (p.modality === "direct" && (lockedAxis === "x" && vx * lastDirX < 0 || lockedAxis === "y" && vy * lastDirY < 0)) {
         vx = vy = 0;
       }
@@ -6988,14 +7217,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
     };
     const tryConsumeOrYield = (ctx, dx, dy) => {
-      if (!cfg.canConsume) return [dx, dy];
+      if (!cfg.canConsume) {
+        consX = dx;
+        consY = dy;
+        return true;
+      }
       const { consumedX, consumedY } = cfg.canConsume(dx, dy);
       const remX = dx - consumedX;
       const remY = dy - consumedY;
       if ((Math.abs(remX) > EPS || Math.abs(remY) > EPS) && Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) {
-        if (ctx.yieldBoundary(remX, remY)) return null;
+        if (ctx.yieldBoundary(remX, remY)) return false;
       }
-      return [consumedX, consumedY];
+      consX = consumedX;
+      consY = consumedY;
+      return true;
     };
     const cancelOrFail = (wasActive) => {
       reset();
@@ -7009,7 +7244,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const holdState = () => ({ state: phase === "active" ? "unchanged" : phase });
     const onSemantic = (frame, ctx) => {
       if (frame.action !== "nudge" || cfg.acceptSemantic === false) return holdState();
-      const [dx, dy] = projectAxis(frame.deltaX, frame.deltaY);
+      projectAxis(frame.deltaX, frame.deltaY);
+      const dx = projX;
+      const dy = projY;
       if (dx === 0 && dy === 0 && frame.boundary === void 0) return holdState();
       totalX += dx;
       totalY += dy;
@@ -7073,13 +7310,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
         lockedAxis = resolveWheelAxis(axis, inDx, inDy);
       }
       streamTrusted = streamTrusted && frame.isTrusted;
-      const [axisDx, axisDy] = projectAxis(inDx, inDy);
-      const consumed = isWheel ? tryConsumeOrYield(ctx, axisDx, axisDy) : [axisDx, axisDy];
-      if (!consumed) {
-        reset();
-        return { state: "cancelled", cancelReason: "yielded" };
+      projectAxis(inDx, inDy);
+      const axisDx = projX;
+      const axisDy = projY;
+      let dx = axisDx;
+      let dy = axisDy;
+      if (isWheel) {
+        if (!tryConsumeOrYield(ctx, axisDx, axisDy)) {
+          reset();
+          return { state: "cancelled", cancelReason: "yielded" };
+        }
+        dx = consX;
+        dy = consY;
       }
-      const [dx, dy] = consumed;
       totalX += dx;
       totalY += dy;
       if (isWheel) lastWheelTime = frame.timeStamp;
@@ -7223,23 +7466,25 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const catchUp = cfg.catchUpDistancePx ?? 32;
       const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
       const blend = t * t * (3 - 2 * t);
-      const [targetX, targetY] = projectAxis(
+      projectAxis(
         rawX - railOffsetX - slopX * (1 - blend),
         rawY - railOffsetY - slopY * (1 - blend)
       );
+      const targetX = projX;
+      const targetY = projY;
       const stepX = targetX - prevTargetX;
       const stepY = targetY - prevTargetY;
       prevTargetX = targetX;
       prevTargetY = targetY;
-      const consumed = tryConsumeOrYield(ctx, stepX, stepY);
-      if (!consumed) {
+      if (!tryConsumeOrYield(ctx, stepX, stepY)) {
         reset();
         return { state: "cancelled", cancelReason: "yielded" };
       }
       if (isFirstActive) {
         for (const c of frame.active) ctx.requestCapture(c.epoch);
       }
-      const [dx, dy] = consumed;
+      const dx = consX;
+      const dy = consY;
       totalX += dx;
       totalY += dy;
       return buildResult({
@@ -7300,15 +7545,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
       kind: "pan",
       get policy() {
         const axis = cfg.axis ?? "both";
+        const ptrs = cfg.pointers ?? 1;
         return {
           claimPanX: axis !== "y",
           claimPanY: axis !== "x",
+          claimPinchZoom: ptrs > 1,
           preservePinchZoom: Boolean(cfg.preservePinchZoom),
           suppressSelection: "while-active",
           suppressNativeDrag: "surface",
           suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
           requireTick1Wheel: cfg.acceptWheel ?? true,
-          minContacts: cfg.pointers ?? 1
+          minContacts: ptrs
         };
       },
       get handlers() {
@@ -7333,8 +7580,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (cfg.canConsume) {
           const inDx = -frame.deltaX;
           const inDy = -frame.deltaY;
-          const [dx, dy] = projectAxis(inDx, inDy, resolveWheelAxis(axis, inDx, inDy));
-          const { consumedX, consumedY } = cfg.canConsume(dx, dy);
+          projectAxis(inDx, inDy, resolveWheelAxis(axis, inDx, inDy));
+          const { consumedX, consumedY } = cfg.canConsume(projX, projY);
           if (Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) return "passthrough";
         }
         return "intercept";
