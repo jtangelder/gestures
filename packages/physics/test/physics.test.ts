@@ -233,5 +233,31 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(Number.isFinite(recovered.x) && recovered.x > 0).toBe(true);
     expect(Number.isFinite(recovered.y) && recovered.y > 0).toBe(true);
   });
+
+  it('guards Spring and applyFocalTransform against NaN/Infinity inputs and zero precision spin (C7, R12)', () => {
+    // Non-finite durationMs / bounce / velocity / timeMs settle cleanly instead of spinning done: false forever
+    const infDur = new Spring({ durationMs: Infinity, from: 0, to: 100 });
+    expect(infDur.evaluate(5000).done).toBe(true);
+    const nanDur = new Spring({ durationMs: Number.NaN, bounce: Number.NaN, from: 0, to: 100 });
+    expect(nanDur.evaluate(5000).done).toBe(true);
+    expect(Number.isFinite(nanDur.evaluate(16).value)).toBe(true);
+    const nanFrom = new Spring({ from: Number.NaN, to: 50 });
+    expect(nanFrom.evaluate(0)).toEqual({ value: 50, velocity: 0, done: true });
+    const nanTime = new Spring({ from: 0, to: 100 });
+    expect(nanTime.evaluate(Number.NaN).done).toBe(true);
+
+    // precision: 0 + velocityPrecision: 0 with high bounce must still settle within reasonable time
+    const zeroPrec = new Spring({ durationMs: 300, bounce: 0.9, from: 0, to: 100, precision: 0, velocityPrecision: 0 });
+    expect(zeroPrec.evaluate(30_000).done).toBe(true);
+
+    // applyFocalTransform ignores Infinity deltaScale (no NaN translation when focal === state)
+    const camInf = applyFocalTransform(
+      { x: 10, y: 20, scale: 1, rotationRad: 0 },
+      { focalX: 10, focalY: 20, deltaScale: Infinity },
+    );
+    expect(Number.isFinite(camInf.x)).toBe(true);
+    expect(Number.isFinite(camInf.y)).toBe(true);
+    expect(camInf.scale).toBe(1);
+  });
 });
 

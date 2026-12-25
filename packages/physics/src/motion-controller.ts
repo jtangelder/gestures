@@ -7,6 +7,7 @@ import {
   sampleDecay,
 } from './decay.js';
 import { rubberBand, rubberBandInverse } from './rubber-band.js';
+import { finiteOr } from './shared.js';
 import { compileSpring, SPRING_BOUNCY, SPRING_SMOOTH, SPRING_SNAPPY, type SpringPreset } from './spring.js';
 
 export interface MotionPose {
@@ -105,16 +106,16 @@ export interface MotionOptions {
   readonly onSettle?: (state: MotionState) => void;
 }
 
-export const MOTION_CONTROLLER_TAG: unique symbol = Symbol('gestures.motionController');
-export const EXPLICIT_REDUCED_MOTION_TAG: unique symbol = Symbol('gestures.explicitReducedMotion');
-export const SET_AUTO_REDUCED_MOTION_TAG: unique symbol = Symbol('gestures.setAutoReducedMotion');
-export const REPLACE_OPTIONS_TAG: unique symbol = Symbol('gestures.replaceOptions');
+export interface MotionInternalBridge {
+  readonly explicitReducedMotion: boolean;
+  setAutoReducedMotion(value: boolean): void;
+  replaceOptions(options: MotionOptions): void;
+}
+
+export const MOTION_INTERNAL_TAG: unique symbol = Symbol('gestures.motion');
 
 export interface MotionController {
-  readonly [MOTION_CONTROLLER_TAG]: true;
-  readonly [EXPLICIT_REDUCED_MOTION_TAG]?: boolean;
-  readonly [SET_AUTO_REDUCED_MOTION_TAG]?: (value: boolean) => void;
-  readonly [REPLACE_OPTIONS_TAG]?: (options: MotionOptions) => void;
+  readonly [MOTION_INTERNAL_TAG]: MotionInternalBridge;
   readonly state: MotionState;
   grab(): void;
   move(delta: MotionDelta): void;
@@ -161,13 +162,10 @@ const isOut = (value: number, bounds?: AxisBounds): boolean =>
 
 function createDefaultTicker(): MotionTicker {
   const host = globalThis as unknown as GlobalTickerHost;
-  const now = () => host.performance?.now() ?? Date.now();
-  if (typeof host.requestAnimationFrame === 'function' && typeof host.cancelAnimationFrame === 'function') {
-    return {
-      now,
-      requestFrame: host.requestAnimationFrame.bind(host),
-      cancelFrame: host.cancelAnimationFrame.bind(host),
-    };
+  const { requestAnimationFrame: raf, cancelAnimationFrame: caf, performance: perf, setTimeout: setTimer, clearTimeout: clearTimer } = host;
+  const now = () => perf?.now() ?? Date.now();
+  if (typeof raf === 'function' && typeof caf === 'function') {
+    return { now, requestFrame: raf.bind(host), cancelFrame: caf.bind(host) };
   }
   let seq = 1;
   const timers = new Map<number, unknown>();
@@ -175,10 +173,10 @@ function createDefaultTicker(): MotionTicker {
     now,
     requestFrame(cb) {
       const id = seq++;
-      if (typeof host.setTimeout === 'function') {
+      if (typeof setTimer === 'function') {
         timers.set(
           id,
-          host.setTimeout(() => {
+          setTimer(() => {
             timers.delete(id);
             cb(now());
           }, 16),
@@ -187,9 +185,10 @@ function createDefaultTicker(): MotionTicker {
       return id;
     },
     cancelFrame(id) {
-      if (timers.has(id)) {
-        host.clearTimeout?.(timers.get(id));
+      const handle = timers.get(id);
+      if (handle !== undefined) {
         timers.delete(id);
+        clearTimer?.(handle);
       }
     },
   };
@@ -203,7 +202,11 @@ function resolveSpring(opt?: MotionSpringOption): MotionSpringConfig {
 function resolveDecay(opt?: MotionDecayOption): number {
   if (opt === false) return 0;
   if (opt === 'android') return ANDROID_DECAY_SENTINEL;
-  return opt === 'fast' ? IOS_DECEL_FAST : typeof opt === 'object' && opt !== null ? opt.rate : IOS_DECEL_NORMAL;
+  return opt === 'fast'
+    ? IOS_DECEL_FAST
+    : typeof opt === 'object' && opt !== null
+      ? Math.max(1e-6, finiteOr(opt.rate, IOS_DECEL_NORMAL))
+      : IOS_DECEL_NORMAL;
 }
 
 function resolveRubberDim(opt: boolean | number | undefined, axis: AxisKey, bounds?: AxisBounds): number {
@@ -219,13 +222,16 @@ function clampToBounds(value: number, bounds?: AxisBounds): number {
   return value < bounds[0] ? bounds[0] : value > bounds[1] ? bounds[1] : value;
 }
 
+const clampFloor = (value: number, minFloor?: number): number =>
+  minFloor !== undefined && value < minFloor ? minFloor : value;
+
 function applyBound(
   raw: number,
   bounds: AxisBounds | undefined,
   rubberDim: number,
   minFloor?: number,
 ): readonly [value: number, overscroll: number] {
-  if (!bounds) return [minFloor !== undefined && raw < minFloor ? minFloor : raw, 0];
+  if (!bounds) return [clampFloor(raw, minFloor), 0];
   const [min, max] = bounds;
   if (raw > max) {
     const over = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
@@ -233,8 +239,7 @@ function applyBound(
   }
   if (raw < min) {
     const over = rubberDim > 0 ? rubberBand(raw - min, rubberDim) : 0;
-    const damped = min + over;
-    const value = minFloor !== undefined && damped < minFloor ? minFloor : damped;
+    const value = clampFloor(min + over, minFloor);
     return [value, value - min];
   }
   return [raw, 0];
@@ -255,7 +260,7 @@ function invertBound(
   let raw = value;
   if (value > max) raw = max + rubberBandInverse(Math.min(value - max, maxOver), rubberDim);
   else if (value < min) raw = min + rubberBandInverse(Math.max(value - min, -maxOver), rubberDim);
-  return minFloor !== undefined && raw < minFloor ? minFloor : raw;
+  return clampFloor(raw, minFloor);
 }
 
 function resolveSnap(snap: SnapAxis, projected: number, current: number, velocity: number): number {
@@ -284,7 +289,6 @@ interface CoastFrame {
   readonly value: number;
   readonly velocity: number;
   readonly done: boolean;
-  readonly rest?: number;
 }
 
 /** Analytical boundary collision time & impact velocity for both Android spline and iOS exponential decay. */
@@ -323,8 +327,7 @@ function sampleCoastFrame(
 ): CoastFrame {
   if (spline) {
     if (elapsedMs >= spline.durationMs) {
-      const rest = current + spline.distance;
-      return { value: rest, velocity: 0, done: true, rest };
+      return { value: current + spline.distance, velocity: 0, done: true };
     }
     // Monotone power-law OverScroller curve matching initial velocity v (since distance * (1/0.35) / T ≈ v)
     const remainingTimeRatio = 1 - elapsedMs / spline.durationMs;
@@ -341,7 +344,7 @@ function sampleCoastFrame(
 }
 
 export function isMotionController(v: unknown): v is MotionController {
-  return typeof v === 'object' && v !== null && MOTION_CONTROLLER_TAG in v;
+  return typeof v === 'object' && v !== null && MOTION_INTERNAL_TAG in v;
 }
 
 /**
@@ -351,12 +354,15 @@ export function isMotionController(v: unknown): v is MotionController {
 export function createMotion(options: MotionOptions = {}): MotionController {
   let opts: MotionOptions = { ...options };
   let ticker: MotionTicker = opts.ticker ?? createDefaultTicker();
+  let clockShift = 0;
+  const curTime = () => ticker.now() + clockShift;
 
+  const init = opts.initial;
   const raw: Record<AxisKey, number> = {
-    x: opts.initial?.x ?? 0,
-    y: opts.initial?.y ?? 0,
-    scale: opts.initial?.scale ?? 1,
-    rotationRad: opts.initial?.rotationRad ?? 0,
+    x: finiteOr(init?.x, 0),
+    y: finiteOr(init?.y, 0),
+    scale: Math.max(MIN_SCALE_FLOOR, finiteOr(init?.scale, 1)),
+    rotationRad: finiteOr(init?.rotationRad, 0),
   };
   const pos: Record<AxisKey, number> = { ...raw };
   const vel: Record<AxisKey, number> = { x: 0, y: 0, scale: 0, rotationRad: 0 };
@@ -382,10 +388,6 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
   const emitUpdate = () => {
     opts.onUpdate?.(snapshot());
-  };
-
-  const zeroVelocity = () => {
-    for (const axis of AXES) vel[axis] = 0;
   };
 
   const setAxisRest = (axis: AxisKey, value: number) => {
@@ -416,7 +418,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       ...(bounceOverride !== undefined ? { bounce: bounceOverride } : {}),
       from,
       to,
-      velocity: Number.isFinite(velocity) ? velocity : 0,
+      velocity,
       reducedMotion: Boolean(isReducedMotion()),
       precision: sp.precision ?? (fine ? 1e-3 : 0.1),
       velocityPrecision: sp.velocityPrecision ?? (fine ? 1e-2 : 0.5),
@@ -446,12 +448,12 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const axisOverscroll = (value: number, bounds?: AxisBounds): number =>
     !bounds ? 0 : value > bounds[1] ? value - bounds[1] : value < bounds[0] ? value - bounds[0] : 0;
 
-  const syncOverscroll = () => {
-    const b = resolveBounds();
+  const syncOverscroll = (b = resolveBounds()) => {
     over.x = axisOverscroll(pos.x, b?.x);
     over.y = axisOverscroll(pos.y, b?.y);
     over.scale = axisOverscroll(pos.scale, b?.scale);
   };
+  syncOverscroll();
 
   let animGen = 0;
 
@@ -461,8 +463,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       ticker.cancelFrame(frameId);
       frameId = null;
     }
-    for (const axis of AXES) anims[axis] = null;
-    zeroVelocity();
+    for (const axis of AXES) {
+      anims[axis] = null;
+      vel[axis] = 0;
+    }
   };
 
   const computeAnimPhase = (): MotionPhase => {
@@ -481,10 +485,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     frameId = null;
     if (disposed) return;
     const gen = animGen;
+    const t = now + clockShift;
 
     let anyActive = false;
     for (const axis of AXES) {
-      if (anims[axis]?.[1](now)) anyActive = true;
+      if (anims[axis]?.[1](t)) anyActive = true;
     }
 
     syncOverscroll();
@@ -502,7 +507,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     if (nextPhase === 'idle') {
       const gen = animGen;
       phase = 'idle';
-      zeroVelocity();
+      for (const axis of AXES) vel[axis] = 0;
       syncOverscroll();
       emitUpdate();
       if (!disposed && animGen === gen) opts.onSettle?.(snapshot());
@@ -513,7 +518,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   };
 
   const planAxisRelease = (axis: AxisKey, rawV: number, startMs: number, resolvedBounds?: MotionBounds): number => {
-    const v = Number.isFinite(rawV) ? rawV : 0;
+    const v = finiteOr(rawV, 0);
     const bounds = resolvedBounds?.[axis];
     const snap = opts.snap?.[axis];
     const current = pos[axis];
@@ -573,12 +578,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         }
         const frame = sampleCoastFrame(current, v, elapsedMs, rate, spline);
         if (frame.done) {
-          if (frame.rest !== undefined) setAxisRest(axis, frame.rest);
-          else {
-            pos[axis] = raw[axis] = frame.value;
-            vel[axis] = 0;
-            anims[axis] = null;
-          }
+          setAxisRest(axis, frame.value);
           return false;
         }
         pos[axis] = raw[axis] = frame.value;
@@ -600,7 +600,13 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const clampTarget = (axis: AxisKey, value: number, resolvedBounds?: MotionBounds) =>
     clampToBounds(axis === 'scale' ? Math.max(MIN_SCALE_FLOOR, value) : value, resolvedBounds?.[axis]);
 
-  const finiteOr = (v: number | undefined, fb: number) => (v !== undefined && Number.isFinite(v) ? v : fb);
+  const resolveAxisTarget = (axis: AxisKey, target: Partial<MotionPose>, b?: MotionBounds): number | undefined => {
+    const next = target[axis];
+    const rawTarget = next !== undefined ? next : isOut(pos[axis], b?.[axis]) ? pos[axis] : undefined;
+    if (rawTarget === undefined || Number.isNaN(rawTarget)) return undefined;
+    const clamped = clampTarget(axis, rawTarget, b);
+    return Number.isFinite(clamped) ? clamped : undefined;
+  };
 
   const targetBoundsFor = (target: Partial<MotionPose>): MotionBounds | undefined => {
     const base = resolveBounds();
@@ -619,31 +625,37 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     if (disposed) return;
     if (next.ticker && next.ticker !== ticker) {
       if (frameId !== null) {
+        clockShift += ticker.now() - next.ticker.now();
         ticker.cancelFrame(frameId);
-        ticker = next.ticker;
-        frameId = ticker.requestFrame(tick);
       } else {
-        ticker = next.ticker;
+        clockShift = 0;
       }
+      ticker = next.ticker;
+      if (frameId !== null) frameId = ticker.requestFrame(tick);
     }
     opts = replace ? { ...next } : { ...opts, ...next };
-    if ((replace || 'bounds' in next) && phase === 'idle') {
-      syncOverscroll();
+    if ((replace || 'bounds' in next) && phase !== 'dragging') {
       const b = resolveBounds();
-      if (AXES.some((axis) => isOut(pos[axis], b?.[axis]))) controller.animateTo({});
+      syncOverscroll(b);
+      if (phase === 'decaying') {
+        controller.release({ vx: vel.x, vy: vel.y });
+      } else if (AXES.some((axis) => isOut(pos[axis], b?.[axis]))) {
+        controller.animateTo({});
+      }
     }
   };
 
   const controller: MotionController = {
-    [MOTION_CONTROLLER_TAG]: true,
-    get [EXPLICIT_REDUCED_MOTION_TAG]() {
-      return opts.reducedMotion !== undefined;
-    },
-    [SET_AUTO_REDUCED_MOTION_TAG](value: boolean) {
-      autoReducedMotion = value;
-    },
-    [REPLACE_OPTIONS_TAG](next: MotionOptions) {
-      applyOptionsUpdate(next, true);
+    [MOTION_INTERNAL_TAG]: {
+      get explicitReducedMotion() {
+        return opts.reducedMotion !== undefined;
+      },
+      setAutoReducedMotion(value: boolean) {
+        autoReducedMotion = value;
+      },
+      replaceOptions(next: MotionOptions) {
+        applyOptionsUpdate(next, true);
+      },
     },
     get state() {
       return snapshot();
@@ -662,17 +674,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       }
       phase = 'dragging';
 
-      if (delta.deltaX && Number.isFinite(delta.deltaX)) raw.x += delta.deltaX;
-      if (delta.deltaY && Number.isFinite(delta.deltaY)) raw.y += delta.deltaY;
-      if (
-        delta.deltaScale !== undefined &&
-        Number.isFinite(delta.deltaScale) &&
-        delta.deltaScale > 0 &&
-        delta.deltaScale !== 1
-      ) {
-        raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * delta.deltaScale);
-      }
-      if (delta.deltaRotationRad && Number.isFinite(delta.deltaRotationRad)) raw.rotationRad += delta.deltaRotationRad;
+      raw.x += finiteOr(delta.deltaX, 0);
+      raw.y += finiteOr(delta.deltaY, 0);
+      const ds = finiteOr(delta.deltaScale, 1);
+      if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
+      raw.rotationRad += finiteOr(delta.deltaRotationRad, 0);
 
       for (const axis of AXES) {
         const bounds = resolveBounds()?.[axis];
@@ -697,7 +703,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         vx *= scale;
         vy *= scale;
       }
-      const now = ticker.now();
+      const now = curTime();
       const curBounds = resolveBounds();
       const settledScale = planAxisRelease('scale', 0, now, curBounds);
       planAxisRelease('rotationRad', 0, now, curBounds);
@@ -708,27 +714,17 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       ensureRunning();
     },
     fling(velocity) {
-      if (!disposed) controller.release(velocity);
+      controller.release(velocity);
     },
     animateTo(target, velocity = {}) {
       if (disposed) return;
       const prevVel = { ...vel };
       clearAnims();
-      const now = ticker.now();
+      const now = curTime();
       const b = targetBoundsFor(target);
 
       for (const axis of AXES) {
-        const rawTarget = target[axis];
-        const axisBounds = b?.[axis];
-        if (rawTarget !== undefined && (Number.isNaN(rawTarget) || (!Number.isFinite(rawTarget) && !axisBounds))) {
-          continue;
-        }
-        const clamped =
-          rawTarget !== undefined
-            ? clampTarget(axis, rawTarget, b)
-            : isOut(pos[axis], axisBounds)
-              ? clampTarget(axis, pos[axis], b)
-              : undefined;
+        const clamped = resolveAxisTarget(axis, target, b);
         if (clamped === undefined) continue;
         const rawV = axis === 'x' ? (velocity.vx ?? prevVel.x) : axis === 'y' ? (velocity.vy ?? prevVel.y) : prevVel[axis];
         settleAxisTo(axis, clamped, finiteOr(rawV, 0), now);
@@ -736,9 +732,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       ensureRunning();
     },
     zoomTo(scale, focal, origin) {
-      if (disposed || Number.isNaN(scale) || (!Number.isFinite(scale) && !resolveBounds()?.scale)) return;
+      if (disposed || Number.isNaN(scale)) return;
       const s = clampTarget('scale', scale, resolveBounds());
-      if (!focal || !Number.isFinite(focal.x) || !Number.isFinite(focal.y)) return controller.animateTo({ scale: s });
+      if (!Number.isFinite(s)) return;
+      if (!focal || !Number.isFinite(focal.x + focal.y)) return controller.animateTo({ scale: s });
       const ratio = s / Math.max(MIN_SCALE_FLOOR, pos.scale);
       const fx = focal.x - (origin?.x ?? 0);
       const fy = focal.y - (origin?.y ?? 0);
@@ -749,15 +746,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       clearAnims();
       const b = targetBoundsFor(target);
       for (const axis of AXES) {
-        const next = target[axis];
-        const axisBounds = b?.[axis];
-        if (next !== undefined) {
-          if (Number.isFinite(next) || (!Number.isNaN(next) && axisBounds)) {
-            setAxisRest(axis, clampTarget(axis, next, b));
-          }
-        } else if (isOut(pos[axis], axisBounds)) {
-          setAxisRest(axis, clampTarget(axis, pos[axis], b));
-        }
+        const clamped = resolveAxisTarget(axis, target, b);
+        if (clamped !== undefined) setAxisRest(axis, clamped);
       }
       syncOverscroll();
       phase = 'idle';
@@ -772,9 +762,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     },
     dispose() {
       disposed = true;
-      clearAnims();
+      controller.stop();
       opts = {};
-      phase = 'idle';
     },
   };
 

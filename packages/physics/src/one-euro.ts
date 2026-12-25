@@ -1,4 +1,4 @@
-import { TAU } from './shared.js';
+import { finiteOr, TAU } from './shared.js';
 
 export interface OneEuroFilter2DOptions {
   readonly minCutoff?: number;
@@ -50,19 +50,18 @@ export class OneEuroFilter2D {
   #dy = 0;
 
   constructor(options: OneEuroFilter2DOptions = {}) {
-    this.#minC =
-      options.minCutoff !== undefined && Number.isFinite(options.minCutoff) && options.minCutoff > 0
-        ? options.minCutoff
-        : 1.0;
-    this.#beta = options.beta !== undefined && Number.isFinite(options.beta) && options.beta >= 0 ? options.beta : 0.007;
-    this.#dC =
-      options.dCutoff !== undefined && Number.isFinite(options.dCutoff) && options.dCutoff > 0 ? options.dCutoff : 1.0;
+    const minC = finiteOr(options.minCutoff, 1.0);
+    const beta = finiteOr(options.beta, 0.007);
+    const dC = finiteOr(options.dCutoff, 1.0);
+    this.#minC = minC > 0 ? minC : 1.0;
+    this.#beta = beta >= 0 ? beta : 0.007;
+    this.#dC = dC > 0 ? dC : 1.0;
   }
 
   /** Filters a `{ x, y, timeStamp }` sample (timeStamp in ms) without mutating the input. */
   filter(sample: FilterSample): FilteredPoint {
     const { x, y, timeStamp } = sample;
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(timeStamp)) {
+    if (!Number.isFinite(x + y + timeStamp)) {
       return { x: this.#x, y: this.#y };
     }
     if (!this.#init) {

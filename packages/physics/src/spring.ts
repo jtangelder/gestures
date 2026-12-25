@@ -1,4 +1,4 @@
-import { TAU } from './shared.js';
+import { finiteOr, TAU } from './shared.js';
 
 export interface SpringPreset {
   readonly durationMs: number;
@@ -35,22 +35,26 @@ export interface SpringSample {
 
 /** Compiles a closed-form analytical WWDC23 (durationMs, bounce) spring evaluator. */
 export function compileSpring(options: SpringOptions): (timeMs: number) => SpringSample {
-  const durMs = Math.max(0.1, options.durationMs ?? 500);
-  const bounce = Math.min(0.99, Math.max(-0.99, options.bounce ?? 0));
+  const durMs = Math.max(0.1, finiteOr(options.durationMs, 500));
+  const bounce = Math.min(0.99, Math.max(-0.99, finiteOr(options.bounce, 0)));
   const w0 = TAU / (durMs * 0.001);
   const z = bounce >= 0 ? 1 - bounce : 1 / (1 + bounce);
   const from = options.from;
   const to = options.to;
-  const v0 = options.velocity ?? 0;
-  const eps = options.precision !== undefined && options.precision >= 0 ? options.precision : 1e-2;
-  const veps = options.velocityPrecision !== undefined && options.velocityPrecision >= 0 ? options.velocityPrecision : 1e-1;
-  const reduced = options.reducedMotion ?? false;
+  const v0 = finiteOr(options.velocity, 0);
+  const precisionFloor = (v: number | undefined, fallback: number): number => {
+    const n = finiteOr(v, fallback);
+    return n >= 0 ? Math.max(1e-6, n) : fallback;
+  };
+  const eps = precisionFloor(options.precision, 1e-2);
+  const veps = precisionFloor(options.velocityPrecision, 1e-1);
+  const reduced = Boolean(options.reducedMotion) || !Number.isFinite(from + to);
 
   return (timeMs: number): SpringSample => {
     let y = 0;
     let v = 0;
 
-    if (!reduced) {
+    if (!reduced && Number.isFinite(timeMs)) {
       const y0 = from - to;
       if (timeMs <= 0) {
         y = y0;

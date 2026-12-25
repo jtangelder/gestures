@@ -38,7 +38,10 @@ export function applyFocalTransform(
   const minS = Math.max(1e-4, bounds?.minScale ?? 1e-4);
   const maxS = Math.max(minS, bounds?.maxScale ?? Infinity);
   const dr = delta.deltaRotationRad ?? 0;
-  const dScale = delta.deltaScale !== undefined && delta.deltaScale > 0 ? delta.deltaScale : 1;
+  const dScale =
+    delta.deltaScale !== undefined && Number.isFinite(delta.deltaScale) && delta.deltaScale > 0
+      ? delta.deltaScale
+      : 1;
   const scale = Math.min(maxS, Math.max(minS, sScale * dScale));
   const ratio = scale / sScale;
   const c = Math.cos(dr);

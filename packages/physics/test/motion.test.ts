@@ -1595,6 +1595,124 @@ describe('withPhysics() composition integration', () => {
     session.dispose();
     motion.dispose();
   });
+
+  it('hardens createMotion against open-ended bounds, non-finite initial pose, negative decay rate, active bounds shrink, and ticker swaps (C7, R12)', () => {
+    // 1. Open-ended bounds [-Infinity, 0] + Home (-Infinity) must NOT launch an infinite spring or poison jumpTo
+    const t1 = createTestTicker(0);
+    const mOpen = createMotion({ bounds: { x: [-Infinity, 0], scale: [1, Infinity] }, ticker: t1 });
+    mOpen.animateTo({ x: -Infinity });
+    expect(t1.pendingCount).toBe(0);
+    expect(Number.isFinite(mOpen.state.x)).toBe(true);
+    mOpen.zoomTo(Infinity);
+    expect(t1.pendingCount).toBe(0);
+    expect(Number.isFinite(mOpen.state.scale)).toBe(true);
+    mOpen.jumpTo({ x: -Infinity });
+    expect(Number.isFinite(mOpen.state.x)).toBe(true);
+    mOpen.dispose();
+
+    // 2. Non-finite initial pose sanitized & initial overscroll computed immediately
+    const mInit = createMotion({ initial: { x: Number.NaN, y: 150, scale: -2 }, bounds: { y: [0, 100] } });
+    expect(mInit.state.x).toBe(0);
+    expect(mInit.state.scale).toBeGreaterThan(0);
+    expect(mInit.state.overscrollY).toBe(50);
+    mInit.dispose();
+
+    // 3. Negative custom decay rate must NOT trigger Android spline
+    const t3 = createTestTicker(0);
+    const mNeg = createMotion({ decay: { rate: -0.5 }, ticker: t3 });
+    const tAndroid = createTestTicker(0);
+    const mAndroid = createMotion({ decay: 'android', ticker: tAndroid });
+    mNeg.fling({ vx: 1200 });
+    mAndroid.fling({ vx: 1200 });
+    t3.drain();
+    tAndroid.drain();
+    // Negative rate is clamped to tiny positive iOS decel (stops almost immediately), NOT Android's long spline
+    expect(mNeg.state.x).toBeLessThan(mAndroid.state.x * 0.5);
+    mNeg.dispose();
+    mAndroid.dispose();
+
+    // 4. Shrinking bounds during active fling rebounds cleanly inside new bounds
+    const t4 = createTestTicker(0);
+    const mShrink = createMotion({ decay: 'ios', bounds: { x: [0, 500] }, ticker: t4 });
+    mShrink.fling({ vx: 1500 });
+    t4.advance(32);
+    expect(mShrink.state.phase).toBe('decaying');
+    mShrink.updateOptions({ bounds: { x: [0, 50] } });
+    t4.drain();
+    expect(mShrink.state.x).toBeLessThanOrEqual(50.5);
+    mShrink.dispose();
+
+    // 5. Swapping ticker with an earlier clock epoch during active animation still settles cleanly
+    const tEarly = createTestTicker(1000);
+    const tLate = createTestTicker(10);
+    const mSwap = createMotion({ ticker: tEarly });
+    mSwap.animateTo({ x: 100 });
+    tEarly.advance(16);
+    mSwap.updateOptions({ ticker: tLate });
+    tLate.drain(500);
+    expect(mSwap.state.phase).toBe('idle');
+    expect(mSwap.state.x).toBeCloseTo(100, 1);
+    mSwap.dispose();
+  });
+
+  it('deduplicates multi-leaf withPhysics updateOptions, disposes owned controller cleanly, and updates lastFrameTime in onTimer (C8, R12)', () => {
+    // 1. Multi-leaf withPhysics updateOptions invokes bounds/options update once, not once per leaf
+    const t = createTestTicker(0);
+    let boundsCalls = 0;
+    const makeOpts = (maxX: number) => ({
+      ticker: t,
+      decay: 'ios' as const,
+      bounds: () => {
+        boundsCalls++;
+        return { x: [0, maxX] as const };
+      },
+    });
+    const tree1 = withPhysics(simultaneous(pan({ id: 'p' }), pinch({ id: 'z' })), makeOpts(200));
+    const session = new GestureSession({ gestures: tree1 });
+    const tree2 = withPhysics(simultaneous(pan({ id: 'p' }), pinch({ id: 'z' })), makeOpts(100));
+    boundsCalls = 0;
+    session.updateOptions({ gestures: tree2 });
+    // One updateOptions pass (would be 2x as many if duplicated per leaf)
+    expect(boundsCalls).toBeLessThanOrEqual(2);
+    // Owned MotionController disposes its active rAF loop when the session disposes
+    session.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+    session.dispatch(directFrame('move', 16, [makeContact(1, 40, 0, 16)]));
+    session.dispatch(directFrame('move', 32, [makeContact(1, 80, 0, 32)]));
+    session.dispatch(directFrame('up', 32, [], [makeContact(1, 80, 0, 32)]));
+    expect(t.pendingCount).toBeGreaterThan(0);
+    session.dispose();
+    expect(t.pendingCount).toBe(0);
+
+    // 2. withPhysics onTimer updates lastFrameTime so a timer-ended recognizer does not fling stale velocity
+    const clock = createManualClock(0);
+    const t2 = createTestTicker(0);
+    const m2 = createMotion({ decay: 'ios', ticker: t2 });
+    const timerRec = {
+      id: 'timer-drag' as unknown as ReturnType<typeof pan>['id'],
+      kind: 'timer-drag',
+      policy: {},
+      onFrame(frame: DirectContactFrame | { kind: string }, ctx: { scheduleTimer: (ms: number) => unknown }) {
+        if (frame.kind === 'direct' && (frame as DirectContactFrame).phase === 'down') {
+          ctx.scheduleTimer(400);
+          return { state: 'began' as const, payload: { deltaX: 10, deltaY: 0, vx: 2000, vy: 0 } };
+        }
+        return { state: 'unchanged' as const };
+      },
+      onTimer() {
+        return { state: 'ended' as const, payload: { deltaX: 0, deltaY: 0 } };
+      },
+      onCancel() {},
+      reset() {},
+    };
+    const s2 = new GestureSession({ clock, gestures: withPhysics(timerRec, m2) });
+    s2.dispatch(directFrame('down', 0, [makeContact(1, 10, 10, 0)]));
+    // 400ms later timer ends the gesture -> 2000 px/s velocity from t=0 is stale (>40ms) and must NOT fling!
+    clock.advance(400);
+    expect(m2.state.phase).toBe('idle');
+    expect(m2.state.x).toBe(10);
+    s2.dispose();
+    m2.dispose();
+  });
 });
 
 

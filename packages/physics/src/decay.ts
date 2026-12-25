@@ -18,7 +18,7 @@ export interface AndroidSplineResult {
 const DECEL_RATE = Math.log(0.78) / Math.log(0.9);
 const INFLEXION = 0.35;
 
-const rateK = (d: number): number => -1000 * Math.log(Math.min(1 - 1e-6, Math.max(1e-6, d)));
+const rateK = (d: number): number => -1000 * Math.log(Math.min(0.9999, Math.max(1e-6, d)));
 
 /** Analytical landing position for continuous iOS exponential decay (velocity in px/s). */
 export function projectDecay(position: number, velocity: number, decelRate = IOS_DECEL_NORMAL): number {
