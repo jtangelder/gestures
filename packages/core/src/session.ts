@@ -475,6 +475,7 @@ export class GestureSession {
           this.#leaves = [];
           this.#contexts = [];
           this.#deferredQueues = [];
+          this.#pendingCaptures = [];
           this.#states = [];
           this.#callbacks = {};
           if (this.#ownsClock) this.#clock.dispose();
@@ -794,7 +795,10 @@ export class GestureSession {
     const stillCurrent = () => this.#generation === generation && this.#states[slot] === state;
     this.#frameCommitted = true;
     this.#states[slot] = state;
-    if (state === 'ended') this.#clearTimers(slot);
+    if (state === 'ended') {
+      this.#clearTimers(slot);
+      this.#pendingCaptures[slot] = undefined;
+    }
 
     const recognizer = this.#leaves[slot] as Recognizer<unknown>;
     const prevBeganSlot = this.#committingBeganSlot;
@@ -959,7 +963,10 @@ export class GestureSession {
 
       if (!isLive(prevState) && !(this.#semanticDispatch && nextState === 'changed') && this.#hasBlocker(slot, isPossible)) {
         this.#states[slot] = 'possible';
-        if (nextState === 'ended') this.#clearTimers(slot);
+        if (nextState === 'ended') {
+          this.#clearTimers(slot);
+          this.#pendingCaptures[slot] = undefined;
+        }
         if (!queued && nextState !== 'changed') {
           this.#deferredQueues[slot] = [event];
           this.#deferredEpoch[slot] = this.#strokeEpoch;

@@ -2170,6 +2170,49 @@ describe('Algebra & GestureSession', () => {
     s3.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 20, isTrusted: true });
     expect(trustedFlags).toEqual([false, true]);
     s3.dispose();
+
+    // 4. Core R1 (Round 10): deferred began -> ended gesture in exclusive() must NOT flush onRequestCapture for an already-ended stroke
+    const captures: unknown[] = [];
+    const emitted: string[] = [];
+    const blocker = makeStubRecognizer('r10-blocker', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(200);
+          return { state: 'possible' };
+        }
+        return { state: 'unchanged' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const follower = makeStubRecognizer('r10-follower', {
+      onFrame: (f, ctx) => {
+        if (f.kind !== 'direct') return { state: 'unchanged' };
+        if (f.phase === 'move') {
+          const active = f.active[0];
+          if (active) ctx.requestCapture(active.epoch);
+          return { state: 'began', payload: 'go' };
+        }
+        if (f.phase === 'up') return { state: 'ended', payload: 'done' };
+        return { state: 'possible' };
+      },
+    });
+    const clock = createManualClock(0);
+    const s4 = new GestureSession({
+      gestures: exclusive(blocker, follower),
+      clock,
+      onRequestCapture: (ep) => captures.push(ep),
+      onEmit: (ev) => emitted.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    const downF = makeDownFrame(0, 10, 10, 1);
+    s4.dispatch(downF);
+    s4.dispatch({ ...downF, phase: 'move', timeStamp: 16 });
+    s4.dispatch({ ...downF, phase: 'up', active: [], timeStamp: 32 });
+    expect(emitted).toEqual([]);
+    expect(captures).toEqual([]);
+    clock.advance(250);
+    expect(emitted).toEqual(['r10-follower:began', 'r10-follower:ended']);
+    expect(captures).toEqual([]);
+    s4.dispose();
   });
 });
 
