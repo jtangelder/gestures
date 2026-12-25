@@ -222,7 +222,7 @@ export function compileToW3cSegments(
       if (act.pointerType !== 'touch') continue;
       if (fingers.has(act.id)) continue;
       const pt = toNative(act.x, act.y);
-      const tStart =
+      const tStart: number =
         firstDownTimeMs !== null && segTimeMs - firstDownTimeMs <= coalesceMs
           ? firstDownTimeMs
           : segTimeMs;

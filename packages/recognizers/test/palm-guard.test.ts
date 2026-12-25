@@ -417,6 +417,7 @@ describe('PalmGuard & withPalmGuard', () => {
       deltaX: 0,
       deltaY: 5,
       isMomentum: false,
+      isDiscrete: false,
       isTrusted: true,
       modifiers: 0,
     });

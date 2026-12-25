@@ -269,11 +269,35 @@ describe('MultiTouchGeometry', () => {
   });
 
   it('normalizes stylus tilt and spherical angles bidirectionally via normalizeStylusContact', () => {
-    const fromTilt = normalizeStylusContact({ tiltX: 30, tiltY: 0, pressure: 0.5 });
+    const baseContact: DirectContact = {
+      epoch: asContactEpoch(1),
+      pointerId: 1,
+      deviceKind: 'pen',
+      isPrimary: true,
+      isEraser: false,
+      x: 0,
+      y: 0,
+      width: 1,
+      height: 1,
+      pressure: 0.5,
+      hasPressure: true,
+      altitudeAngle: Math.PI / 2,
+      azimuthAngle: 0,
+      tiltX: 0,
+      tiltY: 0,
+      twist: 0,
+      tangentialPressure: 0,
+      button: 0,
+      buttons: 1,
+      timeStamp: 0,
+      isTrusted: true,
+    };
+    const fromTilt = normalizeStylusContact({ ...baseContact, tiltX: 30, tiltY: 0, pressure: 0.5 });
     expect(fromTilt.altitudeAngle).toBeCloseTo((60 * Math.PI) / 180, 5);
     expect(fromTilt.azimuthAngle).toBeCloseTo(0, 5);
 
     const fromSpherical = normalizeStylusContact({
+      ...baseContact,
       altitudeAngle: Math.PI / 4,
       azimuthAngle: Math.PI / 2,
       pressure: 0.75,
@@ -281,11 +305,12 @@ describe('MultiTouchGeometry', () => {
     expect(fromSpherical.tiltX).toBeCloseTo(0, 4);
     expect(fromSpherical.tiltY).toBeCloseTo(45, 4);
 
-    const empty = normalizeStylusContact({});
-    expect(empty.altitudeAngle).toBeUndefined();
-    expect(empty.azimuthAngle).toBeUndefined();
-    expect(empty.tiltX).toBeUndefined();
-    expect(empty.tiltY).toBeUndefined();
+    const neutral = normalizeStylusContact(baseContact);
+    expect(neutral).toBe(baseContact);
+    expect(neutral.altitudeAngle).toBeCloseTo(Math.PI / 2, 5);
+    expect(neutral.azimuthAngle).toBe(0);
+    expect(neutral.tiltX).toBe(0);
+    expect(neutral.tiltY).toBe(0);
   });
 });
 

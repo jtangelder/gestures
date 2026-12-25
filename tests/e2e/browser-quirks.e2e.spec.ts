@@ -47,7 +47,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     try {
       // 1. Open Shadow DOM + <slot> light-DOM child
       await page.evaluate(() => {
-        const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
         const host = document.createElement('div');
         host.id = 'shadow-open';
@@ -90,7 +90,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       // 2. Closed Shadow DOM + SVG target + CSS zoom: 1.5
       for (const variant of ['shadow-closed', 'svg', 'transformed', 'zoom'] as const) {
         await page.evaluate((v) => {
-          const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+          const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
           const root = document.getElementById('root') as HTMLElement;
           root.replaceChildren();
           const wrap = document.createElement('div');
@@ -163,7 +163,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     const cdp = await page.context().newCDPSession(page);
     try {
       await page.evaluate(() => {
-        const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const sc = document.getElementById('rtl') as HTMLElement;
         sc.scrollLeft = -300;
         const log: string[] = [];
@@ -194,7 +194,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       `);
       await page.addScriptTag({ content: bundleJs });
       await page.evaluate(() => {
-        const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         window.scrollTo(0, 350);
         const log: string[] = [];
         (window as unknown as { __log: string[] }).__log = log;
@@ -232,7 +232,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     try {
       // 1. Stylus/pen drag with chorded barrel button (buttons: 1 -> 3 -> 2 -> 0)
       await page.evaluate(() => {
-        const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
         const box = document.createElement('div');
         box.id = 'pen-box';
@@ -270,7 +270,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
 
       // 2. Real browser touchCancel mid-gesture across Pan, Hold, Pinch + recovery tap
       await page.evaluate(() => {
-        const { core, dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { core, dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
         const box = document.createElement('div');
         box.id = 'cancel-box';
@@ -356,7 +356,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
 
       // 3. Mid-drag element detachment + re-attach recovery + hidden visibilitychange
       await page.evaluate(() => {
-        const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
         const box = document.createElement('div');
         box.id = 'detach-box';
@@ -403,7 +403,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
 
       // 4. Native draggable / <a> / <img> dragstart suppression with Pan + same-origin iframe crossing
       await page.evaluate(() => {
-        const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
         const wrap = document.createElement('div');
         wrap.style.cssText = 'display:flex;gap:8px;margin:16px;';
@@ -457,7 +457,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
 
       // 5. Real Chromium CDP trackpad mouseWheel pan + ctrlKey pinch
       await page.evaluate(() => {
-        const { core, dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { core, dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
         const wheelBox = document.createElement('div');
         wheelBox.id = 'wheel-box';
@@ -472,7 +472,12 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
             recognizers['pinch']?.({}),
           ),
           onEmit: (ev: { kind: string; state: string; isTrusted: boolean; payload?: { scale?: number } }) => {
-            log.push({ kind: ev.kind, state: ev.state, isTrusted: ev.isTrusted, scale: ev.payload?.scale });
+            log.push({
+              kind: ev.kind,
+              state: ev.state,
+              isTrusted: ev.isTrusted,
+              ...(ev.payload?.scale !== undefined ? { scale: ev.payload.scale } : {}),
+            });
           },
         });
       });
@@ -506,7 +511,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     await page.addScriptTag({ content: bundleJs });
 
     await page.evaluate(() => {
-      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const el = document.getElementById('hybrid') as HTMLElement;
       const log: Array<{ kind: string; state: string; deviceKind?: string }> = [];
       (window as unknown as { __hlog: typeof log }).__hlog = log;
@@ -517,7 +522,11 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
           recognizers['tap']?.({}),
         ],
         onEmit: (ev: { kind: string; state: string; payload?: { deviceKind?: string } }) => {
-          log.push({ kind: ev.kind, state: ev.state, deviceKind: ev.payload?.deviceKind });
+          log.push({
+            kind: ev.kind,
+            state: ev.state,
+            ...(ev.payload?.deviceKind !== undefined ? { deviceKind: ev.payload.deviceKind } : {}),
+          });
         },
       });
     });
@@ -562,7 +571,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     await page.addScriptTag({ content: bundleJs });
 
     await page.evaluate(() => {
-      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const surface = document.getElementById('surface') as HTMLElement;
       const btn = document.getElementById('child-btn') as HTMLButtonElement;
       const w = window as unknown as { __clicks: number; __pans: number };
@@ -630,7 +639,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     await page.addScriptTag({ content: bundleJs });
 
     await page.evaluate(() => {
-      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const surface = document.getElementById('sel-surface') as HTMLElement;
       const w = window as unknown as { __panStarts: number; __rootLockedDuringMove: boolean };
       w.__panStarts = 0;
@@ -744,7 +753,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     await page.addScriptTag({ content: bundleJs });
 
     await page.evaluate(() => {
-      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const el = document.getElementById('adopt-el') as HTMLElement;
       const log: string[] = [];
       const w = window as unknown as { __alog: string[]; __adoptHandle: { adopt(): void; dispose(): void } };
@@ -819,10 +828,12 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     `);
     await page.addScriptTag({ content: bundleJs });
 
-    const supportsMoveBefore = await page.evaluate(() => typeof Element.prototype.moveBefore === 'function');
+    const supportsMoveBefore = await page.evaluate(
+      () => typeof (Element.prototype as Element & { moveBefore?: unknown }).moveBefore === 'function',
+    );
 
     await page.evaluate(() => {
-      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const w = window as unknown as {
         __moveCallbacks: number;
         __disconnectCallbacks: number;
@@ -859,7 +870,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
             axis: 'both',
             slopPx: 6,
             onStart: () => {
-              if (!moved && typeof Element.prototype.moveBefore === 'function') {
+              if (!moved && typeof (Element.prototype as Element & { moveBefore?: unknown }).moveBefore === 'function') {
                 moved = true;
                 (document.getElementById('slot-b') as HTMLElement & { moveBefore(n: Node, ref: Node | null): void }).moveBefore(card, null);
                 w.__capturedAfterMove = card.hasPointerCapture(activePointerId);

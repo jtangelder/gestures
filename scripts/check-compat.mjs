@@ -31,7 +31,10 @@ export const FORBIDDEN_RUNTIME_APIS = [
   ['ergonomic brand check (#x in obj)', /#[A-Za-z_$][\w$]*\s+in\b/],
   ['delete optional-chaining edge case (Chrome 90)', /\bdelete\s+[^;\n]*\?\./],
   ['optional-chaining private field edge case (Chrome 90)', /\?\.\s*#/],
-  ['RegExp /v unicodeSets flag', /(?:[=(,:!&|?]\s*)\/(?:[^/\\\n]|\\.)+\/[dgimsuy]*v[dgimsuy]*/],
+  [
+    'RegExp /v unicodeSets flag',
+    /(?:[=(,:!&|?]\s*|\b(?:return|throw|yield|await|case|of|in)\s+|=>\s*)\/(?:[^/\\\n]|\\.)+\/[dgimsuy]*v[dgimsuy]*|\bnew\s+RegExp\s*\([^)]*,\s*['"][^'"]*v[^'"]*['"]/,
+  ],
 ];
 
 const PACKAGES = ['core', 'physics', 'recognizers', 'dom', 'react', 'devtools'];

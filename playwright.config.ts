@@ -1,7 +1,6 @@
-import { existsSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
 
-const systemChrome = process.env['CHROME_PATH'] || (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
+const systemChrome = process.env['CHROME_PATH'] || undefined;
 
 export default defineConfig({
   testDir: './tests/e2e',

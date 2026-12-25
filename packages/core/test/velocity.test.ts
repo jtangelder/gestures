@@ -220,7 +220,7 @@ describe('VelocityEngine', () => {
     expect(veZeroGap.compute(10).vx).toBeCloseTo(1000, 1);
 
     // 3. Direct lsq2Restricted().compute() with count <= 4 returns finite 0 on Infinity samples
-    const res = lsq2Restricted().compute(new Float64Array([0, 10]), new Float64Array([0, Infinity]), 2);
+    const res = lsq2Restricted().compute(new Float64Array([0, 10]), new Float64Array([0, Infinity]), 2, 10);
     expect(res).toBe(0);
   });
 

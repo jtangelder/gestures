@@ -512,7 +512,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
       signal: ac.signal,
     });
 
-    expect(() => handle.update({ gestures: [pan({ axis: 'both' })], touchActionMode: 'none' })).not.toThrow();
+    expect(() => handle.update({ gestures: [pan({ axis: 'both' })], touchActionMode: 'manual' })).not.toThrow();
     expect(handle.trigger({ action: 'tap' })).toBe(false);
     expect(() => handle.adopt()).not.toThrow();
     expect(() => handle.dispose()).not.toThrow();
@@ -542,7 +542,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     handle.dispose();
     rectSpy.mockClear();
 
-    handle.update({ gestures: [pan({ axis: 'both' })], projector: undefined, touchActionMode: 'none' });
+    handle.update({ gestures: [pan({ axis: 'both' })], projector: undefined, touchActionMode: 'manual' });
     expect(pluginUpdates).toBe(0);
     expect(rectSpy).not.toHaveBeenCalled();
     expect(el.style.getPropertyValue('touch-action')).toBe('');

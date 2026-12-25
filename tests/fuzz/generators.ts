@@ -67,43 +67,47 @@ export function arbChaoticTrace(opts?: ChaoticTraceOptions): fc.Arbitrary<TraceA
   const weighted: Array<{ weight: number; arbitrary: fc.Arbitrary<TraceAction> }> = [
     {
       weight: 4,
-      arbitrary: fc.record({
-        kind: fc.constant('down' as const),
-        id: arbId,
-        x: arbCoordX,
-        y: arbCoordY,
-        pointerType: arbKind,
-        button: fc.constantFrom(0, 0, 0, 2),
-        buttons: fc.constantFrom(1, 1, 1, 3, 2),
-        pressure: fc.constantFrom(0.2, 0.5, 0.8, 1),
-        ...(allowMalformed ? { isPrimary: fc.option(fc.boolean(), { nil: undefined }) } : {}),
-      }),
+      arbitrary: fc
+        .record({
+          kind: fc.constant('down' as const),
+          id: arbId,
+          x: arbCoordX,
+          y: arbCoordY,
+          pointerType: arbKind,
+          button: fc.constantFrom(0, 0, 0, 2),
+          buttons: fc.constantFrom(1, 1, 1, 3, 2),
+          pressure: fc.constantFrom(0.2, 0.5, 0.8, 1),
+          ...(allowMalformed ? { isPrimary: fc.option(fc.boolean(), { nil: undefined }) } : {}),
+        })
+        .map(({ isPrimary, ...rest }) => (isPrimary !== undefined ? { ...rest, isPrimary } : rest)),
     },
     {
       weight: 6,
-      arbitrary: fc.record({
-        kind: fc.constant('move' as const),
-        id: arbId,
-        x: arbCoordX,
-        y: arbCoordY,
-        buttons: fc.constantFrom(1, 1, 1, 3, 2, 0),
-        pressure: fc.constantFrom(0, 0.4, 0.7),
-        ...(allowMalformed
-          ? {
-              coalesced: fc.option(
-                fc.array(
-                  fc.record({
-                    x: fc.double({ min: 10, max: width, noNaN: true, noDefaultInfinity: true }),
-                    y: fc.double({ min: 10, max: height, noNaN: true, noDefaultInfinity: true }),
-                    leadMs: fc.constantFrom(0, 1, 4, 8, 12, 16, 25),
-                  }),
-                  { minLength: 2, maxLength: 5 },
+      arbitrary: fc
+        .record({
+          kind: fc.constant('move' as const),
+          id: arbId,
+          x: arbCoordX,
+          y: arbCoordY,
+          buttons: fc.constantFrom(1, 1, 1, 3, 2, 0),
+          pressure: fc.constantFrom(0, 0.4, 0.7),
+          ...(allowMalformed
+            ? {
+                coalesced: fc.option(
+                  fc.array(
+                    fc.record({
+                      x: fc.double({ min: 10, max: width, noNaN: true, noDefaultInfinity: true }),
+                      y: fc.double({ min: 10, max: height, noNaN: true, noDefaultInfinity: true }),
+                      leadMs: fc.constantFrom(0, 1, 4, 8, 12, 16, 25),
+                    }),
+                    { minLength: 2, maxLength: 5 },
+                  ),
+                  { nil: undefined },
                 ),
-                { nil: undefined },
-              ),
-            }
-          : {}),
-      }),
+              }
+            : {}),
+        })
+        .map(({ coalesced, ...rest }) => (coalesced !== undefined ? { ...rest, coalesced } : rest)),
     },
     {
       weight: 3,
@@ -123,10 +127,12 @@ export function arbChaoticTrace(opts?: ChaoticTraceOptions): fc.Arbitrary<TraceA
     },
     {
       weight: 1,
-      arbitrary: fc.record({
-        kind: fc.constant('cancel' as const),
-        id: allowMalformed ? fc.option(arbId, { nil: undefined }) : fc.constant(undefined),
-      }),
+      arbitrary: fc
+        .record({
+          kind: fc.constant('cancel' as const),
+          id: allowMalformed ? fc.option(arbId, { nil: undefined }) : fc.constant(undefined),
+        })
+        .map(({ id, ...rest }) => (id !== undefined ? { ...rest, id } : rest)),
     },
   ];
 

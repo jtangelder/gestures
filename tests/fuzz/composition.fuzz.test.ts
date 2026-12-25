@@ -828,7 +828,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
         // Cycle test
         const child = makeCombinator(comb, [makeDummyLeaf(1)]);
         const parent = makeCombinator(comb, [child, makeDummyLeaf(2)]);
-        (child as { children: GestureNode[] }).children = [parent];
+        (child as unknown as { children: GestureNode[] }).children = [parent];
         expect(() => compileGestureTree(parent)).toThrow(GestureGraphCycleError);
 
         // Duplicate leaf instance or duplicate explicit ID
@@ -1374,7 +1374,6 @@ describe('Gesture Composition Algebra Fuzzing', () => {
         }
 
         for (const act of actions) {
-          const ep = asContactEpoch(act.epoch);
           const s = act.surf;
           const sid = surfaceIds[s] as SurfaceId;
 
@@ -1389,6 +1388,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
             }
             continue;
           }
+          const ep = asContactEpoch(act.epoch);
           if (disposed.has(s)) continue;
 
           if (act.kind === 'observe') {

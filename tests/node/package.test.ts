@@ -81,7 +81,7 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
         name: string;
         type: string;
         sideEffects: boolean;
-        exports: Record<string, { types: string; import: string }>;
+        exports: Record<string, { types: string; import: string; default: string }>;
         files: string[];
       };
 
@@ -89,11 +89,13 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
       expect(manifest.type, `${pkg.name} ESM type`).toBe('module');
       expect(manifest.sideEffects, `${pkg.name} sideEffects`).toBe(false);
       expect(manifest.exports['.']?.import, `${pkg.name} import export`).toBe('./dist/index.mjs');
+      expect(manifest.exports['.']?.default, `${pkg.name} default export`).toBe('./dist/index.mjs');
       expect(manifest.exports['.']?.types, `${pkg.name} types export`).toBe('./dist/index.d.ts');
       expect(manifest.files, `${pkg.name} published files`).toContain('dist');
 
       // Validate every declared export subpath (including @gestures/core/{testing,geometry,velocity})
       for (const [subpath, target] of Object.entries(manifest.exports)) {
+        expect(target.default, `${pkg.name} (${subpath}) default export`).toBe(target.import);
         const mjsPath = path.join(pkgDir, target.import);
         const mapPath = `${mjsPath}.map`;
         const dtsPath = path.join(pkgDir, target.types);
@@ -797,7 +799,7 @@ export function runPure(): number {
           license?: string;
           main?: string;
           types?: string;
-          exports?: Record<string, { types: string; import: string }>;
+          exports?: Record<string, { types: string; import: string; default: string }>;
           publishConfig?: { access?: string };
           repository?: { url?: string; directory?: string };
         };
@@ -819,6 +821,7 @@ export function runPure(): number {
         expect(filePaths, `${pkg.name} tarball LICENSE`).toContain('LICENSE');
         expect(filePaths, `${pkg.name} tarball README.md`).toContain('README.md');
         for (const [subpath, target] of Object.entries(manifest.exports ?? {})) {
+          expect(target.default, `${pkg.name} (${subpath}) default export`).toBe(target.import);
           expect(filePaths, `${pkg.name} (${subpath}) tarball import`).toContain(target.import.replace(/^\.\//, ''));
           expect(filePaths, `${pkg.name} (${subpath}) tarball types`).toContain(target.types.replace(/^\.\//, ''));
         }
@@ -844,4 +847,21 @@ export function runPure(): number {
       rmSync(packDir, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it('supports Node 22 native require(esm) for CJS consumers via default export condition', async () => {
+    await withExternalConsumer((consumerDir) => {
+      const probePath = path.join(consumerDir, 'probe.cjs');
+      writeFileSync(probePath, "const core = require('@gestures/core'); console.log(typeof core.GestureSession);\n");
+      const out = execFileSync(process.execPath, [probePath], { cwd: consumerDir, encoding: 'utf8' });
+      expect(out.trim()).toBe('function');
+    });
+  });
+
+  it('flags RegExp /v unicodeSets syntax after keyword prefixes and in new RegExp()', async () => {
+    const { checkCodeCompatibility } = await import('../../scripts/check-compat.mjs');
+    const returnViolations = await checkCodeCompatibility('export const f = () => { return /[a&&b]/v; };', 'neg-return.ts', 'ts');
+    expect(returnViolations.some((v) => v.includes('unicodeSets'))).toBe(true);
+    const ctorViolations = await checkCodeCompatibility("export const re = new RegExp('[a&&b]', 'gv');", 'neg-ctor.ts', 'ts');
+    expect(ctorViolations.some((v) => v.includes('unicodeSets'))).toBe(true);
+  });
 });

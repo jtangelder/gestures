@@ -33,11 +33,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs"
+      "import": "./dist/index.mjs",
+      "default": "./dist/index.mjs"
     },
     "./motion": {
       "types": "./dist/motion.d.ts",
-      "import": "./dist/motion.mjs"
+      "import": "./dist/motion.mjs",
+      "default": "./dist/motion.mjs"
     }
   },
   "files": [

@@ -12,6 +12,7 @@ import {
   type CancelReason,
   type DirectContactFrame,
   type GestureNode,
+  type GestureSnapshot,
   type InputFrame,
   type Recognizer,
   type RecognizerContext,
@@ -59,24 +60,24 @@ function makeDownFrame(t: number, x = 10, y = 10, epoch = 1): DirectContactFrame
   };
 }
 
-function makeStubRecognizer(
+function makeStubRecognizer<T = unknown>(
   id: string,
   behavior: {
     kind?: string;
-    policy?: Partial<Recognizer<string>['policy']>;
-    handlers?: Recognizer<string>['handlers'];
+    policy?: Partial<Recognizer<T>['policy']>;
+    handlers?: Recognizer<T>['handlers'];
     config?: Readonly<Record<string, unknown>>;
     updateOptions?: (next: Readonly<Record<string, unknown>>) => void;
-    shouldInterceptWheel?: Recognizer<string>['shouldInterceptWheel'];
-    onFrame?: (f: InputFrame, ctx: RecognizerContext) => RecognizerResult<string>;
-    onTimer?: (tid: TimerId, now: number, ctx: RecognizerContext) => RecognizerResult<string>;
+    shouldInterceptWheel?: Recognizer<T>['shouldInterceptWheel'];
+    onFrame?: (f: InputFrame, ctx: RecognizerContext) => RecognizerResult<T>;
+    onTimer?: (tid: TimerId, now: number, ctx: RecognizerContext) => RecognizerResult<T>;
     onActivate?: () => void;
     onCancel?: (reason: CancelReason) => void;
     onMetricsChange?: (m: SurfaceMetrics) => void;
     onDispose?: () => void;
     reset?: () => void;
   } = {},
-): Recognizer<string> {
+): Recognizer<T> {
   return {
     id: asRecognizerId(id),
     kind: behavior.kind ?? 'stub',
@@ -2267,11 +2268,11 @@ describe('Algebra & GestureSession', () => {
   });
 
   it('resets idle state after async ctx.emit() so exclusive() siblings are not left blocked', () => {
-    let emitFn: ((payload: unknown, isTrusted?: boolean) => void) | null = null;
+    const emitBox: { fn: ((payload: unknown, isTrusted?: boolean) => void) | null } = { fn: null };
     const asyncRec = makeStubRecognizer('async', {
       onFrame: (f, ctx) => {
         if (f.kind === 'direct' && f.phase === 'down') {
-          emitFn = ctx.emit;
+          emitBox.fn = ctx.emit;
           return { state: 'possible' };
         }
         return { state: 'unchanged' };
@@ -2289,7 +2290,7 @@ describe('Algebra & GestureSession', () => {
     session.dispatch(down);
     session.dispatch({ ...down, phase: 'up', active: [], timeStamp: 16 });
     // Resolve async recognizer after lift-off (session is idle)
-    emitFn?.('recognized', true);
+    emitBox.fn?.('recognized', true);
     expect(events).toEqual(['async:ended']);
 
     // Downstream exclusive sibling must not stay blocked by stale 'ended' state

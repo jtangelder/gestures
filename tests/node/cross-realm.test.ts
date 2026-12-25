@@ -424,7 +424,7 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     handle.dispose();
     expect(realmA.document.__listenerCount()).toBe(0);
     expect(realmB.document.__listenerCount()).toBe(0);
-    expect(inner.__listenerCount()).toBe(0);
+    expect((inner as unknown as { __listenerCount(): number }).__listenerCount()).toBe(0);
   });
 });
 

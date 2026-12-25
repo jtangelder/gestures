@@ -562,7 +562,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     }
 
     function DragBox({ dragCfg }: { readonly dragCfg: Record<string, unknown> }) {
-      const bind = useGesture({ onDrag: () => {} }, { drag: dragCfg as Parameters<typeof useDrag>[1] });
+      const bind = useGesture({ onDrag: () => {} }, { drag: dragCfg as NonNullable<Parameters<typeof useDrag>[1]> });
       return createElement('div', { ...bind(), 'data-testid': 'bounded-el' });
     }
 
@@ -697,7 +697,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
           onWheel: (s) => wheelStates.push(s),
         },
         {
-          drag: dragCfg as Parameters<typeof useDrag>[1],
+          drag: dragCfg as NonNullable<Parameters<typeof useDrag>[1]>,
           ...(mode !== undefined ? { touchActionMode: mode } : {}),
         },
       );

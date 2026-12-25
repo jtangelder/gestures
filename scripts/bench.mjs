@@ -100,7 +100,7 @@ function bench(name, fn, { warmup = 1500, iters = 25000 } = {}) {
   const trialP95s = [];
   const trialP99s = [];
   const trialAllocs = [];
-  const slices = Math.min(100, Math.max(20, Math.floor(iters / 100)));
+  const slices = Math.max(1, Math.min(iters, 100, Math.max(20, Math.floor(iters / 100))));
   const chunk = Math.max(1, Math.floor(iters / slices));
 
   for (let t = 0; t < TRIALS; t++) {
@@ -705,7 +705,9 @@ async function collectBundleSizes() {
   const out = [];
   for (const s of SIZE_BUDGETS) {
     const ext = s.external ?? [];
-    const filteredAlias = Object.fromEntries(Object.entries(SIZE_ALIAS).filter(([k]) => !ext.includes(k)));
+    const filteredAlias = Object.fromEntries(
+      Object.entries(SIZE_ALIAS).filter(([k]) => !ext.some((e) => k === e || k.startsWith(`${e}/`))),
+    );
     const res = await build({
       stdin: { contents: s.stdin, resolveDir: root, loader: 'ts' },
       bundle: true,

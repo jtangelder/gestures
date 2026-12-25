@@ -105,7 +105,8 @@ describe('Core branch & edge-case coverage', () => {
       id: asRecognizerId('pan'),
       kind: 'pan',
       policy: { claimPanX: true, minContacts: 1 },
-      shouldInterceptWheel: (f) => (Math.abs(f.deltaX) > Math.abs(f.deltaY) ? 'intercept' : 'passthrough'),
+      shouldInterceptWheel: (f) =>
+        f.modality === 'scroll' && Math.abs(f.deltaX) > Math.abs(f.deltaY) ? 'intercept' : 'passthrough',
       onFrame(f, ctx) {
         if (f.kind === 'direct' && f.phase === 'move') {
           const first = f.active[0];
@@ -201,12 +202,12 @@ describe('Core branch & edge-case coverage', () => {
       gestures: exclusive(
         {
           id: asRecognizerId('b'), kind: 'b', policy: {},
-          onFrame: (f) => (f.kind === 'direct' && f.phase === 'move' ? { state: 'began' } : { state: 'possible' }),
+          onFrame: (f) => (f.kind === 'direct' && f.phase === 'move' ? { state: 'began', payload: undefined } : { state: 'possible' }),
           onCancel() {}, reset() {},
         },
         {
           id: asRecognizerId('w'), kind: 'w', policy: {},
-          onFrame: () => ({ state: 'ended' }),
+          onFrame: () => ({ state: 'ended', payload: undefined }),
           onCancel: (r) => cancels.push(`waiter:${r}`), reset() {},
         },
       ),

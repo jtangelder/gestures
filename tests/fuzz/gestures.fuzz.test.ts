@@ -16,6 +16,7 @@ import {
 import { projectLogicalAxes } from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
 import { computeTouchAction } from '@gestures/dom';
+import type { TraceAction } from '../harness/trace-ir.js';
 import {
   edge,
   hold,
@@ -438,7 +439,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
             hold({ id: 'h', delayMs: 80 }),
           ];
           const ordered = perm.map((i) => pool[i] as GestureNode);
-          const wrap = (k: typeof outerKind, nodes: GestureNode[]): GestureNode => {
+          const wrap = (k: typeof outerKind, nodes: readonly [GestureNode, GestureNode, ...GestureNode[]]): GestureNode => {
             if (k === 'simultaneous') return simultaneous(...nodes);
             if (k === 'exclusive') return exclusive(...nodes);
             if (k === 'sequence') return sequence(...nodes);
@@ -640,7 +641,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
 
   it('stateful API interleaving & re-entrant handler chaos (updateOptions, cancelAll, dispose inside onStart) stay leak-free', () => {
     type ApiStep =
-      | { readonly kind: 'trace'; readonly actions: readonly ReturnType<typeof arbChaoticTrace> extends fc.Arbitrary<infer T> ? T[number] : never[] }
+      | { readonly kind: 'trace'; readonly actions: readonly TraceAction[] }
       | { readonly kind: 'cancelAll' }
       | { readonly kind: 'updateMetrics'; readonly visualScale: number; readonly reducedMotion: boolean }
       | { readonly kind: 'updateOptions'; readonly axis: 'x' | 'y' | 'both' | 'lock' }
@@ -739,7 +740,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
             if (session.isDisposed) break;
             switch (step.kind) {
               case 'trace':
-                runCoreTrace(session, clock, step.actions as readonly Parameters<typeof runCoreTrace>[2][number][], {
+                runCoreTrace(session, clock, step.actions, {
                   allowMalformed: true,
                   autoFinish: false,
                   active: sharedActive,

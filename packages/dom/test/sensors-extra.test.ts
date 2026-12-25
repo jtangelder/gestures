@@ -91,12 +91,14 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     const nonMomBool = makeWheel({ deltaX: -12, deltaY: 0, deltaMode: 0 });
     Object.defineProperty(nonMomBool, 'momentum', { value: false });
     el.dispatchEvent(nonMomBool);
-    expect(frames.at(-1)?.modality === 'scroll' && frames.at(-1)?.isMomentum).toBe(false);
+    const fNonMom = frames.at(-1);
+    expect(fNonMom?.modality === 'scroll' && fNonMom.isMomentum).toBe(false);
 
     const momBool = makeWheel({ deltaX: -8, deltaY: 0, deltaMode: 0 });
     Object.defineProperty(momBool, 'momentum', { value: true });
     el.dispatchEvent(momBool);
-    expect(frames.at(-1)?.modality === 'scroll' && frames.at(-1)?.isMomentum).toBe(true);
+    const fMom = frames.at(-1);
+    expect(fMom?.modality === 'scroll' && fMom.isMomentum).toBe(true);
 
     ac.abort();
     el.remove();
@@ -166,7 +168,8 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
 
     // Force down to stage 2
     el.dispatchEvent(Object.assign(new Event('webkitmouseforcechanged', { bubbles: true }), { webkitForce: 2.2, buttons: 1, clientX: 10, clientY: 10 }));
-    expect(frames.at(-1)?.modality === 'force' && frames.at(-1)?.stage).toBe(2);
+    const fForce = frames.at(-1);
+    expect(fForce?.modality === 'force' && fForce.stage).toBe(2);
 
     // webkitmouseforceup with webkitForce === 0 while buttons & 1 is STILL pressed -> ignored
     const countBefore = frames.length;

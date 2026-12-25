@@ -373,7 +373,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     expect(edgeRec.config?.['edge']).toBe('left');
     expect(edgeRec.config?.['edgeWidthPx']).toBe(40);
 
-    const classify = () => 'ok';
+    const classify = async () => 'ok';
     const asyncRec = asyncRecognizer({ classify, minPoints: 2 });
     asyncRec.updateOptions?.({ minPoints: 5 });
     expect(asyncRec.config?.['classify']).toBe(classify);

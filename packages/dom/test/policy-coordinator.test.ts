@@ -414,7 +414,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     // Register a barrier on the stroke's epoch so hSwipe's discrete swipe on pointerup actually emits 'ended'
     // and gets denied by coordinatorPlugin (setting elState.emitDenied = true so surfacePolicyPlugin skips armClickSuppress).
     const coord = getDocumentCoordinator(document);
-    const blockerId = 'blocker-surface' as ReturnType<typeof hSwipe.session.surfaceId.toString> as typeof hSwipe.session.surfaceId;
+    const blockerId = 9999 as typeof hSwipe.session.surfaceId;
     const unsubBlocker = coord.registerSurface(parent, blockerId, {
       onDeny: () => {},
       onPreempt: () => {},
@@ -462,9 +462,9 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     // re-entrant leaveEpoch/dispose inside onPreempt must not resurrect disposed claimer
     const coord = new DocumentCoordinator();
     const epoch = 1 as ContactEpoch;
-    const s1 = 's1' as SurfaceId;
-    const s2 = 's2' as SurfaceId;
-    const s3 = 's3' as SurfaceId;
+    const s1 = 101 as SurfaceId;
+    const s2 = 102 as SurfaceId;
+    const s3 = 103 as SurfaceId;
     let unsub2: (() => void) | null = null;
     let s3Denied = false;
 
@@ -503,9 +503,9 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
 
     // yieldBoundary from 2F owner to ancestor resets ownerMinContacts so subsequent 2F escalation works
     const epoch2 = 2 as ContactEpoch;
-    const childId = 'child-2f' as SurfaceId;
-    const ancId = 'anc-1f' as SurfaceId;
-    const escId = 'esc-2f' as SurfaceId;
+    const childId = 201 as SurfaceId;
+    const ancId = 202 as SurfaceId;
+    const escId = 203 as SurfaceId;
     const uC = coord.registerSurface(child, childId, { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => {} });
     const uA = coord.registerSurface(parent, ancId, { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => {} });
     const uE = coord.registerSurface(parent, escId, { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => {} });
@@ -582,8 +582,8 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     const ep = 10 as ContactEpoch;
 
     // s1 claims with minContacts=1, then escalates to minContacts=2 -> s2 with minContacts=2 must be denied
-    coord.registerSurface(el1, s1, { onDeny: () => {}, onPreempt: () => {} });
-    coord.registerSurface(el2, s2, { onDeny: () => {}, onPreempt: () => {} });
+    coord.registerSurface(el1, s1, { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => {} });
+    coord.registerSurface(el2, s2, { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => {} });
     coord.observe(ep, s1);
     coord.observe(ep, s2);
     expect(coord.claim(ep, s1, { minContacts: 1 })).toBe('claimed');
@@ -602,8 +602,9 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
         // Re-entrantly remove caller s4 from epoch
         coord.leaveEpoch(ep2, s4);
       },
+      onYieldReceive: () => {},
     });
-    coord.registerSurface(el4, s4, { onDeny: () => {}, onPreempt: () => {} });
+    coord.registerSurface(el4, s4, { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => {} });
     coord.observe(ep2, s3);
     coord.observe(ep2, s4);
     expect(coord.claim(ep2, s3, { minContacts: 1 })).toBe('claimed');
@@ -764,9 +765,9 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     parent.appendChild(child);
     doc.body.append(parent, peer);
 
-    const idParent = 'surf-parent-r7' as SurfaceId;
-    const idChild = 'surf-child-r7' as SurfaceId;
-    const idPeer = 'surf-peer-r7' as SurfaceId;
+    const idParent = 301 as SurfaceId;
+    const idChild = 302 as SurfaceId;
+    const idPeer = 303 as SurfaceId;
     let parentYields = 0;
     const uP = coord.registerSurface(parent, idParent, { onDeny() {}, onPreempt() {}, onYieldReceive: () => parentYields++ });
     const uC = coord.registerSurface(child, idChild, { onDeny() {}, onPreempt() {}, onYieldReceive() {} });

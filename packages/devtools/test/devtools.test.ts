@@ -412,16 +412,16 @@ describe('@gestures/devtools', () => {
     expect(auditSurface(box).map((w) => w.code)).toContain('KEYBOARD_INSET_BOTTOM_TRAP');
 
     const afterVis = analyzeAnomalies([
-      { type: 'gesturestart', timeStamp: 10, isTrusted: true, pointerId: 0, pointerType: '', clientX: 50, clientY: 50 },
-      { type: 'visibilitychange', timeStamp: 20, isTrusted: true, pointerId: 0, pointerType: '', clientX: 0, clientY: 0 },
-      { type: 'wheel', timeStamp: 5000, isTrusted: true, pointerId: 0, pointerType: '', clientX: 50, clientY: 50, ctrlKey: true },
+      { type: 'gesturestart', timeStamp: 10, isTrusted: true, defaultPrevented: false, pointerId: 0, pointerType: '', clientX: 50, clientY: 50 },
+      { type: 'visibilitychange', timeStamp: 20, isTrusted: true, defaultPrevented: false, pointerId: 0, pointerType: '', clientX: 0, clientY: 0 },
+      { type: 'wheel', timeStamp: 5000, isTrusted: true, defaultPrevented: false, pointerId: 0, pointerType: '', clientX: 50, clientY: 50, ctrlKey: true },
     ]);
     expect(afterVis.some((a) => a.code === 'SAFARI_DOUBLE_ZOOM')).toBe(false);
 
     const afterLostCap = analyzeAnomalies([
-      { type: 'pointerdown', timeStamp: 10, isTrusted: true, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 },
-      { type: 'lostpointercapture', timeStamp: 15, isTrusted: true, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 },
-      { type: 'pointermove', timeStamp: 20, isTrusted: false, pointerId: 1, pointerType: 'touch', clientX: 900, clientY: 10 },
+      { type: 'pointerdown', timeStamp: 10, isTrusted: true, defaultPrevented: false, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 },
+      { type: 'lostpointercapture', timeStamp: 15, isTrusted: true, defaultPrevented: false, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10 },
+      { type: 'pointermove', timeStamp: 20, isTrusted: false, defaultPrevented: false, pointerId: 1, pointerType: 'touch', clientX: 900, clientY: 10 },
     ]);
     expect(afterLostCap.map((a) => a.code)).toContain('UNTRUSTED_MUTATION');
     expect(afterLostCap.map((a) => a.code)).toContain('HIGH_DELTA_JUMP');
@@ -643,8 +643,8 @@ describe('@gestures/devtools', () => {
 
   it('analyzeAnomalies detects TOUCH_BOUNCE_RAPID_TAP even when the prior pointerdown was evicted', () => {
     const anomalies = analyzeAnomalies([
-      { type: 'pointerup', timeStamp: 100, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50 },
-      { type: 'pointerdown', timeStamp: 112, pointerId: 2, pointerType: 'touch', clientX: 52, clientY: 51 },
+      { type: 'pointerup', timeStamp: 100, isTrusted: true, defaultPrevented: false, pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 50 },
+      { type: 'pointerdown', timeStamp: 112, isTrusted: true, defaultPrevented: false, pointerId: 2, pointerType: 'touch', clientX: 52, clientY: 51 },
     ]);
     expect(anomalies.some((a) => a.code === 'TOUCH_BOUNCE_RAPID_TAP')).toBe(true);
   });

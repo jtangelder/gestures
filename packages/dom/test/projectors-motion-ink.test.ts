@@ -44,6 +44,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     document.body.appendChild(el);
     const invalidate = vi.fn();
     const projector: CoordinateProjector = {
+      id: 'test-adopt',
       projectPoint: (x, y) => ({ x, y }),
       projectDelta: (x1, y1, x2, y2) => ({ dx: x2 - x1, dy: y2 - y1 }),
       invalidate,
@@ -867,9 +868,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     const canvas = document.createElement('canvas');
     let inkAvailable = true;
     const fakePresenter = { updateInkTrailStartPoint: vi.fn() };
-    const bridge = createDelegatedInkBridge(canvas, {
-      inkApi: undefined,
-    });
+    const bridge = createDelegatedInkBridge(canvas, {});
     // First attach with a mock navigator.ink on ownerDocument.defaultView
     const navAny = window.navigator as unknown as Record<string, unknown>;
     const origInk = navAny['ink'];

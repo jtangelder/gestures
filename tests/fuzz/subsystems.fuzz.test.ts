@@ -1786,15 +1786,15 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           ),
           (ops) => {
             let now = 0;
-            let rafCb: ((t: number) => void) | null = null;
+            const raf: { cb: ((t: number) => void) | null } = { cb: null };
             const ticker: MotionTicker = {
               now: () => now,
               requestFrame: (cb: (t: number) => void) => {
-                rafCb = cb;
+                raf.cb = cb;
                 return 1;
               },
               cancelFrame: () => {
-                rafCb = null;
+                raf.cb = null;
               },
             };
             const motion = createMotion({
@@ -1816,10 +1816,10 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               } else {
                 motion.animateTo({ x: step.dx, y: step.dy, scale: step.scale });
               }
-              for (let k = 0; k < 4 && rafCb; k++) {
+              for (let k = 0; k < 4 && raf.cb; k++) {
                 now += 16;
-                const fn = rafCb;
-                rafCb = null;
+                const fn = raf.cb;
+                raf.cb = null;
                 fn(now);
               }
               expect(Number.isFinite(motion.state.x)).toBe(true);
@@ -1848,15 +1848,16 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
         deviceKind: 'touch',
         x,
         y,
-        clientX: x,
-        clientY: y,
         width: 12,
         height: 12,
         pressure: 0.5,
         hasPressure: true,
+        altitudeAngle: Math.PI / 2,
+        azimuthAngle: 0,
         tiltX: 0,
         tiltY: 0,
         twist: 0,
+        tangentialPressure: 0,
         button: 0,
         buttons: 1,
         isPrimary: id === 1,
@@ -1930,8 +1931,9 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             onPreempt: () => {
               if (reentrantLeave) coord.leaveEpoch(ep, sB);
             },
+            onYieldReceive: () => {},
           });
-          coord.registerSurface(b, sB, { onDeny: () => {}, onPreempt: () => {} });
+          coord.registerSurface(b, sB, { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => {} });
           coord.observe(ep, sA);
           coord.observe(ep, sB);
 

@@ -1,0 +1,36 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "composite": false,
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "types": ["node"],
+    "paths": {
+      "@gestures/core": ["./packages/core/src/index.ts"],
+      "@gestures/core/algebra": ["./packages/core/src/algebra.ts"],
+      "@gestures/core/geometry": ["./packages/core/src/geometry.ts"],
+      "@gestures/core/velocity": ["./packages/core/src/velocity.ts"],
+      "@gestures/core/testing": ["./packages/core/src/testing.ts"],
+      "@gestures/recognizers": ["./packages/recognizers/src/index.ts"],
+      "@gestures/physics": ["./packages/physics/src/index.ts"],
+      "@gestures/physics/motion": ["./packages/physics/src/motion.ts"],
+      "@gestures/dom": ["./packages/dom/src/index.ts"],
+      "@gestures/dom/projectors": ["./packages/dom/src/projectors.ts"],
+      "@gestures/dom/helpers": ["./packages/dom/src/helpers.ts"],
+      "@gestures/react": ["./packages/react/src/index.ts"],
+      "@gestures/devtools": ["./packages/devtools/src/index.ts"],
+      "@gestures/devtools/trace": ["./packages/devtools/src/trace.ts"]
+    }
+  },
+  "include": [
+    "packages/*/test/**/*.ts",
+    "packages/*/test/**/*.tsx",
+    "tests/fuzz/**/*.ts",
+    "tests/e2e/**/*.ts",
+    "tests/node/**/*.ts",
+    "tests/harness/**/*.ts",
+    "tests/ios/**/*.ts"
+  ]
+}

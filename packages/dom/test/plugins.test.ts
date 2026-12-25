@@ -60,7 +60,7 @@ describe('AttachPlugins and hoverSensor', () => {
     document.body.appendChild(parent);
 
     const log: string[] = [];
-    let childYield: ((dx: number, dy: number) => boolean) | null = null;
+    const yieldBox: { fn: ((dx: number, dy: number) => boolean) | null } = { fn: null };
     const yieldHelper = {
       id: 'yield-helper' as never,
       kind: 'yield-helper',
@@ -68,7 +68,7 @@ describe('AttachPlugins and hoverSensor', () => {
       reset() {},
       onCancel() {},
       onFrame(_frame: InputFrame, ctx: { yieldBoundary(dx: number, dy: number): boolean }) {
-        childYield = (dx, dy) => ctx.yieldBoundary(dx, dy);
+        yieldBox.fn = (dx, dy) => ctx.yieldBoundary(dx, dy);
         return { state: 'possible' as const };
       },
     };
@@ -114,7 +114,7 @@ describe('AttachPlugins and hoverSensor', () => {
     // Verify yieldBoundary routes semantic nudge to parent when invoked during active epoch
     child.dispatchEvent(pe('pointerdown', 0, 0, 100));
     document.dispatchEvent(pe('pointermove', 20, 0, 116));
-    const yielded = childYield?.(12, 0);
+    const yielded = yieldBox.fn?.(12, 0);
     expect(yielded).toBe(true);
     expect(log).toContain('parent:change:semantic');
 
@@ -218,12 +218,12 @@ describe('AttachPlugins and hoverSensor', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
-    let listener: ((ev: MediaQueryListEvent) => void) | null = null;
+    const listenerBox: { fn: ((ev: MediaQueryListEvent) => void) | null } = { fn: null };
     const origMatchMedia = window.matchMedia;
     window.matchMedia = vi.fn().mockReturnValue({
       matches: true,
       addEventListener: (_type: string, fn: (ev: MediaQueryListEvent) => void) => {
-        listener = fn;
+        listenerBox.fn = fn;
       },
       removeEventListener: vi.fn(),
     });
@@ -250,7 +250,7 @@ describe('AttachPlugins and hoverSensor', () => {
       handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: false });
       expect(seenReduced).toEqual([true]);
 
-      listener?.({ matches: false } as MediaQueryListEvent);
+      listenerBox.fn?.({ matches: false } as MediaQueryListEvent);
       handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 2, isTrusted: false });
       expect(seenReduced).toEqual([true, false]);
     } finally {
@@ -273,11 +273,11 @@ describe('AttachPlugins and hoverSensor', () => {
         direction: 'ltr',
       });
 
-      let roCb: ResizeObserverCallback | null = null;
+      const roBox: { cb: ResizeObserverCallback | null } = { cb: null };
       const disconnectSpy = vi.fn();
       globalThis.ResizeObserver = class MockRO {
         constructor(cb: ResizeObserverCallback) {
-          roCb = cb;
+          roBox.cb = cb;
         }
         observe(): void {}
         unobserve(): void {}
@@ -289,6 +289,7 @@ describe('AttachPlugins and hoverSensor', () => {
       const invalidateSpy = vi.fn();
       const syncSpy = vi.fn();
       const projector: CoordinateProjector = {
+        id: 'test-ro',
         projectPoint: (x, y) => ({ x, y }),
         projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
         invalidate: invalidateSpy,
@@ -325,7 +326,7 @@ describe('AttachPlugins and hoverSensor', () => {
 
       // ResizeObserver updates session dimensions and invalidates + syncs projector when idle
       syncSpy.mockClear();
-      roCb?.(
+      roBox.cb?.(
         [{ contentRect: { width: 320, height: 180 } } as ResizeObserverEntry],
         {} as ResizeObserver,
       );
@@ -457,6 +458,7 @@ describe('AttachPlugins and hoverSensor', () => {
 
     const frames: InputFrame[] = [];
     const projector: CoordinateProjector = {
+      id: 'test-hover',
       projectPoint: (x, y) => ({ x: x * 0.5, y: y * 0.5 }),
       projectDelta: (x0, y0, x1, y1) => ({ dx: (x1 - x0) * 0.5, dy: (y1 - y0) * 0.5 }),
       invalidate: () => {},
@@ -972,7 +974,7 @@ describe('AttachPlugins and hoverSensor', () => {
           onFrame(f: InputFrame) {
             if (f.kind === 'indirect' && f.modality === 'force') {
               sibForcesA++;
-              return { state: 'began' as const, payload: f.force };
+              return { state: 'began' as const, payload: f.stageProgress };
             }
             return { state: 'idle' as const };
           },
@@ -993,7 +995,7 @@ describe('AttachPlugins and hoverSensor', () => {
           onFrame(f: InputFrame) {
             if (f.kind === 'indirect' && f.modality === 'force') {
               sibForcesB++;
-              return { state: 'began' as const, payload: f.force };
+              return { state: 'began' as const, payload: f.stageProgress };
             }
             return { state: 'idle' as const };
           },
@@ -1066,7 +1068,7 @@ describe('AttachPlugins and hoverSensor', () => {
     document.body.appendChild(parent);
     let parentPinches = 0;
     const parentHandle = attachSurface(parent, { gestures: [pinch({ scaleSlop: 0.01, onChange: () => { parentPinches++; } })] });
-    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4 }), rotate({ angleSlopRad: 0.5 })] });
+    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4 }), rotate({ arcSlopPx: 50 })] });
     try {
       child.dispatchEvent(pe('pointerdown', 0, 0, 100, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
       document.dispatchEvent(pe('pointermove', 20, 0, 116, { pointerId: 1, pointerType: 'touch', isPrimary: true }));

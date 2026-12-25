@@ -220,7 +220,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const box = await boxOf(page.locator('#ink-canvas'));
     const cdp = await context.newCDPSession(page);
     // Ink with a stylus first (palm guard then enters its cooldown window).
-    const pen = (type: string, x: number, y: number) =>
+    const pen = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
       cdp.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, pointerType: 'pen', clickCount: 1 });
     await pen('mousePressed', box.x + 150, box.y + 100);
     for (let i = 1; i <= 16; i++) {

@@ -32,23 +32,28 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs"
+      "import": "./dist/index.mjs",
+      "default": "./dist/index.mjs"
     },
     "./algebra": {
       "types": "./dist/algebra.d.ts",
-      "import": "./dist/algebra.mjs"
+      "import": "./dist/algebra.mjs",
+      "default": "./dist/algebra.mjs"
     },
     "./testing": {
       "types": "./dist/testing.d.ts",
-      "import": "./dist/testing.mjs"
+      "import": "./dist/testing.mjs",
+      "default": "./dist/testing.mjs"
     },
     "./geometry": {
       "types": "./dist/geometry.d.ts",
-      "import": "./dist/geometry.mjs"
+      "import": "./dist/geometry.mjs",
+      "default": "./dist/geometry.mjs"
     },
     "./velocity": {
       "types": "./dist/velocity.d.ts",
-      "import": "./dist/velocity.mjs"
+      "import": "./dist/velocity.mjs",
+      "default": "./dist/velocity.mjs"
     }
   },
   "files": [

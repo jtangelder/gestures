@@ -32,11 +32,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs"
+      "import": "./dist/index.mjs",
+      "default": "./dist/index.mjs"
     },
     "./trace": {
       "types": "./dist/trace.d.ts",
-      "import": "./dist/trace.mjs"
+      "import": "./dist/trace.mjs",
+      "default": "./dist/trace.mjs"
     }
   },
   "files": [
@@ -48,12 +50,7 @@
     "access": "public"
   },
   "peerDependencies": {
-    "@gestures/core": "workspace:*"
-  },
-  "peerDependenciesMeta": {
-    "@gestures/core": {
-      "optional": true
-    }
+    "@gestures/core": "workspace:^"
   },
   "devDependencies": {
     "@gestures/core": "workspace:*"

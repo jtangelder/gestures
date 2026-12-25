@@ -14,13 +14,27 @@ const REPO_URL = 'git+https://github.com/jtangelder/gestures.git';
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const DIST_TAG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
-const args = process.argv.slice(2);
-const tagFlagIdx = args.indexOf('--tag');
-const gitTag = tagFlagIdx >= 0 ? (args[tagFlagIdx + 1] ?? '') : (process.env.RELEASE_TAG ?? '');
-const distTagArgIdx = args.indexOf('--dist-tag');
-const requestedDistTag = (distTagArgIdx >= 0 ? args[distTagArgIdx + 1] : process.env.DIST_TAG) || 'auto';
-
+const rawArgs = process.argv.slice(2);
+const args = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs;
 const errors = [];
+let gitTag = process.env.RELEASE_TAG ?? '';
+let requestedDistTag = process.env.DIST_TAG || 'auto';
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--tag' || arg.startsWith('--tag=')) {
+    const val = arg === '--tag' ? args[++i] : arg.slice('--tag='.length);
+    if (!val) errors.push('Missing value for --tag');
+    else gitTag = val;
+  } else if (arg === '--dist-tag' || arg.startsWith('--dist-tag=')) {
+    const val = arg === '--dist-tag' ? args[++i] : arg.slice('--dist-tag='.length);
+    if (!val) errors.push('Missing value for --dist-tag');
+    else requestedDistTag = val;
+  } else {
+    errors.push(`Unknown flag "${arg}"`);
+  }
+}
+
 const versions = new Set();
 
 for (const dir of WORKSPACE_DIRS) {
@@ -68,6 +82,9 @@ for (const dir of WORKSPACE_DIRS) {
     if (!target.import || !existsSync(resolve(dir, target.import))) {
       errors.push(`${dir}: export "${subpath}" missing import artifact "${target.import}" (run pnpm run build)`);
     }
+    if (target.default !== target.import) {
+      errors.push(`${dir}: export "${subpath}" default ("${target.default}") must match import ("${target.import}")`);
+    }
     if (!target.types || !existsSync(resolve(dir, target.types))) {
       errors.push(`${dir}: export "${subpath}" missing types artifact "${target.types}" (run pnpm run build)`);
     }
@@ -86,8 +103,10 @@ if (gitTag) {
   }
 }
 
-const distTag = requestedDistTag === 'auto' ? (version.includes('-') ? 'next' : 'latest') : requestedDistTag;
-if (!DIST_TAG_RE.test(distTag) || SEMVER_RE.test(distTag)) {
+const distTag =
+  requestedDistTag === 'auto' ? (version.split('+')[0].includes('-') ? 'next' : 'latest') : requestedDistTag;
+const SEMVER_LIKE_TAG_RE = /^v?\d+(?:\.\d+)*(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i;
+if (!DIST_TAG_RE.test(distTag) || SEMVER_LIKE_TAG_RE.test(distTag)) {
   errors.push(`Invalid npm dist-tag "${distTag}"`);
 }
 

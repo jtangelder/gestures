@@ -14,7 +14,7 @@ import type { GestureHandle } from '@gestures/dom';
 import { useSurface, type UseSurfaceOptions } from './surface.js';
 
 type SurfaceTagMap = HTMLElementTagNameMap & Omit<SVGElementTagNameMap, keyof HTMLElementTagNameMap>;
-type SurfaceTagName = keyof SurfaceTagMap;
+type SurfaceTagName = Extract<keyof SurfaceTagMap, ElementType>;
 
 type SurfaceOnlyProps = Omit<UseSurfaceOptions<Element>, 'target'> & {
   /** Underlying DOM element tag to render (default: `'div'`). */
@@ -22,6 +22,7 @@ type SurfaceOnlyProps = Omit<UseSurfaceOptions<Element>, 'target'> & {
   /** Optional ref receiving the live `GestureHandle` (or `null` when detached). */
   readonly handleRef?: Ref<GestureHandle>;
   readonly children?: ReactNode;
+  readonly [key: `data-${string}`]: unknown;
 };
 
 /** Props for `<GestureSurface>`, combining gesture surface options with standard HTML/SVG element attributes. */

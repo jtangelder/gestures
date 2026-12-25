@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type ContactEpoch, type CoordinateProjector, type DirectContactFrame } from '@gestures/core';
+import { type ContactEpoch, type CoordinateProjector, type DirectContactFrame, type GestureSnapshot } from '@gestures/core';
 
 const origRaf = window.requestAnimationFrame;
 const origCaf = window.cancelAnimationFrame;
@@ -205,6 +205,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     const sendTaps = vi.fn();
     const handle = attach(el, {
       projector: {
+        id: 'test-svp',
         projectPoint: (x, y) => ({ x, y }),
         projectDelta: (x1, y1, x2, y2) => ({ dx: x2 - x1, dy: y2 - y1 }),
         invalidate,
@@ -561,7 +562,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     expect(getCaretPoint(document, Number.NaN, Number.POSITIVE_INFINITY)).toBeNull();
     expect(getCaretPoint(document, 10, 20)).toBeNull();
     if (origCaret) docWithCaret.caretPositionFromPoint = origCaret;
-    else delete docWithCaret.caretPositionFromPoint;
+    else Reflect.deleteProperty(docWithCaret, 'caretPositionFromPoint');
   });
 
   it('selectionArbiterPlugin clears yielded after blocked editable-child click and keeps multi-touch finger #2 from un-yielding finger #1', () => {
@@ -974,8 +975,8 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
         kind: 'direct',
         phase,
         timeStamp: ts,
-        active: [{ pointerId: 1, epoch: 1 as ContactEpoch, deviceKind: 'touch', x, y, clientX: x, clientY: y, width: 10, height: 10, pressure: 0.5, hasPressure: true, tiltX: 0, tiltY: 0, twist: 0, button: 0, buttons: 1, isPrimary: true, isTrusted: true, isEraser: false, timeStamp: ts }],
-        changed: [{ pointerId: id, epoch: id as ContactEpoch, deviceKind: phase === 'hover' ? 'pen' : 'touch', x, y, clientX: x, clientY: y, width: 10, height: 10, pressure: phase === 'hover' ? 0 : 0.5, hasPressure: true, tiltX: 0, tiltY: 0, twist: 0, button: 0, buttons: phase === 'hover' ? 0 : 1, isPrimary: id === 1, isTrusted: true, isEraser: false, timeStamp: ts }],
+        active: [{ pointerId: 1, epoch: 1 as ContactEpoch, deviceKind: 'touch', x, y, width: 10, height: 10, pressure: 0.5, hasPressure: true, altitudeAngle: Math.PI / 2, azimuthAngle: 0, tiltX: 0, tiltY: 0, twist: 0, tangentialPressure: 0, button: 0, buttons: 1, isPrimary: true, isTrusted: true, isEraser: false, timeStamp: ts }],
+        changed: [{ pointerId: id, epoch: id as ContactEpoch, deviceKind: phase === 'hover' ? 'pen' : 'touch', x, y, width: 10, height: 10, pressure: phase === 'hover' ? 0 : 0.5, hasPressure: true, altitudeAngle: Math.PI / 2, azimuthAngle: 0, tiltX: 0, tiltY: 0, twist: 0, tangentialPressure: 0, button: 0, buttons: phase === 'hover' ? 0 : 1, isPrimary: id === 1, isTrusted: true, isEraser: false, timeStamp: ts }],
         coalesced: [],
         predicted: [],
         isTrusted: true,
@@ -1243,7 +1244,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
         pan({
           slopPx: 4,
           onChange: (e) => {
-            if (e.totalX > 20) handle?.session.cancelAll('user-cancel');
+            if (e.totalX > 20) handle?.session.cancelAll('platform-cancel');
           },
         }),
         pinch({

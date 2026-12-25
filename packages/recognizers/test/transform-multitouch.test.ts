@@ -458,6 +458,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       deltaX: 0,
       deltaY: 0,
       isMomentum: false,
+      isDiscrete: false,
       isTrusted: true,
       modifiers: 0,
     });

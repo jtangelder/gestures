@@ -17,6 +17,7 @@ import {
   type CoordinateProjector,
   type DirectContactFrame,
   type IndirectDeltaFrame,
+  type IndirectManipulationFrame,
   type IndirectScrollFrame,
   type InputFrame,
   type SemanticActionFrame,
@@ -190,11 +191,13 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     document.body.appendChild(el);
     const clampArgs: Array<boolean | undefined> = [];
     const projector: CoordinateProjector = {
+      id: 'test-ptr-clamp',
       projectPoint: (x, y, clamp) => {
         clampArgs.push(clamp);
         return { x, y };
       },
       projectDelta: (x1, y1, x2, y2) => ({ dx: x2 - x1, dy: y2 - y1 }),
+      invalidate: () => {},
     };
 
     const frames: DirectContactFrame[] = [];
@@ -326,8 +329,10 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     document.body.appendChild(el);
     let allowProject = false;
     const projector: CoordinateProjector = {
+      id: 'test-trackpad-null',
       projectPoint: (x, y) => (allowProject ? { x, y } : null),
       projectDelta: (x1, y1, x2, y2) => ({ dx: x2 - x1, dy: y2 - y1 }),
+      invalidate: () => {},
     };
 
     const frames: IndirectScrollFrame[] = [];
@@ -561,8 +566,10 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     addSpy.mockRestore();
 
     const projector: CoordinateProjector = {
+      id: 'test-wk-null',
       projectPoint: () => null,
       projectDelta: () => ({ dx: 0, dy: 0 }),
+      invalidate: () => {},
     };
     const handle = attach(el, {
       projector,
@@ -651,8 +658,10 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const directFrames: DirectContactFrame[] = [];
     const hPtr = attach(surface, {
       projector: {
+        id: 'test-ptr-null',
         projectPoint: (x, y) => (allowProject ? { x, y } : null),
         projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
+        invalidate: () => {},
       },
       sensors: [pointerSensor()],
       gestures: pinch(),
@@ -1128,7 +1137,8 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const beforeAt = frames.length;
     slider.dispatchEvent(atClick);
     expect(frames.length).toBe(beforeAt + 1);
-    expect(frames.at(-1)?.kind === 'semantic' && frames.at(-1)?.action).toBe('tap');
+    const lastAt = frames.at(-1);
+    expect(lastAt?.kind === 'semantic' && lastAt.action).toBe('tap');
 
     ac.abort();
     slider.remove();
@@ -1172,8 +1182,8 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     child.dispatchEvent(makePointer('pointercancel', { pointerType: 'mouse', clientX: 0, clientY: 0 }));
     const cancelFrame = fFrames.at(-1);
     expect(cancelFrame?.phase).toBe('cancel');
-    expect(cancelFrame?.x).toBe(123);
-    expect(cancelFrame?.y).toBe(456);
+    expect(cancelFrame?.modality === 'force' && cancelFrame.x).toBe(123);
+    expect(cancelFrame?.modality === 'force' && cancelFrame.y).toBe(456);
     ac.abort();
 
     // pointerLockSensor capture-phase move & pointerlockerror while still locked
@@ -1659,7 +1669,8 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     forceTouchSensor().connect(el, (f) => forceFrames.push(f), ac.signal);
     el.dispatchEvent(Object.assign(new Event('webkitmouseforcechanged', { bubbles: true }), { webkitForce: 1.5, buttons: 1, clientX: 5, clientY: 5 }));
     window.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', buttons: 0, timeStamp: 50 }));
-    expect(forceFrames.at(-1)?.kind === 'indirect' && forceFrames.at(-1)?.phase).toBe('end');
+    const lastForce = forceFrames.at(-1);
+    expect(lastForce?.kind === 'indirect' && lastForce.phase).toBe('end');
 
     // 3. requestSmartPointerLock handles Safari void return cleanly
     (el as unknown as { requestPointerLock: () => void }).requestPointerLock = vi.fn(() => undefined);

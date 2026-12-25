@@ -43,10 +43,18 @@ module.exports = {
       from: { path: '^packages/react/src/' },
       to: { path: '^packages/(?!react/|core/|dom/|recognizers/)' },
     },
+    {
+      name: 'devtools-allowed-deps',
+      severity: 'error',
+      comment: '@gestures/devtools may depend only on @gestures/core.',
+      from: { path: '^packages/devtools/src/' },
+      to: { path: '^packages/(?!devtools/|core/)' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
     tsPreCompilationDeps: true,
-    exclude: { path: '(test|\\.test\\.ts$|dist/)' },
+    tsConfig: { fileName: 'tsconfig.typedoc.json' },
+    exclude: { path: '(?:^|/)test/|\\.test\\.ts$|/dist/' },
   },
 };

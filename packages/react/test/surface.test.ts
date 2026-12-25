@@ -13,8 +13,10 @@ afterEach(() => {
 describe('@gestures/react — useSurface and <GestureSurface>', () => {
   it('attaches via callback ref, preserves live gesture across re-renders, and disposes on unmount', () => {
     const log: string[] = [];
-    let latestTrigger: GestureHandle['trigger'] | null = null;
-    let latestHandleRef: { readonly current: GestureHandle | null } | null = null;
+    const latest: {
+      trigger: GestureHandle['trigger'] | null;
+      handleRef: { readonly current: GestureHandle | null } | null;
+    } = { trigger: null, handleRef: null };
 
     function Box({ label }: { readonly label: string }) {
       const { ref, handleRef, trigger } = useSurface<HTMLDivElement>({
@@ -28,14 +30,14 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
           }),
         ],
       });
-      latestTrigger = trigger;
-      latestHandleRef = handleRef;
+      latest.trigger = trigger;
+      latest.handleRef = handleRef;
       return createElement('div', { ref, 'data-testid': 'box' });
     }
 
     const tree = mountReact(createElement(Box, { label: 'v1' }));
     const el = tree.container.querySelector('[data-testid="box"]') as HTMLDivElement;
-    expect(latestHandleRef?.current).not.toBeNull();
+    expect(latest.handleRef?.current).not.toBeNull();
     expect(el.style.touchAction).toBe('pan-y');
 
     // Start dragging under v1
@@ -44,9 +46,9 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(log).toContain('start:v1');
 
     // Re-render mid-drag with new label — must update callbacks in place without tearing down the live drag
-    const handleBefore = latestHandleRef?.current;
+    const handleBefore = latest.handleRef?.current;
     tree.rerender(createElement(Box, { label: 'v2' }));
-    expect(latestHandleRef?.current).toBe(handleBefore);
+    expect(latest.handleRef?.current).toBe(handleBefore);
 
     el.dispatchEvent(makePointer('pointermove', { clientX: 40, clientY: 0, timeStamp: 30 }));
     el.dispatchEvent(makePointer('pointerup', { clientX: 40, clientY: 0, timeStamp: 40 }));
@@ -54,13 +56,13 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(log).toContain('end:v2');
 
     // Semantic trigger works on attached surface
-    expect(latestTrigger?.({ action: 'nudge', deltaX: 12 })).toBe(true);
+    expect(latest.trigger?.({ action: 'nudge', deltaX: 12 })).toBe(true);
     expect(log).toContain('change:v2:12');
 
     // Unmount disposes handle and restores touch-action
     tree.unmount();
     expect(handleBefore?.isDisposed).toBe(true);
-    expect(latestHandleRef?.current).toBeNull();
+    expect(latest.handleRef?.current).toBeNull();
     expect(el.style.touchAction).toBe('');
   });
 
@@ -214,8 +216,8 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
       readonly mode?: 'manual' | 'auto';
     }) {
       return createElement(GestureSurface, {
-        ref: targetRef,
-        handleRef: hRef,
+        ...(targetRef !== undefined ? { ref: targetRef } : {}),
+        ...(hRef !== undefined ? { handleRef: hRef } : {}),
         gestures: [pan({ axis: 'x' })],
         ...(mode !== undefined ? { touchActionMode: mode } : {}),
       });
@@ -341,7 +343,9 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
         handleRef: (h: GestureHandle | null) => {
           if (!h) return;
           attached.push(h);
-          return () => cleanups.push(h);
+          return () => {
+            cleanups.push(h);
+          };
         },
       });
     }

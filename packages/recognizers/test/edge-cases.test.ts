@@ -7,6 +7,7 @@ import {
   type DirectContact,
   type IndirectDeltaFrame,
   type IndirectScrollFrame,
+  type Recognizer,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
@@ -370,7 +371,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
         onStart: (p) => { if (p.modality === 'direct') panDirectBegan++; },
       }),
     });
-    const wStart: IndirectScrollFrame = { kind: 'indirect', modality: 'scroll', phase: 'start', x: 10, y: 10, deltaX: 20, deltaY: 0, isMomentum: false, modifiers: 0, timeStamp: 0, isTrusted: true };
+    const wStart: IndirectScrollFrame = { kind: 'indirect', modality: 'scroll', phase: 'start', x: 10, y: 10, deltaX: 20, deltaY: 0, isMomentum: false, isDiscrete: false, modifiers: 0, timeStamp: 0, isTrusted: true };
     sp.dispatch(wStart);
     sp.updateOptions({ gestures: pan({ id: 'p', acceptWheel: false, onEnd: () => { panEnded++; }, onStart: (p) => { if (p.modality === 'direct') panDirectBegan++; } }) });
     sp.dispatch({ ...wStart, phase: 'end', deltaX: 0, deltaY: 0, timeStamp: 20 });
@@ -437,7 +438,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     // Direct unit check on idle up frame returning 'idle' (not 'possible')
     const dummyCtx = {
       surfaceId: 's' as never,
-      metrics: { width: 300, height: 300, dpr: 1, visualScale: 1, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const, reducedMotion: false, safeArea: { top: 0, right: 0, bottom: 0, left: 0 } },
+      metrics: { width: 300, height: 300, dpr: 1, visualScale: 1, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const, reducedMotion: false, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 } },
       scheduleTimer: () => 0 as never,
       cancelTimer: () => {},
       yieldBoundary: () => false,
@@ -460,13 +461,13 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
         rotate({ onChange: () => { rotHits++; } }),
       ),
     });
-    s2.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'start', x: 50, y: 50, deltaRotationRad: 0.5, modifiers: 0, timeStamp: 0, isTrusted: true });
+    s2.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'start', x: 50, y: 50, rotationRad: 0.5, deltaRotationRad: 0.5, modifiers: 0, timeStamp: 0, isTrusted: true });
     expect(transformHits).toBe(0);
     expect(rotHits).toBe(1);
-    s2.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'end', x: 50, y: 50, deltaRotationRad: 0, modifiers: 0, timeStamp: 20, isTrusted: true });
+    s2.dispatch({ kind: 'indirect', modality: 'rotate', phase: 'end', x: 50, y: 50, rotationRad: 0.5, deltaRotationRad: 0, modifiers: 0, timeStamp: 20, isTrusted: true });
     s2.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.5, timeStamp: 30, isTrusted: true });
     expect(transformHits).toBe(0);
-    s2.dispatch({ kind: 'indirect', modality: 'pinch', phase: 'start', x: 50, y: 50, deltaScale: -1, modifiers: 0, timeStamp: 40, isTrusted: true });
+    s2.dispatch({ kind: 'indirect', modality: 'pinch', phase: 'start', x: 50, y: 50, scale: 1, deltaScale: -1, isDiscrete: false, modifiers: 0, timeStamp: 40, isTrusted: true });
     expect(transformHits).toBe(0);
     s2.dispose();
 
@@ -543,9 +544,10 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     const clock = createManualClock(0);
     let endedCount = 0;
     const timerEndingRec: Recognizer<{ readonly n: number }> = {
-      id: 'timer-end',
+      id: 'timer-end' as Recognizer<unknown>['id'],
       kind: 'custom',
       policy: { minContacts: 1 },
+      onCancel() {},
       handlers: {
         onEnd: () => {
           endedCount++;

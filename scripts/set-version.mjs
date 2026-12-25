@@ -11,7 +11,8 @@ const WORKSPACE_DIRS = [
 ];
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const nextVersion = process.argv[2];
+const rawArgs = process.argv.slice(2);
+const nextVersion = rawArgs[0] === '--' ? rawArgs[1] : rawArgs[0];
 
 if (!nextVersion || !SEMVER_RE.test(nextVersion)) {
   console.error('Usage: pnpm run version:set -- <semver> (e.g. 0.2.0 or 1.0.0-beta.1)');

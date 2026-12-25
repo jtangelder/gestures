@@ -341,6 +341,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       deltaX: 0,
       deltaY: 50,
       isMomentum: false,
+      isDiscrete: false,
       isTrusted: true,
       modifiers: 0,
     });
@@ -355,6 +356,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       deltaX: 0,
       deltaY: 0,
       isMomentum: false,
+      isDiscrete: false,
       isTrusted: true,
       modifiers: 0,
     });
@@ -465,7 +467,14 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       cancelTimer: () => {},
       yieldBoundary: () => false,
       requestCapture: () => {},
-      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: dx, blockAdvance: dy }),
+      projectLogical: (dx: number, dy: number) => ({
+        inlineHandle: dx,
+        blockHandle: dy,
+        inlineAdvance: dx,
+        blockAdvance: dy,
+        writingMode: 'horizontal-tb' as const,
+        direction: 'ltr' as const,
+      }),
       emit: () => {},
       syncPolicy: () => {},
     };

@@ -19,7 +19,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.addScriptTag({ content: bundleJs });
 
     const computed = await page.evaluate(() => {
-      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const handles = [
         dom['attachSurface']?.(document.getElementById('pan-x') as HTMLElement, { gestures: [recognizers['pan']?.({ axis: 'x' })] }),
         dom['attachSurface']?.(document.getElementById('pan-y') as HTMLElement, { gestures: [recognizers['pan']?.({ axis: 'y' })] }),
@@ -64,7 +64,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     const variants = ['shadow-open', 'shadow-closed', 'svg', 'transformed', 'zoom'] as const;
     for (const variant of variants) {
       await page.evaluate((v) => {
-        const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+        const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
         const root = document.getElementById('root') as HTMLElement;
         root.replaceChildren();
         const wrap = document.createElement('div');
@@ -148,7 +148,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.addScriptTag({ content: bundleJs });
 
     await page.evaluate(() => {
-      const { dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const surface = document.getElementById('surface') as HTMLElement;
       const state = {
         panEnded: false,
@@ -217,7 +217,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.addScriptTag({ content: bundleJs });
 
     await page.evaluate(() => {
-      const { core, dom, recognizers } = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
+      const { core, dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const wheelStage = document.getElementById('wheel-stage') as HTMLElement;
       const rtlStage = document.getElementById('rtl-stage') as HTMLElement;
       const rtlEdge = document.getElementById('rtl-edge') as HTMLElement;
