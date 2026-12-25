@@ -106,11 +106,11 @@ export interface MotionOptions {
   readonly onSettle?: (state: MotionState) => void;
 }
 
-export interface MotionInternalBridge {
-  readonly explicitReducedMotion: boolean;
-  setAutoReducedMotion(value: boolean): void;
-  replaceOptions(options: MotionOptions): void;
-}
+export type MotionInternalBridge = readonly [
+  hasExplicitReducedMotion: () => boolean,
+  setAutoReducedMotion: (value: boolean) => void,
+  replaceOptions: (options: MotionOptions) => void,
+];
 
 export const MOTION_INTERNAL_TAG: unique symbol = Symbol('gestures.motion');
 
@@ -646,17 +646,15 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   };
 
   const controller: MotionController = {
-    [MOTION_INTERNAL_TAG]: {
-      get explicitReducedMotion() {
-        return opts.reducedMotion !== undefined;
-      },
-      setAutoReducedMotion(value: boolean) {
+    [MOTION_INTERNAL_TAG]: [
+      () => opts.reducedMotion !== undefined,
+      (value: boolean) => {
         autoReducedMotion = value;
       },
-      replaceOptions(next: MotionOptions) {
+      (next: MotionOptions) => {
         applyOptionsUpdate(next, true);
       },
-    },
+    ],
     get state() {
       return snapshot();
     },
@@ -680,14 +678,17 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
       raw.rotationRad += finiteOr(delta.deltaRotationRad, 0);
 
+      const prevScale = pos.scale;
+      let resolved = resolveBounds();
       for (const axis of AXES) {
-        const bounds = resolveBounds()?.[axis];
+        const bounds = resolved?.[axis];
         const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
         const [val, ov] = applyBound(raw[axis], bounds, dim, axisFloor(axis));
         pos[axis] = val;
         // Under hard clamping (rubberBand: false), keep raw pinned to the bound so reversing moves immediately
         if (dim <= 0) raw[axis] = val;
         if (axis !== 'rotationRad') over[axis] = ov;
+        if (axis === 'scale' && val !== prevScale) resolved = resolveBounds();
       }
       emitUpdate();
     },

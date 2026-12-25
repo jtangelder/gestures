@@ -87,7 +87,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   let sharedOpts: WithPhysicsOptions | undefined = initExternal ? undefined : optionsOrMotion;
   const activeLeaves = new Set<object>();
   let liveLeaves = 0;
-  let explicitRm = initExternal ? motion[MOTION_INTERNAL_TAG].explicitReducedMotion : optionsOrMotion.reducedMotion !== undefined;
+  let explicitRm = initExternal ? motion[MOTION_INTERNAL_TAG][0]() : optionsOrMotion.reducedMotion !== undefined;
   let syncedRm: boolean | undefined;
   let lastVx = 0;
   let lastVy = 0;
@@ -122,11 +122,16 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       const deltaY = isQuickScale ? 0 : numOr(payload['deltaY']);
       const deltaScale = numOr(payload['deltaScale'], 1);
       const deltaRotationRad = numOr(payload['deltaRotationRad']);
-      const hasVx = typeof payload['vx'] === 'number';
-      const hasVy = typeof payload['vy'] === 'number';
-      if (hasVx) lastVx = payload['vx'] as number;
-      if (hasVy) lastVy = payload['vy'] as number;
-      if (hasVx || hasVy) lastVelTime = lastFrameTime;
+      const vx = payload['vx'];
+      const vy = payload['vy'];
+      if (typeof vx === 'number') {
+        lastVx = vx;
+        lastVelTime = lastFrameTime;
+      }
+      if (typeof vy === 'number') {
+        lastVy = vy;
+        lastVelTime = lastFrameTime;
+      }
       if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
         motion.move({ deltaX, deltaY, deltaScale, deltaRotationRad });
       }
@@ -180,7 +185,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       const metricRm = ctx?.metrics?.reducedMotion;
       if (metricRm !== undefined && metricRm !== syncedRm) {
         syncedRm = metricRm;
-        if (!explicitRm) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(metricRm);
+        if (!explicitRm) motion[MOTION_INTERNAL_TAG][1](metricRm);
       }
       return rawRes;
     };
@@ -216,17 +221,17 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
               if (sharedOpts) motion.dispose();
               motion = nextExtMotion;
               sharedOpts = undefined;
-              explicitRm = motion[MOTION_INTERNAL_TAG].explicitReducedMotion;
+              explicitRm = motion[MOTION_INTERNAL_TAG][0]();
               syncedRm = undefined;
             }
           } else if (nextPhys && nextPhys !== sharedOpts) {
             const wasOwned = sharedOpts !== undefined;
             sharedOpts = nextPhys;
             explicitRm = nextPhys.reducedMotion !== undefined;
-            if (wasOwned) motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
+            if (wasOwned) motion[MOTION_INTERNAL_TAG][2](nextPhys);
             else motion = createMotion(nextPhys);
             if (!explicitRm && syncedRm !== undefined) {
-              motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
+              motion[MOTION_INTERNAL_TAG][1](syncedRm);
             }
           }
         }
@@ -254,10 +259,6 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         : {}),
       onCancel(reason, ctx) {
         inner.onCancel(reason, ctx);
-        if ((reason as unknown as string) === 'disposed') {
-          activeLeaves.delete(leafToken);
-          motion.stop();
-        }
       },
       reset() {
         inner.reset();

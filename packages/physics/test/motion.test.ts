@@ -1713,6 +1713,24 @@ describe('withPhysics() composition integration', () => {
     s2.dispose();
     m2.dispose();
   });
+
+  it('caches dynamic bounds() during MotionController.move() (1x per pan move, 2x when scale changes)', () => {
+    let calls = 0;
+    const m = createMotion({
+      bounds: (s) => {
+        calls++;
+        return { x: [-100 * s.scale, 100 * s.scale], y: [-100 * s.scale, 100 * s.scale], scale: [1, 4] };
+      },
+    });
+    m.grab();
+    calls = 0;
+    m.move({ deltaX: 15, deltaY: -10 });
+    expect(calls).toBe(1);
+    calls = 0;
+    m.move({ deltaScale: 1.5, deltaX: 10, deltaY: 5 });
+    expect(calls).toBe(2);
+    m.dispose();
+  });
 });
 
 
