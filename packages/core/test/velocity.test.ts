@@ -94,7 +94,7 @@ describe('VelocityEngine', () => {
     expect(v.vx).toBeGreaterThan(800);
   });
 
-  it('T31b: lsq2Restricted suppresses backward whiplash when final deceleration curves negative', () => {
+  it('lsq2Restricted suppresses backward whiplash when final deceleration curves negative', () => {
     const tracker = new VelocityEngine({ strategy: lsq2Restricted() });
     // Moving steadily right (+x), then abrupt tiny backward peel sample at end
     tracker.addSample(0, 0, 0);

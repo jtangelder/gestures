@@ -46,15 +46,22 @@ export function rafSchedulePlugin(): AttachPlugin {
     let rafWin: Window | null = null;
     let disposed = false;
 
+    const cancelledIds = new Set<RecognizerId>();
+    const isLiveRecognizer = (id: RecognizerId): boolean => {
+      if (disposed || ctx.session.isDisposed || cancelledIds.has(id)) return false;
+      const rec = ctx.session.getRecognizer(id);
+      return Boolean(rec) && rec?.config?.['enabled'] !== false;
+    };
+
     const flush = () => {
       rafId = null;
       rafWin = null;
       if (disposed || pendingChanges.size === 0) return;
       // Snapshot and clear before invoking so re-entrant changes scheduled inside onChange are preserved
-      const batch = [...pendingChanges.values()];
+      const batch = [...pendingChanges.entries()];
       pendingChanges.clear();
-      for (const [payload, invoke] of batch) {
-        if (!disposed) invoke(payload);
+      for (const [id, [payload, invoke]] of batch) {
+        if (isLiveRecognizer(id)) invoke(payload);
       }
     };
 
@@ -76,6 +83,7 @@ export function rafSchedulePlugin(): AttachPlugin {
     ctx.session.updateOptions({
       deferChange(id, payload, invoke) {
         if (disposed) return false;
+        cancelledIds.delete(id);
         const existing = pendingChanges.get(id);
         pendingChanges.set(id, [existing ? mergeChangePayload(existing[0], payload) : payload, invoke]);
         schedule();
@@ -97,7 +105,6 @@ export function rafSchedulePlugin(): AttachPlugin {
       return nextDispatch(frame);
     };
 
-    const cancelledIds = new Set<RecognizerId>();
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
       if (snapshot.state === 'cancelled') {
@@ -114,10 +121,7 @@ export function rafSchedulePlugin(): AttachPlugin {
       if (snapshot.state === 'ended' || isSemanticChange) {
         cancelledIds.delete(snapshot.recognizerId);
         flushRecognizer(snapshot.recognizerId);
-        const rec = ctx.session.getRecognizer(snapshot.recognizerId);
-        if (disposed || ctx.session.isDisposed || cancelledIds.has(snapshot.recognizerId) || !rec || rec.config?.['enabled'] === false) {
-          return;
-        }
+        if (!isLiveRecognizer(snapshot.recognizerId)) return;
       }
       nextEmit(snapshot);
     };

@@ -29,6 +29,10 @@ export interface SurfaceWarning {
 }
 
 const DIRECTIONAL_RE = /\bpan-(left|right|up|down)\b/;
+const RAW_DIRECTIONAL_TA_RE = /(?:^|[;\s])touch-action\s*:[^;]*\bpan-(left|right|up|down)\b/i;
+const USER_SELECT_CONTAIN_RE = /(?:^|[;\s])(?:-webkit-)?user-select\s*:\s*contain\b/i;
+const UNPREFIXED_USER_SELECT_NONE_RE = /(?:^|[;\s])user-select\s*:\s*none\b/i;
+const WEBKIT_USER_SELECT_NONE_RE = /(?:^|[;\s])-webkit-user-select\s*:\s*none\b/i;
 const DYNAMIC_VP_RE = /(?:^|[^\w.])(?:\d+(?:\.\d+)?|\.\d+)(?:dvh|dvw|dvb|dvi|dvmin|dvmax)\b/i;
 const KEYBOARD_INSET_NO_FALLBACK_RE = /env\(\s*keyboard-inset-height\s*\)/i;
 const KEYBOARD_INSET_BOTTOM_RE = /env\(\s*keyboard-inset-bottom\b/i;
@@ -145,11 +149,12 @@ function auditTouchActionAndLayout(
   textEditable: boolean,
   warnings: SurfaceWarning[],
 ): void {
-  if (DIRECTIONAL_RE.test(ta)) {
+  const rawStyle = el.getAttribute('style') ?? '';
+  if (DIRECTIONAL_RE.test(ta) || RAW_DIRECTIONAL_TA_RE.test(rawStyle)) {
     warnings.push({
       code: 'TOUCH_ACTION_DIRECTIONAL_TRAP',
       severity: 'error',
-      message: `Avoid unguarded directional touch-action "${ta}" (unsupported on Safari/iOS WebKit).`,
+      message: `Avoid unguarded directional touch-action "${ta || 'pan-*'}" (unsupported on Safari/iOS WebKit).`,
     });
   }
   if (ta === 'pinch-zoom') {
@@ -231,7 +236,8 @@ function auditViewportAndSelection(
   warnings: SurfaceWarning[],
 ): void {
   // Dynamic viewport units (dvh/dvb/dv*) thrash layout mid-drag as URL bars / keyboards animate
-  const cssText = `${style?.cssText ?? ''} ${el.getAttribute('style') ?? ''}`;
+  const rawStyle = el.getAttribute('style') ?? '';
+  const cssText = `${style?.cssText ?? ''} ${rawStyle}`;
   if (DYNAMIC_VP_RE.test(cssText)) {
     warnings.push({
       code: 'DYNAMIC_VIEWPORT_UNIT_THRASH',
@@ -250,19 +256,22 @@ function auditViewportAndSelection(
     });
   }
 
-  // user-select hazards
+  // user-select hazards (also inspect raw style attribute since real browsers strip unshipped 'contain' and alias -webkit-user-select)
   const inlineSel = style ? style.getPropertyValue('user-select').trim() : '';
   const inlineWebkitSel = style ? style.getPropertyValue('-webkit-user-select').trim() : '';
   const selVal =
     inlineSel || inlineWebkitSel || (cs?.userSelect || cs?.getPropertyValue('-webkit-user-select') || '').trim();
-  if (selVal === 'contain') {
+  if (selVal === 'contain' || USER_SELECT_CONTAIN_RE.test(cssText)) {
     warnings.push({
       code: 'USER_SELECT_CONTAIN_UNSHIPPED',
       severity: 'warn',
       message: 'user-select: contain is unshipped across browsers; use selectionArbiterPlugin() instead.',
     });
   }
-  if (inlineSel === 'none' && inlineWebkitSel !== 'none') {
+  if (
+    (inlineSel === 'none' && inlineWebkitSel !== 'none') ||
+    (UNPREFIXED_USER_SELECT_NONE_RE.test(rawStyle) && !WEBKIT_USER_SELECT_NONE_RE.test(rawStyle))
+  ) {
     warnings.push({
       code: 'USER_SELECT_MISSING_WEBKIT_PREFIX',
       severity: 'warn',

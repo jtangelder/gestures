@@ -841,7 +841,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
   });
 
   it('observeDevicePixelRatio guards non-finite DPR + Safari 15 -webkit-device-pixel-ratio fallback, and ink nulls stale presenter when API unavailable', async () => {
-    // M16a: non-finite DPR falls back to 1
+    // non-finite DPR falls back to 1
     const seen: number[] = [];
     const queries: string[] = [];
     const listeners = new Map<string, () => void>();

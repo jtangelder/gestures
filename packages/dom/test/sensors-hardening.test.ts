@@ -995,7 +995,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     );
     ac.abort();
 
-    // #29 & #39: webkitGestureSensor guards untrusted gesturestart during active trusted session and preserves prevScale on <=0/NaN
+    // webkitGestureSensor guards untrusted gesturestart during active trusted session and preserves prevScale on <=0/NaN
     const wEl = document.createElement('div');
     document.body.appendChild(wEl);
     const win = window as unknown as Record<string, unknown>;

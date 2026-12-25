@@ -53,7 +53,6 @@ import {
   surfacePolicyPlugin,
   viewportMetricsPlugin,
   viewportStabilizerPlugin,
-  webkitGestureSensor,
 } from '../src/index.js';
 import { getDocumentCoordinator } from '../src/coordinator.js';
 import { getDocumentDispatcher } from '../src/dispatcher.js';
@@ -303,7 +302,6 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       getClientRects: () => [{ left: 50, top: 50, right: 150, bottom: 70 }],
       getBoundingClientRect: () => ({ left: 50, top: 50, right: 150, bottom: 70 }),
     };
-    const origGetSel = document.getSelection.bind(document);
     vi.spyOn(document, 'getSelection').mockReturnValue({
       isCollapsed: false,
       rangeCount: 1,
@@ -349,7 +347,6 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
 
     handle.dispose();
     vi.restoreAllMocks();
-    expect(origGetSel).toBeDefined();
     el.remove();
   });
 
@@ -1162,42 +1159,118 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     nonEdit.remove();
   });
 
-  it('standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin, coordinatorPlugin uses leaveEpoch, and normalizeWritingMode normalizes legacy SVG modes', () => {
+  it('standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin, coordinatorPlugin uses leaveEpoch, and normalizeWritingMode normalizes legacy SVG modes', async () => {
     const parent = document.createElement('div');
     const child = document.createElement('div');
     parent.appendChild(child);
     document.body.appendChild(parent);
 
-    // Two surfaces observing same epoch: child releasing does not destroy parent's epoch tracking
+    // Two surfaces observing same epoch: disposing child calls leaveEpoch without erasing parent's epoch tracking
     const coord = getDocumentCoordinator(document);
-    const hParent = attach(parent, { sensors: [pointerSensor()], plugins: [coordinatorPlugin()], gestures: pan({ axis: 'both' }) });
+    let parentStarted = false;
+    const hParent = attach(parent, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      gestures: pan({
+        axis: 'both',
+        slopPx: 4,
+        onStart: () => {
+          parentStarted = true;
+        },
+      }),
+    });
     const hChild = attach(child, { sensors: [pointerSensor()], plugins: [coordinatorPlugin()], gestures: tap() });
-    expect(coord).toBeDefined();
+    child.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 10 }));
+    expect(coord.activeEpochCount).toBe(1);
+    hChild.dispose();
+    // Parent still holds its epoch observation after child leaves
+    expect(coord.activeEpochCount).toBe(1);
+    document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 10, buttons: 1, timeStamp: 26 }));
+    expect(parentStarted).toBe(true);
+    document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 10, buttons: 0, timeStamp: 42 }));
+    expect(coord.activeEpochCount).toBe(0);
 
     // Legacy SVG writing-mode normalization
     expect(normalizeWritingMode('tb-rl')).toBe('vertical-rl');
 
+    // standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin so writing-mode: tb-rl
+    // resolves inline-start edge to the vertical axis (claimPanY -> touch-action: pan-x) on mount
+    const { edge } = await import('@gestures/recognizers');
     const host = document.createElement('div');
     host.style.writingMode = 'tb-rl';
     document.body.appendChild(host);
-
     const hStd = attach(host, {
       sensors: [pointerSensor()],
       plugins: [...standardPlugins()],
       projector: planarHomographyProjector(host),
-      gestures: pan({ axis: 'both' }),
+      gestures: edge({ edge: 'inline-start' }),
     });
-    expect(hStd.session.policy.claimPanX).toBe(true);
-
-    // Ensure viewportMetricsPlugin & inputGuardsPlugin export cleanly
-    expect(typeof viewportMetricsPlugin).toBe('function');
-    expect(typeof inputGuardsPlugin).toBe('function');
-    expect(typeof webkitGestureSensor).toBe('function');
+    expect(hStd.session.policy.claimPanY).toBe(true);
+    expect(hStd.session.policy.claimPanX).toBeFalsy();
 
     hStd.dispose();
-    hChild.dispose();
     hParent.dispose();
     parent.remove();
     host.remove();
+  });
+
+  it('rafSchedulePlugin skips queued sibling onChange if an earlier sibling cancels or disables it during the same rAF batch', async () => {
+    const { simultaneous } = await import('@gestures/core');
+    const { pinch } = await import('@gestures/recognizers');
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    let rafCb: FrameRequestCallback | null = null;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafCb = cb;
+      return 1;
+    });
+
+    let pinchChanges = 0;
+    let pinchCancels = 0;
+    const handle: ReturnType<typeof attach> = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [rafSchedulePlugin()],
+      gestures: simultaneous(
+        pan({
+          slopPx: 4,
+          onChange: (e) => {
+            if (e.totalX > 20) handle?.session.cancelAll('user-cancel');
+          },
+        }),
+        pinch({
+          slopPx: 4,
+          onChange: () => {
+            pinchChanges++;
+          },
+          onCancel: () => {
+            pinchCancels++;
+          },
+        }),
+      ),
+    });
+
+    try {
+      // 2F down + move past slop (both pan and pinch begin)
+      el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
+      el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 100, clientY: 0, buttons: 1, timeStamp: 12 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 20 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 140, clientY: 0, buttons: 1, timeStamp: 22 }));
+      const changesAfterBegan = pinchChanges;
+
+      // Next 2F move queues both pan and pinch changes into the same rAF batch
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 40, clientY: 0, buttons: 1, timeStamp: 32 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 190, clientY: 0, buttons: 1, timeStamp: 34 }));
+      expect(rafCb).not.toBeNull();
+
+      // Flush rAF: pan's onChange cancels the session, so pinch's stale queued onChange must not fire after onCancel
+      (rafCb as unknown as FrameRequestCallback)(50);
+      expect(pinchCancels).toBe(1);
+      expect(pinchChanges).toBe(changesAfterBegan);
+    } finally {
+      handle.dispose();
+      rafSpy.mockRestore();
+      el.remove();
+    }
   });
 });

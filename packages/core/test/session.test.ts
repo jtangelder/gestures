@@ -1359,7 +1359,7 @@ describe('Algebra & GestureSession', () => {
     expect(bFired).toBe(false);
     s2.dispose();
 
-    // C3a: re-entrant updateOptions inside onCancel must not be overwritten by outer updateOptions
+    // re-entrant updateOptions inside onCancel must not be overwritten by outer updateOptions
     const rC = makeStubRecognizer('rec-c');
     const rB = makeStubRecognizer('rec-b');
     const rA = makeStubRecognizer('rec-a', {
@@ -1375,7 +1375,7 @@ describe('Algebra & GestureSession', () => {
     expect(s3a.getRecognizer(rB.id)).toBeUndefined();
     s3a.dispose();
 
-    // C3b: disabling slot via same-topology updateOptions inside deferred onStart must not commit queued changed
+    // disabling slot via same-topology updateOptions inside deferred onStart must not commit queued changed
     const c3bEvents: string[] = [];
     const rBlocker = makeStubRecognizer('blk', {
       onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'failed' } : { state: 'possible' }),

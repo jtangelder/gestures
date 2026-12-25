@@ -269,14 +269,17 @@ export function replayTrace(
   clock?: ReplayClock,
   options?: ReplayTraceOptions,
 ): void {
+  let maxTimeStamp = -Infinity;
   for (let i = 0; i < frames.length; i++) {
     const frame = frames[i];
     if (!frame) continue;
+    if (frame.timeStamp > maxTimeStamp) maxTimeStamp = frame.timeStamp;
     clock?.set(frame.timeStamp);
     target.dispatch(frame);
   }
   const flushMs = options?.flushMs;
-  if (flushMs !== undefined && Number.isFinite(flushMs) && flushMs > 0) {
-    clock?.advance?.(flushMs);
+  if (clock && flushMs !== undefined && Number.isFinite(flushMs) && flushMs > 0) {
+    if (clock.advance) clock.advance(flushMs);
+    else if (Number.isFinite(maxTimeStamp)) clock.set(maxTimeStamp + flushMs);
   }
 }

@@ -661,5 +661,41 @@ describe('@gestures/devtools', () => {
       el.remove();
     }
   });
+
+  it('auditSurface detects directional touch-action, user-select: contain, and unprefixed user-select: none from raw style attributes even when CSSOM strips or aliases them', () => {
+    const el = document.createElement('div');
+    el.setAttribute('style', 'touch-action: pan-left; user-select: contain; user-select: none');
+    document.body.appendChild(el);
+    // Simulate a real browser whose CSSOM drops pan-left/contain and aliases -webkit-user-select to user-select
+    const getPropSpy = vi.spyOn(el.style, 'getPropertyValue').mockImplementation((prop) => {
+      if (prop === 'user-select' || prop === '-webkit-user-select') return 'none';
+      return '';
+    });
+    try {
+      const codes = auditSurface(el).map((w) => w.code);
+      expect(codes).toContain('TOUCH_ACTION_DIRECTIONAL_TRAP');
+      expect(codes).toContain('USER_SELECT_CONTAIN_UNSHIPPED');
+      expect(codes).toContain('USER_SELECT_MISSING_WEBKIT_PREFIX');
+    } finally {
+      getPropSpy.mockRestore();
+      el.remove();
+    }
+  });
+
+  it('replayTrace honors flushMs via clock.set() when ReplayClock omits optional advance()', () => {
+    const timestamps: number[] = [];
+    const setOnlyClock = {
+      set(nowMs: number) {
+        timestamps.push(nowMs);
+      },
+    };
+    const frames: InputFrame[] = [
+      { kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 100, isTrusted: true },
+      { kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 150, isTrusted: true },
+    ];
+    replayTrace(frames, { dispatch() {} }, setOnlyClock, { flushMs: 250 });
+    expect(timestamps).toEqual([100, 150, 400]);
+  });
 });
+
 
