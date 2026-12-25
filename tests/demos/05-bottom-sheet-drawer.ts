@@ -36,10 +36,41 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let drawerOpen = false;
   let drawerX = DRAWER_CLOSED_X;
   let rtl = false;
+  let listScrollTop = 0;
+  let unbindDismiss: (() => void) | null = null;
+
+  const onListScroll = () => {
+    listScrollTop = list.scrollTop;
+  };
+  list.addEventListener('scroll', onListScroll, { passive: true });
+
+  const syncDismiss = () => {
+    const wantsDismiss = drawerOpen || sheetMotion.state.y < 250;
+    if (wantsDismiss && !unbindDismiss) {
+      unbindDismiss = bindDismiss(window, () => {
+        unbindDismiss?.();
+        unbindDismiss = null;
+        if (drawerOpen) {
+          drawerOpen = false;
+          drawerX = DRAWER_CLOSED_X;
+          log('dismiss -> closed drawer');
+          updateDrawer();
+        } else if (sheetMotion.state.y < 250) {
+          sheetMotion.animateTo({ y: 260 });
+          log('dismiss -> collapsed sheet');
+        }
+        syncDismiss();
+      });
+    } else if (!wantsDismiss && unbindDismiss) {
+      unbindDismiss();
+      unbindDismiss = null;
+    }
+  };
 
   const updateDrawer = () => {
     const sign = rtl ? -1 : 1;
     drawer.style.transform = `translate3d(${(drawerX * sign).toFixed(1)}px, 0, 0)`;
+    syncDismiss();
     report({ drawerOpen, rtl, sheetY: sheetMotion.state.y, sheetPhase: sheetMotion.state.phase });
     setStatus(`drawer=${drawerOpen ? 'open' : 'closed'} · sheetY=${Math.round(sheetMotion.state.y)} · dir=${rtl ? 'rtl' : 'ltr'}`);
   };
@@ -81,12 +112,16 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         log(`drawer -> ${drawerOpen ? 'open' : 'closed'}`);
         updateDrawer();
       },
+      onCancel: () => {
+        drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
+        updateDrawer();
+      },
     }),
   });
 
   // --- Gestures: bottom sheet ---
 
-  // 3-detent bottom sheet with scroll-to-sheet handoff when list.scrollTop === 0
+  // 3-detent bottom sheet with scroll-to-sheet handoff when cached listScrollTop === 0
   const sheetHandle = attachSurface(sheet, {
     // Vertical touch panning stays native-capable so the inner list can scroll on the compositor.
     touchActionMode: 'pan-y',
@@ -98,7 +133,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         // the movement to native list scrolling instead of moving the sheet.
         canConsume: (_dx, dy) => {
           // If sheet is fully open (y === 0) and dragging up (dy < 0) or list is scrolled down, let list scroll
-          if (sheetMotion.state.y <= 1 && (dy < 0 || list.scrollTop > 0)) {
+          if (sheetMotion.state.y <= 1 && (dy < 0 || listScrollTop > 0)) {
             return { consumedX: 0, consumedY: 0 };
           }
           return { consumedX: 0, consumedY: dy };
@@ -106,19 +141,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       }),
       sheetMotion,
     ),
-  });
-
-  // --- Non-gesture dismiss (Escape / CloseWatcher, incl. assistive-tech back gestures) ---
-  const unbindDismiss = bindDismiss(window, () => {
-    if (drawerOpen) {
-      drawerOpen = false;
-      drawerX = DRAWER_CLOSED_X;
-      log('dismiss -> closed drawer');
-      updateDrawer();
-    } else if (sheetMotion.state.y < 250) {
-      sheetMotion.animateTo({ y: 260 });
-      log('dismiss -> collapsed sheet');
-    }
   });
 
   // --- Controls ---
@@ -139,7 +161,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   updateDrawer();
 
   return () => {
-    unbindDismiss();
+    list.removeEventListener('scroll', onListScroll);
+    unbindDismiss?.();
+    unbindDismiss = null;
     stageHandle.dispose();
     sheetHandle.dispose();
     sheetMotion.dispose();

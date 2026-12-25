@@ -176,11 +176,24 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     });
   };
 
-  const finishStroke = () => {
+  const finishStroke = (discard = false) => {
+    if (discard) {
+      if (drawing) {
+        strokes = Math.max(0, strokes - 1);
+      }
+      activeStroke = [];
+      drawing = false;
+      lastPt = null;
+      redraw();
+      sync();
+      return;
+    }
     if (activeStroke.length > 0) {
       history.push(activeStroke);
       undone.length = 0;
       activeStroke = [];
+    } else if (drawing) {
+      strokes = Math.max(0, strokes - 1);
     }
     drawing = false;
     lastPt = null;
@@ -264,6 +277,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       { penOnly, allowMultiTouchDuringCooldown: true, touchDeferralMs: 35 },
     );
 
+  const onPointerLeave = () => {
+    cursor.style.opacity = '0';
+  };
+  wrap.addEventListener('pointerleave', onPointerLeave, { passive: true });
+
   const handle = attachSurface(wrap, {
     // Element-local CSS px (rect cached, no hot-path reflow), i.e. the space toCanvasPt() expects.
     projector: elementProjector(wrap),
@@ -279,10 +297,13 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         if (pt) {
           hoverCount++;
           cursor.style.opacity = '1';
-          cursor.style.left = `${pt.x}px`;
-          cursor.style.top = `${pt.y}px`;
+          cursor.style.transform = `translate3d(${pt.x}px, ${pt.y}px, 0) translate(-50%, -50%)`;
           sync();
         }
+        return;
+      }
+      if (frame.phase === 'cancel') {
+        finishStroke(true);
         return;
       }
       // Exactly one active contact = drawing; a second contact hands over to transform/taps.
@@ -325,8 +346,10 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           }
           sync();
         }
-      } else if (frame.phase === 'up' || frame.phase === 'cancel' || frame.active.length >= 2) {
-        finishStroke();
+      } else if (frame.active.length >= 2) {
+        finishStroke(activeStroke.length < 3);
+      } else if (frame.phase === 'up') {
+        finishStroke(false);
       }
     },
   });
@@ -355,6 +378,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   sync();
 
   return () => {
+    wrap.removeEventListener('pointerleave', onPointerLeave);
     darkMq?.removeEventListener('change', onThemeChange);
     resizeObserver.disconnect();
     inkBridge.dispose();

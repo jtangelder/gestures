@@ -8,7 +8,7 @@
  * - `exclusive(doubleTap, singleTap)` so a double-tap never also fires the single-tap action.
  * - `motion.zoomTo()` for focal double-tap zoom that keeps the tapped point under the finger.
  * - `swipe({ mode: 'fling' })` composed `simultaneous`ly with pan for navigate / dismiss.
- * - A `contentRectProjector` so recognizers receive content-space coordinates.
+ * - An `elementProjector` so recognizers receive element-local coordinates.
  */
 import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
 import { elementProjector } from '@gestures/dom/projectors';

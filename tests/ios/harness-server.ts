@@ -22,10 +22,29 @@ const HARNESS_HTML = `<!doctype html>
 </html>
 `;
 
+const MAX_BODY_BYTES = 1024 * 1024;
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Request body exceeds 1 MiB limit');
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+function isJsonRequest(req: IncomingMessage): boolean {
+  const ct = req.headers['content-type'];
+  if (typeof ct !== 'string') return false;
+  return ct.trim().toLowerCase().startsWith('application/json');
+}
+
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of req) {
-    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
+    total += buf.byteLength;
+    if (total > MAX_BODY_BYTES) throw new PayloadTooLargeError();
+    chunks.push(buf);
   }
   return Buffer.concat(chunks).toString('utf8');
 }
@@ -98,7 +117,14 @@ export class HarnessServer {
     const addr = server.address() as AddressInfo;
     const instance = new HarnessServer(server, host, addr.port, bundleJs);
     server.on('request', (req, res) => {
-      void instance.#handleRequest(req, res);
+      void instance.#handleRequest(req, res).catch((err: unknown) => {
+        if (!res.headersSent) {
+          res.writeHead(err instanceof PayloadTooLargeError ? 413 : 500, { 'content-type': 'text/plain; charset=utf-8' });
+        }
+        if (!res.writableEnded) {
+          res.end(err instanceof PayloadTooLargeError ? 'Payload Too Large' : 'Internal Server Error');
+        }
+      });
     });
     return instance;
   }
@@ -190,8 +216,27 @@ export class HarnessServer {
     }
 
     if (req.method === 'POST' && pathname === '/reply') {
-      const body = await readBody(req);
-      const payload = JSON.parse(body) as { id: number; ok: boolean; value?: unknown; error?: string };
+      if (!isJsonRequest(req)) {
+        res.writeHead(415, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Unsupported Media Type');
+        return;
+      }
+      let payload: { id: number; ok: boolean; value?: unknown; error?: string };
+      try {
+        const body = await readBody(req);
+        const parsed = JSON.parse(body) as Record<string, unknown>;
+        if (!parsed || typeof parsed !== 'object' || typeof parsed['id'] !== 'number' || typeof parsed['ok'] !== 'boolean') {
+          res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('Invalid RPC reply payload');
+          return;
+        }
+        payload = parsed as unknown as typeof payload;
+      } catch (err) {
+        const code = err instanceof PayloadTooLargeError ? 413 : 400;
+        res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end(code === 413 ? 'Payload Too Large' : 'Invalid JSON');
+        return;
+      }
       const pending = this.#pendingRpcs.get(payload.id);
       if (pending) {
         this.#pendingRpcs.delete(payload.id);
@@ -205,12 +250,20 @@ export class HarnessServer {
     }
 
     if (req.method === 'POST' && pathname === '/error') {
-      const body = await readBody(req);
+      if (!isJsonRequest(req)) {
+        res.writeHead(415, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Unsupported Media Type');
+        return;
+      }
       try {
+        const body = await readBody(req);
         const { message } = JSON.parse(body) as { message?: string };
         if (message) this.browserErrors.push(message);
-      } catch {
-        // Ignore malformed error body
+      } catch (err) {
+        const code = err instanceof PayloadTooLargeError ? 413 : 400;
+        res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end(code === 413 ? 'Payload Too Large' : 'Invalid JSON');
+        return;
       }
       res.writeHead(204);
       res.end();
@@ -253,6 +306,7 @@ export class HarnessServer {
     return new Promise<RpcResponseMap[K]>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pendingRpcs.delete(id);
+        this.#commandQueue = this.#commandQueue.filter((entry) => entry.id !== id);
         reject(new Error(`iOS Safari RPC "${op}" timed out after ${timeoutMs}ms`));
       }, timeoutMs);
       this.#pendingRpcs.set(id, {

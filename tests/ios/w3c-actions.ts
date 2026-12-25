@@ -137,13 +137,12 @@ export interface CompileW3cOptions {
   readonly coalesceStaggerMs?: number;
 }
 
-interface FingerTimeline {
+interface SegmentEvent {
   readonly id: number;
-  readonly actions: W3cPointerAction[];
-  timeMs: number;
-  down: boolean;
-  lastX: number;
-  lastY: number;
+  readonly timeMs: number;
+  readonly kind: 'down' | 'move' | 'up';
+  readonly x: number;
+  readonly y: number;
 }
 
 /**
@@ -155,6 +154,9 @@ interface FingerTimeline {
  * 2. Pins stationary hold waypoints before delayed moves so `XCPointerEventPath` doesn't linearly
  *    interpolate across a hold pause.
  * 3. Coalesces tiny initial multi-touch down/up staggers so 2–3 finger taps/pinches engage cleanly.
+ *
+ * Every segment emits lockstep tick-synchronized columns across all participating finger sequences
+ * and supports reusing a lifted finger ID while other fingers remain pressed.
  */
 export function compileToW3cSegments(
   rect: ElementBox,
@@ -173,34 +175,132 @@ export function compileToW3cSegments(
   };
 
   const segments: W3cDispatchSegment[] = [];
-  let fingers = new Map<number, FingerTimeline>();
+  let events: SegmentEvent[] = [];
+  let fingerIds: number[] = [];
+  let fingerDown = new Map<number, boolean>();
+  let fingerLastPos = new Map<number, { readonly x: number; readonly y: number }>();
   let activeCount = 0;
   let segTimeMs = 0;
   let pendingGapMs = 0;
   let firstDownTimeMs: number | null = null;
 
-  const flushSegment = () => {
-    if (fingers.size === 0) return;
-    const maxTime = segTimeMs;
-    const sequences: W3cActionSequence[] = [];
-    for (const f of fingers.values()) {
-      if (f.down) {
-        if (maxTime > f.timeMs) {
-          f.actions.push({ type: 'pause', duration: Math.round(maxTime - f.timeMs) });
-          f.timeMs = maxTime;
-        }
-        f.actions.push({ type: 'pointerUp', button: 0 });
-        f.down = false;
-      }
-      sequences.push({
-        type: 'pointer',
-        id: `finger-${f.id}`,
-        parameters: { pointerType: 'touch' },
-        actions: f.actions,
-      });
+  const ensureFinger = (id: number) => {
+    if (!fingerDown.has(id)) {
+      fingerIds.push(id);
+      fingerDown.set(id, false);
     }
+  };
+
+  const flushSegment = () => {
+    if (fingerIds.length === 0) return;
+
+    // Ensure every still-down finger lifts at the segment end
+    for (const id of fingerIds) {
+      if (fingerDown.get(id)) {
+        const pos = fingerLastPos.get(id) ?? { x: 0, y: 0 };
+        events.push({ id, timeMs: segTimeMs, kind: 'up', x: pos.x, y: pos.y });
+        fingerDown.set(id, false);
+      }
+    }
+
+    const tracks: Array<{ id: number; actions: W3cPointerAction[] }> = fingerIds.map((id) => ({
+      id,
+      actions: [],
+    }));
+
+    const pushPauseTick = (dur: number) => {
+      const rounded = Math.round(dur);
+      if (rounded <= 0) return;
+      for (const track of tracks) {
+        track.actions.push({ type: 'pause', duration: rounded });
+      }
+    };
+
+    const uniqueTimes = Array.from(new Set(events.map((e) => e.timeMs))).sort((a, b) => a - b);
+    let cursorMs = 0;
+
+    for (const t of uniqueTimes) {
+      const atT = events.filter((e) => e.timeMs === t);
+      const downs = atT.filter((e) => e.kind === 'down');
+      const moves = atT.filter((e) => e.kind === 'move');
+      const ups = atT.filter((e) => e.kind === 'up');
+      const gap = Math.max(0, t - cursorMs);
+
+      if (moves.length > 0) {
+        const moveById = new Map<number, SegmentEvent>();
+        for (const m of moves) moveById.set(m.id, m);
+
+        if (gap >= pinPauseMs) {
+          pushPauseTick(gap - minMoveMs);
+          for (const track of tracks) {
+            const m = moveById.get(track.id);
+            track.actions.push(
+              m
+                ? { type: 'pointerMove', duration: minMoveMs, x: m.x, y: m.y, origin: 'viewport' }
+                : { type: 'pause', duration: minMoveMs },
+            );
+          }
+        } else {
+          const moveDur = Math.max(minMoveMs, Math.round(gap));
+          for (const track of tracks) {
+            const m = moveById.get(track.id);
+            track.actions.push(
+              m
+                ? { type: 'pointerMove', duration: moveDur, x: m.x, y: m.y, origin: 'viewport' }
+                : { type: 'pause', duration: moveDur },
+            );
+          }
+        }
+      } else if (gap > 0) {
+        pushPauseTick(gap);
+      }
+
+      if (downs.length > 0) {
+        const downById = new Map<number, SegmentEvent>();
+        for (const d of downs) downById.set(d.id, d);
+        for (const track of tracks) {
+          const d = downById.get(track.id);
+          track.actions.push(
+            d
+              ? { type: 'pointerMove', duration: 0, x: d.x, y: d.y, origin: 'viewport' }
+              : { type: 'pause', duration: 0 },
+          );
+        }
+        for (const track of tracks) {
+          track.actions.push(
+            downById.has(track.id)
+              ? { type: 'pointerDown', button: 0 }
+              : { type: 'pause', duration: 0 },
+          );
+        }
+      }
+
+      if (ups.length > 0) {
+        const upIds = new Set(ups.map((u) => u.id));
+        for (const track of tracks) {
+          track.actions.push(
+            upIds.has(track.id)
+              ? { type: 'pointerUp', button: 0 }
+              : { type: 'pause', duration: 0 },
+          );
+        }
+      }
+
+      cursorMs = t;
+    }
+
+    const sequences: W3cActionSequence[] = tracks.map(({ id, actions: trackActions }) => ({
+      type: 'pointer',
+      id: `finger-${id}`,
+      parameters: { pointerType: 'touch' },
+      actions: trackActions,
+    }));
+
     segments.push({ delayBeforeMs: Math.round(pendingGapMs), sequences });
-    fingers = new Map();
+    events = [];
+    fingerIds = [];
+    fingerDown = new Map();
+    fingerLastPos = new Map();
     activeCount = 0;
     segTimeMs = 0;
     pendingGapMs = 0;
@@ -210,7 +310,7 @@ export function compileToW3cSegments(
   for (const act of actions) {
     if (act.kind === 'wait') {
       const ms = Math.max(0, act.ms);
-      if (fingers.size === 0) {
+      if (fingerIds.length === 0) {
         pendingGapMs += ms;
       } else {
         segTimeMs += ms;
@@ -220,71 +320,45 @@ export function compileToW3cSegments(
 
     if (act.kind === 'down') {
       if (act.pointerType !== 'touch') continue;
-      if (fingers.has(act.id)) continue;
+      if (fingerDown.get(act.id)) continue;
+      ensureFinger(act.id);
       const pt = toNative(act.x, act.y);
       const tStart: number =
         firstDownTimeMs !== null && segTimeMs - firstDownTimeMs <= coalesceMs
           ? firstDownTimeMs
           : segTimeMs;
       if (firstDownTimeMs === null) firstDownTimeMs = tStart;
-
-      const list: W3cPointerAction[] = [];
-      if (tStart > 0) list.push({ type: 'pause', duration: Math.round(tStart) });
-      list.push({ type: 'pointerMove', duration: 0, x: pt.x, y: pt.y, origin: 'viewport' });
-      list.push({ type: 'pointerDown', button: 0 });
-      fingers.set(act.id, {
-        id: act.id,
-        actions: list,
-        timeMs: tStart,
-        down: true,
-        lastX: pt.x,
-        lastY: pt.y,
-      });
+      events.push({ id: act.id, timeMs: tStart, kind: 'down', x: pt.x, y: pt.y });
+      fingerDown.set(act.id, true);
+      fingerLastPos.set(act.id, pt);
       activeCount++;
       continue;
     }
 
     if (act.kind === 'move') {
-      const f = fingers.get(act.id);
-      if (!f || !f.down) continue;
+      if (!fingerDown.get(act.id)) continue;
       const pt = toNative(act.x, act.y);
-      const gap = Math.max(0, segTimeMs - f.timeMs);
-      if (gap >= pinPauseMs) {
-        const holdDur = Math.max(0, gap - minMoveMs);
-        if (holdDur > 0) f.actions.push({ type: 'pause', duration: Math.round(holdDur) });
-        f.actions.push({ type: 'pointerMove', duration: minMoveMs, x: pt.x, y: pt.y, origin: 'viewport' });
-        f.timeMs = segTimeMs;
-      } else {
-        const dur = Math.max(minMoveMs, Math.round(gap));
-        f.actions.push({ type: 'pointerMove', duration: dur, x: pt.x, y: pt.y, origin: 'viewport' });
-        f.timeMs = Math.max(segTimeMs, f.timeMs + dur);
-        if (f.timeMs > segTimeMs) segTimeMs = f.timeMs;
-      }
-      f.lastX = pt.x;
-      f.lastY = pt.y;
+      const hasMoveAtNow = events.some((e) => e.id === act.id && e.kind === 'move' && e.timeMs === segTimeMs);
+      if (hasMoveAtNow) segTimeMs += minMoveMs;
+      events.push({ id: act.id, timeMs: segTimeMs, kind: 'move', x: pt.x, y: pt.y });
+      fingerLastPos.set(act.id, pt);
       continue;
     }
 
     if (act.kind === 'up') {
-      const f = fingers.get(act.id);
-      if (!f || !f.down) continue;
+      if (!fingerDown.get(act.id)) continue;
+      const prevPos = fingerLastPos.get(act.id) ?? { x: 0, y: 0 };
+      let endPos = prevPos;
       if (act.x !== undefined && act.y !== undefined) {
         const pt = toNative(act.x, act.y);
-        if (pt.x !== f.lastX || pt.y !== f.lastY) {
-          const dur = Math.max(minMoveMs, Math.round(Math.max(0, segTimeMs - f.timeMs)));
-          f.actions.push({ type: 'pointerMove', duration: dur, x: pt.x, y: pt.y, origin: 'viewport' });
-          f.timeMs = Math.max(segTimeMs, f.timeMs + dur);
-          f.lastX = pt.x;
-          f.lastY = pt.y;
+        if (pt.x !== prevPos.x || pt.y !== prevPos.y) {
+          events.push({ id: act.id, timeMs: segTimeMs, kind: 'move', x: pt.x, y: pt.y });
+          endPos = pt;
+          fingerLastPos.set(act.id, pt);
         }
       }
-      const gap = Math.max(0, segTimeMs - f.timeMs);
-      if (gap > 0) {
-        f.actions.push({ type: 'pause', duration: Math.round(gap) });
-        f.timeMs = segTimeMs;
-      }
-      f.actions.push({ type: 'pointerUp', button: 0 });
-      f.down = false;
+      events.push({ id: act.id, timeMs: segTimeMs, kind: 'up', x: endPos.x, y: endPos.y });
+      fingerDown.set(act.id, false);
       activeCount--;
       if (activeCount <= 0) {
         flushSegment();

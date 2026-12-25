@@ -6,10 +6,10 @@
  * - `pinch` adjusting the motion's `bounds` live via `updateOptions()` (timeline zoom).
  * - `role="slider"` + the a11y **Sensor** (in `standardSensors()`): arrow keys become
  *   **Semantic Action** nudges that the same `pan` consumes.
- * - **Algebra**: `simultaneous(exclusive(doubleTap, singleTap), hold)` on the video screen.
+ * - **Algebra**: `race(exclusive(doubleTap, singleTap), hold)` on the video screen.
  * - `contentRectProjector` for a letterboxed 16:9 video surface.
  */
-import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
+import { attachSurface, exclusive, race, simultaneous } from '@gestures/dom';
 import { contentRectProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics } from '@gestures/physics/motion';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
@@ -121,9 +121,8 @@ export function mount(root: HTMLElement): DemoCleanup {
     // over the whole element; with a real letterboxed <video>, `contain` would map the visible frame and
     // reject taps in the black gutters (projectPoint returns null there).
     projector: contentRectProjector(screen, { fit: 'fill', intrinsicWidth: VIDEO_W, intrinsicHeight: 360 }),
-    // `simultaneous`: hold is independent of the tap group, so 2× speed kicks in after `delayMs`
-    // without waiting for the taps to resolve.
-    gestures: simultaneous(
+    // `race`: once hold activates for 2× speed, tap/double-tap are cancelled so release never toggles play/pause.
+    gestures: race(
       // Priority order: the single tap waits for the double-tap to fail, so seeking never toggles play.
       exclusive(
         tap({

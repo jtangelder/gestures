@@ -48,27 +48,57 @@ export function mount(root: HTMLElement): DemoCleanup {
   const runDiagnostics = () => {
     // `includeOpenContacts: false` ignores Contacts still down mid-drag, so they aren't reported as leaks.
     anomalies = recorder.analyze({ includeOpenContacts: false });
-    // Static Surface audit: target size, keyboard/ARIA, touch-action and selection pitfalls.
-    warnings = auditSurface(grid);
+    // Static Surface audit across the actual attached interactive surfaces (not the non-surface grid wrapper).
+    warnings = handles.flatMap((h) => auditSurface(h.element));
     sync();
   };
 
   channels.forEach((name, idx) => {
     // --- DOM setup: channel strip ---
     const thumb = el('div', { className: 'fader-thumb', id: `fader-thumb-${idx}` });
-    const track = el('div', { className: 'fader-track', id: `fader-track-${idx}`, tabindex: 0, 'aria-label': `${name} fader` }, thumb);
-    const dial = el('div', { className: 'dial-knob', id: `dial-${idx}`, tabindex: 0, 'aria-label': `${name} pan` }, '50');
+    const track = el(
+      'div',
+      {
+        className: 'fader-track',
+        id: `fader-track-${idx}`,
+        role: 'slider',
+        tabindex: 0,
+        'aria-label': `${name} fader`,
+        'aria-valuemin': '0',
+        'aria-valuemax': '100',
+        'aria-valuenow': '50',
+      },
+      thumb,
+    );
+    const dial = el(
+      'div',
+      {
+        className: 'dial-knob',
+        id: `dial-${idx}`,
+        role: 'slider',
+        tabindex: 0,
+        'aria-label': `${name} pan`,
+        'aria-valuemin': '-50',
+        'aria-valuemax': '50',
+        'aria-valuenow': '0',
+      },
+      '50',
+    );
     const panLabel = el('small', { className: 'dial-pan', id: `dial-pan-${idx}` }, 'pan 0');
     const col = el('div', { className: 'fader-col' }, el('strong', {}, name), panLabel, dial, track);
     grid.append(col);
 
     const paintFader = () => {
+      const pct = Math.round((faders[idx] ?? 0.5) * 100);
       thumb.style.top = `${((1 - (faders[idx] ?? 0.5)) * 100).toFixed(1)}%`;
+      track.setAttribute('aria-valuenow', String(pct));
       // The knob above the fader shows the fader level (%); the dial's pan value lives in the label.
-      dial.textContent = `${Math.round((faders[idx] ?? 0.5) * 100)}`;
+      dial.textContent = `${pct}`;
     };
     const paintDial = () => {
-      panLabel.textContent = `pan ${Math.round(pans[idx] ?? 0)}`;
+      const panVal = Math.round(pans[idx] ?? 0);
+      panLabel.textContent = `pan ${panVal}`;
+      dial.setAttribute('aria-valuenow', String(panVal));
     };
     paintFader();
     paintDial();
@@ -108,6 +138,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     );
 
     // --- Gestures: pan dial (vertical drag on a knob) ---
+    let forceResetDone = false;
     handles.push(
       attachSurface(dial, {
         // attachSurface already includes standardSensors(); this adds the opt-in Safari Force Touch sensor.
@@ -135,9 +166,13 @@ export function mount(root: HTMLElement): DemoCleanup {
             },
           }),
         ),
-        // No recognizer for force, so observe raw frames: stage 2 is a deep "force click" → recenter.
+        // No recognizer for force, so observe raw frames: edge-trigger stage 2 deep "force click" once per press.
         onFrame: (f) => {
-          if (f.kind === 'indirect' && f.modality === 'force' && f.stage === 2) {
+          if (f.kind !== 'indirect' || f.modality !== 'force') return;
+          if (f.phase === 'end' || f.phase === 'cancel' || f.stage < 2) {
+            forceResetDone = false;
+          } else if (f.stage === 2 && !forceResetDone) {
+            forceResetDone = true;
             pans[idx] = 0;
             paintDial();
             log(`force-click reset ${name} dial`);

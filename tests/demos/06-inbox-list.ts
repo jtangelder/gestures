@@ -26,9 +26,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   frame.append(spinner, wrap);
   root.append(frame);
 
-  const handles: GestureHandle[] = [];
-  // motions[0] is the pull-to-refresh motion; row i's motion lives at motions[i + 1].
-  const motions: MotionController[] = [];
+  const rowEntries = new Map<number, { readonly handle: GestureHandle; readonly motion: MotionController }>();
   let openRowIdx: number | null = null;
   let selectMode = false;
   const selected = new Set<number>();
@@ -37,9 +35,27 @@ export function mount(root: HTMLElement): DemoCleanup {
   let refreshes = 0;
   let nextId = 0;
   let refreshing = false;
+  const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
   const PTR_THRESHOLD = 44; // rubber-banded pull distance (px) needed to trigger a refresh
   const PTR_HOLD = 56; // where the list rests while the refresh "request" is in flight
   const REFRESH_MS = 1200; // simulated network latency
+
+  // Cached scroll geometry refreshed only on scroll, mount, row mutation, or resize (zero hot-path layout reads)
+  let wrapScrollTop = 0;
+  let maxScroll = 0;
+  const updateMaxScroll = () => {
+    maxScroll = Math.max(0, wrap.scrollHeight - wrap.clientHeight);
+  };
+  const resizeObserver = new ResizeObserver(updateMaxScroll);
+  resizeObserver.observe(wrap);
+
+  const scheduleTimeout = (fn: () => void, ms: number) => {
+    const id = setTimeout(() => {
+      pendingTimers.delete(id);
+      fn();
+    }, ms);
+    pendingTimers.add(id);
+  };
 
   const sync = () => {
     setStatus(`selected=${selected.size} · archived=${archived.size} · deleted=${deleted.size} · refreshes=${refreshes} · selectMode=${selectMode}`);
@@ -70,7 +86,6 @@ export function mount(root: HTMLElement): DemoCleanup {
       if (!refreshing) setPull(Math.max(0, s.y));
     },
   });
-  motions.push(ptrMotion);
 
   // Hold the list open at PTR_HOLD with a spinner, then "load" a new message and retract.
   // The hold is a plain CSS transition rather than a physics bound: it is app state, not gesture state.
@@ -83,13 +98,13 @@ export function mount(root: HTMLElement): DemoCleanup {
     setPull(PTR_HOLD);
     spinner.dataset['loading'] = 'true';
     sync();
-    setTimeout(() => {
+    scheduleTimeout(() => {
       addRow(nextId++, `New message — pulled in by refresh #${refreshes}`, 'now', true);
       refreshing = false;
       delete spinner.dataset['loading'];
       setPull(0);
       // Drop the transitions once retracted so the next pull tracks the finger 1:1 again.
-      setTimeout(() => {
+      scheduleTimeout(() => {
         list.style.transition = '';
         spinner.style.transition = '';
       }, 300);
@@ -98,7 +113,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   };
 
   // Scrolling strategy (why this is not simply `touch-action: pan-y`):
-  // - Scrolled down (scrollTop > 0): touch-action is `pan-y`, so the browser scrolls natively, with real
+  // - Scrolled down (wrapScrollTop > 0): touch-action is `pan-y`, so the browser scrolls natively, with real
   //   compositor momentum and overscroll behaviour. We stay out of the way.
   // - At the very top: the surface must see the downward drag to pull-to-refresh, but the browser decides
   //   touch ownership at touchstart, so here the surface owns vertical touch (`auto` → `touch-action: pan-x`).
@@ -109,7 +124,8 @@ export function mount(root: HTMLElement): DemoCleanup {
     decay: 'ios',
     rubberBand: false,
     onUpdate: (st) => {
-      wrap.scrollTop = st.y;
+      wrapScrollTop = Math.max(0, Math.min(maxScroll, st.y));
+      wrap.scrollTop = wrapScrollTop;
     },
   });
   let manualScroll = false; // true while a hand-driven (non-native) scroll gesture is in progress
@@ -128,7 +144,7 @@ export function mount(root: HTMLElement): DemoCleanup {
         // Pure decision (no side effects): wheel interception also calls this to decide on passthrough.
         canConsume: (_dx, dy) => {
           if (!refreshing) {
-            if (dy > 0 && wrap.scrollTop <= 0) return { consumedX: 0, consumedY: dy };
+            if (dy > 0 && wrapScrollTop <= 0) return { consumedX: 0, consumedY: dy };
             if (dy < 0 && ptrMotion.state.y > 0) return { consumedX: 0, consumedY: dy };
           }
           return { consumedX: 0, consumedY: 0 };
@@ -142,19 +158,19 @@ export function mount(root: HTMLElement): DemoCleanup {
     );
 
   let touching = false;
-  const releaseScroll = () => {
+  const releaseScroll = (timeStamp: number) => {
     // Hand-driven scroll release: continue with momentum like a native scroller. The pan's own `vy` is
     // 0 here (its `canConsume` consumes nothing), so use the finger velocity measured in `onFrame`.
-    scrollFling.updateOptions({ bounds: { y: [0, wrap.scrollHeight - wrap.clientHeight] } });
-    scrollFling.jumpTo({ y: wrap.scrollTop });
+    scrollFling.updateOptions({ bounds: { y: [0, maxScroll] } });
+    scrollFling.jumpTo({ y: wrapScrollTop });
     // Ignore a stale velocity if the finger rested before lifting.
-    scrollFling.fling({ vy: performance.now() - lastT > 80 ? 0 : -fingerVy });
+    scrollFling.fling({ vy: timeStamp - lastT > 80 ? 0 : -fingerVy });
   };
 
   const wrapHandle = attachSurface(wrap, {
     touchActionMode: 'auto',
     gestures: pullGestures(true),
-    // Raw frames drive the hand-made scroll (touch only at the top; mouse drags always, as there is no native drag-scroll).
+    // Raw frames drive the hand-made scroll (touch only at the top; primary mouse drags always, as there is no native drag-scroll).
     onFrame: (frame) => {
       if (frame.kind !== 'direct') return;
       const c = frame.active[0];
@@ -164,7 +180,10 @@ export function mount(root: HTMLElement): DemoCleanup {
         lastY = c.y;
         lastT = frame.timeStamp;
         fingerVy = 0;
-        manualScroll = c.deviceKind !== 'touch' || wrap.scrollTop <= 0;
+        const primaryAllowed = c.deviceKind !== 'mouse' || c.button === 0;
+        manualScroll = primaryAllowed && (c.deviceKind !== 'touch' || wrapScrollTop <= 0);
+      } else if (frame.active.length > 1) {
+        manualScroll = false;
       } else if (frame.phase === 'move' && frame.active.length === 1 && c && manualScroll) {
         const dy = c.y - lastY;
         const dt = frame.timeStamp - lastT;
@@ -172,24 +191,29 @@ export function mount(root: HTMLElement): DemoCleanup {
         lastY = c.y;
         lastT = frame.timeStamp;
         // Not pulling → this drag scrolls the list.
-        const pulling = !refreshing && ((dy > 0 && wrap.scrollTop <= 0) || ptrMotion.state.y > 0);
-        if (!pulling) wrap.scrollTop -= dy;
+        const pulling = !refreshing && ((dy > 0 && wrapScrollTop <= 0) || ptrMotion.state.y > 0);
+        if (!pulling) {
+          wrapScrollTop = Math.max(0, Math.min(maxScroll, wrapScrollTop - dy));
+          wrap.scrollTop = wrapScrollTop;
+        }
       } else if (frame.active.length === 0 && touching) {
         touching = false;
-        if (manualScroll && ptrMotion.state.y <= 0) releaseScroll();
+        if (frame.phase === 'up' && manualScroll && ptrMotion.state.y <= 0) {
+          releaseScroll(frame.timeStamp);
+        }
         manualScroll = false;
         syncMode();
       }
     },
   });
-  handles.push(wrapHandle);
 
   // Mode follows the scroll position: at the top the surface owns vertical touch (pull + hand-made scroll);
   // scrolled down, the browser does (native `pan-y`, pull recognizer off). Switching only happens between
   // touches, never mid-gesture, and only on the 0 ↔ >0 transition.
   let atTop = true;
   function syncMode() {
-    const wantTop = wrap.scrollTop <= 0;
+    wrapScrollTop = wrap.scrollTop;
+    const wantTop = wrapScrollTop <= 0;
     if (touching || wantTop === atTop) return;
     atTop = wantTop;
     wrapHandle.update({ touchActionMode: wantTop ? 'auto' : 'pan-y', gestures: pullGestures(wantTop) });
@@ -206,6 +230,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     rowWrap.append(actions, row);
     if (prepend) list.prepend(rowWrap);
     else list.append(rowWrap);
+    updateMaxScroll();
 
     let removed = false;
     const removeRow = (action: 'archive' | 'delete') => {
@@ -215,8 +240,10 @@ export function mount(root: HTMLElement): DemoCleanup {
       selected.delete(i);
       if (openRowIdx === i) openRowIdx = null;
       rowWrap.remove();
+      rowEntries.delete(i);
       rowHandle.dispose();
       rowMotion.dispose();
+      updateMaxScroll();
       log(`${action === 'archive' ? 'archived' : 'deleted'} row #${i}`);
       sync();
     };
@@ -249,7 +276,6 @@ export function mount(root: HTMLElement): DemoCleanup {
         }
       },
     });
-    motions.push(rowMotion);
 
     const rowHandle = attachSurface(row, {
       // Rows only claim horizontal touch; `pan-y` keeps native vertical scrolling of the list
@@ -266,7 +292,7 @@ export function mount(root: HTMLElement): DemoCleanup {
             // Imperative sibling close: only one row may be open at a time.
             onStart: () => {
               if (openRowIdx !== null && openRowIdx !== i) {
-                motions[openRowIdx + 1]?.animateTo({ x: 0 });
+                rowEntries.get(openRowIdx)?.motion.animateTo({ x: 0 });
                 openRowIdx = null;
               }
             },
@@ -306,18 +332,26 @@ export function mount(root: HTMLElement): DemoCleanup {
         ),
       ),
     });
-    handles.push(rowHandle);
+    rowEntries.set(i, { handle: rowHandle, motion: rowMotion });
   }
 
-  // Row ids double as indexes into `motions` (offset by 1), so they must be created in id order.
   for (let n = 0; n < 30; n++) addRow(nextId++, `Message #${n + 1} — Quarterly gesture review`, '10:42');
-
+  updateMaxScroll();
   sync();
 
-  // Dispose every Surface handle and MotionController to release listeners, policy, and springs.
+  // Dispose every Surface handle, MotionController, timer, listener, and observer on teardown.
   return () => {
-    for (const h of handles) h.dispose();
-    for (const m of motions) m.dispose();
+    for (const id of pendingTimers) clearTimeout(id);
+    pendingTimers.clear();
+    wrap.removeEventListener('scroll', syncMode);
+    resizeObserver.disconnect();
+    for (const entry of rowEntries.values()) {
+      entry.handle.dispose();
+      entry.motion.dispose();
+    }
+    rowEntries.clear();
+    wrapHandle.dispose();
+    ptrMotion.dispose();
     scrollFling.dispose();
   };
 }

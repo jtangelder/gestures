@@ -32,8 +32,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let ctxMenuCount = 0;
   let hoverMoves = 0;
 
+  const cubeProj = planarHomographyProjector(cube);
+
   const render = () => {
     cube.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${zoom.toFixed(3)}) rotateX(${pitch.toFixed(1)}deg) rotateY(${yaw.toFixed(1)}deg) rotateZ(${roll.toFixed(1)}deg)`;
+    cubeProj.invalidate();
     setStatus(
       `yaw=${Math.round(yaw)}° pitch=${Math.round(pitch)}° roll=${Math.round(roll)}° pan=(${Math.round(tx)},${Math.round(ty)}) zoom=${zoom.toFixed(2)}×`,
     );
@@ -91,9 +94,10 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       pan({
         id: 'truck',
         buttons: [1],
-        // Opt out of indirect input so wheel/lock deltas aren't applied twice (orbit handles them).
+        // Opt out of indirect and semantic input so wheel/lock/arrow deltas only drive orbit.
         acceptWheel: false,
         acceptDelta: false,
+        acceptSemantic: false,
         onChange: (p) => {
           // `buttons` filters mouse buttons only; guard deviceKind so touch uses 2-finger truck instead.
           if (p.deviceKind !== 'mouse') return;
@@ -107,6 +111,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         buttons: [2],
         acceptWheel: false,
         acceptDelta: false,
+        acceptSemantic: false,
         onChange: (p) => {
           if (p.deviceKind !== 'mouse') return;
           roll += p.deltaX * 0.5;
@@ -119,6 +124,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         pointers: 2,
         acceptWheel: false,
         acceptDelta: false,
+        acceptSemantic: false,
         onChange: (p) => {
           tx += p.deltaX;
           ty += p.deltaY;
@@ -158,7 +164,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // Also test planarHomographyProjector on the 3D-tilted cube face.
   // Using `tap` (not `pan`) lets drags starting directly on the cube orbit the camera cleanly while
   // tapping the face still resolves hit coordinates in the tilted face's own plane.
-  const cubeProj = planarHomographyProjector(cube);
   const cubeHandle = attachSurface(cube, {
     projector: cubeProj,
     gestures: tap({

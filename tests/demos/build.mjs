@@ -2,6 +2,7 @@ import console from 'node:console';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
+import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const root = process.cwd();
@@ -281,7 +282,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
   writeFileSync(resolve(outDir, 'index.html'), indexHtml, 'utf8');
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   await buildDemos();
   console.log(`Built ${DEMOS.length} standalone demos into ${defaultOutDir}`);
 }

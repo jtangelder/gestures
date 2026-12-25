@@ -5,12 +5,11 @@
  * - `withPhysics(pan(), motion)` drives a spring-only controller (`decay: false`); `onEnd` retargets
  *   the release with `animateTo()` based on a velocity-projected position.
  * - `swipe({ mode: 'fling' })` runs `simultaneous`ly with pan as a fast-flick commit path.
- * - `rafSchedulePlugin()` coalesces `onChange` into one requestAnimationFrame tick.
  * - WAAPI helpers (`scrubAnimation` / `regrabAnimation` / `releaseAnimation`) tie the next card's
  *   reveal animation to drag progress.
  * - Buttons commit the same decisions, giving non-gesture (a11y) parity.
  */
-import { attachSurface, rafSchedulePlugin, simultaneous, type GestureHandle } from '@gestures/dom';
+import { attachSurface, simultaneous, type GestureHandle } from '@gestures/dom';
 import { regrabAnimation, releaseAnimation, scrubAnimation } from '@gestures/dom/helpers';
 import { createMotion, withPhysics, type MotionController } from '@gestures/physics/motion';
 import { pan, swipe, tap } from '@gestures/recognizers';
@@ -94,6 +93,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
     // --- Motion (physics) ---
     let committed = false;
+    let pendingChoice: 'like' | 'nope' | null = null;
     const motion = createMotion({
       // No inertial glide and no bounds: the card either springs home or flies out via animateTo().
       decay: false,
@@ -110,10 +110,14 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       // Commit only once the fly-out spring has settled off-screen, so the exit animation finishes first.
       onSettle: (s) => {
         if (committed) return;
-        if (Math.abs(s.x) >= COMMIT_DISTANCE_PX) {
+        const choice = pendingChoice ?? (Math.abs(s.x) >= COMMIT_DISTANCE_PX ? (s.x > 0 ? 'like' : 'nope') : null);
+        if (choice) {
           committed = true;
+          pendingChoice = null;
           if (bgAnim) releaseAnimation(bgAnim, 1);
-          commitDecision(s.x > 0 ? 'like' : 'nope');
+          commitDecision(choice);
+        } else if (bgAnim) {
+          releaseAnimation(bgAnim, -1);
         }
       },
     });
@@ -121,15 +125,13 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
     // --- Gestures ---
     activeHandle = attachSurface(card, {
-      // attachSurface already installs standardPlugins(); rafSchedule is the opt-in extra that batches
-      // high-frequency onChange work into one rAF tick (began/ended stay synchronous).
-      plugins: [rafSchedulePlugin()],
       gestures: simultaneous(
         // withPhysics feeds pan deltas into the motion (grab → move → release); pan itself needs no onChange.
         withPhysics(
           pan({
             axis: 'both', // free 2D drag; the card tilts with x
             onStart: () => {
+              pendingChoice = null;
               // Pause the reveal if it was mid-playback so the drag takes over from its current frame.
               if (bgAnim) regrabAnimation(bgAnim);
             },
@@ -139,10 +141,20 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
               // Project the landing point from release velocity (p.vx, px/s) so a short fast throw still commits.
               const projected = motion.state.x + p.vx * VELOCITY_PROJECTION_S;
               if (Math.abs(projected) >= COMMIT_DISTANCE_PX) {
+                pendingChoice = projected > 0 ? 'like' : 'nope';
+                if (bgAnim) releaseAnimation(bgAnim, 1);
                 motion.animateTo({ x: projected > 0 ? FLY_OUT_X : -FLY_OUT_X, y: motion.state.y });
               } else {
+                pendingChoice = null;
+                if (bgAnim) releaseAnimation(bgAnim, -1);
                 motion.animateTo({ x: 0, y: 0 });
               }
+            },
+            onCancel: () => {
+              if (committed) return;
+              pendingChoice = null;
+              if (bgAnim) releaseAnimation(bgAnim, -1);
+              motion.animateTo({ x: 0, y: 0 });
             },
           }),
           motion,
@@ -154,6 +166,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           onRecognize: (p) => {
             if (committed) return;
             if (p.direction === 'right' || p.direction === 'left') {
+              pendingChoice = p.direction === 'right' ? 'like' : 'nope';
+              if (bgAnim) releaseAnimation(bgAnim, 1);
               motion.animateTo({ x: p.direction === 'right' ? FLY_OUT_X : -FLY_OUT_X, y: 0 });
             }
           },

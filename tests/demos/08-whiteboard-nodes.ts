@@ -119,6 +119,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           id: `${note.id}-pan`,
           axis: 'both',
           enabled: movable,
+          acceptWheel: false,
           // Deltas arrive in screen px; divide by camera scale to move in world units.
           onChange: (p) => {
             note.x += p.deltaX / cam.scale;

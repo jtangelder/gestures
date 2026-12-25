@@ -113,6 +113,13 @@ function cdpButtonName(button?: number): CdpMouseButton {
   return 'left';
 }
 
+function cdpDefaultButtons(btn: CdpMouseButton): number {
+  if (btn === 'right') return 2;
+  if (btn === 'middle') return 4;
+  if (btn === 'none') return 0;
+  return 1;
+}
+
 interface ActiveCdpPointer {
   id: number;
   x: number;
@@ -203,7 +210,7 @@ export function compileToCdpSteps(
           steps.push({ type: 'touchStart', points: snapshotTouches() });
         } else if (action.pointerType === 'pen') {
           if (activePen) break;
-          const buttons = action.buttons ?? (btn === 'right' ? 2 : 1);
+          const buttons = action.buttons ?? cdpDefaultButtons(btn);
           activePen = { id: action.id, x: pt.x, y: pt.y, button: btn, buttons };
           steps.push({ type: 'penMove', x: pt.x, y: pt.y, button: 'none', buttons: 0, force: 0 });
           steps.push({
@@ -216,7 +223,7 @@ export function compileToCdpSteps(
           });
         } else {
           if (activeMouse) break;
-          const buttons = action.buttons ?? (btn === 'right' ? 2 : 1);
+          const buttons = action.buttons ?? cdpDefaultButtons(btn);
           activeMouse = { id: action.id, x: pt.x, y: pt.y, button: btn, buttons };
           steps.push({ type: 'mouseMove', x: pt.x, y: pt.y, button: 'none', buttons: 0 });
           steps.push({ type: 'mouseDown', x: pt.x, y: pt.y, button: btn, buttons });

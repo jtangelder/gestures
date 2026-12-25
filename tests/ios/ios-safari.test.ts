@@ -310,38 +310,40 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
       preset: env.supportsPanYPinchZoom ? 'pan' : 'tap',
       opts: env.supportsPanYPinchZoom ? { axis: 'x', preservePinchZoom: true } : {},
     });
-    expect(zoomSetup.touchAction).toContain(env.supportsPanYPinchZoom ? 'pinch-zoom' : 'manipulation');
-    const cx = Math.round(zoomSetup.rect.width / 2);
-    const cy = Math.round(zoomSetup.rect.height / 2);
-    await dispatchTrace(zoomSetup.rect, [
-      { kind: 'down', id: 1, x: cx - 30, y: cy, pointerType: 'touch' },
-      { kind: 'down', id: 2, x: cx + 30, y: cy, pointerType: 'touch' },
-      { kind: 'wait', ms: 30 },
-      { kind: 'move', id: 1, x: cx - 55, y: cy, pointerType: 'touch' },
-      { kind: 'move', id: 2, x: cx + 55, y: cy, pointerType: 'touch' },
-      { kind: 'wait', ms: 35 },
-      { kind: 'move', id: 1, x: cx - 80, y: cy, pointerType: 'touch' },
-      { kind: 'move', id: 2, x: cx + 80, y: cy, pointerType: 'touch' },
-      { kind: 'wait', ms: 35 },
-      { kind: 'move', id: 1, x: cx - 105, y: cy, pointerType: 'touch' },
-      { kind: 'move', id: 2, x: cx + 105, y: cy, pointerType: 'touch' },
-      { kind: 'wait', ms: 35 },
-      { kind: 'move', id: 1, x: cx - 125, y: cy, pointerType: 'touch' },
-      { kind: 'move', id: 2, x: cx + 125, y: cy, pointerType: 'touch' },
-      { kind: 'wait', ms: 50 },
-      { kind: 'up', id: 1, pointerType: 'touch' },
-      { kind: 'up', id: 2, pointerType: 'touch' },
-    ], { settleMs: 300 });
-    const res = await harness.call('collect', { waitQuiescentMs: 400 });
-    expect(res.violations).toEqual([]);
-    expect(res.viewportScale).toBeGreaterThan(1.05);
-
-    // On iOS Mobile Safari, dynamically restoring `maximum-scale=1` via JS does not reset `UIScrollView.zoomScale`
-    // once pinch-zoomed (`visualViewport.scale > 1`), leaving subsequent tests zoomed in (shifting stage coordinates
-    // off-screen). Reloading in the same tab resets `UIScrollView.zoomScale` cleanly back to `1.0`.
-    await harness.call('reloadPage', {});
-    harness.prepareReconnect();
-    await harness.waitForClient(30_000);
+    try {
+      expect(zoomSetup.touchAction).toContain(env.supportsPanYPinchZoom ? 'pinch-zoom' : 'manipulation');
+      const cx = Math.round(zoomSetup.rect.width / 2);
+      const cy = Math.round(zoomSetup.rect.height / 2);
+      await dispatchTrace(zoomSetup.rect, [
+        { kind: 'down', id: 1, x: cx - 30, y: cy, pointerType: 'touch' },
+        { kind: 'down', id: 2, x: cx + 30, y: cy, pointerType: 'touch' },
+        { kind: 'wait', ms: 30 },
+        { kind: 'move', id: 1, x: cx - 55, y: cy, pointerType: 'touch' },
+        { kind: 'move', id: 2, x: cx + 55, y: cy, pointerType: 'touch' },
+        { kind: 'wait', ms: 35 },
+        { kind: 'move', id: 1, x: cx - 80, y: cy, pointerType: 'touch' },
+        { kind: 'move', id: 2, x: cx + 80, y: cy, pointerType: 'touch' },
+        { kind: 'wait', ms: 35 },
+        { kind: 'move', id: 1, x: cx - 105, y: cy, pointerType: 'touch' },
+        { kind: 'move', id: 2, x: cx + 105, y: cy, pointerType: 'touch' },
+        { kind: 'wait', ms: 35 },
+        { kind: 'move', id: 1, x: cx - 125, y: cy, pointerType: 'touch' },
+        { kind: 'move', id: 2, x: cx + 125, y: cy, pointerType: 'touch' },
+        { kind: 'wait', ms: 50 },
+        { kind: 'up', id: 1, pointerType: 'touch' },
+        { kind: 'up', id: 2, pointerType: 'touch' },
+      ], { settleMs: 300 });
+      const res = await harness.call('collect', { waitQuiescentMs: 400 });
+      expect(res.violations).toEqual([]);
+      expect(res.viewportScale).toBeGreaterThan(1.05);
+    } finally {
+      // On iOS Mobile Safari, dynamically restoring `maximum-scale=1` via JS does not reset `UIScrollView.zoomScale`
+      // once pinch-zoomed (`visualViewport.scale > 1`), leaving subsequent tests zoomed in (shifting stage coordinates
+      // off-screen). Reloading in the same tab resets `UIScrollView.zoomScale` cleanly back to `1.0`.
+      await harness.call('reloadPage', {});
+      harness.prepareReconnect();
+      await harness.waitForClient(30_000);
+    }
   }, 180_000);
 
   it('fuzzes randomized real iOS Safari touch intents and chaotic multi-touch traces with sentinel recovery', async () => {

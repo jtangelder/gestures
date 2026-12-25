@@ -400,15 +400,6 @@ const handlers: { [K in RpcOp]: (params: RpcRequestMap[K]) => Promise<RpcRespons
     };
   },
 
-  disposeStage() {
-    const target = activeTarget;
-    activeHandle?.dispose();
-    activeHandle = null;
-    const touchAction = target ? getComputedStyle(target).touchAction : '';
-    tearDownStage();
-    return { touchAction };
-  },
-
   reloadPage() {
     tearDownStage();
     // Defer actual navigation until `pollLoop()` finishes POSTing `/reply`, then halt polling on the old page so it

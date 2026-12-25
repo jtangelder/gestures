@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
+import { compileToCdpSteps } from '../harness/trace-ir.js';
 import { HarnessServer } from '../ios/harness-server.js';
 import {
   clampToSafeTouchRegion,
@@ -244,5 +245,137 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     } finally {
       await srv.close();
     }
+  });
+
+  it('maps CDP default buttons bitmasks accurately for mouse and pen middle/none buttons', () => {
+    const rect = { left: 0, top: 0, width: 200, height: 200 };
+    const mouseMid = compileToCdpSteps(rect, [
+      { kind: 'down', id: 1, x: 50, y: 50, pointerType: 'mouse', button: 1 },
+      { kind: 'up', id: 1, x: 50, y: 50, pointerType: 'mouse', button: 1 },
+    ]);
+    expect(mouseMid.find((s) => s.type === 'mouseDown')).toMatchObject({ button: 'middle', buttons: 4 });
+
+    const mouseNone = compileToCdpSteps(rect, [
+      { kind: 'down', id: 1, x: 50, y: 50, pointerType: 'mouse', button: -1 },
+      { kind: 'up', id: 1, x: 50, y: 50, pointerType: 'mouse', button: -1 },
+    ]);
+    expect(mouseNone.find((s) => s.type === 'mouseDown')).toMatchObject({ button: 'none', buttons: 0 });
+
+    const penMid = compileToCdpSteps(rect, [
+      { kind: 'down', id: 2, x: 60, y: 60, pointerType: 'pen', button: 1 },
+      { kind: 'up', id: 2, x: 60, y: 60, pointerType: 'pen', button: 1 },
+    ]);
+    expect(penMid.find((s) => s.type === 'penDown')).toMatchObject({ button: 'middle', buttons: 4 });
+
+    const penNone = compileToCdpSteps(rect, [
+      { kind: 'down', id: 2, x: 60, y: 60, pointerType: 'pen', button: -1 },
+      { kind: 'up', id: 2, x: 60, y: 60, pointerType: 'pen', button: -1 },
+    ]);
+    expect(penNone.find((s) => s.type === 'penDown')).toMatchObject({ button: 'none', buttons: 0 });
+  });
+
+  it('rejects non-JSON (415), malformed JSON (400), oversized bodies (413), and prunes timed-out RPCs from queue', async () => {
+    const srv = await HarnessServer.start('127.0.0.1', 0);
+    try {
+      const nonJsonReply = await fetch(`${srv.url}reply`, {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: '{}',
+      });
+      expect(nonJsonReply.status).toBe(415);
+
+      const badJsonReply = await fetch(`${srv.url}reply`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{not-json',
+      });
+      expect(badJsonReply.status).toBe(400);
+
+      const badShapeReply = await fetch(`${srv.url}reply`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'oops', ok: true }),
+      });
+      expect(badShapeReply.status).toBe(400);
+
+      const tooBigError = await fetch(`${srv.url}error`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'x'.repeat(1024 * 1024 + 64) }),
+      });
+      expect(tooBigError.status).toBe(413);
+
+      const nonJsonError = await fetch(`${srv.url}error`, {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: 'hi',
+      });
+      expect(nonJsonError.status).toBe(415);
+
+      const badJsonError = await fetch(`${srv.url}error`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{bad',
+      });
+      expect(badJsonError.status).toBe(400);
+
+      // Timed-out command must be pruned from #commandQueue so the next poll does not see it
+      await expect(srv.call('ping', {}, 25)).rejects.toThrow(/timed out/i);
+      const nextCall = srv.call('reloadPage', {}, 5_000);
+      const pollRes = await fetch(`${srv.url}next`);
+      const env = (await pollRes.json()) as { id: number; op: string };
+      expect(env.op).toBe('reloadPage');
+      await fetch(`${srv.url}reply`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: env.id, ok: true, value: { ok: true } }),
+      });
+      expect(await nextCall).toEqual({ ok: true });
+    } finally {
+      await srv.close();
+    }
+  });
+
+  it('emits lockstep tick columns for late-joining fingers and allows finger-ID reuse within a segment', () => {
+    const rect = { left: 0, top: 0, width: 300, height: 300 };
+    const tf = computeViewportTransform(
+      { screenX: 100, screenY: 100, clientX: 100, clientY: 100 },
+      { screenX: 200, screenY: 200, clientX: 200, clientY: 200 },
+    );
+
+    const stepDuration = (a: { type: string; duration?: number }): number =>
+      a.type === 'pause' || a.type === 'pointerMove' ? (a.duration ?? 0) : 0;
+
+    // Late-joining finger 2 (60ms after finger 1) + finger 2 lifts & re-presses while finger 1 stays down
+    const segments = compileToW3cSegments(rect, tf, [
+      { kind: 'down', id: 1, x: 100, y: 100, pointerType: 'touch' },
+      { kind: 'wait', ms: 60 },
+      { kind: 'down', id: 2, x: 200, y: 100, pointerType: 'touch' },
+      { kind: 'wait', ms: 40 },
+      { kind: 'move', id: 1, x: 110, y: 120, pointerType: 'touch' },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+      { kind: 'wait', ms: 50 },
+      { kind: 'down', id: 2, x: 210, y: 150, pointerType: 'touch' },
+      { kind: 'wait', ms: 30 },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+    ]);
+
+    expect(segments).toHaveLength(1);
+    const seqs = segments[0]?.sequences ?? [];
+    expect(seqs).toHaveLength(2);
+
+    const actions0 = seqs[0]?.actions ?? [];
+    const actions1 = seqs[1]?.actions ?? [];
+    expect(actions0.length).toBe(actions1.length);
+
+    // Every tick column has identical duration across all fingers
+    expect(actions0.map(stepDuration)).toEqual(actions1.map(stepDuration));
+
+    // Finger 2 has two pointerDown/pointerUp cycles while finger 1 stays down for one cycle
+    expect(actions0.filter((a) => a.type === 'pointerDown')).toHaveLength(1);
+    expect(actions0.filter((a) => a.type === 'pointerUp')).toHaveLength(1);
+    expect(actions1.filter((a) => a.type === 'pointerDown')).toHaveLength(2);
+    expect(actions1.filter((a) => a.type === 'pointerUp')).toHaveLength(2);
   });
 });
