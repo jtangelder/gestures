@@ -221,7 +221,7 @@ function applyAncestorPerspective(
 
 /**
  * Anchors the transformed local box's screen-space bounding box to `getBoundingClientRect()` (zero zoom double-scaling).
- * Under 3D perspective (`m14 != 0` or `m24 != 0`), a post-projection screen translation `(dx, dy)` MUST pre-multiply
+ * Under 3D perspective (`m14 != 0` or `m24 != 0`), a post-projection screen translation `(dx, dy)` must pre-multiply
  * `T(dx, dy, 0) * acc` so `(x/w + dx, y/w + dy) = ((x + dx*w)/w, (y + dy*w)/w)` — shifting only `m41`/`m42`
  * divides `(dx, dy)` by perspective depth `w(u, v)` and warps off-origin points by 100+ px.
  */

@@ -62,9 +62,7 @@ import {
 } from './generators.js';
 import { GestureOracle } from './oracle.js';
 
-// ---------------------------------------------------------------------------
 // Helpers: Arbitrary AST shape builder + normalized plan comparator
-// ---------------------------------------------------------------------------
 
 type TreeShape =
   | { readonly kind: 'leaf'; readonly tag: number }
@@ -190,9 +188,7 @@ function exitLeaves(shape: TreeShape): number[] {
   return shape.children.flatMap(exitLeaves);
 }
 
-// ---------------------------------------------------------------------------
 // Helpers: Programmable Scripted State-Machine Recognizer for Runtime Fuzzing
-// ---------------------------------------------------------------------------
 
 interface LeafScript {
   readonly mode: 'continuous' | 'discrete';
@@ -611,14 +607,14 @@ function assertScriptedCompositionInvariants(plan: CompiledGesturePlan, events: 
     if (idx === undefined) continue;
     const isCont = ev.kind === 'mock-continuous';
 
-    // 1. Sequence causal ordering: if idx has sequencePredecessors, at least one direct predecessor MUST have already won!
+    // 1. Sequence causal ordering: if idx has sequencePredecessors, at least one direct predecessor must have already won
     if ((ev.state === 'began' || (!isCont && ev.state === 'ended')) && (plan.sequencePredecessors[idx]?.size ?? 0) > 0) {
       const preds = plan.sequencePredecessors[idx] as ReadonlySet<number>;
       const predWon = [...preds].some((p) => wonInStroke.has(p));
       expect(predWon, `${ev.recognizerId}:${ev.state} fired before any sequence predecessor won`).toBe(true);
     }
 
-    // 2. Exclusive strict priority: no lower-priority leaf may ever begin/end if a blocker already won!
+    // 2. Exclusive strict priority: no lower-priority leaf may ever begin/end if a blocker already won
     if (ev.state === 'began' || (!isCont && ev.state === 'ended')) {
       for (const blocker of plan.blockedBy[idx] ?? []) {
         expect(
@@ -628,7 +624,7 @@ function assertScriptedCompositionInvariants(plan: CompiledGesturePlan, events: 
       }
     }
 
-    // 3. Pairwise mutual exclusion: no non-simultaneous, non-ancestor peers may be live concurrently!
+    // 3. Pairwise mutual exclusion: no non-simultaneous, non-ancestor peers may be live concurrently
     if (ev.state === 'began') {
       expect(activeLive.has(idx), `duplicate began for ${ev.recognizerId}`).toBe(false);
       for (const peer of activeLive) {
@@ -644,7 +640,7 @@ function assertScriptedCompositionInvariants(plan: CompiledGesturePlan, events: 
       wonInStroke.add(idx);
       const p = ev.payload as MockPayload;
       deltaAcc.set(idx, { dx: p.deltaX, dy: p.deltaY, scale: p.deltaScale, rot: p.deltaRotationRad });
-      // INV-8 on began (CRITICAL: catches lost deltas during exclusive deferral!)
+      // INV-8 on began (catches lost deltas during exclusive deferral)
       expect(p.deltaX, `${ev.recognizerId}:began lost deltaX during deferral`).toBeCloseTo(p.totalX, 5);
       expect(p.deltaY, `${ev.recognizerId}:began lost deltaY during deferral`).toBeCloseTo(p.totalY, 5);
       expect(p.deltaScale, `${ev.recognizerId}:began lost deltaScale during deferral`).toBeCloseTo(p.scale, 5);
@@ -721,9 +717,7 @@ function createTestTicker(): { readonly ticker: MotionTicker; drain(): void } {
   };
 }
 
-// ===========================================================================
 // SUITE 1: COMPILER ALGEBRAIC LAWS (compileGestureTree)
-// ===========================================================================
 
 describe('Gesture Composition Algebra Fuzzing', () => {
   it('enforces compiler algebraic laws: unary identity, array===race, associativity for ALL 4 combinators, graph invariants, and cycle/duplicate rejection', () => {
@@ -765,7 +759,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       fuzzOptions(120, { seedOffset: 40 }),
     );
 
-    // 2. Associativity for ALL 4 combinators (race, simultaneous, exclusive, sequence) across random nested subtrees A, B, C!
+    // 2. Associativity for all 4 combinators (race, simultaneous, exclusive, sequence) across random nested subtrees A, B, C
     fc.assert(
       fc.property(
         fc.constantFrom<CombinatorKind>(...COMBINATORS),
@@ -803,7 +797,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       fuzzOptions(120, { seedOffset: 41 }),
     );
 
-    // 3. Exact sequence(X, Y) entry/exit wiring: entry(Y) depends ONLY on exit(X), never earlier stages of X!
+    // 3. Exact sequence(X, Y) entry/exit wiring: entry(Y) depends ONLY on exit(X), never earlier stages of X
     fc.assert(
       fc.property(arbTreeShape(2), arbTreeShape(2), (x, y) => {
         const offset = (s: TreeShape, base: number): TreeShape =>
@@ -847,9 +841,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
     );
   });
 
-  // =========================================================================
   // SUITE 2: ABSTRACT STATE-MACHINE RUNTIME ALGEBRA FUZZER
-  // =========================================================================
 
   it('fuzzes runtime combinator associativity, simultaneous independence/commutativity, exclusive delta conservation, and 3-step sequence causality', () => {
     const runTree = (tree: GestureNode, pointers: 1 | 2, moves: number) => {
@@ -871,7 +863,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       }
     };
 
-    // 1. Runtime Associativity for ALL 4 combinators on scripted 3-leaf trees
+    // 1. Runtime Associativity for all 4 combinators on scripted 3-leaf trees
     fc.assert(
       fc.property(
         fc.constantFrom<CombinatorKind>(...COMBINATORS),
@@ -932,7 +924,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       fuzzOptions(100, { seedOffset: 45 }),
     );
 
-    // 3. exclusive(A, B) with continuous deferred B MUST preserve exact INV-8 delta sums across arbitrary deferral windows!
+    // 3. exclusive(A, B) with continuous deferred B must preserve exact INV-8 delta sums across arbitrary deferral windows
     fc.assert(
       fc.property(
         fc.integer({ min: 2, max: 5 }),
@@ -971,7 +963,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       fuzzOptions(100, { seedOffset: 46 }),
     );
 
-    // 4. 3-step continuous sequence(A, B, C) & sequence(sequence(A, B), C): C beginning MUST NEVER cancel live ancestor A or B!
+    // 4. 3-step continuous sequence(A, B, C) & sequence(sequence(A, B), C): C beginning must never cancel live ancestor A or B
     fc.assert(
       fc.property(
         fc.constantFrom<'flat' | 'left' | 'right'>('flat', 'left', 'right'),
@@ -997,7 +989,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
           expect(idx('S1', 'began')).toBeGreaterThanOrEqual(0);
           expect(idx('S2', 'began')).toBeGreaterThan(idx('S1', 'began'));
           expect(idx('S3', 'began')).toBeGreaterThan(idx('S2', 'began'));
-          // NONE of S1, S2, S3 may be cancelled by its own successor!
+          // NONE of S1, S2, S3 may be cancelled by its own successor
           expect(evs.filter((e) => e.state === 'cancelled')).toEqual([]);
           expect(idx('S1', 'ended')).toBeGreaterThan(idx('S3', 'began'));
           expect(idx('S2', 'ended')).toBeGreaterThan(idx('S3', 'began'));
@@ -1043,14 +1035,12 @@ describe('Gesture Composition Algebra Fuzzing', () => {
     );
   });
 
-  // =========================================================================
   // SUITE 3: WRAPPERS (withPhysics, withPalmGuard), REAL RECOGNIZERS & HOT-SWAP
-  // =========================================================================
 
   it('guarantees withPhysics() respects exclusive/race/sequence arbitration with zero phantom motion and exact INV-8 delta conservation', () => {
     // 1. withPhysics(exclusive(edge, pan), motion) AND exclusive(edge, withPhysics(pan, motion)):
-    //    - When edge wins from left edge: pan is deferred & cancelled -> ZERO phantom motion / ZERO double movement!
-    //    - When edge fails from center: pan wins -> motion.state.x matches exact pan totalX!
+    //    - When edge wins from left edge: pan is deferred & cancelled -> zero phantom motion / zero double movement
+    //    - When edge fails from center: pan wins -> motion.state.x matches exact pan totalX
     fc.assert(
       fc.property(
         fc.boolean(),
@@ -1114,10 +1104,10 @@ describe('Gesture Composition Algebra Fuzzing', () => {
               expect(edgeEnded).toBe(1);
               expect(panEnded).toBe(0);
               if (wrapWholeTree) {
-                // Edge won -> motion moved by edgeTotalX ONLY (zero double-move from deferred pan!)
+                // Edge won -> motion moved by edgeTotalX ONLY (zero double-move from deferred pan)
                 expect(motion.state.x).toBeCloseTo(edgeTotalX, 2);
               } else {
-                // Only pan was wrapped with physics, and pan LOST -> ZERO phantom motion!
+                // Only pan was wrapped with physics, and pan LOST -> zero phantom motion
                 expect(motion.state.x).toBe(0);
                 expect(motion.state.phase).toBe('idle');
               }
@@ -1136,7 +1126,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
     );
 
     // 2. withPhysics(exclusive(hold, pan)) when drag starts immediately past hold slop:
-    //    hold fails while pan was deferred -> pan flushes with exact full delta (zero dropped slop/deferral pixels!)
+    //    hold fails while pan was deferred -> pan flushes with exact full delta (zero dropped slop/deferral pixels)
     fc.assert(
       fc.property(fc.integer({ min: 50, max: 120 }), (dragPx) => {
         const clock = createManualClock(0);
@@ -1164,7 +1154,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
         try {
           const actions: TraceAction[] = [{ kind: 'down', id: 1, x: 60, y: 160, pointerType: 'touch' }];
           // Step in small 8px increments so pan begins at step 1 (8px > 6px) while hold is STILL possible (< 20px),
-          // pan emits changed at step 2 (16px < 20px), then hold fails at step 3 (24px > 20px)!
+          // pan emits changed at step 2 (16px < 20px), then hold fails at step 3 (24px > 20px)
           const steps = Math.max(5, Math.ceil(dragPx / 8));
           for (let i = 1; i <= steps; i++) {
             actions.push({ kind: 'wait', ms: 16 });
@@ -1320,9 +1310,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
     );
   });
 
-  // =========================================================================
   // SUITE 4: CROSS-TREE DOCUMENT COORDINATOR ARBITRATION FUZZER
-  // =========================================================================
 
   it('fuzzes cross-tree DocumentCoordinator ownership, barriers, 1F->2F escalation, boundary yield, and mid-gesture dispose', () => {
     type CoordAction =
@@ -1452,7 +1440,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
           }
         }
 
-        // Cleanup all remaining surfaces -> activeEpochCount MUST drop strictly to 0 (zero leaked epochs!)
+        // Cleanup all remaining surfaces -> activeEpochCount must drop strictly to 0 (zero leaked epochs)
         for (let s = 0; s < 4; s++) {
           if (!disposed.has(s)) unsubs[s]?.();
         }

@@ -113,7 +113,7 @@ export function docNow(doc: Document | null | undefined): number {
   return (doc?.defaultView?.performance ?? performance)?.now() ?? 0;
 }
 
-/** Binds cross-realm blur, pagehide, and visibilitychange (hidden) listeners cleanly under one AbortSignal. */
+/** Binds cross-realm blur, pagehide, and visibilitychange (hidden) listeners under one AbortSignal. */
 export function bindPageVisibilityCancel(doc: Document, onCancel: (ev: Event) => void, signal: AbortSignal): void {
   const opts: AddEventListenerOptions = { passive: true, signal };
   const win = doc.defaultView;

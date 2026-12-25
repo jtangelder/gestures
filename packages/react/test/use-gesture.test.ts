@@ -61,7 +61,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(lastState?.memo).toBe('started-memo');
     expect(lastState?.offset[0]).toBeCloseTo(30, 0);
 
-    // Re-render with updated args — must NOT reset accumulated offset
+    // Re-render with updated args — must not reset accumulated offset
     tree.rerender(createElement(Draggable, { itemId: 'card-2' }));
 
     // Second drag: +40px right -> accumulated offset clamps to bounds.right = 50
@@ -341,7 +341,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     tree.unmount();
   });
 
-  it('useGesture keeps drag and pinch simultaneous after mount effect (C1)', () => {
+  it('useGesture keeps drag and pinch simultaneous after mount effect', () => {
     const events: string[] = [];
 
     function Canvas() {
@@ -377,7 +377,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     tree.unmount();
   });
 
-  it('useWheel and useMove survive React setState re-renders without cancelling active gestures (C2, R2)', () => {
+  it('useWheel and useMove survive React setState re-renders without cancelling active gestures', () => {
     vi.useFakeTimers();
     const wheelStates: WheelState[] = [];
     const moveStates: MoveState[] = [];
@@ -406,7 +406,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     act(() => {
       el.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 30, timeStamp: 1016 }));
     });
-    // Second wheel event must continue the same gesture (total movement 50, first: false, not restarted!)
+    // Second wheel event must continue the same gesture (total movement 50, first: false, not restarted)
     expect(wheelStates.length).toBeGreaterThanOrEqual(2);
     expect(wheelStates[0]?.first).toBe(true);
     expect(wheelStates[1]?.first).toBe(false);
@@ -440,7 +440,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     tree.unmount();
   });
 
-  it('useGesture disposes old bindings on target toggle, preserves keyed list offsets on reorder, reconciles dynamic handlers, and emits cancel from onDragStart (C3, R2)', () => {
+  it('useGesture disposes old bindings on target toggle, preserves keyed list offsets on reorder, reconciles dynamic handlers, and emits cancel from onDragStart', () => {
     // 1. Target toggle disposes inactive mode bindings (no listener leak)
     const calls: string[] = [];
     const extEl = document.createElement('div');
@@ -459,7 +459,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     const toggleTree = mountReact(createElement(ToggleTarget, { useExternal: false }));
     const refEl = toggleTree.container.querySelector('[data-testid="ref-el"]') as HTMLDivElement;
 
-    // Switch to external target -> refEl binding must be disposed!
+    // Switch to external target -> refEl binding must be disposed
     toggleTree.rerender(createElement(ToggleTarget, { useExternal: true }));
     calls.length = 0;
     refEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
@@ -467,7 +467,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     refEl.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 30 }));
     expect(calls).toEqual([]);
 
-    // Switch back to ref mode -> extEl binding must be disposed!
+    // Switch back to ref mode -> extEl binding must be disposed
     toggleTree.rerender(createElement(ToggleTarget, { useExternal: false }));
     calls.length = 0;
     extEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 50 }));
@@ -501,7 +501,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     const firstOffset = offsets.get('b') ?? 0;
     expect(firstOffset).toBeGreaterThan(35);
 
-    // Remove 'a' -> 'b' shifts to index 0, must keep accumulated offset!
+    // Remove 'a' -> 'b' shifts to index 0, must keep accumulated offset
     listTree.rerender(createElement(KeyedList, { items: ['b'] }));
     elB.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 100 }));
     elB.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 110 }));
@@ -575,7 +575,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(() => cyclicTree.rerender(createElement(DragBox, { dragCfg: cyclicB }))).not.toThrow();
     cyclicTree.unmount();
 
-    // 2. Structurally equal plain nested config + same DOM element reference must NOT trigger surface rebuild
+    // 2. Structurally equal plain nested config + same DOM element reference must not trigger surface rebuild
     const boxA = document.createElement('div');
     const boxB = document.createElement('div');
     buildReads = 0;
@@ -586,14 +586,14 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     tree.rerender(createElement(DragBox, { dragCfg: makeDragCfg(boxA) }));
     expect(buildReads).toBe(afterMountReads);
 
-    // 3. Switching to a distinct DOM element (0 own enumerable keys) must NOT be treated as equal -> triggers rebuild
+    // 3. Switching to a distinct DOM element (0 own enumerable keys) must not be treated as equal -> triggers rebuild
     tree.rerender(createElement(DragBox, { dragCfg: makeDragCfg(boxB) }));
     expect(buildReads).toBeGreaterThan(afterMountReads);
 
     tree.unmount();
   });
 
-  it('disposes ElementGestureBinding via microtask when a child unmounts without re-rendering the parent hook (R8)', async () => {
+  it('disposes ElementGestureBinding via microtask when a child unmounts without re-rendering the parent hook', async () => {
     let toggleChild!: (open: boolean) => void;
     let dragEvents = 0;
 
@@ -628,7 +628,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     tree.unmount();
   });
 
-  it('advances offset incrementally on WCAG 2.2 semantic keyboard nudge/zoom without warping or sticking active (R9)', () => {
+  it('advances offset incrementally on WCAG 2.2 semantic keyboard nudge/zoom without warping or sticking active', () => {
     const dragStates: DragState[] = [];
     const pinchStates: PinchState[] = [];
 
@@ -675,7 +675,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     tree.unmount();
   });
 
-  it('reports canceled: true on wheel window blur (R11), resets touchActionMode on clear (R12), and ignores inline from() in surfaceConfigEqual', () => {
+  it('reports canceled: true on wheel window blur, resets touchActionMode on clear, and ignores inline from() in surfaceConfigEqual', () => {
     const wheelStates: WheelState[] = [];
     let slopReads = 0;
 
@@ -707,7 +707,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     const el = tree.container.querySelector('[data-testid="wheel-box"]') as HTMLElement;
     expect(el.style.getPropertyValue('touch-action')).toBe(''); // touchActionMode: 'manual' leaves inline touch-action untouched
 
-    // Inline from() function identity change alone must NOT rebuild gesture tree
+    // Inline from() function identity change alone must not rebuild gesture tree
     const readsAfterMount = slopReads;
     tree.rerender(createElement(Box, { mode: 'manual', tick: 2 }));
     expect(slopReads).toBe(readsAfterMount);
@@ -746,7 +746,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(strictArgs[0]).toEqual(['card-42']);
     strictTree.unmount();
 
-    // 2. Parent re-render must NOT wipe args of a live memoized bind() slot
+    // 2. Parent re-render must not wipe args of a live memoized bind() slot
     const memoArgs: (readonly unknown[])[] = [];
     function MemoHost({ tick }: { readonly tick: number }) {
       const bind = useDrag((s) => {
@@ -765,7 +765,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(memoArgs[0]).toEqual(['card-99']);
     memoTree.unmount();
 
-    // 3. useWheel({ idleMs }) forwards idleTimeoutMs on mount AND dynamically on rerender (React R2)
+    // 3. useWheel({ idleMs }) forwards idleTimeoutMs on mount and dynamically on rerender
     const wheelEvents: WheelState[] = [];
     function WheelIdleBox({ idleMs }: { readonly idleMs: number }) {
       const bind = useWheel(
@@ -793,7 +793,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     wheelTree.unmount();
   });
 
-  it('handles multi-slot memoized bind & remounting child (React R1), acceptMomentum:false cancel (React R3), simultaneous hover+drag (Cross-Pkg C1), drag+wheel isolation (Cross-Pkg R4), and mid-drag semantic nudge (Cross-Pkg R5)', async () => {
+  it('handles multi-slot memoized bind & remounting child, acceptMomentum:false cancel, simultaneous hover+drag, drag+wheel isolation, and mid-drag semantic nudge', async () => {
     // 1. React R1: multi-slot memoized bind('A') + unmemoized bind(labelB) AND remounting memoized child
     const multiArgs: (readonly unknown[])[] = [];
     function MultiSlotHost({ labelB, showA }: { readonly labelB: string; readonly showA: boolean }) {
@@ -867,7 +867,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     const comboTree = mountReact(createElement(CombinedBox));
     const comboEl = comboTree.container.querySelector('[data-testid="combo"]') as HTMLElement;
 
-    // Cross-Pkg R4: wheel fires ONLY onWheel, NOT onDrag
+    // Cross-Pkg R4: wheel fires ONLY onWheel, not onDrag
     comboEl.dispatchEvent(makeWheel({ deltaX: 0, deltaY: 40, timeStamp: 5 }));
     expect(wheels.length).toBeGreaterThan(0);
     expect(drags.length).toBe(0);
@@ -880,14 +880,14 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     const dragsAfterFirst = drags.length;
     expect(dragsAfterFirst).toBeGreaterThan(0);
 
-    // Slight mouse hover move resets move's idle timer -> Drag #2 must NOT be starved
+    // Slight mouse hover move resets move's idle timer -> Drag #2 must not be starved
     comboEl.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 0, clientX: 32, clientY: 5, timeStamp: 60 }));
     comboEl.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 70 }));
     document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 50, clientY: 0, timeStamp: 86 }));
     expect(drags.length).toBeGreaterThan(dragsAfterFirst);
     const offsetBeforeNudge = drags[drags.length - 1]?.offset[0] ?? 0;
 
-    // Cross-Pkg R5: mid-drag ArrowRight (+24px) + 1px pointermove must NOT double-count offset, and blur cancel must still emit canceled: true
+    // Cross-Pkg R5: mid-drag ArrowRight (+24px) + 1px pointermove must not double-count offset, and blur cancel must still emit canceled: true
     comboEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', buttons: 1, clientX: 51, clientY: 0, timeStamp: 102 }));
     const offsetAfterMove = drags[drags.length - 1]?.offset[0] ?? 0;

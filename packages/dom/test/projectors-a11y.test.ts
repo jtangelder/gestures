@@ -51,7 +51,7 @@ describe('Projectors', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
-    // Edge-on rotateY(90deg): m11 = 0, m12 = 0, m14 = 0 -> singular 3x3 det === 0!
+    // Edge-on rotateY(90deg): m11 = 0, m12 = 0, m14 = 0 -> singular 3x3 det === 0
     const singularMat = [
       0, 0, -1, 0,
       0, 1, 0, 0,
@@ -141,7 +141,7 @@ describe('A11ySensor', () => {
       ],
     });
 
-    // Real pointer tap followed by browser click (detail=1) -> fires ONCE (pointer), NOT twice!
+    // Real pointer tap followed by browser click (detail=1) -> fires ONCE (pointer), not twice
     const down = new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 10, buttons: 1 });
     Object.defineProperty(down, 'timeStamp', { value: 100 });
     el.dispatchEvent(down);
@@ -153,13 +153,13 @@ describe('A11ySensor', () => {
     el.dispatchEvent(mouseClick);
     expect(log).toEqual(['tap:mouse']);
 
-    // Screen-reader / keyboard synthetic click (detail=0) -> fires semantic tap!
+    // Screen-reader / keyboard synthetic click (detail=0) -> fires semantic tap
     const atClick = new MouseEvent('click', { bubbles: true, detail: 0 });
     Object.defineProperty(atClick, 'timeStamp', { value: 200 });
     el.dispatchEvent(atClick);
     expect(log).toEqual(['tap:mouse', 'tap:semantic']);
 
-    // Keyboard ArrowRight, Shift+ArrowDown, '+', ']' drive pan, pinch, rotate!
+    // Keyboard ArrowRight, Shift+ArrowDown, '+', ']' drive pan, pinch, rotate
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
     el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }));
     el.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true, cancelable: true }));
@@ -174,7 +174,7 @@ describe('A11ySensor', () => {
       'rot:30',
     ]);
 
-    // Horizontal-only pan MUST NOT preventDefault vertical ArrowDown (preserves native page scroll!)
+    // Horizontal-only pan must not preventDefault vertical ArrowDown (preserves native page scroll)
     handle.update({ gestures: [pan({ axis: 'x' })] });
     const downKey = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
     const rightKey = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });

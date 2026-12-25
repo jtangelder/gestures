@@ -70,7 +70,7 @@ describe('DocumentDispatcher & BrowserPointerSensor', () => {
     expect(frames.at(-1)?.active.map((c) => c.pointerId).sort()).toEqual([2, 3]);
 
     // Both non-primary #2 and #3 leak without pointerup; pen contact #10 is active; fresh touch #4 (isPrimary: true) lands
-    // -> must reap BOTH leaked touches (#2 and #3) while keeping active pen #10 untouched!
+    // -> must reap both leaked touches (#2 and #3) while keeping active pen #10 untouched
     el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 10, pointerType: 'pen', isPrimary: true, clientX: 30, clientY: 30 }));
     el.dispatchEvent(makePointerEvent('pointerdown', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 70, clientY: 10 }));
     expect(frames.at(-1)?.active.map((c) => `${c.deviceKind}:${c.pointerId}`).sort()).toEqual(['pen:10', 'touch:4']);
@@ -94,7 +94,7 @@ describe('DocumentDispatcher & BrowserPointerSensor', () => {
     expect(downContact?.altitudeAngle).toBeCloseTo(Math.PI / 2, 6);
     expect(downContact?.hasPressure).toBe(false); // Safari pressure === 0 -> hasPressure: false
 
-    // Browser fires pointercancel at bogus (0, 0) -> MUST synthesize (120, 240)!
+    // Browser fires pointercancel at bogus (0, 0) -> must synthesize (120, 240)
     document.dispatchEvent(makePointerEvent('pointercancel', { pointerId: 0, pointerType: 'touch', clientX: 0, clientY: 0 }));
     const cancelFrame = frames.at(-1);
     expect(cancelFrame?.phase).toBe('cancel');
@@ -159,13 +159,13 @@ describe('DocumentDispatcher & BrowserPointerSensor', () => {
     const ep = frames.at(-1)?.active[0]?.epoch;
     expect(ep).toBeDefined();
 
-    // Surface calls deferred setPointerCapture -> sets tr.captured = true -> browser fires lostpointercapture on CONNECTED child!
+    // Surface calls deferred setPointerCapture -> sets tr.captured = true -> browser fires lostpointercapture on CONNECTED child
     if (ep !== undefined) getElementState(surface).captureCallbacks?.forEach((cb) => cb(ep));
     const childLpc = makePointerEvent('lostpointercapture', { pointerId: 5, pointerType: 'touch', clientX: 110, clientY: 100 });
     Object.defineProperties(childLpc, { target: { value: child }, isTrusted: { value: true } });
     document.dispatchEvent(childLpc);
 
-    // Contact MUST remain active — NOT cancelled!
+    // Contact must remain active — not cancelled
     expect(frames.at(-1)?.phase).toBe('down');
     const move = makePointerEvent('pointermove', { pointerId: 5, pointerType: 'touch', clientX: 140, clientY: 100 });
     Object.defineProperty(move, 'isTrusted', { value: true });

@@ -32,7 +32,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     session.dispatch(df('up', 32, [c(40, 200, 32)]));
     expect(out).toHaveLength(0);
 
-    // Inside valid edge band [20, 44] dragging inward (+X) -> triggers with 10px slop subtracted (zero jump-cut)!
+    // Inside valid edge band [20, 44] dragging inward (+X) -> triggers with 10px slop subtracted (zero jump-cut)
     session.dispatch(df('down', 100, [c(28, 200, 100)]));
     session.dispatch(df('move', 116, [c(68, 200, 116)]));
     expect(out).toHaveLength(1);
@@ -56,11 +56,11 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
   it('PalmGuard blocks palm >45px and touches during pen+300ms cooldown, but never rejects W3C default 1x1 touch', () => {
     const guard = new PalmGuard({ penCooldownMs: 300, maxTouchDiameterPx: 45 });
 
-    // W3C default width=1, height=1 MUST be accepted
+    // W3C default width=1, height=1 must be accepted
     const w3cDefault = df('down', 0, [c(50, 50, 0, { width: 1, height: 1 })]);
     expect(guard.filterFrame(w3cDefault)?.active).toHaveLength(1);
 
-    // Oversized palm (60x50) MUST be rejected
+    // Oversized palm (60x50) must be rejected
     const palm = df('down', 10, [c(50, 50, 10, { width: 60, height: 50 })]);
     expect(guard.filterFrame(palm)).toBeNull();
 
@@ -127,7 +127,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     expect(capturedLen).toBeLessThanOrEqual(1024);
     expect(lastX).toBe(1500);
 
-    // Start a new gesture (bumps generation) before first promise resolves -> stale result ignored!
+    // Start a new gesture (bumps generation) before first promise resolves -> stale result ignored
     session.dispatch(df('down', 2000, [c(0, 0, 2000)]));
     resolveFirst?.('stale-circle');
     await Promise.resolve();
@@ -178,7 +178,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
       ),
     });
 
-    // 3 rapid move frames inside the 30ms deferral buffer -> flush MUST preserve all deltas (INV-8)
+    // 3 rapid move frames inside the 30ms deferral buffer -> flush must preserve all deltas
     session.dispatch(df('down', 0, [c(160, 160, 0, { deviceKind: 'touch' })]));
     session.dispatch(df('move', 8, [c(128, 160, 8, { deviceKind: 'touch' })]));
     session.dispatch(df('move', 16, [c(96, 160, 16, { deviceKind: 'touch' })]));
@@ -234,7 +234,7 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     expect(events).toContain('pinch:start');
 
     // A 3rd oversized palm lands while the 2-finger pinch is live: filterFrame returns null,
-    // hasSurvivor MUST still recognize the 2 valid fingers via allowMultiTouchDuringCooldown instead of cancelling!
+    // hasSurvivor must still recognize the 2 valid fingers via allowMultiTouchDuringCooldown instead of cancelling
     session.dispatch(makeDirectFrame('down', 32, [f1(80, 32), f2(220, 32), palm(32)], [palm(32)]));
     expect(events.filter((e) => e.startsWith('pinch:cancel'))).toEqual([]);
 

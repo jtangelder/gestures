@@ -129,7 +129,7 @@ describe('Stylus, pen, and delegated ink browser quirks', () => {
     expect(down?.changed[0]?.pressure).toBe(0.5);
     expect(down?.changed[0]?.hasPressure).toBe(false);
     expect(moves[0]?.changed[0]?.hasPressure).toBe(true);
-    // Crossing exact 0.5 mid-stroke must NOT flicker hasPressure back to false
+    // Crossing exact 0.5 mid-stroke must not flicker hasPressure back to false
     expect(moves[1]?.changed[0]?.hasPressure).toBe(true);
     rec.cleanup();
   });

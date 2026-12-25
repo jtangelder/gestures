@@ -119,7 +119,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     vi.useFakeTimers();
     const fakeVV = new EventTarget();
     const cb = vi.fn();
-    // Simulate a window that HAS onscrollend, while visualViewport does NOT (WebKit bug 300493)
+    // Simulate a window that HAS onscrollend, while visualViewport does not (WebKit bug 300493)
     const origScrollEnd = Object.getOwnPropertyDescriptor(window, 'onscrollend');
     const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
     Object.defineProperty(window, 'onscrollend', { value: null, configurable: true });
@@ -180,7 +180,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     expect(proj.projectPoint(500, 350, false)).toEqual({ x: 960, y: 540 });
     // Delta scaling: 100 CSS px -> 240 intrinsic px
     expect(proj.projectDelta(500, 350, 600, 450)).toEqual({ dx: 240, dy: 240 });
-    // Invalidate + hot-path projectPoint NEVER triggers layout reflow; sync() refreshes cache
+    // Invalidate + hot-path projectPoint never triggers layout reflow; sync() refreshes cache
     proj.invalidate();
     expect(proj.projectPoint(500, 350, false)).toEqual({ x: 960, y: 540 });
     expect(rectSpy).toHaveBeenCalledTimes(1);
@@ -237,7 +237,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     expect(bridge.update(trusted, '#000', 0)).toBe(true);
     expect(updateTrail).toHaveBeenCalledWith(trusted, { color: '#000', diameter: 1 });
 
-    // Transient updateInkTrailStartPoint throw returns false for that frame WITHOUT permanently killing bridge.isActive
+    // Transient updateInkTrailStartPoint throw returns false for that frame without permanently killing bridge.isActive
     updateTrail.mockImplementationOnce(() => {
       throw new Error('InvalidStateError');
     });
@@ -248,7 +248,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     bridge.dispose();
     expect(bridge.isActive).toBe(false);
 
-    // Async dispose race: disposing while requestPresenter() is in flight MUST NOT resurrect presenter
+    // Async dispose race: disposing while requestPresenter() is in flight must not resurrect presenter
     let resolvePresenter!: (p: { updateInkTrailStartPoint: typeof updateTrail }) => void;
     const raceBridge = createDelegatedInkBridge(canvas, {
       inkApi: {
@@ -358,7 +358,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
   });
 
   it('planarHomographyProjector rejects behind-camera w<=0 corners, preserves Safari <26.4 unscaled rect zoom fallback, and parses swapped/vertical transform-origin keywords', () => {
-    // #45: behind-camera corner (w <= 0) must not corrupt anchor minX/minY
+    // behind-camera corner (w <= 0) must not corrupt anchor minX/minY
     const el = document.createElement('div');
     document.body.appendChild(el);
     Object.defineProperty(el, 'offsetWidth', { value: 200, configurable: true });
@@ -391,7 +391,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     expect(p0?.x).toBeCloseTo(0, 1);
     expect(p0?.y).toBeCloseTo(0, 1);
 
-    // #46: Safari <26.4 fallback (no currentCSSZoom): getBoundingClientRect() is ALREADY unscaled, so must NOT divide rect by zoom!
+    // Safari <26.4 fallback (no currentCSSZoom): getBoundingClientRect() is already unscaled, so must not divide rect by zoom
     const safariEl = document.createElement('div');
     document.body.appendChild(safariEl);
     Object.defineProperty(safariEl, 'offsetWidth', { value: 100, configurable: true });
@@ -446,7 +446,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
       return origGcs.call(window, node);
     });
     const originProj = planarHomographyProjector(rotEl);
-    // Screen (0, 200) -> local (0, 200) because bottom-left is the fixed pivot!
+    // Screen (0, 200) -> local (0, 200) because bottom-left is the fixed pivot
     const pivot = originProj.projectPoint(0, 200);
     expect(pivot?.x).toBeCloseTo(0, 2);
     expect(pivot?.y).toBeCloseTo(200, 2);
@@ -466,7 +466,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     expect(proj.projectPoint(Number.NaN, 150, true)).toBeNull();
     expect(proj.projectPoint(150, Number.POSITIVE_INFINITY, true)).toBeNull();
     // Under cover (200x100 box, 100x100 intrinsic): rendered box is 200x200 at y=[50..250].
-    // Point at y=70 is INSIDE rendered media [50..250] but OUTSIDE visible container [100..200] -> must return null when clamp=false!
+    // Point at y=70 is INSIDE rendered media [50..250] but OUTSIDE visible container [100..200] -> must return null when clamp=false
     expect(proj.projectPoint(150, 70, false)).toBeNull();
     expect(proj.projectPoint(150, 150, false)).not.toBeNull();
   });
@@ -643,7 +643,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     document.body.appendChild(parent);
 
     // Parent: 400x400 with perspective: 500px; perspective-origin: 200px 200px (center).
-    // Child: 100x100 placed at offsetLeft=200, offsetTop=100 (shifted right of perspective-origin!), rotated 45deg around Y!
+    // Child: 100x100 placed at offsetLeft=200, offsetTop=100 (shifted right of perspective-origin!), rotated 45deg around Y
     Object.defineProperty(parent, 'offsetWidth', { value: 400, configurable: true });
     Object.defineProperty(parent, 'offsetHeight', { value: 400, configurable: true });
     Object.defineProperty(child, 'offsetWidth', { value: 100, configurable: true });
@@ -710,7 +710,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     });
     try {
       const proj = planarHomographyProjector(child);
-      // Project true screen position of child's bottom-right corner (100, 100) back to local coords -> MUST recover (100, 100)!
+      // Project true screen position of child's bottom-right corner (100, 100) back to local coords -> must recover (100, 100)
       const screenBR = projectTrue(100, 100);
       const localBR = proj.projectPoint(screenBR.x, screenBR.y);
       expect(localBR).not.toBeNull();
@@ -767,17 +767,17 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
       play() { playCount++; },
     } as unknown as Animation;
 
-    // Scrub to 1.0 (end) and release forward (+1) -> MUST NOT call play() (which would rewind to 0 in WAAPI!)
+    // Scrub to 1.0 (end) and release forward (+1) -> must not call play() (which would rewind to 0 in WAAPI)
     scrubAnimation(mockAnim, 1);
     releaseAnimation(mockAnim, 1);
     expect(playCount).toBe(0);
 
-    // Scrub to 0.0 (start) and release backward (-1) -> MUST NOT call play() (which would rewind to 1000!)
+    // Scrub to 0.0 (start) and release backward (-1) -> must not call play() (which would rewind to 1000)
     scrubAnimation(mockAnim, 0);
     releaseAnimation(mockAnim, -1);
     expect(playCount).toBe(0);
 
-    // Scrub to 0.5 and release forward (+1) -> MUST call play()!
+    // Scrub to 0.5 and release forward (+1) -> must call play()
     scrubAnimation(mockAnim, 0.5);
     releaseAnimation(mockAnim, 1);
     expect(playCount).toBe(1);
@@ -822,7 +822,7 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     };
     const stop = observeDevicePixelRatio(mockWin, (d) => seen.push(d));
     expect(seen).toEqual([1]);
-    // Because standard (resolution: 1dppx) did not match, Safari 15 fallback (-webkit-device-pixel-ratio: 1) MUST be subscribed!
+    // Because standard (resolution: 1dppx) did not match, Safari 15 fallback (-webkit-device-pixel-ratio: 1) must be subscribed
     expect(listeners.has('(-webkit-device-pixel-ratio: 1)')).toBe(true);
     stop();
 

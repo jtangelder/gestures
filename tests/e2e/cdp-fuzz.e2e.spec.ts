@@ -144,22 +144,22 @@ const HARNESS_STAGE_SCRIPT = `
   function checkDeltaAccum(baseKind, label, p, acc) {
     if (baseKind === 'pan' || baseKind === 'edge') {
       if (Math.abs(acc.dx - Number(p.totalX)) > 1e-2 || Math.abs(acc.dy - Number(p.totalY)) > 1e-2) {
-        violations.push('INV-8 (' + label + '): sum(delta)=(' + acc.dx.toFixed(3) + ',' + acc.dy.toFixed(3) + ') != total=(' + p.totalX + ',' + p.totalY + ')');
+        violations.push('delta-continuity (' + label + '): sum(delta)=(' + acc.dx.toFixed(3) + ',' + acc.dy.toFixed(3) + ') != total=(' + p.totalX + ',' + p.totalY + ')');
       }
     } else if (baseKind === 'pinch') {
       const s = Number(p.scale);
       if (Math.abs(acc.scale - s) > 1e-2 * Math.max(1, s)) {
-        violations.push('INV-8 (' + label + '): prod(deltaScale)=' + acc.scale.toFixed(4) + ' != scale=' + s.toFixed(4));
+        violations.push('delta-continuity (' + label + '): prod(deltaScale)=' + acc.scale.toFixed(4) + ' != scale=' + s.toFixed(4));
       }
     } else if (baseKind === 'rotate') {
       const r = Number(p.rotationRad);
       if (Math.abs(acc.rot - r) > 1e-2) {
-        violations.push('INV-8 (' + label + '): sum(deltaRot)=' + acc.rot.toFixed(4) + ' != rot=' + r.toFixed(4));
+        violations.push('delta-continuity (' + label + '): sum(deltaRot)=' + acc.rot.toFixed(4) + ' != rot=' + r.toFixed(4));
       }
     } else if (baseKind === 'quick-scale') {
       const s = Number(p.scale);
       if (Math.abs(acc.dy - Number(p.totalY)) > 1e-2 || Math.abs(acc.scale - s) > 1e-2 * Math.max(1, s)) {
-        violations.push('INV-8 (' + label + '): quick-scale mismatch');
+        violations.push('delta-continuity (' + label + '): quick-scale mismatch');
       }
     } else if (baseKind === 'transform') {
       const s = Number(p.scale);
@@ -169,7 +169,7 @@ const HARNESS_STAGE_SCRIPT = `
         Math.abs(acc.initScale * acc.scale - s) > 1e-2 * Math.max(1, s) ||
         Math.abs(acc.initRot + acc.rot - Number(p.rotationRad)) > 1e-2
       ) {
-        violations.push('INV-8 (' + label + '): transform delta mismatch');
+        violations.push('delta-continuity (' + label + '): transform delta mismatch');
       }
     }
   }
@@ -615,7 +615,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         fuzzOptions(runs, { cdp: true, seedOffset: 102 }),
       );
 
-      // Post-chaos Sentinel Recovery Probe: clean tap + horizontal pan MUST still work cleanly!
+      // Post-chaos Sentinel Recovery Probe: clean tap + horizontal pan must still work cleanly
       await page.evaluate(() => (window as unknown as { __STAGE: { clear(): void } }).__STAGE.clear());
       const sentinelTap: TraceAction[] = [
         { kind: 'down', id: 1, x: 140, y: 140, pointerType: 'touch' },
@@ -763,7 +763,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           // Pan stays live continuously across all 2F <-> 1F transitions (1 began, 1 ended)
           expect(ofState('pan', 'began')).toHaveLength(1);
           expect(ofState('pan', 'ended')).toHaveLength(1);
-          // Pinch & Rotate MUST re-enter on EVERY 2F phase after dropping to 1F pan!
+          // Pinch & Rotate must re-enter on every 2F phase after dropping to 1F pan
           expect(ofState('pinch', 'began')).toHaveLength(intent.expectedPinches);
           expect(ofState('pinch', 'ended')).toHaveLength(intent.expectedPinches);
           expect(ofState('rotate', 'began')).toHaveLength(intent.expectedRotates);
@@ -781,7 +781,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
     }
   });
 
-  test('fuzzes real-life 2D transform() & withPhysics(transform()) on a CSS-transformed DOM card (Sticky-Finger, centered zero-drift, resets, INV-8)', async ({
+  test('fuzzes real-life 2D transform() & withPhysics(transform()) on a CSS-transformed DOM card (Sticky-Finger, centered zero-drift, resets, delta continuity)', async ({
     page,
   }) => {
     const runs = resolveFuzzRuns(8, true);
@@ -916,7 +916,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
     }
   });
 
-  test('fuzzes real-browser composition algebra (exclusive, sequence, withPhysics) verifying priority, causality, zero phantom motion, and INV-8 deferral replay', async ({
+  test('fuzzes real-browser composition algebra (exclusive, sequence, withPhysics) verifying priority, causality, zero phantom motion, and delta-continuity deferral replay', async ({
     page,
   }) => {
     const runs = resolveFuzzRuns(12, true);
@@ -1021,7 +1021,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             if (sc.startAtEdge) {
               expect(ofBase('edge', 'ended')).toHaveLength(1);
               expect(ofBase('pan', 'began')).toHaveLength(0);
-              // Lost deferred pan MUST produce ZERO phantom physics motion!
+              // Lost deferred pan must produce zero phantom physics motion
               expect(motion.x).toBe(0);
               expect(motion.phase).toBe('idle');
             } else {
@@ -1151,7 +1151,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
 
           const actions: TraceAction[] = [];
           if (intent.kind === 'child_horiz') {
-            // 1F horizontal drag inside #child -> child claims and parent MUST NOT pan!
+            // 1F horizontal drag inside #child -> child claims and parent must not pan
             actions.push({ kind: 'down', id: 1, x: 170, y: 170, pointerType: 'touch' });
             for (let i = 1; i <= 5; i++) {
               actions.push({ kind: 'wait', ms: 16 });
@@ -1160,7 +1160,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             actions.push({ kind: 'wait', ms: 20 });
             actions.push({ kind: 'up', id: 1, x: 170 + intent.sign * intent.dist, y: 170, pointerType: 'touch' });
           } else if (intent.kind === 'parent_vert') {
-            // 1F vertical drag inside #child -> child's x-only pan fails, parent's 2D pan claims!
+            // 1F vertical drag inside #child -> child's x-only pan fails, parent's 2D pan claims
             actions.push({ kind: 'down', id: 1, x: 170, y: 170, pointerType: 'touch' });
             for (let i = 1; i <= 5; i++) {
               actions.push({ kind: 'wait', ms: 16 });
@@ -1169,7 +1169,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             actions.push({ kind: 'wait', ms: 20 });
             actions.push({ kind: 'up', id: 1, x: 170, y: 170 + intent.sign * intent.dist, pointerType: 'touch' });
           } else {
-            // 1F horizontal pan starts on #child, then 2nd finger joins and pinches -> escalates to parent!
+            // 1F horizontal pan starts on #child, then 2nd finger joins and pinches -> escalates to parent
             actions.push({ kind: 'down', id: 1, x: 140, y: 170, pointerType: 'touch' });
             actions.push({ kind: 'wait', ms: 16 });
             actions.push({ kind: 'move', id: 1, x: 165, y: 170, pointerType: 'touch' });
@@ -1207,7 +1207,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             expect(has('parent', 'pan', 'began')).toBe(true);
             expect(has('parent', 'pan', 'ended')).toBe(true);
           } else {
-            // Escalation: child began on 1F horizontal pan, then parent pinch preempted child cleanly!
+            // Escalation: child began on 1F horizontal pan, then parent pinch preempted child cleanly
             expect(has('child', 'pan', 'began')).toBe(true);
             expect(has('child', 'pan', 'cancelled')).toBe(true);
             expect(has('parent', 'pinch', 'began')).toBe(true);

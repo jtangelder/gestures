@@ -35,8 +35,8 @@ export function webkitGestureSensor(): Sensor<Element> {
       if (signal.aborted) return;
       const doc = target.ownerDocument;
       const win = doc.defaultView;
-      // Check 'GestureEvent' in owner window — NEVER 'ongesturestart' in win (WebKit DOMWindow.idl gates
-      // ongesturestart behind Conditional=IOS_GESTURE_EVENTS, making it false on macOS Safari!).
+      // Check 'GestureEvent' in owner window rather than 'ongesturestart' in win (WebKit DOMWindow.idl gates
+      // ongesturestart behind Conditional=IOS_GESTURE_EVENTS, which is false on macOS Safari).
       if (!win || !('GestureEvent' in win)) return;
 
       const elState = getElementState(target);

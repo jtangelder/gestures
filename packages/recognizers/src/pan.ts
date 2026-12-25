@@ -403,7 +403,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
   const maybeBreakoutRail = (prevRX: number, prevRY: number, dRawX: number, dRawY: number): void => {
     if (lockedAxis === 'both' || cfg.breakoutDistancePx === undefined) return;
     // Rolling sticky-rail breakout: bound accumulated primary-axis travel by current orthogonal excursion
-    // so a deliberate 90-degree turn after a long 300px pan still breaks out cleanly, while gradual diagonal scrub stays locked.
+    // so a deliberate 90-degree turn after a long 300px pan still breaks out, while gradual diagonal scrub stays locked.
     const isX = lockedAxis === 'x';
     const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
     railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);

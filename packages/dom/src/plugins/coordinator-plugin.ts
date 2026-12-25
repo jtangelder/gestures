@@ -42,7 +42,7 @@ export function coordinatorPlugin(): AttachPlugin {
             isTrusted: isTrusted ?? true,
           });
         });
-        // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames flow seamlessly
+        // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames continue without a jump
         // without double-counting the yielding frame (including same-ms down+move) or firing a stray discrete tap.
         if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
           suppressDiscreteEpoch = primaryEpoch;

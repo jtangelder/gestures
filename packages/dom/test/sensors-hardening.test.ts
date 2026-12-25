@@ -489,7 +489,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       },
     });
 
-    // Click on <span> inside <button> is NOT hijacked by outer surface (ancestor walk)
+    // Click on <span> inside <button> is not hijacked by outer surface (ancestor walk)
     icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
     expect(taps).toBe(0);
 
@@ -501,7 +501,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el.dispatchEvent(physClick);
     expect(taps).toBe(1);
 
-    // Orphan AT click only 100ms later (<600ms!) still succeeds because pendingPointerClickTime was consumed!
+    // Orphan AT click only 100ms later (<600ms!) still succeeds because pendingPointerClickTime was consumed
     const atClick = new MouseEvent('click', { bubbles: true, detail: 1 });
     Object.defineProperty(atClick, 'timeStamp', { value: 260 });
     el.dispatchEvent(atClick);
@@ -551,7 +551,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       sensors: [pointerSensor(), webkitGestureSensor()],
       gestures: tap(),
     });
-    // tap-only surface MUST NOT register passive:false gesturestart/gesturechange on iOS WebKit
+    // tap-only surface must not register passive:false gesturestart/gesturechange on iOS WebKit
     expect(addSpy.mock.calls.some(([t]) => t === 'gesturestart')).toBe(false);
 
     // Updating gestures to pinch() dynamically binds GestureEvent listeners; reverting to tap() unbinds them
@@ -589,7 +589,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     Object.defineProperty(window, 'GestureEvent', { value: function GestureEvent() {}, configurable: true });
 
     // 1. iPadOS Shift+Wheel with event.shiftKey === false (via window keydown) swaps vertical wheel to horizontal,
-    // quantized +1px tail [24, 18, 19, 14, 15] classifies momentum, and momentum ticks stay preventDefault()-ed after pan intercepts!
+    // quantized +1px tail [24, 18, 19, 14, 15] classifies momentum, and momentum ticks stay preventDefault()-ed after pan intercepts
     const wheelEl = document.createElement('div');
     document.body.appendChild(wheelEl);
     const wheelFrames: InputFrame[] = [];
@@ -635,7 +635,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     hWheel.dispose();
     wheelEl.remove();
 
-    // 2. Rejected null-projected pointerdown does not mutate lastPointerType; detached child lostpointercapture reaps ALL multi-touch contacts;
+    // 2. Rejected null-projected pointerdown does not mutate lastPointerType; detached child lostpointercapture reaps all multi-touch contacts;
     // trusted force-touch ignores untrusted window mouseup
     const surface = document.createElement('div');
     const childCard = document.createElement('div');
@@ -682,7 +682,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     Object.defineProperty(fDown, 'isTrusted', { value: true });
     surface.dispatchEvent(fDown);
     expect(forceFrames).toHaveLength(1);
-    // Untrusted synthetic mouseup on window MUST NOT kill active trusted Force Touch
+    // Untrusted synthetic mouseup on window must not kill active trusted Force Touch
     window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     expect(forceFrames).toHaveLength(1);
     const trustedUp = new MouseEvent('mouseup', { bubbles: true });
@@ -818,7 +818,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       return ev;
     };
 
-    // 1. Real mouse drag ending with pointerup on card (pressure: 0, detail: 0) -> post-drag click suppressed -> AT click 200ms later MUST fire!
+    // 1. Real mouse drag ending with pointerup on card (pressure: 0, detail: 0) -> post-drag click suppressed -> AT click 200ms later must fire
     card.dispatchEvent(trustedPe('pointerdown', 10, 10, 10, 0.5, 1));
     card.dispatchEvent(trustedPe('pointermove', 50, 10, 30, 0.5, 1));
     card.dispatchEvent(trustedPe('pointerup', 50, 10, 50, 0, 0));
@@ -833,7 +833,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     card.dispatchEvent(atClick1);
     expect(taps).toEqual(['semantic']);
 
-    // 2. Real mouse click on nested <button> followed by AT click on card within 600ms MUST NOT drop the AT click
+    // 2. Real mouse click on nested <button> followed by AT click on card within 600ms must not drop the AT click
     taps.length = 0;
     nestedBtn.dispatchEvent(trustedPe('pointerdown', 10, 10, 1000, 0.5, 1));
     nestedBtn.dispatchEvent(trustedPe('pointerup', 10, 10, 1020, 0, 0));
@@ -848,7 +848,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     card.dispatchEvent(atClick2);
     expect(taps).toContain('semantic');
 
-    // 3. Genuine VoiceOver/TalkBack virtual pointerdown (mouse, 1x1, pressure: 0, detail: 0) + click MUST still deduplicate!
+    // 3. Genuine VoiceOver/TalkBack virtual pointerdown (mouse, 1x1, pressure: 0, detail: 0) + click must still deduplicate
     const el2 = document.createElement('div');
     document.body.appendChild(el2);
     const dedupTaps: string[] = [];
@@ -876,7 +876,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     parent.appendChild(child);
     document.body.appendChild(parent);
 
-    // #25: zero-delta non-ctrl wheel must NOT latch scrollIntercepted=false
+    // zero-delta non-ctrl wheel must not latch scrollIntercepted=false
     const hChild = attach(child, {
       gestures: pan({ axis: 'x', slopPx: 0 }),
       sensors: [trackpadSensor({ idleTimeoutMs: 500 })],
@@ -889,7 +889,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     expect(realEv.defaultPrevented).toBe(true);
     hChild.dispose();
 
-    // #26: Safari paired wheel(ctrlKey) suppression must mark claimedIndirect so ancestor does not double-consume
+    // Safari paired wheel(ctrlKey) suppression must mark claimedIndirect so ancestor does not double-consume
     const parentFrames: InputFrame[] = [];
     const ac = new AbortController();
     trackpadSensor({ idleTimeoutMs: 500 }).connect(child, () => {}, ac.signal);
@@ -902,7 +902,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     getElementState(child).safariGestureActive = false;
     ac.abort();
 
-    // #27: Once scrollIntercepted is latched true on Tick #1, subsequent scroll ticks keep preventDefault() and claimedIndirect even if shouldInterceptWheel returns passthrough
+    // Once scrollIntercepted is latched true on Tick #1, subsequent scroll ticks keep preventDefault() and claimedIndirect even if shouldInterceptWheel returns passthrough
     const ac2 = new AbortController();
     const pFrames: InputFrame[] = [];
     let tick = 0;
@@ -959,7 +959,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
   });
 
   it('pointerSensor cancels active contacts on silent cross-document adoption, webkitGestureSensor guards active trusted gesturestart & NaN/0 scale, and acquireKeyModifiers handles dual Shift keys', () => {
-    // #28: silent cross-document adoption cancels in-flight contacts cleanly instead of stranding session
+    // silent cross-document adoption cancels in-flight contacts cleanly instead of stranding session
     const el = document.createElement('div');
     document.body.appendChild(el);
     const frames: InputFrame[] = [];
@@ -1045,7 +1045,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     else win['GestureEvent'] = prevG;
     wEl.remove();
 
-    // #37: acquireKeyModifiers preserves Shift when releasing Left Shift while Right Shift stays held, and tracks AltGraph
+    // acquireKeyModifiers preserves Shift when releasing Left Shift while Right Shift stays held, and tracks AltGraph
     const [readMask, releaseMask] = acquireKeyModifiers(document);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true }));
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', shiftKey: true }));
@@ -1073,7 +1073,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const ac = new AbortController();
     a11ySensor({ stepPx: 10 }).connect(slider, (f) => frames.push(f), ac.signal);
 
-    // #30: detached composition target must auto-recover composing latch
+    // detached composition target must auto-recover composing latch
     imeInput.dispatchEvent(new Event('compositionstart', { bubbles: true }));
     imeInput.remove();
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
@@ -1096,7 +1096,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     expect(leftFrame?.kind === 'semantic' && leftFrame.action === 'nudge' && leftFrame.deltaX).toBe(0);
     expect(leftFrame?.kind === 'semantic' && leftFrame.action === 'nudge' && leftFrame.deltaY).toBe(10);
 
-    // #36c: virtual pointerup on nested <button> without click must NOT swallow subsequent orphan AT click on container
+    // #36c: virtual pointerup on nested <button> without click must not swallow subsequent orphan AT click on container
     const vDown = makePointer('pointerdown', { pointerId: -1, pointerType: '', timeStamp: 100, isTrusted: true });
     nestedBtn.dispatchEvent(vDown);
     const vUp = makePointer('pointerup', { pointerId: -1, pointerType: '', timeStamp: 110, isTrusted: true });
@@ -1141,10 +1141,10 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
         clientY: 456,
       }),
     );
-    // Touch pointerup must NOT end mouse force touch
+    // Touch pointerup must not end mouse force touch
     window.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', button: 0, buttons: 0 }));
     expect(fFrames.some((f) => f.phase === 'end')).toBe(false);
-    // Auxiliary button mouseup while primary (buttons & 1) is still held must NOT end force touch
+    // Auxiliary button mouseup while primary (buttons & 1) is still held must not end force touch
     window.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', button: 2, buttons: 1 }));
     expect(fFrames.some((f) => f.phase === 'end')).toBe(false);
     // pointercancel with zeroed (0,0) coordinates (stopped by child) must cancel via capture AND preserve (123, 456)
@@ -1155,7 +1155,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     expect(cancelFrame?.y).toBe(456);
     ac.abort();
 
-    // #40: pointerLockSensor capture-phase move & pointerlockerror while still locked
+    // pointerLockSensor capture-phase move & pointerlockerror while still locked
     const plFrames: IndirectManipulationFrame[] = [];
     const plAc = new AbortController();
     el.addEventListener('pointermove', (e) => thirdPartyHalt.call(e));
@@ -1168,9 +1168,9 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     );
     Object.defineProperty(document, 'pointerLockElement', { value: el, configurable: true });
     document.dispatchEvent(new Event('pointerlockchange'));
-    // Rejected duplicate requestPointerLock fires pointerlockerror while still locked -> must NOT cancel
+    // Rejected duplicate requestPointerLock fires pointerlockerror while still locked -> must not cancel
     document.dispatchEvent(new Event('pointerlockerror'));
-    // Child stops propagation of pointermove -> capture listener on document still receives delta!
+    // Child stops propagation of pointermove -> capture listener on document still receives delta
     const mv = new MouseEvent('pointermove', { bubbles: true });
     Object.defineProperties(mv, { movementX: { value: 15 }, movementY: { value: -5 } });
     el.dispatchEvent(mv);
@@ -1180,7 +1180,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     document.dispatchEvent(new Event('pointerlockchange'));
     plAc.abort();
 
-    // #44: DocumentDispatcher skips listeners deactivated mid-dispatch
+    // DocumentDispatcher skips listeners deactivated mid-dispatch
     const disp = getDocumentDispatcher(document);
     let secondCalled = false;
     const sub2 = () => {
@@ -1214,7 +1214,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       ac1.signal,
     );
     el1.dispatchEvent(touchPe('pointerdown', { pointerId: 1, isPrimary: true, clientX: 10, clientY: 10 }));
-    // Second primary down purges pointerId 1 via cancelContacts -> handler aborts -> MUST NOT emit 'down' after abort!
+    // Second primary down purges pointerId 1 via cancelContacts -> handler aborts -> must not emit 'down' after abort
     el1.dispatchEvent(touchPe('pointerdown', { pointerId: 2, isPrimary: true, clientX: 20, clientY: 20 }));
     expect(frames1.map((f) => (f.kind === 'direct' ? f.phase : ''))).toEqual(['down', 'cancel']);
     el1.remove();
@@ -1235,7 +1235,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const fe = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
     Object.defineProperty(fe, 'webkitForce', { value: 1.5 });
     el2.dispatchEvent(fe);
-    // Window pointerup MUST NOT trigger an 'end' frame because releaseAc was never armed after abort!
+    // Window pointerup must not trigger an 'end' frame because releaseAc was never armed after abort
     window.dispatchEvent(touchPe('pointerup', { pointerType: 'mouse', button: 0, buttons: 0 }));
     expect(frames2.length).toBe(1);
     el2.remove();
@@ -1294,13 +1294,13 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const ac = new AbortController();
     forceTouchSensor().connect(el, (f) => frames.push(f), ac.signal);
 
-    // Zero-force hover/release event while idle MUST NOT start a session!
+    // Zero-force hover/release event while idle must not start a session
     const zeroIdle = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 0 });
     Object.defineProperty(zeroIdle, 'webkitForce', { value: 0 });
     el.dispatchEvent(zeroIdle);
     expect(frames).toEqual([]);
 
-    // Start real force touch, then receive zero-force with buttons === 0 -> MUST emit 'end', not 'move'
+    // Start real force touch, then receive zero-force with buttons === 0 -> must emit 'end', not 'move'
     const press = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
     Object.defineProperty(press, 'webkitForce', { value: 1.2 });
     el.dispatchEvent(press);
@@ -1351,7 +1351,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     hp1.dispose();
     p1.remove();
 
-    // 7b: pan-only child inside tap parent -> AT click bubbles to parent tap!
+    // 7b: pan-only child inside tap parent -> AT click bubbles to parent tap
     const p2 = document.createElement('div');
     const c2 = document.createElement('div');
     p2.appendChild(c2);
@@ -1419,7 +1419,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     });
     // Strong user flick (deltaY = 20, 15, 10, then re-accelerating to 30px!):
     // In CSS px: 20 -> 15 -> 10 (decelerating, momentum=true) -> 30 (> 10*1.25 AND > 4px, momentum resets to false!).
-    // If classified AFTER 1/50 scaling, 30/50 = 0.6 <= 4px so momentum would STAY stuck true!
+    // If classified AFTER 1/50 scaling, 30/50 = 0.6 <= 4px so momentum would STAY stuck true
     for (const dy of [20, 15, 10, 6, 30]) {
       el.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, deltaMode: 0, bubbles: true, cancelable: true }));
     }
@@ -1504,7 +1504,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     document.dispatchEvent(unknownUp);
     expect(releaseCapture).toHaveBeenCalledWith(9);
 
-    // Detaching target while 2 touches are active cancels BOTH contacts!
+    // Detaching target while 2 touches are active cancels both contacts
     frames.length = 0;
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 100 }));
     el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 50, clientY: 10, buttons: 1, timeStamp: 105 }));
@@ -1551,14 +1551,14 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     trackpadSensor({ idleTimeoutMs: 100 }).connect(child, (f) => childFrames.push(f), ac.signal);
     trackpadSensor({ idleTimeoutMs: 100 }).connect(parent, (f) => parentFrames.push(f), ac.signal);
 
-    // 1. Nested dedup: horizontal wheel claimed by child MUST NOT also drive parent!
+    // 1. Nested dedup: horizontal wheel claimed by child must not also drive parent
     const hEv = we({ deltaX: 30, deltaY: 0, timeStamp: 10 });
     child.dispatchEvent(hEv);
     expect(hEv.defaultPrevented).toBe(true);
     expect(childFrames).toHaveLength(1);
     expect(parentFrames).toHaveLength(0);
 
-    // 2. Chrome Linux emits momentum: false on ALL ticks -> lethargy fallback MUST still detect deceleration!
+    // 2. Chrome Linux emits momentum: false on all ticks -> lethargy fallback must still detect deceleration
     const el = document.createElement('div');
     document.body.appendChild(el);
     const elFrames: InputFrame[] = [];
@@ -1591,7 +1591,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       if (f.kind === 'semantic') seen.push(f);
     }, ac.signal);
 
-    // Ctrl+ '=' (browser zoom) and Alt+ArrowLeft (browser back) MUST NOT be hijacked!
+    // Ctrl+ '=' (browser zoom) and Alt+ArrowLeft (browser back) must not be hijacked
     const ctrlZoom = new KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true, cancelable: true });
     const altBack = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true });
     el.dispatchEvent(ctrlZoom);
@@ -1605,13 +1605,13 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el.dispatchEvent(imeKey);
     expect(seen).toHaveLength(0);
 
-    // Enter / Space on non-native focusable div[tabindex=0] triggers semantic tap!
+    // Enter / Space on non-native focusable div[tabindex=0] triggers semantic tap
     const enterEv = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     el.dispatchEvent(enterEv);
     expect(enterEv.defaultPrevented).toBe(true);
     expect(seen.at(-1)?.action).toBe('tap');
 
-    // Escape when no session is active does NOT call preventDefault() (lets native dialogs close)
+    // Escape when no session is active does not call preventDefault() (lets native dialogs close)
     const escEv = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     el.dispatchEvent(escEv);
     expect(escEv.defaultPrevented).toBe(false);
@@ -1687,7 +1687,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
         }),
       );
 
-      // Fresh wheel start MUST still intercept, begin pan, and cleanly close after idleTimeoutMs
+      // Fresh wheel start must still intercept, begin pan, and cleanly close after idleTimeoutMs
       const wheelEv = we({ deltaX: 20, deltaY: -30, timeStamp: 25 });
       el.dispatchEvent(wheelEv);
       expect(wheelEv.defaultPrevented).toBe(true);
@@ -1697,7 +1697,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       expect(states).toEqual(['pan:began', 'pan:ended']);
       expect(handle.session.isActive).toBe(false);
 
-      // Separate element: Tick-#1 passthrough MUST NOT leak into sink(frame)
+      // Separate element: Tick-#1 passthrough must not leak into sink(frame)
       const pt = document.createElement('div');
       document.body.appendChild(pt);
       const ac = new AbortController();
@@ -1718,8 +1718,8 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     }
   });
 
-  it('never calls projector.sync() inside wheel (C6) and guards synchronous lostpointercapture re-entrancy', () => {
-    // 1. C6: wheel must NEVER call projector.sync() (zero hot-path reflows); cold pointerenter may sync instead
+  it('never calls projector.sync() inside wheel and guards synchronous lostpointercapture re-entrancy', () => {
+    // 1. wheel must never call projector.sync() (zero hot-path reflows); cold pointerenter may sync instead
     const el = document.createElement('div');
     document.body.appendChild(el);
     let syncCalls = 0;
@@ -1745,7 +1745,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     // Cold pointerenter when idle may sync the projector
     el.dispatchEvent(new Event('pointerenter'));
     expect(syncCalls).toBe(1);
-    // Wheel events must NEVER call projector.sync()
+    // Wheel events must never call projector.sync()
     el.dispatchEvent(we({ deltaX: 0, deltaY: 20, deltaMode: 0, timeStamp: 10 }));
     el.dispatchEvent(we({ deltaX: 0, deltaY: 20, deltaMode: 0, timeStamp: 26 }));
     expect(syncCalls).toBe(1);

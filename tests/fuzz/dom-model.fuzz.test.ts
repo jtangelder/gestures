@@ -378,7 +378,7 @@ class DestroyAndRemountCmd implements fc.Command<DomFuzzModel, DomFuzzReal> {
       });
       expect(document.documentElement.style.getPropertyValue('user-select')).toBe('');
 
-      // INV-3: Events fired while disposed must NEVER emit!
+      // INV-3: Events fired while disposed must never emit
       r.el.dispatchEvent(
         makePointerEvent('pointerdown', {
           pointerId: 99,
@@ -580,7 +580,7 @@ describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)
             oracle.assertAll({ checkQuiescence: true, session: real.handle.session });
             expect(document.documentElement.style.getPropertyValue('user-select')).toBe('');
 
-            // Sentinel recovery probe: clean touch pan MUST still recognize cleanly
+            // Sentinel recovery probe: clean touch pan must still recognize cleanly
             const beforeCount = oracle.records.length;
             el.dispatchEvent(
               makePointerEvent('pointerdown', {

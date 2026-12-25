@@ -104,7 +104,7 @@ describe('Edge-swipe safe-area, logical writing-mode, and RTL physical-axis quir
       ],
     });
 
-    // Swipe inward from right edge -> activates inline-start (resolvedEdge === 'right'), NOT inline-end
+    // Swipe inward from right edge -> activates inline-start (resolvedEdge === 'right'), not inline-end
     rtlSession.dispatch(directFrame('down', 0, touch(1, 390, 200)));
     rtlSession.dispatch(directFrame('move', 16, touch(1, 320, 200)));
     rtlSession.dispatch(directFrame('up', 32, touch(1, 320, 200)));

@@ -516,7 +516,7 @@ summary:focus-visible {
   container: stage / inline-size;
 }
 
-/* IMPORTANT: Do NOT set touch-action in CSS — @gestures/dom SurfacePolicy owns it! */
+/* Leave touch-action unset here so @gestures/dom SurfacePolicy manages it dynamically. */
 .stage {
   position: relative;
   inline-size: 100%;

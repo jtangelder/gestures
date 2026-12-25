@@ -78,7 +78,7 @@ describe('CSS touch-action, selection policy, and drag-guard browser quirks', ()
     el.dispatchEvent(touchCtx);
     expect(touchCtx.defaultPrevented).toBe(true);
 
-    // Keyboard/AT contextmenu sets pointerType: '' and must NOT fall back to stale lastPointerType ('touch')
+    // Keyboard/AT contextmenu sets pointerType: '' and must not fall back to stale lastPointerType ('touch')
     const kbCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     Object.defineProperty(kbCtx, 'pointerType', { value: '', configurable: true });
     el.dispatchEvent(kbCtx);
@@ -99,7 +99,7 @@ describe('CSS touch-action, selection policy, and drag-guard browser quirks', ()
       gestures: [quickScale()],
     });
 
-    // Idle single-finger scroll is NOT prevented
+    // Idle single-finger scroll is not prevented
     const idleDown = makeTouchEvent('touchstart', [{ x: 20, y: 20 }], 10);
     const idleMove = makeTouchEvent('touchmove', [{ x: 20, y: 60 }], 26);
     el.dispatchEvent(idleDown);

@@ -147,7 +147,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     expect(document.documentElement.style.getPropertyValue('-webkit-user-select')).toBe('');
     setPropSpy.mockRestore();
 
-    // Keyboard/AT contextmenu with pointerType === '' is NEVER swallowed even after touch!
+    // Keyboard/AT contextmenu with pointerType === '' is never swallowed even after touch
     getElementState(el).lastPointerType = 'touch';
     const kbCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     Object.defineProperty(kbCtx, 'pointerType', { value: '' });
@@ -225,7 +225,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 0, timeStamp: 30 }));
     expect(panStarts).not.toHaveBeenCalled();
 
-    // Active IME composition in `input` blocks `input` gestures, but DOES NOT block external `sendBtn` tap!
+    // Active IME composition in `input` blocks `input` gestures, but DOES not block external `sendBtn` tap
     input.dispatchEvent(new Event('compositionstart', { bubbles: true, composed: true }));
     sendBtn.dispatchEvent(pe('pointerdown', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 1, timeStamp: 40 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 5, clientY: 5, buttons: 0, timeStamp: 55 }));
@@ -242,7 +242,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     expect(panStarts).toHaveBeenCalledTimes(1);
 
     // window resize/scroll while drag is active defers projector.invalidate() until pointerup,
-    // AND pointerup MUST NOT synchronously invoke projector.sync() / getBoundingClientRect() forced reflow!
+    // and pointerup must not synchronously invoke projector.sync() / getBoundingClientRect() forced reflow
     invalidate.mockClear();
     syncSpy.mockClear();
     const rectSpy = vi.spyOn(el, 'getBoundingClientRect');
@@ -329,7 +329,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 80, clientY: 60, buttons: 0, timeStamp: 42 }));
     expect(starts).toEqual([]);
 
-    // 2. Desktop mouse 30px outside selection (x=20 vs left=50) does NOT hit 44px touch handle halo -> gesture proceeds!
+    // 2. Desktop mouse 30px outside selection (x=20 vs left=50) does not hit 44px touch handle halo -> gesture proceeds
     el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 20, clientY: 60, buttons: 1, timeStamp: 50 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 1, timeStamp: 66 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 0, timeStamp: 82 }));
@@ -341,7 +341,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 60, buttons: 0, shiftKey: true, timeStamp: 122 }));
     expect(starts).toEqual(['pan']);
 
-    // 4. Explicit `.drag-handle` works EVEN when touching inside/near active selection (x=100, y=60)!
+    // 4. Explicit `.drag-handle` works EVEN when touching inside/near active selection (x=100, y=60)
     handleEl.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 60, buttons: 1, timeStamp: 130 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 60, buttons: 1, timeStamp: 146 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 150, clientY: 60, buttons: 0, timeStamp: 162 }));
@@ -387,7 +387,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     expect(stab.state.keyboardHeight).toBe(300);
     expect(snapshots.at(-1)).toBe(300);
 
-    // Pinch-zoom (vv.height = 422, scale = 2 -> effective height 844) clears keyboard open while updating offsets!
+    // Pinch-zoom (vv.height = 422, scale = 2 -> effective height 844) clears keyboard open while updating offsets
     vv.height = 422;
     vv.scale = 2;
     vv.offsetTop = 130;
@@ -396,7 +396,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     expect(stab.state.isKeyboardOpen).toBe(false);
     expect(stab.state.offsetY).toBe(130);
 
-    // Rotating portrait (390x844) -> landscape (844x390) resets baselineHeight so 390px height is NOT mistaken for a 454px keyboard
+    // Rotating portrait (390x844) -> landscape (844x390) resets baselineHeight so 390px height is not mistaken for a 454px keyboard
     vv.scale = 1;
     vv.width = 844;
     vv.height = 390;
@@ -409,7 +409,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
 
     // Plugin shifts coordinates by `baseOffset - next.offset` when `offsetTop` shifts +80 mid-drag:
-    // stationary finger at visualY=200 reports `clientY = visualY + offsetTop = 280` -> stabilized back to `200`!
+    // stationary finger at visualY=200 reports `clientY = visualY + offsetTop = 280` -> stabilized back to `200`
     vv.width = 390;
     vv.height = 844;
     vv.offsetLeft = 0;
@@ -453,7 +453,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
   });
 
   it('preserves Tier-1 VirtualKeyboard across visualViewport scroll, maps vertical writing-mode ResizeObserver axes, flushes WebKit post-mount touch-action in rAF, and guards non-finite getCaretPoint', () => {
-    // 1. Tier-1 VirtualKeyboard keyboardHeight is NOT overwritten to 0 by subsequent visualViewport scroll
+    // 1. Tier-1 VirtualKeyboard keyboardHeight is not overwritten to 0 by subsequent visualViewport scroll
     const vk = Object.assign(new EventTarget(), {
       overlaysContent: true,
       boundingRect: { height: 280 },
@@ -536,7 +536,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     const pEl = document.createElement('div');
     document.body.appendChild(pEl);
     const lease = applySurfacePolicy(pEl, { suppressDoubleTapZoom: true });
-    // Initial mount MUST NOT schedule a spurious rAF
+    // Initial mount must not schedule a spurious rAF
     expect(rafSpy).not.toHaveBeenCalled();
     // Post-mount touch-action transition ('manipulation' -> 'none') schedules one coalesced rAF flush
     lease.update({ claimPinchZoom: true });
@@ -584,7 +584,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 0, clientX: 50, clientY: 50, timeStamp: 40 }));
     expect(seen).toContain('hover:0');
 
-    // 2. While finger #1 is yielded (Shift+pointerdown), finger #2 landing without Shift must NOT un-yield the active stroke
+    // 2. While finger #1 is yielded (Shift+pointerdown), finger #2 landing without Shift must not un-yield the active stroke
     seen.length = 0;
     el.dispatchEvent(pe('pointerdown', { pointerId: 10, pointerType: 'pen', isPrimary: true, shiftKey: true, buttons: 1, clientX: 20, clientY: 20, timeStamp: 100 }));
     el.dispatchEvent(pe('pointerdown', { pointerId: 11, pointerType: 'touch', isPrimary: false, shiftKey: false, buttons: 1, clientX: 80, clientY: 80, timeStamp: 110 }));
@@ -606,7 +606,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     const box = document.createElement('div');
     document.body.appendChild(box);
 
-    // #35a: non-modal <dialog> toggle must NOT cancel active drag
+    // #35a: non-modal <dialog> toggle must not cancel active drag
     let cancelled = false;
     const hBox = attach(box, {
       gestures: pan({ slopPx: 0, onCancel: () => { cancelled = true; } }),
@@ -623,7 +623,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(makePointer('pointerup', { clientX: 20, clientY: 0, timeStamp: 30 }));
     nonModal.remove();
 
-    // #41: same-tick stacked modal B opened before toggle fires must block pointers inside earlier modal A
+    // same-tick stacked modal B opened before toggle fires must block pointers inside earlier modal A
     const modalA = document.createElement('dialog');
     const modalB = document.createElement('dialog');
     const btnInA = document.createElement('div');
@@ -646,7 +646,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     modalB.remove();
     hBox.dispose();
 
-    // #42: rafSchedulePlugin flushes queued onChange BEFORE onEmit receives 'ended'
+    // rafSchedulePlugin flushes queued onChange before onEmit receives 'ended'
     const events: string[] = [];
     const hRaf = attach(box, {
       gestures: pan({
@@ -666,7 +666,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     expect(events).toEqual(['onChange', 'onEmit:ended', 'onEnd']);
     hRaf.dispose();
 
-    // #43: viewportMetricsPlugin defers sync during mouse pointerdown before commit AND falls back when scrollend is absent
+    // viewportMetricsPlugin defers sync during mouse pointerdown before commit and falls back when scrollend is absent
     let syncCalls = 0;
     const proj: CoordinateProjector = {
       id: 'test',
@@ -710,7 +710,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     surface.appendChild(inside);
     document.body.append(surface, outside);
 
-    // #50a part 1: selectionchange outside target must NOT cancel or yield gestures on target
+    // #50a part 1: selectionchange outside target must not cancel or yield gestures on target
     let taps = 0;
     const h = attach(surface, {
       gestures: tap({ onRecognize: () => { taps++; } }),
@@ -827,9 +827,9 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       return r;
     });
     try {
-      // Clicking at x=26 on first 'W' (offset=1) -> MUST return true (via [offset-1, offset))!
+      // Clicking at x=26 on first 'W' (offset=1) -> must return true (via [offset-1, offset))
       expect(isPointDirectlyOnTextGlyph(document, 26, 20)).toBe(true);
-      // Clicking far in whitespace at x=80 -> MUST return false!
+      // Clicking far in whitespace at x=80 -> must return false
       expect(isPointDirectlyOnTextGlyph(document, 80, 20)).toBe(false);
     } finally {
       rangeSpy.mockRestore();
@@ -849,7 +849,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.body.appendChild(host);
 
     const mockSel = {
-      // Standard browser behavior: document.getSelection().isCollapsed is TRUE when selection is confined inside a ShadowRoot!
+      // Standard browser behavior: document.getSelection().isCollapsed is TRUE when selection is confined inside a ShadowRoot
       isCollapsed: true,
       rangeCount: 0,
       getComposedRanges: () => [
@@ -900,12 +900,12 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     );
     try {
       document.dispatchEvent(new Event('selectionchange'));
-      // While yielded, dragstart is NOT prevented (selection yielded!)
+      // While yielded, dragstart is not prevented (selection yielded)
       const dragWhileSelected = new Event('dragstart', { bubbles: true, cancelable: true });
       el.dispatchEvent(dragWhileSelected);
       expect(dragWhileSelected.defaultPrevented).toBe(false);
 
-      // Programmatic collapse clears selection -> selectionchange MUST clear selectionYielded immediately!
+      // Programmatic collapse clears selection -> selectionchange must clear selectionYielded immediately
       collapsed = true;
       document.dispatchEvent(new Event('selectionchange'));
       const dragAfterCollapse = new Event('dragstart', { bubbles: true, cancelable: true });
@@ -930,7 +930,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
 
     const stab = createViewportKeyboardStabilizer(mockWin);
     // Rotate to landscape (844x390) with keyboard open (170px -> vv.height = 220):
-    // Step 1: vv.resize fires FIRST while win.innerWidth is still 390!
+    // Step 1: vv.resize fires FIRST while win.innerWidth is still 390
     mockVv.width = 844;
     mockVv.height = 220;
     mockVv.dispatchEvent(new Event('resize'));
@@ -984,9 +984,9 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       // VisualViewport shifts +80px mid-drag (sets shiftDirty = true)
       mockVv.offsetTop = 80;
       mockVv.dispatchEvent(new Event('scroll'));
-      // Pen hover arrives BEFORE next touch move -> MUST NOT steal shiftDirty!
+      // Pen hover arrives before next touch move -> must not steal shiftDirty
       sinkRef(mk('hover', 2, 20, 20, 8));
-      // Touch move arrives -> MUST receive suppressVelocity: true and shifted y!
+      // Touch move arrives -> must receive suppressVelocity: true and shifted y
       sinkRef(mk('move', 1, 50, 185, 16));
 
       const touchMove = seen.find((f) => f.phase === 'move');
@@ -1046,7 +1046,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
         plugins: [viewportMetricsPlugin()],
       });
       const before = syncCount;
-      // Dispatch visualViewport scroll (no scrollend will fire on vv!)
+      // Dispatch visualViewport scroll (no scrollend will fire on vv)
       mockVv.dispatchEvent(new Event('scroll'));
       vi.advanceTimersByTime(150);
       expect(syncCount).toBeGreaterThan(before);
@@ -1090,7 +1090,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     el.dispatchEvent(touchPe('pointerdown', { pointerId: 1, clientX: 0, clientY: 0 }));
     el.dispatchEvent(touchPe('pointermove', { pointerId: 1, clientX: 15, clientY: 0 })); // began
     el.dispatchEvent(touchPe('pointermove', { pointerId: 1, clientX: 40, clientY: 0 })); // queued in rAF
-    // pointerup flushes queued onChange(totalX=40) -> disables recognizer -> MUST NOT emit stale 'ended' after cancel!
+    // pointerup flushes queued onChange(totalX=40) -> disables recognizer -> must not emit stale 'ended' after cancel
     el.dispatchEvent(touchPe('pointerup', { pointerId: 1, buttons: 0, clientX: 40, clientY: 0 }));
 
     expect(emitted).not.toContain('ended');
@@ -1130,10 +1130,10 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
 
     el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 0 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 4 }));
-    // Two moves before rAF fires: +5 then +7 -> accumulated deltaX and logical.inlineHandle MUST be 12!
+    // Two moves before rAF fires: +5 then +7 -> accumulated deltaX and logical.inlineHandle must be 12
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 15, clientY: 0, buttons: 1, timeStamp: 8 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 1, timeStamp: 12 }));
-    // Lifting before rAF MUST flush pending change BEFORE onEnd!
+    // Lifting before rAF must flush pending change before onEnd
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 0, timeStamp: 16 }));
     expect(changes.at(-1)?.deltaX).toBeCloseTo(12, 4);
     expect(changes.at(-1)?.logical.inlineHandle).toBeCloseTo(12, 4);
@@ -1145,7 +1145,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     window.cancelAnimationFrame = origCancelRaf;
     el.remove();
 
-    // Policy: editable element (<input>) must NOT get touch-action narrowed, and contenteditable="false" IS NOT editable
+    // Policy: editable element (<input>) must not get touch-action narrowed, and contenteditable="false" IS not editable
     const input = document.createElement('input');
     document.body.appendChild(input);
     const hInput = attach(input, { plugins: [surfacePolicyPlugin()], gestures: pan({ axis: 'both' }) });

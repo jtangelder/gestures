@@ -47,7 +47,7 @@ export interface QuickScaleOptions {
   readonly onSync?: (payload: QuickScalePayload, state: GestureEmitState) => void;
 }
 
-/** One-handed tap-and-a-half vertical zoom (40..300ms ITI); aborts cleanly if released without dragging. */
+/** One-handed tap-and-a-half vertical zoom (40..300ms ITI); aborts if released without dragging. */
 export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickScalePayload> {
   const { id, explicitId } = makeRecognizerId('quick-scale', options.id);
   let cfg: QuickScaleOptions = { ...options };
@@ -113,7 +113,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     const pt = frame.active[0];
     if (!pt) return { state: 'idle' };
 
-    // W2 stale-pointer recovery: fresh single-contact down replaces stale tap1-down/tap2-down state
+    // Stale-pointer recovery: fresh single-contact down replaces stale tap1-down/tap2-down state
     if ((stage === 'tap1-down' || stage === 'tap2-down') && frame.active.length === frame.changed.length) {
       reset(ctx);
     }

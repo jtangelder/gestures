@@ -93,7 +93,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
   // macOS (`NSView rightMouseDown:`) and Linux/GTK fire `contextmenu` synchronously on `pointerdown(button: 2)`
   // BEFORE the pointer moves past slop (`anyActive` is still false), whereas Windows fires `contextmenu` AFTER `pointerup`.
   // Tracking `rightButtonDown` lets `suppressRightDragContextMenu` prevent macOS/Linux early `contextmenu` (avoiding
-  // DocumentDispatcher's unprevented-contextmenu cancel) while preserving Windows stationary right-click menus!
+  // DocumentDispatcher's unprevented-contextmenu cancel) while preserving Windows stationary right-click menus.
   let rightReleaseAc: AbortController | null = null;
   const clearRightDown = () => {
     stack.rightButtonDown = false;

@@ -267,7 +267,7 @@ describe('hold recognizer (Task 5: two-stage highlight + hold)', () => {
       session.dispose();
     }
 
-    // 7. Quick tap/scroll BEFORE highlightDelayMs does NOT spuriously fire onCancel
+    // 7. Quick tap/scroll before highlightDelayMs does not spuriously fire onCancel
     expect(
       run((s, clock) => {
         s.dispatch(frame('down', 0, 50, 50));
@@ -276,7 +276,7 @@ describe('hold recognizer (Task 5: two-stage highlight + hold)', () => {
       }),
     ).toEqual([]);
 
-    // 8. Without onHighlight configured, aborting between 100ms and 400ms does NOT spuriously fire onCancel
+    // 8. Without onHighlight configured, aborting between 100ms and 400ms does not spuriously fire onCancel
     expect(
       run((s, clock) => {
         s.dispatch(frame('down', 0, 50, 50));

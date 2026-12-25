@@ -71,9 +71,7 @@ import { GestureOracle } from './oracle.js';
 const arbScreenCoord = fc.double({ min: -100, max: 1600, noNaN: true, noDefaultInfinity: true });
 
 describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, Policy, Async & Devtools', () => {
-  // =========================================================================
   // 1. CORE GEOMETRY: MultiTouchGeometry, shortestAngleDelta, stylus tilt
-  // =========================================================================
 
   it('fuzzes MultiTouchGeometry rigid similarity recovery, permutation invariance, INV-5 finger-change rebase, INV-8 continuity, and stylus tilt round-trips', () => {
     // 1a. Exact rigid similarity recovery (2-5 fingers) + contact array permutation invariance
@@ -265,9 +263,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 2. CORE VELOCITY: VelocityEngine + lsq2Restricted / impulse / wlsq2Central
-  // =========================================================================
 
   it('fuzzes VelocityEngine & all 3 strategies across 30-240 Hz constant velocity, pauses, duplicate timestamps, direction reversals, and ring wraparound', () => {
     const strategies = [lsq2Restricted, impulse, wlsq2Central] as const;
@@ -339,7 +335,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             expect(est.speed).toBeLessThanOrEqual(5000 + 1e-6);
             expect(est.speed).toBeCloseTo(Math.hypot(est.vx, est.vy), 4);
           }
-          // After a real pause > max(assumeStoppedMs, mouseLiftGapMs), velocity MUST decay to zero
+          // After a real pause > max(assumeStoppedMs, mouseLiftGapMs), velocity must decay to zero
           const stopped = engine.compute(t + 100, isMouse);
           expect(stopped).toEqual({ vx: 0, vy: 0, speed: 0 });
         },
@@ -348,9 +344,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 3. DOM PROJECTORS: planarHomographyProjector & contentRectProjector
-  // =========================================================================
 
   it('fuzzes planarHomographyProjector 3D perspective + zoom round-trips and contentRectProjector contain/cover/fill edge & clamp accuracy', () => {
     const dummyEl = document.createElement('div');
@@ -425,7 +419,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(p?.x).toBeCloseTo(expectedIx, 4);
           expect(p?.y).toBeCloseTo(expectedIy, 4);
 
-          // Exact outer corners of the visible content rect must NEVER be rejected due to ULP rounding
+          // Exact outer corners of the visible content rect must never be rejected due to ULP rounding
           expect(proj.projectPoint(visLeft, visTop, false)).not.toBeNull();
           expect(proj.projectPoint(visRight, visBottom, false)).not.toBeNull();
 
@@ -451,9 +445,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 4. DOM SENSORS, RAF SCHEDULE PLUGIN, & MULTI-LEASE SURFACE POLICY
-  // =========================================================================
 
   describe('DOM sensors, rafSchedulePlugin, and multi-lease SurfacePolicy fuzzing', () => {
     beforeEach(() => {
@@ -469,7 +461,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       delete (window as unknown as { GestureEvent?: unknown }).GestureEvent;
     });
 
-    it('fuzzes trackpadSensor & webkitGestureSensor with realistic wheel/ctrl/shift/momentum/Safari GestureEvent streams and INV-8 continuity', () => {
+  it('fuzzes trackpadSensor & webkitGestureSensor with realistic wheel/ctrl/shift/momentum/Safari GestureEvent streams and INV-8 continuity', () => {
       type IndirectCmd =
         | { readonly kind: 'wheel'; readonly dx: number; readonly dy: number; readonly deltaMode: 0 | 1 | 2; readonly ctrl: boolean; readonly shift: boolean; readonly dt: number }
         | { readonly kind: 'safari_pinch'; readonly steps: number; readonly endScale: number; readonly endRotDeg: number; readonly pairedWheel: boolean; readonly interruptBlur: boolean }
@@ -555,7 +547,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
                   }),
                 );
               } else {
-                // Realistic Safari macOS trackpad pinch+rotate + optional paired ctrl+wheel that MUST be suppressed
+                // Realistic Safari macOS trackpad pinch+rotate + optional paired ctrl+wheel that must be suppressed
                 vi.advanceTimersByTime(16);
                 dispatchSafari('gesturestart', 1, 0);
                 for (let i = 1; i <= cmd.steps; i++) {
@@ -596,7 +588,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       );
     });
 
-    it('fuzzes rafSchedulePlugin() delta coalescing across rapid multi-move bursts, interleaved semantic nudges, and pre-rAF ended/cancelled', () => {
+  it('fuzzes rafSchedulePlugin() delta coalescing across rapid multi-move bursts, interleaved semantic nudges, and pre-rAF ended/cancelled', () => {
       type BurstStep =
         | { readonly kind: 'move'; readonly dx: number; readonly dy: number }
         | { readonly kind: 'semantic'; readonly dx: number; readonly dy: number }
@@ -728,7 +720,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               sendDirect(endByCancel ? 'cancel' : 'up');
               flushRaf();
 
-              // Timestamps delivered to onChange MUST be monotonically non-decreasing (no semantic overtaking queued direct)
+              // Timestamps delivered to onChange must be monotonically non-decreasing (no semantic overtaking queued direct)
               for (let i = 1; i < changeOrder.length; i++) {
                 expect(changeOrder[i] as number).toBeGreaterThanOrEqual(changeOrder[i - 1] as number);
               }
@@ -748,7 +740,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       );
     });
 
-    it('fuzzes multi-lease applySurfacePolicy() across 2 elements, !important styles, update/setActive/release, and mid-drag window.blur root lock integrity', () => {
+  it('fuzzes multi-lease applySurfacePolicy() across 2 elements, !important styles, update/setActive/release, and mid-drag window.blur root lock integrity', () => {
       type PolicyAction =
         | { readonly kind: 'acquire'; readonly elIdx: 0 | 1; readonly slot: number; readonly mode: TouchActionMode; readonly sel: 'none' | 'while-active' | 'surface'; readonly claimX: boolean; readonly claimY: boolean }
         | { readonly kind: 'active'; readonly elIdx: 0 | 1; readonly slot: number; readonly active: boolean }
@@ -881,7 +873,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               }
             }
 
-            // Release all remaining leases -> exact pre-attach inline styles AND !important MUST be restored
+            // Release all remaining leases -> exact pre-attach inline styles and !important must be restored
             for (const idx of [0, 1] as const) {
               for (const entry of slots[idx].values()) entry.lease.release();
               slots[idx].clear();
@@ -908,9 +900,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     });
   });
 
-  // =========================================================================
   // 5. ASYNC RECOGNIZER ADAPTER: Out-of-order Promises, Decimation, & Cancels
-  // =========================================================================
 
   it('fuzzes asyncRecognizer() under rapid back-to-back strokes, out-of-order promise resolution/rejection, >1024-point decimation, and mid-flight dispose()', async () => {
     await fc.assert(
@@ -1037,9 +1027,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 6. DEVTOOLS: serializeTrace / parseTrace / replayTrace Determinism & Anomalies
-  // =========================================================================
 
   it('fuzzes devtools serializeTrace -> parseTrace -> replayTrace exact determinism, malformed JSONL parsing, and analyzeAnomalies()', () => {
     // 6a. Exact live vs serialized-replay determinism invariant
@@ -1092,7 +1080,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           const parsed = parseTrace(jsonl, { mode: 'strict' });
           expect(parsed).toHaveLength(recordedFrames.length);
 
-          // Replaying parsed trace on a fresh GestureSession MUST emit the EXACT same GestureSnapshot[]
+          // Replaying parsed trace on a fresh GestureSession must emit the exact same GestureSnapshot[]
           const replayEmits: GestureSnapshot[] = [];
           const replayClock = createManualClock(0);
           const replaySession = new GestureSession({
@@ -1174,9 +1162,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 7. GRANULAR STATEFUL PHYSICS FUZZER: MotionController + withPhysics
-  // =========================================================================
 
   it('fuzzes stateful MotionController + withPhysics sequences (re-entrancy, partial retargets, deep overscroll grab, sibling taps)', () => {
     type MotionAction =
@@ -1249,7 +1235,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               else motion.stop();
             },
             onSettle: (s) => {
-              // Settled state MUST always be idle with zero residual velocity
+              // Settled state must always be idle with zero residual velocity
               expect(s.phase).toBe('idle');
               expect(s.vx).toBe(0);
               expect(s.vy).toBe(0);
@@ -1323,7 +1309,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
                 };
                 session.dispatch({ kind: 'direct', phase: 'down', timeStamp: tapTs, active: [c], changed: [c], coalesced: [c], predicted: [], isTrusted: true, modifiers: 0 });
                 session.dispatch({ kind: 'direct', phase: 'up', timeStamp: tapTs + 10, active: [], changed: [{ ...c, buttons: 0, timeStamp: tapTs + 10 }], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
-                // An unrelated sibling 1F tap MUST NEVER stop a running withPhysics(pinch()) animation
+                // An unrelated sibling 1F tap must never stop a running withPhysics(pinch()) animation
                 if (phaseBefore === 'decaying' || phaseBefore === 'settling') {
                   expect(motion.state.phase).toBe(phaseBefore);
                   expect(pending.size).toBe(pendingBefore);
@@ -1332,7 +1318,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               checkInvariants();
             }
 
-            // Explicit session.dispose() MUST always stop any pending physics loop
+            // Explicit session.dispose() must always stop any pending physics loop
             session.dispose();
             expect(pending.size).toBe(0);
             expect(motion.state.phase).toBe('idle');
@@ -1346,9 +1332,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 8. GRANULAR RECOGNIZER EDGE-CASE FUZZER: Palm flattening, slop=0, partial cancel, semantic mid-gesture
-  // =========================================================================
 
   it('fuzzes recognizer boundary invariants (flattening palms, slop=0 zero-move, 2F tap partial cancel, mid-gesture semantic zoom/rotate, early pan breakout)', () => {
     fc.assert(
@@ -1395,7 +1379,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             modifiers: 0,
           });
 
-          // 8a. Flattening palm must NEVER fire a ghost hold after lift
+          // 8a. Flattening palm must never fire a ghost hold after lift
           const clock = createManualClock(0);
           let ghostHolds = 0;
           const sPalm = new GestureSession({
@@ -1414,7 +1398,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(ghostHolds).toBe(0);
           sPalm.dispose();
 
-          // 8b. Zero-move under slopPx: 0 must NOT fail edge() or quickScale()
+          // 8b. Zero-move under slopPx: 0 must not fail edge() or quickScale()
           let edgeBegan = 0;
           const sEdge = new GestureSession({
             metrics: { width: 320, height: 320 },
@@ -1436,7 +1420,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(qsBegan).toBe(1);
           sQs.dispose();
 
-          // 8c. Partial finger cancel on 2F tap must NEVER recognize
+          // 8c. Partial finger cancel on 2F tap must never recognize
           let tap2 = 0;
           const sTap2 = new GestureSession({ gestures: tap({ pointers: 2, onRecognize: () => tap2++ }) });
           const c1 = mkPt(1, 80, 80, 0);
@@ -1448,7 +1432,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(tap2).toBe(0);
           sTap2.dispose();
 
-          // 8d. Mid-gesture semantic zoom & rotate must NEVER reverse on subsequent direct move
+          // 8d. Mid-gesture semantic zoom & rotate must never reverse on subsequent direct move
           let lastPinchDelta = 0;
           let lastRotDelta = 0;
           const sSem = new GestureSession({
@@ -1466,7 +1450,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(lastRotDelta).toBeGreaterThan(0);
           sSem.dispose();
 
-          // 8e. Sticky-rail early breakout must NEVER jump backwards on the orthogonal axis
+          // 8e. Sticky-rail early breakout must never jump backwards on the orthogonal axis
           let breakoutDy = 0;
           const sPan = new GestureSession({
             gestures: pan({
@@ -1488,9 +1472,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 9. GRANULAR DOM PLUGIN & SENSOR FUZZER: Missed up, A11y, IME detach, Manual policy, Selection arbiter
-  // =========================================================================
 
   it('fuzzes DOM plugin/sensor boundary invariants (missed pointerup, a11y AT click after drag, detached IME, manual touch-action, selectionArbiter + hover)', () => {
     fc.assert(
@@ -1579,10 +1561,8 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 10. ROUND-3 GRANULAR INVARIANTS: OneEuro, Velocity sub-gap, Reflections,
   //     PalmGuard ITI, ContentRect cover/NaN, Coordinator re-entrancy
-  // =========================================================================
 
   it('fuzzes OneEuroFilter2D non-finite resilience, VelocityEngine sub-gap tails, MultiTouchGeometry N>=3 reflections & ±90° tilt, contentRect cover/NaN, and DocumentCoordinator re-entrant ownership', () => {
     // 10a. OneEuroFilter2D with chaotic options + NaN/Infinity injections never outputs non-finite values
@@ -1784,11 +1764,9 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // =========================================================================
   // 11. ROUND-4 INVARIANTS: MOTION FINITENESS, PALM GUARD, SESSION & COORDINATOR
-  // =========================================================================
   describe('Round-4 invariants: MotionController finiteness, PalmGuard deferral/escalation, and Coordinator consistency', () => {
-    it('11a. MotionController stays strictly finite across non-finite deltas/velocities, overscrolled stop+move, and scale-dependent bounds', () => {
+  it('11a. MotionController stays strictly finite across non-finite deltas/velocities, overscrolled stop+move, and scale-dependent bounds', () => {
       const arbMaybeBad = fc.oneof(
         { weight: 5, arbitrary: fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }) },
         { weight: 1, arbitrary: fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY) },
@@ -1857,7 +1835,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       );
     });
 
-    it('11b. withPalmGuard never leaks deferred palms on move-flatten or leaves live gestures stuck on pen arrival', () => {
+  it('11b. withPalmGuard never leaks deferred palms on move-flatten or leaves live gestures stuck on pen arrival', () => {
       const mkContact = (
         id: number,
         x: number,
@@ -1938,7 +1916,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       );
     });
 
-    it('11c. DocumentCoordinator same-surface 1F->2F escalation blocks rival 2F claims and claim() reflects post-callback state', () => {
+  it('11c. DocumentCoordinator same-surface 1F->2F escalation blocks rival 2F claims and claim() reflects post-callback state', () => {
       fc.assert(
         fc.property(fc.boolean(), (reentrantLeave) => {
           const coord = new DocumentCoordinator();

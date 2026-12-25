@@ -163,7 +163,7 @@ describe('@gestures/devtools', () => {
     const stop = rec.start(el, { signal: ac.signal, recordCoalesced: false });
     expect(rec.isRecording).toBe(true);
 
-    // Capture events on element PLUS document visibilitychange and window blur/pagehide!
+    // Capture events on element PLUS document visibilitychange and window blur/pagehide
     el.dispatchEvent(new Event('dragstart'));
     document.dispatchEvent(new Event('visibilitychange'));
     window.dispatchEvent(new Event('blur'));
@@ -234,7 +234,7 @@ describe('@gestures/devtools', () => {
     // 1. Live snapshot (includeOpenContacts: false) does not flag active contact as leaked
     // 2. Distant rapid two-hand taps (300px apart) do not flag TOUCH_BOUNCE_RAPID_TAP
     // 3. pointercancel without clientX/clientY does not flag ZERO_COORDS_ON_CANCEL
-    // 4. Out-of-order move (dt < 0) flags NON_MONOTONIC_TIMESTAMP, NOT HIGH_DELTA_JUMP
+    // 4. Out-of-order move (dt < 0) flags NON_MONOTONIC_TIMESTAMP, not HIGH_DELTA_JUMP
     const fpAnomalies = analyzeAnomalies(
       [
         { type: 'pointerdown', timeStamp: 10, pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 10, isTrusted: true, defaultPrevented: false },
@@ -305,7 +305,7 @@ describe('@gestures/devtools', () => {
     expect(spanCodes).toContain('POINTER_EVENTS_NONE_TOUCH_ACTION');
     expect(spanCodes).toContain('NOT_KEYBOARD_FOCUSABLE');
 
-    // Root <svg> with display: inline IS a replaced element (NOT flagged), while inner <rect> IS flagged!
+    // Root <svg> with display: inline IS a replaced element (not flagged), while inner <rect> IS flagged
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.style.display = 'inline';
     svg.style.setProperty('touch-action', 'none');
@@ -315,7 +315,7 @@ describe('@gestures/devtools', () => {
     expect(auditSurface(svg).map((w) => w.code)).not.toContain('TOUCH_ACTION_IGNORED_DISPLAY');
     expect(auditSurface(rect).map((w) => w.code)).toContain('TOUCH_ACTION_IGNORED_DISPLAY');
 
-    // Text <input> flags stylus trap, while <input type="range"> is NOT text-editable!
+    // Text <input> flags stylus trap, while <input type="range"> is not text-editable
     const textInput = document.createElement('input');
     textInput.type = 'text';
     textInput.style.setProperty('touch-action', 'pan-y');
@@ -428,7 +428,7 @@ describe('@gestures/devtools', () => {
   });
 
   it('hasAccessibleName scans past decorative <img alt=""> and stale DomTraceRecorder stop() does not abort newer recording', () => {
-    // C13: decorative <img alt=""> preceding labelled <svg aria-label> must NOT warn MISSING_ACCESSIBLE_NAME
+    // decorative <img alt=""> preceding labelled <svg aria-label> must not warn MISSING_ACCESSIBLE_NAME
     const btn = document.createElement('div');
     btn.setAttribute('tabindex', '0');
     btn.setAttribute('role', 'button');
@@ -437,7 +437,7 @@ describe('@gestures/devtools', () => {
     expect(auditSurface(btn).some((w) => w.code === 'MISSING_ACCESSIBLE_NAME')).toBe(false);
     btn.remove();
 
-    // C14: stale stop1() returned by earlier start() must NOT abort newer start(el2) recording
+    // stale stop1() returned by earlier start() must not abort newer start(el2) recording
     const rec = new DomTraceRecorder();
     const el1 = document.createElement('div');
     const el2 = document.createElement('div');
@@ -449,7 +449,7 @@ describe('@gestures/devtools', () => {
     expect(rec.isRecording).toBe(false);
   });
 
-  it('strips prototype-polluting JSONL keys and validates frame enums, direct contact shapes, and DOM trace optional fields (R8)', () => {
+  it('strips prototype-polluting JSONL keys and validates frame enums, direct contact shapes, and DOM trace optional fields', () => {
     // 1. Prototype-polluting keys stripped in both parseTrace and parseDomTrace
     const pollutedTrace = `{"v":1,"__proto__":{"polluted":true},"frame":{"kind":"semantic","action":"tap","timeStamp":10,"isTrusted":true,"constructor":{"x":1},"prototype":{"y":2},"\\u005f_proto__":{"escaped":true}}}`;
     const frames = parseTrace(pollutedTrace, { mode: 'strict' });
@@ -487,7 +487,7 @@ describe('@gestures/devtools', () => {
     const badDomType = `{"v":1}\n{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false,"pointerType":123}`;
     expect(() => parseDomTrace(badDomType, { mode: 'strict' })).toThrow(TraceParseError);
 
-    // 4. Unicode-escaped blocked keys (\u005f_proto__, \u005F_proto__, \u0063onstructor) are stripped via reviver (R7)
+    // 4. Unicode-escaped blocked keys (\u005f_proto__, \u005F_proto__, \u0063onstructor) are stripped via reviver
     const unicodePollutedTrace =
       `{"v":1,"frame":{"kind":"semantic","action":"tap","timeStamp":10,"isTrusted":true,"\\u005f_proto__":{"evil":1},"\\u005F_proto__":{"evil2":1},"\\u0063onstructor":{"bad":1}}}`;
     const uFrames = parseTrace(unicodePollutedTrace, { mode: 'strict' });
@@ -501,7 +501,7 @@ describe('@gestures/devtools', () => {
     expect(Object.prototype.hasOwnProperty.call(uDom.meta, '__proto__')).toBe(false);
     expect(Object.prototype.hasOwnProperty.call(uDom.entries[0], 'constructor')).toBe(false);
 
-    // 5. Mid-stream {"v": ...} object after valid DOM trace entries must NOT be treated as a header (R19d)
+    // 5. Mid-stream {"v": ...} object after valid DOM trace entries must not be treated as a header
     const midStreamHeader = `{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false}\n{"v":99}\n{"type":"pointerup","timeStamp":20,"isTrusted":true,"defaultPrevented":false}`;
     expect(parseDomTrace(midStreamHeader).entries).toHaveLength(2);
     expect(() => parseDomTrace(`{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false}\n{"v":1,"meta":{"injected":true}}`, { mode: 'strict' })).toThrow(TraceParseError);
@@ -565,7 +565,7 @@ describe('@gestures/devtools', () => {
     expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
     bigDigitsEl.remove();
 
-    // 8. DomTraceRecorder started BEFORE surface policy accurately records defaultPrevented on dragstart & selectstart
+    // 8. DomTraceRecorder started before surface policy accurately records defaultPrevented on dragstart & selectstart
     const targetEl = document.createElement('div');
     document.body.appendChild(targetEl);
     const rec = new DomTraceRecorder();

@@ -138,7 +138,7 @@ describe('Recognizer modifiers payloads and enabled option', () => {
       );
 
     const session = new GestureSession({ gestures: build(false) });
-    // Disabled pan must NOT claim pan-x in merged surface policy
+    // Disabled pan must not claim pan-x in merged surface policy
     expect(session.policy.claimPanX).toBeFalsy();
 
     // Drag while disabled does not trigger pan

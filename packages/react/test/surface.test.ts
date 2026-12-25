@@ -182,7 +182,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(handleHistory).toHaveLength(1);
     expect(handleHistory[0]).not.toBeNull();
 
-    // Parent re-renders must NOT null out handleRef or re-invoke it when handle is unchanged
+    // Parent re-renders must not null out handleRef or re-invoke it when handle is unchanged
     tree.rerender(createElement(Host, { tick: 2 }));
     tree.rerender(createElement(Host, { tick: 3 }));
     expect(handleHistory).toHaveLength(1);
@@ -194,7 +194,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(onRefCleanup).toHaveBeenCalledTimes(1);
   });
 
-  it('syncs swapped or conditionally attached forwarded ref on <GestureSurface> and resets touchActionMode on clear (R10, R12)', () => {
+  it('syncs swapped or conditionally attached forwarded ref on <GestureSurface> and resets touchActionMode on clear', () => {
     const refA = createRef<HTMLDivElement>();
     const refB = createRef<HTMLDivElement>();
     const handleCbs: Array<GestureHandle | null> = [];
@@ -245,7 +245,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(handleObjRef2.current).toBeNull();
   });
 
-  it('preserves pluginOptions.surfacePolicy.touchActionMode across mount and re-render when top-level touchActionMode is omitted (Cross-Pkg R3)', () => {
+  it('preserves pluginOptions.surfacePolicy.touchActionMode across mount and re-render when top-level touchActionMode is omitted', () => {
     const ref = createRef<HTMLDivElement | null>();
     function Host({ tick }: { readonly tick: number }) {
       return createElement(GestureSurface, {

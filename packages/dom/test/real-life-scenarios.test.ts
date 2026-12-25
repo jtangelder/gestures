@@ -101,7 +101,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
     document.dispatchEvent(pe('pointermove', { pointerId: 1, isPrimary: true, clientX: 230, clientY: 200, timeStamp: 74 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 2, isPrimary: false, clientX: 350, clientY: 200, timeStamp: 90 }));
 
-    // Mid-stroke pan delta when Finger 2 joined must NOT teleport by -txBeforeSecondFinger
+    // Mid-stroke pan delta when Finger 2 joined must not teleport by -txBeforeSecondFinger
     expect(Math.abs(tx - txBeforeSecondFinger)).toBeLessThan(20);
     expect(pinchSamples.length).toBeGreaterThan(0);
     const finalScale = pinchSamples[pinchSamples.length - 1]?.scale ?? 0;
@@ -174,7 +174,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
         ],
       });
 
-      // 1. Left-drag with accidental mid-drag right-click chord (buttons 1 -> 3 -> 1 -> 0) MUST complete left-drag cleanly!
+      // 1. Left-drag with accidental mid-drag right-click chord (buttons 1 -> 3 -> 1 -> 0) must complete left-drag cleanly
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 100, button: 0, buttons: 1, timeStamp: 10 }));
       document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', clientX: 125, clientY: 100, button: -1, buttons: 1, timeStamp: 26 }));
       // Right button chorded down and up while left button stays held
@@ -204,7 +204,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
       expect(log).toEqual(['right:start', 'right:end']);
       expect(ctxAfterDrag.defaultPrevented).toBe(true);
 
-      // 4. Stationary right-click (after 60ms disarm) preserves native contextmenu!
+      // 4. Stationary right-click (after 60ms disarm) preserves native contextmenu
       vi.advanceTimersByTime(80);
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 100, button: 2, buttons: 2, timeStamp: 350 }));
       document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', clientX: 100, clientY: 100, button: 2, buttons: 0, timeStamp: 380 }));
@@ -300,7 +300,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
         },
       });
 
-      // 1. Resting palm touches down first, Apple Pencil lands 20ms later -> palm preempted & dropped, pen draws cleanly!
+      // 1. Resting palm touches down first, Apple Pencil lands 20ms later -> palm preempted & dropped, pen draws cleanly
       el.dispatchEvent(pe('pointerdown', { pointerId: 10, pointerType: 'touch', isPrimary: true, width: 55, height: 55, clientX: 20, clientY: 20, timeStamp: 10 }));
       el.dispatchEvent(pe('pointerdown', { pointerId: 20, pointerType: 'pen', isPrimary: true, width: 1, height: 1, pressure: 0.4, clientX: 120, clientY: 120, timeStamp: 30 }));
       document.dispatchEvent(pe('pointermove', { pointerId: 20, pointerType: 'pen', isPrimary: true, clientX: 160, clientY: 120, timeStamp: 50 }));
@@ -316,7 +316,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
       document.dispatchEvent(pe('pointerup', { pointerId: 21, pointerType: 'pen', isPrimary: true, button: 5, buttons: 0, clientX: 100, clientY: 100, timeStamp: 230 }));
       expect(strokes).toEqual([{ kind: 'pen', eraser: true }]);
 
-      // 3. 2-in-1 concurrent touch(pointerId=1) + mouse(pointerId=1) do NOT collide in pointerSensor contact map
+      // 3. 2-in-1 concurrent touch(pointerId=1) + mouse(pointerId=1) do not collide in pointerSensor contact map
       vi.advanceTimersByTime(400);
       strokes.length = 0;
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, width: 12, height: 12, clientX: 100, clientY: 100, timeStamp: 700 }));
@@ -376,7 +376,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
       ],
     });
 
-    // Case 1: Hit boundary -> yield -> immediately lift without moving further -> ZERO stray parent:tap!
+    // Case 1: Hit boundary -> yield -> immediately lift without moving further -> zero stray parent:tap
     child.dispatchEvent(pe('pointerdown', { pointerId: 1, clientX: 100, clientY: 100, timeStamp: 10 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, clientX: 124, clientY: 100, timeStamp: 26 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, clientX: 136, clientY: 100, timeStamp: 42 }));
@@ -386,7 +386,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
     expect(log).toContain('child:cancel:yielded');
     expect(log).not.toContain('parent:tap');
 
-    // Case 2: Hit boundary -> keep dragging -> parent continues seamlessly with direct pan!
+    // Case 2: Hit boundary -> keep dragging -> parent continues seamlessly with direct pan
     log.length = 0;
     childX = 0;
     parentX = 0;

@@ -260,10 +260,10 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(events).toEqual(['hold:start', 'hold:cancel', 'edge:start', 'edge:cancel', 'qs:start', 'qs:cancel']);
   });
 
-  it('hardens withPalmGuard sequence cooldown, pan partial-up trust, quickScale exp bounds, transform NaN, and edge out-of-zone reset (R10, R11)', () => {
+  it('hardens withPalmGuard sequence cooldown, pan partial-up trust, quickScale exp bounds, transform NaN, and edge out-of-zone reset', () => {
     const clock = createManualClock(0);
 
-    // 1. withPalmGuard(sequence(tap, pan)): pen tap activates cooldown that MUST block palm touch on unlocked pan
+    // 1. withPalmGuard(sequence(tap, pan)): pen tap activates cooldown that must block palm touch on unlocked pan
     let panStarted = false;
     const seqSession = new GestureSession({
       clock,
@@ -278,7 +278,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     const penC = (t: number, x: number) => ({ ...c(x, 50, t, 1), deviceKind: 'pen' as const });
     seqSession.dispatch(df('down', 100, [penC(100, 50)]));
     seqSession.dispatch(df('up', 120, [], [penC(120, 50)]));
-    // 50ms later (still within 300ms pen cooldown): touch lands -> must be rejected by pan's PalmGuard!
+    // 50ms later (still within 300ms pen cooldown): touch lands -> must be rejected by pan's PalmGuard
     seqSession.dispatch(df('down', 170, [c(50, 50, 170, 2)]));
     seqSession.dispatch(df('move', 190, [c(90, 50, 190, 2)]));
     expect(panStarted).toBe(false);
@@ -358,7 +358,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     ed.dispose();
   });
 
-  it('closes active indirect gestures when acceptWheel/acceptIndirect/acceptDelta is toggled false mid-gesture (R15) and when indirect pinch end omits deltaRotationRad (R16)', () => {
+  it('closes active indirect gestures when acceptWheel/acceptIndirect/acceptDelta is toggled false mid-gesture and when indirect pinch end omits deltaRotationRad', () => {
     // 1. pan with acceptWheel toggled false mid-wheel must still process wheel end and not wedge direct pan
     let panEnded = 0;
     let panDirectBegan = 0;
@@ -407,7 +407,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     spi.dispose();
   });
 
-  it('guards idle onDirectUpOrCancel in pinch/rotate/transform (R17), allowRotate:false & invalid deltaScale in transform (R18), swipe 45deg hook, hold prototype delayMs, and stale down cancels', () => {
+  it('guards idle onDirectUpOrCancel in pinch/rotate/transform, allowRotate:false & invalid deltaScale in transform, swipe 45deg hook, hold prototype delayMs, and stale down cancels', () => {
     // 1. Idle pinch/rotate/transform receiving an up frame with >= minPtrs must stay 'idle' (never enter 'possible')
     let tapFired = false;
     const s1 = new GestureSession({
@@ -427,7 +427,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
         tap({ id: 'tp', pointers: 1, onRecognize: () => { tapFired = true; } }),
       ),
     });
-    // 3->2 up while pinch/rotate/transform are idle must NOT transition them into 'possible'
+    // 3->2 up while pinch/rotate/transform are idle must not transition them into 'possible'
     s1.dispatch(df('up', 10, [c(0, 0, 10, 1), c(50, 0, 10, 2)], [c(100, 0, 10, 3)]));
     // Single-finger tap on next stroke must commit immediately without being blocked by stale 'possible' pinch/rotate/transform
     s1.dispatch(df('up', 12, [], [c(0, 0, 12, 1), c(50, 0, 12, 2)]));
@@ -451,7 +451,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(transform().onFrame(up3to2, dummyCtx).state).toBe('idle');
     s1.dispose();
 
-    // 2. transform({ allowRotate: false }) must NOT steal exclusive sibling rotate() on indirect rotate or emit on semantic rotate / invalid deltaScale
+    // 2. transform({ allowRotate: false }) must not steal exclusive sibling rotate() on indirect rotate or emit on semantic rotate / invalid deltaScale
     let transformHits = 0;
     let rotHits = 0;
     const s2 = new GestureSession({
@@ -508,7 +508,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     s5.dispose();
   });
 
-  it('preserves shared penActive across sibling leaf cancel in withPalmGuard(combinator) (R4)', () => {
+  it('preserves shared penActive across sibling leaf cancel in withPalmGuard(combinator)', () => {
     const clock = createManualClock(0);
     let successorSawContacts = -1;
     const succPan = pan({ id: 'succ', slopPx: 0 });
@@ -526,7 +526,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     );
     const s = new GestureSession({ clock, gestures: tree });
     // Pen down + move wins lead pan -> GestureSession cancels sibling hold via onCancel('arbitration-denied').
-    // Sibling cancel must NOT clear sharedPen.penActive while the pen is still pressed!
+    // Sibling cancel must not clear sharedPen.penActive while the pen is still pressed
     s.dispatch(df('down', 0, [c(0, 0, 0, 1, 'pen')]));
     // 2 touch fingers resting alongside active pen when lead pan begins and activates succPan
     const penMoved = c(25, 0, 16, 1, 'pen');
@@ -596,8 +596,8 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     s2.dispose();
   });
 
-  it('protects live indirect gestures from rejected palms (R1), pairs deferred hold highlight with onCancel (R2), resets stale 2F hold/swipe on fresh 1F down (R3), and flushes deferred exclusive pan on 2F->1F lift (R4)', () => {
-    // R1: rejected palm touch must NOT cancel a live indirect trackpad pan inside withPalmGuard
+  it('protects live indirect gestures from rejected palms, pairs deferred hold highlight with onCancel, resets stale 2F hold/swipe on fresh 1F down, and flushes deferred exclusive pan on 2F->1F lift', () => {
+    // rejected palm touch must not cancel a live indirect trackpad pan inside withPalmGuard
     let indirectCancelled = false;
     const s1 = new GestureSession({
       clock: createManualClock(0),
@@ -632,7 +632,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(s1.isActive).toBe(true);
     s1.dispose();
 
-    // R2: hold() deferred 'began' inside exclusive(pan, hold) must pair onHighlight with onCancel when pan wins
+    // hold() deferred 'began' inside exclusive(pan, hold) must pair onHighlight with onCancel when pan wins
     const clk2 = createManualClock(0);
     let hlCount = 0;
     let startCount = 0;
@@ -666,7 +666,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(cancelCount).toBe(1);
     s2.dispose();
 
-    // R3: stale 2F hold & swipe reset on fresh 1F down after dropped up/cancel
+    // stale 2F hold & swipe reset on fresh 1F down after dropped up/cancel
     const clk3 = createManualClock(0);
     let hold2Began = false;
     let swipe2Fired = false;
@@ -687,7 +687,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(swipe2Fired).toBe(false);
     s3.dispose();
 
-    // R4: 2F->1F lift while pinch/rotate/transform(allowSinglePointerPan:false) is possible flushes deferred exclusive pan immediately
+    // 2F->1F lift while pinch/rotate/transform(allowSinglePointerPan:false) is possible flushes deferred exclusive pan immediately
     let panStarted = false;
     const s4 = new GestureSession({
       clock: createManualClock(0),

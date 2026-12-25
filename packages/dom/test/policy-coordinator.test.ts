@@ -159,7 +159,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
       gestures: [pan({ axis: 'both', slopPx: 4, buttons: [0, 2], onChange: (p) => rightPans.push(p.totalX) }), hold({ delayMs: 50 })],
     });
 
-    // 1. Desktop mouse drag -> post-drag physical click (detail: 1) MUST be suppressed
+    // 1. Desktop mouse drag -> post-drag physical click (detail: 1) must be suppressed
     childBtn.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 10 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 26 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, button: 0, buttons: 0, timeStamp: 42 }));
@@ -169,7 +169,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     expect(postDragClick.defaultPrevented).toBe(true);
     expect(clicks).toEqual([]);
 
-    // 2. Drag starting inside `el` and releasing outside `el` on `outsideSibling` synthesizes click on common ancestor `link` -> MUST be suppressed!
+    // 2. Drag starting inside `el` and releasing outside `el` on `outsideSibling` synthesizes click on common ancestor `link` -> must be suppressed
     childBtn.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 60 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 0, buttons: 1, timeStamp: 76 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 2, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 0, button: 0, buttons: 0, timeStamp: 92 }));
@@ -178,7 +178,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     expect(ancestorClick.defaultPrevented).toBe(true);
     expect(linkClicks).toEqual([]);
 
-    // 3. Keyboard click (detail: 0) is NEVER swallowed, and macrotask disarms
+    // 3. Keyboard click (detail: 0) is never swallowed, and macrotask disarms
     childBtn.dispatchEvent(pe('pointerdown', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 100 }));
     document.dispatchEvent(pe('pointermove', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, buttons: 1, timeStamp: 116 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 3, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, button: 0, buttons: 0, timeStamp: 132 }));
@@ -195,8 +195,8 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     expect(laterClick.defaultPrevented).toBe(false);
     expect(clicks).toEqual(['detail:0', 'detail:1']);
 
-    // 4. macOS/Linux fires `contextmenu` synchronously on `pointerdown(button: 2)` BEFORE slop is crossed;
-    // preventing it while right button is pressed avoids DocumentDispatcher's unprevented-contextmenu cancel!
+    // 4. macOS/Linux fires `contextmenu` synchronously on `pointerdown(button: 2)` before slop is crossed;
+    // preventing it while right button is pressed avoids DocumentDispatcher's unprevented-contextmenu cancel
     rightPans.length = 0;
     el.dispatchEvent(pe('pointerdown', { pointerId: 4, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 2, buttons: 2, timeStamp: 200 }));
     const macEarlyCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
@@ -337,7 +337,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     parent.appendChild(child);
     document.body.appendChild(parent);
 
-    // #32: semantic/indirect gesture on parent must NOT be denied by a held touch claimed by child
+    // semantic/indirect gesture on parent must not be denied by a held touch claimed by child
     let semanticTaps = 0;
     const hParent = attach(parent, {
       gestures: tap({ onRecognize: () => { semanticTaps++; } }),
@@ -358,7 +358,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     hChild.dispose();
     hParent.dispose();
 
-    // #33: same-timestamp pointerdown + yielding pointermove re-anchors without double-counting
+    // same-timestamp pointerdown + yielding pointermove re-anchors without double-counting
     const parentPanDeltas: number[] = [];
     const hAnc = attach(parent, {
       gestures: pan({ axis: 'x', slopPx: 0, catchUpDistancePx: 0, onChange: (p) => parentPanDeltas.push(p.deltaX) }),
@@ -388,7 +388,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     child.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', clientX: 0, clientY: 0, timeStamp: 100 }));
     // Move with IDENTICAL timestamp 100ms triggers boundary yield from child -> ancestor
     document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 30, clientY: 0, timeStamp: 100 }));
-    // Total accumulated delta on ancestor should be 30 (from the semantic yield), NOT 60 (double-counted)!
+    // Total accumulated delta on ancestor should be 30 (from the semantic yield), not 60 (double-counted)
     expect(parentPanDeltas.reduce((a, b) => a + b, 0)).toBe(30);
     // Subsequent move to x=45 should add only +15 (total 45)
     document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 45, clientY: 0, timeStamp: 110 }));
@@ -397,7 +397,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     hDesc.dispose();
     hAnc.dispose();
 
-    // #34: denied discrete swipe must NOT suppress trailing mouse click
+    // denied discrete swipe must not suppress trailing mouse click
     let swipeRecognized = false;
     const hSwipe = attach(child, {
       gestures: swipe({
@@ -438,7 +438,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     }
     expect(observedEpoch).toBeDefined();
     expect(swipeRecognized).toBe(false);
-    // Click on child should NOT be suppressed by hSwipe (whose discrete swipe was denied by the barrier)
+    // Click on child should not be suppressed by hSwipe (whose discrete swipe was denied by the barrier)
     let clickSawDefaultPrevented = false;
     const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
     parent.addEventListener('click', (e) => {
@@ -471,7 +471,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     const unsub1 = coord.registerSurface(child, s1, {
       onDeny: () => {},
       onPreempt: () => {
-        // Re-entrantly dispose s2 during s1's preemption!
+        // Re-entrantly dispose s2 during s1's preemption
         unsub2?.();
       },
       onYieldReceive: () => {},
@@ -493,9 +493,9 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     coord.observe(epoch, s2);
     expect(coord.claim(epoch, s1, { minContacts: 1 })).toBe('claimed');
     coord.observe(epoch, s3);
-    // s2 escalates (2F), preempting s1, which synchronously disposes s2!
+    // s2 escalates (2F), preempting s1, which synchronously disposes s2
     coord.claim(epoch, s2, { minContacts: 2 });
-    // s2 was disposed during onPreempt, so s3 must NOT have been denied by dead s2 and s3 can now claim cleanly!
+    // s2 was disposed during onPreempt, so s3 must not have been denied by dead s2 and s3 can now claim cleanly
     expect(s3Denied).toBe(false);
     expect(coord.claim(epoch, s3, { minContacts: 1 })).toBe('claimed');
     unsub1();
@@ -514,7 +514,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     coord.observe(epoch2, escId);
     expect(coord.claim(epoch2, childId, { minContacts: 2 })).toBe('claimed');
     expect(coord.yieldBoundary(epoch2, child, 10, 0)).toBe(true);
-    // Ancestor now owns with minContacts reset to 1 -> 2F escalator can preempt it!
+    // Ancestor now owns with minContacts reset to 1 -> 2F escalator can preempt it
     expect(coord.claim(epoch2, escId, { minContacts: 2 })).toBe('claimed');
     uC();
     uA();
@@ -528,14 +528,14 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     surface.appendChild(input);
     document.body.appendChild(surface);
 
-    // #49a: contextmenu inside nested editable control must NOT be prevented
+    // #49a: contextmenu inside nested editable control must not be prevented
     const lease = applySurfacePolicy(surface, { suppressTouchContextMenu: true }, { suppressRightDragContextMenu: true });
     const ctxEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     Object.defineProperty(ctxEv, 'pointerType', { value: 'touch' });
     input.dispatchEvent(ctxEv);
     expect(ctxEv.defaultPrevented).toBe(false);
 
-    // #49c: stray touch or left-button pointerup while right button (buttons & 2) is held must NOT clear rightButtonDown
+    // #49c: stray touch or left-button pointerup while right button (buttons & 2) is held must not clear rightButtonDown
     surface.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', button: 2, buttons: 2 }));
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', button: 0, buttons: 0 }));
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', button: 0, buttons: 2 }));
@@ -546,19 +546,19 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', button: 2, buttons: 0 }));
     lease.release();
 
-    // #49b: editable element must NOT receive -webkit-touch-callout: none
+    // #49b: editable element must not receive -webkit-touch-callout: none
     const edLease = applySurfacePolicy(input, { suppressCallout: true });
     expect(input.style.getPropertyValue('-webkit-touch-callout')).toBe('');
     edLease.release();
 
-    // #52: quickScale touch Tap #1 records exact coords (not NaN), so touch 700px away does NOT lock native scroll, and mouse click never seeds touch Tap #2 lock
+    // quickScale touch Tap #1 records exact coords (not NaN), so touch 700px away does not lock native scroll, and mouse click never seeds touch Tap #2 lock
     const qsEl = document.createElement('div');
     document.body.appendChild(qsEl);
     const hQs = attachSurface(qsEl, { gestures: quickScale(), touchActionMode: 'pan-y' });
     // Tap #1 at (50, 50)
     qsEl.dispatchEvent(makePointer('pointerdown', { pointerType: 'touch', clientX: 50, clientY: 50, timeStamp: 100 }));
     document.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', clientX: 50, clientY: 50, timeStamp: 130 }));
-    // Touch 700px away at (750, 50) within 300ms must NOT lock touchmove!
+    // Touch 700px away at (750, 50) within 300ms must not lock touchmove
     const tsFar = new Event('touchstart', { bubbles: true, cancelable: true });
     Object.defineProperty(tsFar, 'touches', { value: [{ clientX: 750, clientY: 50 }] });
     Object.defineProperty(tsFar, 'timeStamp', { value: 200 });
@@ -581,7 +581,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     const s2 = 2 as SurfaceId;
     const ep = 10 as ContactEpoch;
 
-    // M2: s1 claims with minContacts=1, then escalates to minContacts=2 -> s2 with minContacts=2 MUST be denied!
+    // s1 claims with minContacts=1, then escalates to minContacts=2 -> s2 with minContacts=2 must be denied
     coord.registerSurface(el1, s1, { onDeny: () => {}, onPreempt: () => {} });
     coord.registerSurface(el2, s2, { onDeny: () => {}, onPreempt: () => {} });
     coord.observe(ep, s1);
@@ -590,7 +590,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     expect(coord.claim(ep, s1, { minContacts: 2 })).toBe('claimed');
     expect(coord.claim(ep, s2, { minContacts: 2 })).toBe('denied');
 
-    // M3: re-entrant onPreempt calling leaveEpoch(ep, s2) must cause claim() to return non-'claimed' state
+    // re-entrant onPreempt calling leaveEpoch(ep, s2) must cause claim() to return non-'claimed' state
     const ep2 = 11 as ContactEpoch;
     const el3 = document.createElement('div');
     const el4 = document.createElement('div');
@@ -599,7 +599,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     coord.registerSurface(el3, s3, {
       onDeny: () => {},
       onPreempt: () => {
-        // Re-entrantly remove caller s4 from epoch!
+        // Re-entrantly remove caller s4 from epoch
         coord.leaveEpoch(ep2, s4);
       },
     });
@@ -633,11 +633,11 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     // Tap 1 at (10, 10) t=0..20 sets lastTapEnd={10,10,t=20}
     el.dispatchEvent(makeTouchEv('touchstart', 10, 10, 0, 1));
     el.dispatchEvent(makeTouchEv('touchend', 10, 10, 20, 0));
-    // Distant touchstart at (250, 250) t=80 (NOT a tap2!) moves >12px so tap1Down clears, then lifts -> MUST have cleared stale lastTapEnd!
+    // Distant touchstart at (250, 250) t=80 (not a tap2!) moves >12px so tap1Down clears, then lifts -> must have cleared stale lastTapEnd
     el.dispatchEvent(makeTouchEv('touchstart', 250, 250, 80, 1));
     el.dispatchEvent(makeTouchEv('touchmove', 280, 250, 90, 1));
     el.dispatchEvent(makeTouchEv('touchend', 280, 250, 100, 0));
-    // Now a fresh touch at (10, 10) t=150 (within 300ms of old Tap 1!) MUST NOT falsely trigger touchLock!
+    // Now a fresh touch at (10, 10) t=150 (within 300ms of old Tap 1!) must not falsely trigger touchLock
     el.dispatchEvent(makeTouchEv('touchstart', 10, 10, 150, 1));
     const mv = makeTouchEv('touchmove', 10, 40, 160, 1);
     el.dispatchEvent(mv);
@@ -654,9 +654,9 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
 
     // Right mouse button pressed, then released outside the window (no pointerup delivered)
     el.dispatchEvent(new PointerEvent('pointerdown', { pointerType: 'mouse', button: 2, buttons: 2, bubbles: true }));
-    // Mouse moves back into document with buttons: 0 -> MUST clear rightButtonDown
+    // Mouse moves back into document with buttons: 0 -> must clear rightButtonDown
     document.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', buttons: 0, bubbles: true }));
-    // Subsequent keyboard/stationary contextmenu MUST NOT be suppressed!
+    // Subsequent keyboard/stationary contextmenu must not be suppressed
     const ctxEv = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
     el.dispatchEvent(ctxEv);
     expect(ctxEv.defaultPrevented).toBe(false);
@@ -678,7 +678,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     el.dispatchEvent(new WheelEvent('wheel', { deltaY: 30, deltaMode: 0, bubbles: true, cancelable: true }));
     expect(handle.session.isActive).toBe(true);
 
-    // Legitimate mouse tap (down + up, no drag) during wheel idle tail -> trailing click MUST NOT be suppressed!
+    // Legitimate mouse tap (down + up, no drag) during wheel idle tail -> trailing click must not be suppressed
     el.dispatchEvent(touchPe('pointerdown', { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 20, clientY: 20 }));
     el.dispatchEvent(touchPe('pointerup', { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 0, clientX: 20, clientY: 20 }));
 
@@ -712,7 +712,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     // Finger 1 lands on parent (outside child), then Finger 2 lands on child (parent sees [e1, e2], child sees [e2])
     parent.dispatchEvent(touchPe('pointerdown', { pointerId: 1, isPrimary: true, clientX: 0, clientY: 0 }));
     child.dispatchEvent(touchPe('pointerdown', { pointerId: 2, isPrimary: false, clientX: 50, clientY: 0 }));
-    // Finger 1 lifts; Finger 2 now drags -> child owns Finger 2, parent MUST NOT also start on stale epoch 1!
+    // Finger 1 lifts; Finger 2 now drags -> child owns Finger 2, parent must not also start on stale epoch 1
     parent.dispatchEvent(touchPe('pointerup', { pointerId: 1, isPrimary: true, buttons: 0, clientX: 0, clientY: 0 }));
     child.dispatchEvent(touchPe('pointermove', { pointerId: 2, isPrimary: false, clientX: 90, clientY: 0 }));
     expect(log).toEqual(['child:start']);
@@ -754,8 +754,8 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     el.remove();
   });
 
-  it('respects third-party barriers in yieldBoundary (R7), marks yield nudges nonDirect (R6), and restores emitDenied on throwing onEmit', () => {
-    // 1. R7: yieldBoundary must not promote ancestor while a third-party peer holds an active barrier
+  it('respects third-party barriers in yieldBoundary, marks yield nudges nonDirect, and restores emitDenied on throwing onEmit', () => {
+    // 1. yieldBoundary must not promote ancestor while a third-party peer holds an active barrier
     const doc = document;
     const coord = getDocumentCoordinator(doc);
     const parent = doc.createElement('div');
@@ -788,7 +788,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     uC();
     uB();
 
-    // 2. R6: onYieldReceive semantic nudge runs under nonDirectDispatch so discrete/claim arbitration does not deny it
+    // 2. onYieldReceive semantic nudge runs under nonDirectDispatch so discrete/claim arbitration does not deny it
     const outer = doc.createElement('div');
     const inner = doc.createElement('div');
     outer.appendChild(inner);
@@ -821,7 +821,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     expect(liveEpoch).not.toBeNull();
     if (liveEpoch === null) throw new Error('expected liveEpoch');
     claimSpy.mockClear();
-    // Trigger boundary yield from inner to outer -> outer's semantic nudge must NOT invoke coordinator.claim()
+    // Trigger boundary yield from inner to outer -> outer's semantic nudge must not invoke coordinator.claim()
     expect(coord.yieldBoundary(liveEpoch, inner, 15, 0, 20, true)).toBe(true);
     expect(claimSpy).not.toHaveBeenCalled();
     expect(outerEvents).toContain('outer:15');

@@ -154,7 +154,7 @@ describe('createMotion()', () => {
     motion.release({ vx: 0 });
     expect(motion.state.phase).toBe('settling');
 
-    // First animation tick must start near displayed releasedX, NEVER jump to raw 200
+    // First animation tick must start near displayed releasedX, never jump to raw 200
     ticker.advance(16);
     expect(motion.state.x).toBeLessThanOrEqual(releasedX + 1);
 
@@ -359,7 +359,7 @@ describe('withPhysics() composition integration', () => {
       ),
     });
 
-    // Preserves pan({ axis: 'x' }) horizontal-only touch-action policy!
+    // Preserves pan({ axis: 'x' }) horizontal-only touch-action policy
     expect(session.policy.claimPanX).toBe(true);
     expect(session.policy.claimPanY).toBeFalsy();
 
@@ -375,7 +375,7 @@ describe('withPhysics() composition integration', () => {
     session.dispatch(directFrame('up', 88, [], [makeContact(1, 170, 50, 88)]));
 
     expect(innerEnd).toHaveBeenCalledTimes(1);
-    // maybeResetIdle() ran right after up — spring/decay MUST still be running!
+    // maybeResetIdle() ran right after up — spring/decay must still be running
     expect(ticker.pendingCount).toBe(1);
 
     ticker.drain();
@@ -453,7 +453,7 @@ describe('withPhysics() composition integration', () => {
     expect(dragging?.scale).toBeGreaterThan(1.2);
     expect(Math.abs(dragging?.rotationRad ?? 0)).toBeGreaterThan(0.05);
 
-    // Lift finger 2 ONLY -> pinch & rotate end, pan still active -> MUST NOT launch settle ticker yet!
+    // Lift finger 2 ONLY -> pinch & rotate end, pan still active -> must not launch settle ticker yet
     session.dispatch(directFrame('up', 40, [f1b], [f2b]));
     expect(ticker.pendingCount).toBe(0);
 
@@ -584,18 +584,18 @@ describe('withPhysics() composition integration', () => {
       }),
     });
 
-    // Fling then immediately dispose synchronously -> must cancel pending frame!
+    // Fling then immediately dispose synchronously -> must cancel pending frame
     session.dispatch(directFrame('down', 0, [makeContact(1, 50, 50, 0)]));
     session.dispatch(directFrame('move', 16, [makeContact(1, 130, 50, 16)]));
     session.dispatch(directFrame('up', 24, [], [makeContact(1, 130, 50, 24)]));
     expect(ticker.pendingCount).toBe(1);
 
-    // Quick non-pan tap while spring is still active must NOT cancel the spring
+    // Quick non-pan tap while spring is still active must not cancel the spring
     session.dispatch(directFrame('down', 40, [makeContact(2, 50, 50, 40)]));
     session.dispatch(directFrame('up', 50, [], [makeContact(2, 50, 50, 50)]));
     expect(ticker.pendingCount).toBe(1);
 
-    // session.dispose() MUST stop the active spring immediately
+    // session.dispose() must stop the active spring immediately
     session.dispose();
     expect(ticker.pendingCount).toBe(0);
 
@@ -844,7 +844,7 @@ describe('withPhysics() composition integration', () => {
     const clock = createManualClock(0);
     const ticker = createTestTicker(0);
 
-    // 1. exclusive(edge, withPhysics(pan, motion)): when edge wins from x=8, pan is deferred & cancelled -> motion MUST stay at x=0!
+    // 1. exclusive(edge, withPhysics(pan, motion)): when edge wins from x=8, pan is deferred & cancelled -> motion must stay at x=0
     const loserMotion = createMotion({ decay: false, ticker });
     const s1 = new GestureSession({
       clock,
@@ -864,7 +864,7 @@ describe('withPhysics() composition integration', () => {
     s1.dispose();
     loserMotion.dispose();
 
-    // 2. withPhysics(exclusive(edge, pan), sharedMotion): when edge wins, motion reflects edge ONLY (no double-move from deferred pan!)
+    // 2. withPhysics(exclusive(edge, pan), sharedMotion): when edge wins, motion reflects edge ONLY (no double-move from deferred pan)
     const sharedMotion = createMotion({ decay: false, ticker });
     let edgeTotalX = 0;
     const s2 = new GestureSession({
@@ -978,12 +978,12 @@ describe('withPhysics() composition integration', () => {
     await Promise.resolve();
     clock2.advance(200);
 
-    // Live fling must NOT be stopped by the deferred idle reset
+    // Live fling must not be stopped by the deferred idle reset
     expect(motion2.state.phase).toBe('decaying');
     expect(ticker2.pendingCount).toBe(1);
 
     s2.dispose();
-    // Explicit dispose reset MUST still stop the fling
+    // Explicit dispose reset must still stop the fling
     expect(motion2.state.phase).toBe('idle');
     expect(ticker2.pendingCount).toBe(0);
     motion2.dispose();
@@ -1387,7 +1387,7 @@ describe('withPhysics() composition integration', () => {
       gestures: [withPhysics(pinch(), motion), tap({ onRecognize: () => taps++ })],
     });
 
-    // 1. Sibling 1F tap during motion.zoomTo(2) must NOT freeze the spring on pointerup
+    // 1. Sibling 1F tap during motion.zoomTo(2) must not freeze the spring on pointerup
     motion.zoomTo(2);
     ticker.advance(16);
     expect(motion.state.phase).toBe('settling');
@@ -1397,13 +1397,13 @@ describe('withPhysics() composition integration', () => {
     expect(motion.state.phase).toBe('settling');
     expect(ticker.pendingCount).toBe(1);
 
-    // 2. Semantic tap (which skips idle pinch in dispatch) also must NOT freeze the spring
+    // 2. Semantic tap (which skips idle pinch in dispatch) also must not freeze the spring
     session.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 140, isTrusted: true });
     expect(taps).toBe(2);
     expect(motion.state.phase).toBe('settling');
     expect(ticker.pendingCount).toBe(1);
 
-    // 3. Explicit session.dispose() MUST still stop the running animation
+    // 3. Explicit session.dispose() must still stop the running animation
     session.dispose();
     expect(motion.state.phase).toBe('idle');
     expect(ticker.pendingCount).toBe(0);
@@ -1461,7 +1461,7 @@ describe('withPhysics() composition integration', () => {
     expect(calledPostDispose).toBe(false);
 
     // withPhysics(simultaneous(pan({ maxPointers: 2 }), pinch())): 3rd finger ends pan with high vx,
-    // then pinch holds stationary for 500ms before lift -> must NOT fling with 500ms-stale pan velocity
+    // then pinch holds stationary for 500ms before lift -> must not fling with 500ms-stale pan velocity
     const t3 = createTestTicker(0);
     const m3 = createMotion({ ticker: t3 });
     const s3 = new GestureSession({
@@ -1494,7 +1494,7 @@ describe('withPhysics() composition integration', () => {
   });
 
   it('switches external MotionController in withPhysics, guards non-finite release/move velocities, preserves reducedMotion auto-sync across mounts, unwraps palmGuard configs, avoids overscroll double-rubber-band after stop, and uses post-snap scale for dynamic bounds', () => {
-    // C7: withPhysics.updateOptions switches external MotionController cleanly
+    // withPhysics.updateOptions switches external MotionController cleanly
     const t7 = createTestTicker(0);
     const mA = createMotion({ ticker: t7 });
     const mB = createMotion({ ticker: t7 });
@@ -1509,7 +1509,7 @@ describe('withPhysics() composition integration', () => {
     mA.dispose();
     mB.dispose();
 
-    // C8: non-finite velocities/deltas in release(), animateTo(), and move() never produce NaN or infinite rAF loop
+    // non-finite velocities/deltas in release(), animateTo(), and move() never produce NaN or infinite rAF loop
     const t8 = createTestTicker(0);
     const m8 = createMotion({ ticker: t8 });
     m8.move({ deltaX: Number.POSITIVE_INFINITY, deltaY: Number.NaN, deltaScale: Number.POSITIVE_INFINITY });
@@ -1523,7 +1523,7 @@ describe('withPhysics() composition integration', () => {
     expect(m8.state.x).toBeCloseTo(100, 1);
     m8.dispose();
 
-    // C9: auto-synced reducedMotion must NOT poison EXPLICIT_REDUCED_MOTION_TAG on shared/remounted controllers
+    // auto-synced reducedMotion must not poison EXPLICIT_REDUCED_MOTION_TAG on shared/remounted controllers
     const t9 = createTestTicker(0);
     const m9 = createMotion({ ticker: t9 });
     const s9a = new GestureSession({ gestures: withPhysics(pan(), m9), metrics: { reducedMotion: true } });
@@ -1536,7 +1536,7 @@ describe('withPhysics() composition integration', () => {
     s9b.dispose();
     m9.dispose();
 
-    // C10: withPhysics(withPalmGuard(pan({ axis: 'x' }))) clamps only X on Home/End, and withPalmGuard(transform()) syncs getState
+    // withPhysics(withPalmGuard(pan({ axis: 'x' }))) clamps only X on Home/End, and withPalmGuard(transform()) syncs getState
     const t10 = createTestTicker(0);
     const m10 = createMotion({ bounds: { x: [0, 100], y: [0, 100] }, reducedMotion: true, ticker: t10 });
     const s10 = new GestureSession({ gestures: withPhysics(withPalmGuard(pan({ axis: 'x' })), m10) });
@@ -1547,13 +1547,13 @@ describe('withPhysics() composition integration', () => {
     s10.dispose();
     m10.dispose();
 
-    // C11: move() from overscrolled initial/stop must not jump backward by double-rubber-banding
+    // move() from overscrolled initial/stop must not jump backward by double-rubber-banding
     const m11 = createMotion({ initial: { x: 130 }, bounds: { x: [0, 100] }, rubberBand: 80 });
     m11.move({ deltaX: 5 });
     expect(m11.state.x).toBeGreaterThan(130);
     m11.dispose();
 
-    // C12: release() with dynamic bounds(pose) + snap.scale evaluates spatial bounds at planned settled scale
+    // release() with dynamic bounds(pose) + snap.scale evaluates spatial bounds at planned settled scale
     const t12 = createTestTicker(0);
     const m12 = createMotion({
       bounds: ({ scale }) => ({ scale: [1, 4], x: [-(scale - 1) * 100, (scale - 1) * 100] }),
@@ -1596,8 +1596,8 @@ describe('withPhysics() composition integration', () => {
     motion.dispose();
   });
 
-  it('hardens createMotion against open-ended bounds, non-finite initial pose, negative decay rate, active bounds shrink, and ticker swaps (C7, R12)', () => {
-    // 1. Open-ended bounds [-Infinity, 0] + Home (-Infinity) must NOT launch an infinite spring or poison jumpTo
+  it('hardens createMotion against open-ended bounds, non-finite initial pose, negative decay rate, active bounds shrink, and ticker swaps', () => {
+    // 1. Open-ended bounds [-Infinity, 0] + Home (-Infinity) must not launch an infinite spring or poison jumpTo
     const t1 = createTestTicker(0);
     const mOpen = createMotion({ bounds: { x: [-Infinity, 0], scale: [1, Infinity] }, ticker: t1 });
     mOpen.animateTo({ x: -Infinity });
@@ -1617,7 +1617,7 @@ describe('withPhysics() composition integration', () => {
     expect(mInit.state.overscrollY).toBe(50);
     mInit.dispose();
 
-    // 3. Negative custom decay rate must NOT trigger Android spline
+    // 3. Negative custom decay rate must not trigger Android spline
     const t3 = createTestTicker(0);
     const mNeg = createMotion({ decay: { rate: -0.5 }, ticker: t3 });
     const tAndroid = createTestTicker(0);
@@ -1626,7 +1626,7 @@ describe('withPhysics() composition integration', () => {
     mAndroid.fling({ vx: 1200 });
     t3.drain();
     tAndroid.drain();
-    // Negative rate is clamped to tiny positive iOS decel (stops almost immediately), NOT Android's long spline
+    // Negative rate is clamped to tiny positive iOS decel (stops almost immediately), not Android's long spline
     expect(mNeg.state.x).toBeLessThan(mAndroid.state.x * 0.5);
     mNeg.dispose();
     mAndroid.dispose();
@@ -1655,7 +1655,7 @@ describe('withPhysics() composition integration', () => {
     mSwap.dispose();
   });
 
-  it('deduplicates multi-leaf withPhysics updateOptions, disposes owned controller cleanly, and updates lastFrameTime in onTimer (C8, R12)', () => {
+  it('deduplicates multi-leaf withPhysics updateOptions, disposes owned controller cleanly, and updates lastFrameTime in onTimer', () => {
     // 1. Multi-leaf withPhysics updateOptions invokes bounds/options update once, not once per leaf
     const t = createTestTicker(0);
     let boundsCalls = 0;
@@ -1706,7 +1706,7 @@ describe('withPhysics() composition integration', () => {
     };
     const s2 = new GestureSession({ clock, gestures: withPhysics(timerRec, m2) });
     s2.dispatch(directFrame('down', 0, [makeContact(1, 10, 10, 0)]));
-    // 400ms later timer ends the gesture -> 2000 px/s velocity from t=0 is stale (>40ms) and must NOT fling!
+    // 400ms later timer ends the gesture -> 2000 px/s velocity from t=0 is stale (>40ms) and must not fling
     clock.advance(400);
     expect(m2.state.phase).toBe('idle');
     expect(m2.state.x).toBe(10);
@@ -1732,8 +1732,8 @@ describe('withPhysics() composition integration', () => {
     m.dispose();
   });
 
-  it('preserves active flings across unchanged options re-renders and replans only violated axes on shrinking bounds (C1)', () => {
-    // 1. Re-rendering with inline options during iOS fling must NOT cut off below MIN_DECAY_LAUNCH_VEL (60 px/s)
+  it('preserves active flings across unchanged options re-renders and replans only violated axes on shrinking bounds', () => {
+    // 1. Re-rendering with inline options during iOS fling must not cut off below MIN_DECAY_LAUNCH_VEL (60 px/s)
     const tBase = createTestTicker(0);
     const mBase = createMotion({ decay: 'ios', bounds: { x: [0, 500] }, ticker: tBase });
     mBase.release({ vx: 200 });
@@ -1780,7 +1780,7 @@ describe('withPhysics() composition integration', () => {
     mShrink2.dispose();
   });
 
-  it('keeps scale finite for open-ended scale bounds [min, Infinity] and rubberBand: Infinity (C2)', () => {
+  it('keeps scale finite for open-ended scale bounds [min, Infinity] and rubberBand: Infinity', () => {
     const m = createMotion({ initial: { scale: 1 }, bounds: { scale: [1, Infinity] } });
     m.grab();
     m.move({ deltaScale: 0.5 });
@@ -1800,7 +1800,7 @@ describe('withPhysics() composition integration', () => {
     mInf.dispose();
   });
 
-  it('invalidates dynamic bounds() on rotationRad changes in move() and passes settled rotationRad in release() (R2)', () => {
+  it('invalidates dynamic bounds() on rotationRad changes in move() and passes settled rotationRad in release()', () => {
     const m = createMotion({
       rubberBand: false,
       bounds: (s) => {
@@ -1833,7 +1833,7 @@ describe('withPhysics() composition integration', () => {
     mRel.dispose();
   });
 
-  it('rebases clockShift when ticker is swapped synchronously inside onUpdate() (R3)', () => {
+  it('rebases clockShift when ticker is swapped synchronously inside onUpdate()', () => {
     const tA = createTestTicker(1000);
     const tB = createTestTicker(10);
     let swapped = false;
@@ -1871,7 +1871,7 @@ describe('withPhysics() composition integration', () => {
     m.zoomTo(2, { x: 180, y: 0 });
     t.advance(16);
     expect(m.state.scale).toBeLessThan(1.5);
-    // Unchanged options update mid-flight (e.g., React re-render) must NOT clamp x to transient scale's bounds
+    // Unchanged options update mid-flight (e.g., React re-render) must not clamp x to transient scale's bounds
     m.updateOptions({ bounds: dynBounds });
     t.drain(500);
     expect(m.state.scale).toBeCloseTo(2, 2);
@@ -1879,8 +1879,8 @@ describe('withPhysics() composition integration', () => {
     m.dispose();
   });
 
-  it('preserves pre-first-tick fling velocity across updateOptions (R1), cancels orphaned frames on idle settle (R2), avoids redundant idle dynamic bounds() calls (R3), and clamps rotationRad/Infinity in targetBoundsFor (R4)', () => {
-    // R1: synchronous updateOptions({ bounds }) right after fling() must NOT kill velocity to 0
+  it('preserves pre-first-tick fling velocity across updateOptions, cancels orphaned frames on idle settle, avoids redundant idle dynamic bounds() calls, and clamps rotationRad/Infinity in targetBoundsFor', () => {
+    // synchronous updateOptions({ bounds }) right after fling() must not kill velocity to 0
     const t1 = createTestTicker();
     const m1 = createMotion({ decay: 'ios', bounds: { x: [0, 500] }, ticker: t1 });
     m1.fling({ vx: 1500 });
@@ -1891,7 +1891,7 @@ describe('withPhysics() composition integration', () => {
     expect(m1.state.x).toBeCloseTo(400, 1);
     m1.dispose();
 
-    // R2: synchronous reducedMotion bounds settle must cancel pending frameId so onSettle fires once, not twice
+    // synchronous reducedMotion bounds settle must cancel pending frameId so onSettle fires once, not twice
     const t2 = createTestTicker();
     let settleCalls = 0;
     const m2 = createMotion({
@@ -1908,7 +1908,7 @@ describe('withPhysics() composition integration', () => {
     expect(settleCalls).toBe(1);
     m2.dispose();
 
-    // R3: idle dynamic bounds updateOptions must call bounds() once, not redundantly via tautological !== undefined
+    // idle dynamic bounds updateOptions must call bounds() once, not redundantly via tautological !== undefined
     const t3 = createTestTicker();
     let calls = 0;
     const dynIdle = () => {
@@ -1921,7 +1921,7 @@ describe('withPhysics() composition integration', () => {
     expect(calls).toBe(1);
     m3.dispose();
 
-    // R4: targetBoundsFor clamps rotationRad and Infinity scale before querying dynamic bounds
+    // targetBoundsFor clamps rotationRad and Infinity scale before querying dynamic bounds
     const t4 = createTestTicker();
     const m4 = createMotion({
       ticker: t4,
@@ -1971,7 +1971,7 @@ describe('withPhysics() composition integration', () => {
       host['clearTimeout'] = origClearTimeout;
     }
 
-    // No-op clamped one-shot semantic zoom must NOT abort active x animation or emit spurious onSettle when idle
+    // No-op clamped one-shot semantic zoom must not abort active x animation or emit spurious onSettle when idle
     const tSem = createTestTicker(0);
     let settles = 0;
     const mSem = createMotion({
@@ -1991,7 +1991,7 @@ describe('withPhysics() composition integration', () => {
     tSem.drain(500);
     expect(mSem.state.x).toBeCloseTo(200, 1);
     const settlesAfterAnim = settles;
-    // Repeating clamped zoom while idle must NOT trigger spurious onSettle
+    // Repeating clamped zoom while idle must not trigger spurious onSettle
     sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: 600, isTrusted: true });
     expect(settles).toBe(settlesAfterAnim);
     sSem.dispose();

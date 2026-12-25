@@ -88,7 +88,7 @@ describe('VelocityEngine', () => {
     for (let i = 0; i < 8; i++) {
       tracker.addSample(i * 8, i * 8, 0); // +1000 px/s
     }
-    // Caller calls endSample (NOT addSample with pointerup coords)
+    // Caller calls endSample (not addSample with pointerup coords)
     tracker.endSample(62);
     const v = tracker.compute(62);
     expect(v.vx).toBeGreaterThan(800);
@@ -224,7 +224,7 @@ describe('VelocityEngine', () => {
     expect(res).toBe(0);
   });
 
-  it('ignores non-finite timestamps and coordinates in VelocityEngine.addSample without poisoning state (R10)', () => {
+  it('ignores non-finite timestamps and coordinates in VelocityEngine.addSample without poisoning state', () => {
     const ve = new VelocityEngine();
     ve.addSample(0, 0, 0);
     ve.addSample(Number.NaN, 100, 100);

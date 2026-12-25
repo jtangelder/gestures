@@ -210,9 +210,7 @@ function createDomEnv() {
   return { win, makePe, makeWheel, cleanup };
 }
 
-// =========================================================================
 // SECTION A: Deterministic Instrumentation Counters (0% noise)
-// =========================================================================
 function collectCounters() {
   const counters = {};
 
@@ -367,9 +365,7 @@ function collectCounters() {
   return counters;
 }
 
-// =========================================================================
 // SECTION B: Multi-Trial Microbenchmarks
-// =========================================================================
 function collectBenchmarks() {
   const rows = [];
   const add = (r) => {
@@ -702,9 +698,7 @@ function collectBenchmarks() {
   return rows;
 }
 
-// =========================================================================
 // SECTION C: Brotli Bundle Sizes
-// =========================================================================
 async function collectBundleSizes() {
   if (SKIP_SIZE) return [];
   const root = process.cwd();
@@ -736,9 +730,7 @@ async function collectBundleSizes() {
   return out;
 }
 
-// =========================================================================
 // Run & Report
-// =========================================================================
 let gitSha = 'unknown';
 try {
   gitSha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();

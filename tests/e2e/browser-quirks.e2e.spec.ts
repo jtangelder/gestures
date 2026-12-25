@@ -532,7 +532,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
         { kind: 'up', id: 1, x: 90, y: 110, pointerType: 'touch' },
       ], { settleMs: 20 });
 
-      // 2. Immediately follow with real mouse tap & mouse pan (0ms cooldown!) — MUST NOT be muted!
+      // 2. Immediately follow with real mouse tap & mouse pan (0ms cooldown!) — must not be muted
       await runCdpTrace(cdp, page, '#hybrid', [
         { kind: 'down', id: 2, x: 140, y: 110, pointerType: 'mouse' },
         { kind: 'wait', ms: 16 },
@@ -590,7 +590,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     await page.mouse.click(bx, by);
     expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(1);
 
-    // 2. Drag > slop starting AND ending on child button -> pan completes, stray post-drag click is suppressed!
+    // 2. Drag > slop starting AND ending on child button -> pan completes, stray post-drag click is suppressed
     await page.mouse.move(bx, by);
     await page.mouse.down();
     await page.mouse.move(bx + 120, by, { steps: 8 });
@@ -603,7 +603,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(afterDrag.pans).toBe(1);
     expect(afterDrag.clicks).toBe(1);
 
-    // 3. Drag > slop and release OUTSIDE surface (no click synthesized on surface) -> setTimeout(0) disarms cleanly, next clean click works!
+    // 3. Drag > slop and release OUTSIDE surface (no click synthesized on surface) -> setTimeout(0) disarms cleanly, next clean click works
     await page.mouse.move(bx, by);
     await page.mouse.down();
     await page.mouse.move(bx + 80, by, { steps: 6 });
@@ -661,7 +661,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(pBox).not.toBeNull();
     expect(tBox).not.toBeNull();
 
-    // 1. Drag from empty surface whitespace sweeping across sibling text -> RootSelectionLock engages & prevents sibling text highlight, then restores!
+    // 1. Drag from empty surface whitespace sweeping across sibling text -> RootSelectionLock engages & prevents sibling text highlight, then restores
     await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
     await page.mouse.down();
     await page.mouse.move((sBox?.x ?? 20) + 140, (sBox?.y ?? 80) + 110, { steps: 6 });
@@ -693,7 +693,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(afterGlyphDrag.panStarts).toBe(1);
     expect(afterGlyphDrag.selectedText.length).toBeGreaterThan(2);
 
-    // 3. Touch within the 44px selection-handle zone around an active selection yields (Chromium CDP), and mouse inside the selected rect yields!
+    // 3. Touch within the 44px selection-handle zone around an active selection yields (Chromium CDP), and mouse inside the selected rect yields
     if (browserName === 'chromium') {
       const cdp = await page.context().newCDPSession(page);
       await cdp.send('Input.dispatchTouchEvent', {
@@ -786,7 +786,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(adoptCheck.log).toContain('pan:cancelled');
     expect(adoptCheck.parentUserSelect).toBe('');
 
-    // 3. Drag the adopted element inside the iframe using real mouse events -> pan completes cleanly!
+    // 3. Drag the adopted element inside the iframe using real mouse events -> pan completes cleanly
     const frameBox = await page.locator('#dest-frame').boundingBox();
     expect(frameBox).not.toBeNull();
     const fx = (frameBox?.x ?? 20) + 40;
@@ -915,7 +915,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       expect(moveRes.capturedAfterMove).toBe(true);
     }
 
-    // 2. Inside-popover drag crossing outside popover bounds completes drag WITHOUT closing popover!
+    // 2. Inside-popover drag crossing outside popover bounds completes drag without closing popover
     await page.evaluate(() => {
       (document.getElementById('inner-pop') as HTMLElement & { showPopover(): void }).showPopover();
     });

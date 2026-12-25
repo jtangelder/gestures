@@ -69,7 +69,7 @@ export function createDelegatedInkBridge(
         return true;
       } catch {
         // Do not latch disabled: Chromium can throw transient InvalidStateError before first paint or off-surface
-        // and recovers cleanly on the next pointermove frame.
+        // and recovers on the next pointermove frame.
         return false;
       }
     },

@@ -90,7 +90,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     doTap(1440);
     expect(log).toEqual(['triple']);
 
-    // Intent 4: Double tap followed immediately (<300ms) by a drag -> ONLY double + pan (ZERO stray single!)
+    // Intent 4: Double tap followed immediately (<300ms) by a drag -> ONLY double + pan (zero stray single)
     log.length = 0;
     doTap(2000);
     doTap(2120);
@@ -198,7 +198,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     flick(240, 120);
     expect(log).toEqual(['pan:end', 'swipe:left', 'pan:end', 'swipe:left', 'pan:end', 'swipe:right']);
 
-    // Tap #1 -> 80ms later intervening swipe -> 80ms later Tap #2: MUST NOT combine Tap #1 + Tap #2 into doubleTap!
+    // Tap #1 -> 80ms later intervening swipe -> 80ms later Tap #2: must not combine Tap #1 + Tap #2 into doubleTap
     log.length = 0;
     doTap(500);
     flick(600, -120);
@@ -300,7 +300,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     session.dispatch(df('move', 30, [a1, b1]));
     expect(pinchStarts.length).toBe(1);
 
-    // Accidental 3rd finger touches down far away and lifts -> deltaScale & pan delta must stay jump-free!
+    // Accidental 3rd finger touches down far away and lifts -> deltaScale & pan delta must stay jump-free
     scaleSteps.length = 0;
     panSteps.length = 0;
     const c3 = c(260, 340, 45, 3, { isPrimary: false });
@@ -309,7 +309,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     for (const ds of scaleSteps) expect(Math.abs(ds - 1)).toBeLessThan(0.05);
     for (const dp of panSteps) expect(dp).toBeLessThan(5);
 
-    // Drop to 1F pan -> continue panning -> put 2nd finger back down -> pinch re-enters cleanly!
+    // Drop to 1F pan -> continue panning -> put 2nd finger back down -> pinch re-enters cleanly
     session.dispatch(df('up', 80, [a1], [b1]));
     session.dispatch(df('move', 100, [c(110, 200, 100, 1, { isPrimary: true })]));
     const a2 = c(110, 200, 120, 1, { isPrimary: true });
@@ -340,7 +340,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     session.dispatch(df('up', 40, [], [c(150, 150, 40, 1, { isPrimary: true })]));
     expect(session.policy.claimPinchZoom).toBe(true);
 
-    // 120ms later, user puts TWO fingers down instead of tap-and-a-half -> quickScale disarms & pinch wins!
+    // 120ms later, user puts TWO fingers down instead of tap-and-a-half -> quickScale disarms & pinch wins
     clock.set(160);
     const f1 = c(120, 150, 160, 2, { isPrimary: true });
     const f2 = c(200, 150, 170, 3, { isPrimary: false });
@@ -413,7 +413,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     session.dispatch(df('up', 250, [], [c(155, 202, 250, 3, { isPrimary: true })]));
     expect(log).toEqual(['tap']);
 
-    // 4. Press-and-hesitate: drag 28 px away vertically, then slide back onto original point and lift -> tap MUST fail
+    // 4. Press-and-hesitate: drag 28 px away vertically, then slide back onto original point and lift -> tap must fail
     log.length = 0;
     session.dispatch(df('down', 300, [c(150, 200, 300, 4, { isPrimary: true })]));
     session.dispatch(df('move', 330, [c(150, 228, 330, 4, { isPrimary: true })]));
@@ -422,7 +422,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     expect(log).toEqual([]);
   });
 
-  it('maintains exact INV-8 delta-vs-cumulative continuity for pinch, rotate, edge liftoff drift, and semantic->wheel/direct pan', () => {
+  it('maintains exact delta-vs-cumulative continuity for pinch, rotate, edge liftoff drift, and semantic->wheel/direct pan', () => {
     // 1. Pinch & Rotate: prod(deltaScale) === scale and sum(deltaRotationRad) === rotationRad even across multi-frame slop ramp
     const clock = createManualClock(0);
     let prodScale = 1;
@@ -460,7 +460,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     });
 
     prSession.dispatch(df('down', 0, [c(100, 150, 0, 1), c(200, 150, 0, 2)]));
-    // Gradual sub-slop steps before crossing threshold -> began MUST emit full accumulated delta from 1.0 / 0 rad!
+    // Gradual sub-slop steps before crossing threshold -> began must emit full accumulated delta from 1.0 / 0 rad
     for (let i = 1; i <= 8; i++) {
       const ang = (i * 4 * Math.PI) / 180;
       const r = 50 + i * 4;
@@ -478,7 +478,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     expect(Math.abs(lastRot)).toBeGreaterThan(0.4);
     prSession.dispose();
 
-    // 2. Edge: liftoff coordinate drift must NOT break sum(deltaX) === ended.totalX
+    // 2. Edge: liftoff coordinate drift must not break sum(deltaX) === ended.totalX
     let edgeSumX = 0;
     let edgeEndTotalX = 0;
     const edgeSession = new GestureSession({
@@ -503,7 +503,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     expect(edgeSumX).toBeCloseTo(edgeEndTotalX, 5);
     edgeSession.dispose();
 
-    // 3. Pan: idle semantic nudge must NOT pollute totalX/totalY of a subsequent wheel or direct pan
+    // 3. Pan: idle semantic nudge must not pollute totalX/totalY of a subsequent wheel or direct pan
     let wheelSumX = 0;
     let wheelTotalX = 0;
     const panSession = new GestureSession({

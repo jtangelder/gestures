@@ -137,7 +137,7 @@ export class DocumentCoordinator {
 
     let preemptedOwner: SurfaceId | null = null;
     if (rec.owner !== null) {
-      // 1F -> 2F subtree escalation preempts existing 1F owner cleanly!
+      // 1F -> 2F subtree escalation preempts the existing 1F owner.
       if (minC >= 2 && rec.ownerMinContacts < 2) {
         preemptedOwner = rec.owner;
         rec.states.set(preemptedOwner, 'preempted');

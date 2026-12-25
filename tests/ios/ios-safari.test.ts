@@ -336,7 +336,7 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
     expect(res.violations).toEqual([]);
     expect(res.viewportScale).toBeGreaterThan(1.05);
 
-    // On iOS Mobile Safari, dynamically restoring `maximum-scale=1` via JS does NOT reset `UIScrollView.zoomScale`
+    // On iOS Mobile Safari, dynamically restoring `maximum-scale=1` via JS does not reset `UIScrollView.zoomScale`
     // once pinch-zoomed (`visualViewport.scale > 1`), leaving subsequent tests zoomed in (shifting stage coordinates
     // off-screen). Reloading in the same tab resets `UIScrollView.zoomScale` cleanly back to `1.0`.
     await harness.call('reloadPage', {});

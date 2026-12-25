@@ -591,7 +591,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const x1 = Math.round(f1.x + f1.width / 2);
     const y1 = Math.round(f1.y + f1.height / 2);
 
-    // Touch finger 1 on fader 0 AND finger 2 on fader 1 simultaneously, moving in opposite directions!
+    // Touch finger 1 on fader 0 AND finger 2 on fader 1 simultaneously, moving in opposite directions
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart',
       touchPoints: [{ x: x0, y: y0, id: 1 }],

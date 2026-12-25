@@ -37,7 +37,7 @@
           <h1>Gestures for every input.</h1>
           <p class="lead">
             Touch, trackpads, mice, pens, and keyboard without broken Safari pinch, hijacked mobile
-            scrolling, or stolen button clicks — in one 4.6&nbsp;KB zero-dependency TypeScript engine.
+            scrolling, or stolen button clicks, in one 4.8&nbsp;KB zero-dependency TypeScript engine.
           </p>
 
           <div class="intro-actions">
@@ -311,18 +311,17 @@
 
           <div class="essay-points">
             <article class="essay-point">
-              <h3>Real gesture composition, not flag juggling</h3>
+              <h3>Declarative gesture composition</h3>
               <p>
-                Instead of isolated listeners or manual failure flags,
                 <code>simultaneous()</code>, <code>exclusive()</code>, <code>race()</code>, and
-                <code>sequence()</code> live in the core state machine — including live contact
-                handoff, so <code>sequence(hold(), pan())</code> passes still-pressed fingers
+                <code>sequence()</code> live in the core state machine, including live contact
+                handoff so <code>sequence(hold(), pan())</code> passes still-pressed fingers
                 straight from hold into drag without lifting.
               </p>
             </article>
 
             <article class="essay-point">
-              <h3>Doesn’t break mobile scrolling or nested elements</h3>
+              <h3>Preserves mobile scrolling and nested elements</h3>
               <p>
                 Nested surfaces arbitrate through a shared <code>Coordinator</code> instead of
                 calling <code>stopPropagation()</code>, supporting 1-finger-to-2-finger escalation
@@ -334,7 +333,7 @@
             </article>
 
             <article class="essay-point">
-              <h3>Every input and WCAG&nbsp;2.2&nbsp;AA out of the box</h3>
+              <h3>Unified inputs and WCAG&nbsp;2.2&nbsp;AA controls</h3>
               <p>
                 The same handlers respond to multi-touch, mouse, precision trackpad pinch
                 (<code>ctrl+wheel</code> and Safari <code>GestureEvent</code>), active stylus
@@ -346,20 +345,19 @@
             </article>
 
             <article class="essay-point">
-              <h3>Drop-in motion physics, no framework required</h3>
+              <h3>Optional motion physics, framework-agnostic</h3>
               <p>
-                <code>@gestures/core</code> is 4.6&nbsp;KB brotli, <code>@gestures/dom</code>
-                (base + pointer sensor) is 4.1&nbsp;KB, optional <code>@gestures/physics</code> adds
-                1.6&nbsp;KB of spring, decay, and rubber-band math, and
-                <code>@gestures/physics/motion</code> adds drop-in <code>withPhysics()</code> snap
-                points and motion controllers (~5.0&nbsp;KB). Zero external runtime dependencies and
-                no framework lock-in — works the same in plain JS, React, Vue, Svelte, or Web
-                Components.
+                <code>@gestures/core</code> is 4.8&nbsp;KB brotli, <code>@gestures/dom</code>
+                (base + pointer sensor) is 4.2&nbsp;KB, optional <code>@gestures/physics</code> adds
+                1.7&nbsp;KB of spring, decay, and rubber-band math, and
+                <code>@gestures/physics/motion</code> adds <code>withPhysics()</code> snap
+                points and motion controllers (~5.2&nbsp;KB). No external runtime dependencies and
+                works the same in plain JS, React, Vue, Svelte, or Web Components.
               </p>
             </article>
 
             <article class="essay-point">
-              <h3>Accurate on transformed canvases, zero layout reads while moving</h3>
+              <h3>Transformed canvases without layout thrashing</h3>
               <p>
                 <code>getBoundingClientRect()</code> and style queries never run inside
                 <code>pointermove</code> or <code>wheel</code>. Built-in projectors
@@ -370,15 +368,15 @@
             </article>
 
             <article class="essay-point">
-              <h3>Testable in Node, replayable from real browser bugs</h3>
+              <h3>Testable in Node and replayable from browser traces</h3>
               <p>
                 <code>@gestures/core</code>, <code>@gestures/recognizers</code>, and
-                <code>@gestures/physics</code> compile as pure ES2022 with zero DOM globals — drive
-                them deterministically with <code>createManualClock()</code> in unit tests or Web
-                Workers. When a device-specific bug happens in the wild,
+                <code>@gestures/physics</code> compile as pure ES2022 with no DOM globals, so you
+                can drive them deterministically with <code>createManualClock()</code> in unit tests
+                or Web Workers. When a device-specific bug happens in the wild,
                 <code>@gestures/devtools</code> records the browser session as JSONL so you can
                 replay it in Node, backed by Playwright E2E across Chromium, Firefox, and WebKit
-                plus continuous Chromium CDP fuzz testing.
+                plus Chromium CDP fuzz tests.
               </p>
               <div class="section-links">
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/debugging-and-replay.md" target="_blank" rel="noopener noreferrer">Record &amp; replay guide →</a>

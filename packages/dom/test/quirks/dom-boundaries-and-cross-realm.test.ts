@@ -137,7 +137,7 @@ describe('DOM boundaries, Pointer Lock, and cross-realm lifecycle quirks', () =>
     expect(cancels.length).toBeGreaterThanOrEqual(1);
     const cancelsAfterAdopt = cancels.length;
 
-    // Start a fresh drag inside doc2; blurring the OLD window must NOT cancel doc2's drag
+    // Start a fresh drag inside doc2; blurring the OLD window must not cancel doc2's drag
     el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 0, clientY: 0, timeStamp: 40 }));
     el.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 40, clientY: 0, timeStamp: 56 }));
     window.dispatchEvent(new Event('blur'));

@@ -216,7 +216,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     syncTouch();
   };
 
-  // Middleware pipeline object: plugins wrap dispatch / emit / update cleanly in place
+  // Middleware pipeline object: plugins wrap dispatch / emit / update in place
   const ctx: AttachPluginContext = {
     target,
     session,

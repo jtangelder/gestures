@@ -983,7 +983,7 @@ export function arbLongMultiTouchSessionIntent(opts?: {
         }
 
         if (phaseIdx < cfg.phases.length - 1) {
-          // Drop one finger (alternating/random finger-walking) -> 1F pan -> next 2F phase without lifting all fingers!
+          // Drop one finger (alternating/random finger-walking) -> 1F pan -> next 2F phase without lifting all fingers
           const droppedId = phase.dropFirst ? idA : idB;
           const keptId = phase.dropFirst ? idB : idA;
           let kx = phase.dropFirst ? bx : ax;

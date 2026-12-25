@@ -41,7 +41,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
       if (f.kind === 'indirect') frames.push(f);
     }, ac.signal);
 
-    // Firefox deltaMode lazy-mutation guard: deltaMode MUST be accessed before deltaX / deltaY
+    // Firefox deltaMode lazy-mutation guard: deltaMode must be accessed before deltaX / deltaY
     const wEv = makeWheel({ deltaX: 0, deltaY: 0, deltaMode: 0 });
     Object.defineProperties(wEv, {
       deltaMode: { get: () => { readOrder.push('deltaMode'); return 0; } },
@@ -53,7 +53,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     expect(wEv.defaultPrevented).toBe(true); // Sync Tick-#1 interception!
     expect(frames[0]?.modality).toBe('scroll');
 
-    // Smooth trackpad ctrl+wheel pinch MUST close the preceding scroll session before starting pinch
+    // Smooth trackpad ctrl+wheel pinch must close the preceding scroll session before starting pinch
     const pinchEv = makeWheel({ ctrlKey: true, deltaY: -20, deltaMode: 0 });
     el.dispatchEvent(pinchEv);
     expect(pinchEv.defaultPrevented).toBe(true);
@@ -86,7 +86,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     const mf = frames.at(-1);
     expect(mf?.modality === 'scroll' && mf.isMomentum).toBe(true);
 
-    // Boolean false momentum (Chromium) must NOT be misclassified as momentum; boolean true MUST be momentum
+    // Boolean false momentum (Chromium) must not be misclassified as momentum; boolean true must be momentum
     const nonMomBool = makeWheel({ deltaX: -12, deltaY: 0, deltaMode: 0 });
     Object.defineProperty(nonMomBool, 'momentum', { value: false });
     el.dispatchEvent(nonMomBool);
@@ -121,7 +121,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     el.dispatchEvent(gs);
     expect(getElementState(el).safariGestureActive).toBe(true);
 
-    // Paired Safari wheel(ctrlKey) MUST be suppressed -> zero double-zoom!
+    // Paired Safari wheel(ctrlKey) must be suppressed -> zero double-zoom
     const beforeLen = frames.length;
     el.dispatchEvent(makeWheel({ ctrlKey: true, deltaY: -15 }));
     expect(frames.length).toBe(beforeLen);
@@ -167,7 +167,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     el.dispatchEvent(Object.assign(new Event('webkitmouseforcechanged', { bubbles: true }), { webkitForce: 2.2, buttons: 1, clientX: 10, clientY: 10 }));
     expect(frames.at(-1)?.modality === 'force' && frames.at(-1)?.stage).toBe(2);
 
-    // webkitmouseforceup with webkitForce === 0 while buttons & 1 is STILL pressed -> ignored!
+    // webkitmouseforceup with webkitForce === 0 while buttons & 1 is STILL pressed -> ignored
     const countBefore = frames.length;
     el.dispatchEvent(Object.assign(new Event('webkitmouseforceup', { bubbles: true }), { webkitForce: 0, buttons: 1, clientX: 10, clientY: 10 }));
     expect(frames.length).toBe(countBefore);
@@ -182,7 +182,7 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     const ac = new AbortController();
     const frames: IndirectManipulationFrame[] = [];
 
-    // Fallback test: first call with unadjustedMovement throws NotSupportedError -> retries plain!
+    // Fallback test: first call with unadjustedMovement throws NotSupportedError -> retries plain
     const reqMock = vi.fn((opts?: { unadjustedMovement?: boolean }) => {
       if (opts?.unadjustedMovement) return Promise.reject(Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }));
       return Promise.resolve();
@@ -199,13 +199,13 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     Object.defineProperty(document, 'pointerLockElement', { value: el, configurable: true });
     document.dispatchEvent(new Event('pointerlockchange'));
 
-    // Huge 900px warp within 50ms of lock -> dropped!
+    // Huge 900px warp within 50ms of lock -> dropped
     const warp = new MouseEvent('pointermove', { bubbles: true });
     Object.defineProperties(warp, { movementX: { value: 900 }, movementY: { value: 0 } });
     document.dispatchEvent(warp);
     expect(frames).toHaveLength(0);
 
-    // Normal 12px relative movement -> emitted!
+    // Normal 12px relative movement -> emitted
     const normal = new MouseEvent('pointermove', { bubbles: true });
     Object.defineProperties(normal, { movementX: { value: 12 }, movementY: { value: -4 } });
     document.dispatchEvent(normal);

@@ -83,7 +83,7 @@ function readIntrinsicSize(
 /**
  * Zero-hot-path-reflow projector for letterboxed `<video>`, `<img>`, and `<canvas>` streaming surfaces.
  * Maps viewport coordinates into intrinsic stream coordinates `[0, intrinsicWidth] x [0, intrinsicHeight]`,
- * rejecting letterbox gutter hits when `clamp` is falsy and clamping active drags cleanly when `clamp === true`.
+ * rejecting letterbox gutter hits when `clamp` is falsy and clamping active drags when `clamp === true`.
  */
 export function contentRectProjector(
   target: Element,

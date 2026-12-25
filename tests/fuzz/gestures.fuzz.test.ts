@@ -825,7 +825,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
       fuzzOptions(80, { seedOffset: 25 }),
     );
 
-    // 2. Competing 2F race(pinch, rotate): rotating in phase 1 cancels pinch, dropping to 1F ends rotate, re-landing 2F lets pinch win!
+    // 2. Competing 2F race(pinch, rotate): rotating in phase 1 cancels pinch, dropping to 1F ends rotate, re-landing 2F lets pinch win
     fc.assert(
       fc.property(
         arbLongMultiTouchSessionIntent({ minPhases: 2, maxPhases: 4 }).filter(
@@ -1022,7 +1022,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
               epochCounter,
             });
 
-            // Sticky-Finger Invariant: sub-slop 1F touch jitter leaves camera untouched; activated strokes pin (localU, localV) under final focal point!
+            // Sticky-Finger Invariant: sub-slop 1F touch jitter leaves camera untouched; activated strokes pin (localU, localV) under final focal point
             const subSlopPan =
               stroke.kind === 'pan1f' &&
               Math.hypot(stroke.endFocalX - stroke.startFocalX, stroke.endFocalY - stroke.startFocalY) < 10;
@@ -1035,7 +1035,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
             expect(Math.abs(pinnedX - targetFX)).toBeLessThan(1e-3);
             expect(Math.abs(pinnedY - targetFY)).toBeLessThan(1e-3);
 
-            // Centered pinch/rotate from rest MUST produce zero translation drift
+            // Centered pinch/rotate from rest must produce zero translation drift
             if (stroke.kind === 'centered_pinch_rotate') {
               expect(Math.abs(liveState.x)).toBeLessThan(1e-3);
               expect(Math.abs(liveState.y)).toBeLessThan(1e-3);
@@ -1146,7 +1146,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
           expect(motion.state.x).toBeGreaterThan(intent.boundX);
           expect(motion.state.x).toBeLessThan(intent.boundX + intent.rubberDim);
 
-          // 2. Release so spring starts rebounding, advance a few frames while still overscrolled, then RE-GRAB!
+          // 2. Release so spring starts rebounding, advance a few frames while still overscrolled, then RE-GRAB
           motion.release({ vx: 0 });
           for (let i = 0; i < intent.reboundAdvanceFrames; i++) stepFrame(16);
           const beforeCatchX = motion.state.x;
@@ -1155,7 +1155,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
           motion.move({ deltaX: intent.catchStepPx });
           const afterCatchX = motion.state.x;
 
-          // Real-life continuity invariant: catching mid-rebound & pushing +catchStepPx MUST move forward (never teleport backward!)
+          // Real-life continuity invariant: catching mid-rebound & pushing +catchStepPx must move forward (never teleport backward)
           expect(afterCatchX).toBeGreaterThanOrEqual(beforeCatchX - 1e-6);
           expect(afterCatchX - beforeCatchX).toBeLessThanOrEqual(intent.catchStepPx + 1e-6);
 
@@ -1180,7 +1180,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
             gestures: withPhysics(transform({ minScale: 0.5, maxScale: 4 }), tMotion),
           });
           try {
-            // Drag +80px, then imperative reset to (0, 0, 1, 0), then centered 2x pinch -> x MUST stay 0!
+            // Drag +80px, then imperative reset to (0, 0, 1, 0), then centered 2x pinch -> x must stay 0
             runCoreTrace(tSession, clock, [
               { kind: 'down', id: 1, x: 300, y: 200, pointerType: 'touch' },
               { kind: 'wait', ms: 16 },
@@ -1261,12 +1261,12 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
             const ended = oracle.ofKind('pan', 'ended');
             expect(ended).toHaveLength(1);
             const payload = ended[0]?.event.payload as { totalX: number; totalY: number; lockedAxis?: string };
-            // While below breakout threshold, orthogonal total MUST stay strictly 0!
+            // While below breakout threshold, orthogonal total must stay strictly 0
             if (orthoDist < breakoutPx - 1) {
               if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeLessThan(1e-6);
               else expect(Math.abs(payload.totalX)).toBeLessThan(1e-6);
             } else if (orthoDist > Math.max(breakoutPx, primaryDist) + 10) {
-              // Past both breakoutDistancePx and the 45° sticky-rail cone, orthogonal motion MUST break free smoothly!
+              // Past both breakoutDistancePx and the 45° sticky-rail cone, orthogonal motion must break free smoothly
               if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeGreaterThan(5);
               else expect(Math.abs(payload.totalX)).toBeGreaterThan(5);
             }

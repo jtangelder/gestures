@@ -136,7 +136,7 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(f.filter({ x: 50, y: 50, timeStamp: 0 })).toEqual({ x: 10, y: 10 });
     expect(f.filter({ x: 80, y: 80, timeStamp: -5 })).toEqual({ x: 10, y: 10 });
 
-    // 45 deg diagonal movement yields identical X and Y filtered coordinates (isotropic!)
+    // 45 deg diagonal movement yields identical X and Y filtered coordinates (isotropic)
     let out = { x: 10, y: 10 };
     for (let i = 1; i <= 10; i++) {
       out = f.filter({ x: 10 + i * 20, y: 10 + i * 20, timeStamp: i * 16 });
@@ -234,7 +234,7 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(Number.isFinite(recovered.y) && recovered.y > 0).toBe(true);
   });
 
-  it('guards Spring and applyFocalTransform against NaN/Infinity inputs and zero precision spin (C7, R12)', () => {
+  it('guards Spring and applyFocalTransform against NaN/Infinity inputs and zero precision spin', () => {
     // Non-finite durationMs / bounce / velocity / timeMs settle cleanly instead of spinning done: false forever
     const infDur = new Spring({ durationMs: Infinity, from: 0, to: 100 });
     expect(infDur.evaluate(5000).done).toBe(true);

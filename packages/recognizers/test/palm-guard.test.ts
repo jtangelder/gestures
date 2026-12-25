@@ -54,7 +54,7 @@ describe('PalmGuard & withPalmGuard', () => {
 
     s.dispatch(df('down', 0, [pen0]));
     s.dispatch(df('move', 16, [pen1]));
-    // Resting palm lands, moves, and cancels while pen is actively dragging -> zero cancels!
+    // Resting palm lands, moves, and cancels while pen is actively dragging -> zero cancels
     s.dispatch(df('down', 24, [pen1, palmDown], [palmDown]));
     s.dispatch(df('move', 32, [pen1, palmMove], [palmMove]));
     s.dispatch(df('cancel', 40, [pen1], [palmMove]));
@@ -90,7 +90,7 @@ describe('PalmGuard & withPalmGuard', () => {
       ),
     });
 
-    // 1. Resting palm down -> move -> cancel within 32ms emits ZERO events
+    // 1. Resting palm down -> move -> cancel within 32ms emits zero events
     s.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
     s.dispatch(df('move', 15, [pt(120, 100, 15, 1)]));
     s.dispatch(df('cancel', 32, [], [pt(120, 100, 32, 1)]));
@@ -166,12 +166,12 @@ describe('PalmGuard & withPalmGuard', () => {
       modifiers: 0,
     });
 
-    // 3. Touch lifts at 20ms (< 25ms deferral): tap wins race() and MUST preempt withPalmGuard's pending deferTimer
+    // 3. Touch lifts at 20ms (< 25ms deferral): tap wins race() and must preempt withPalmGuard's pending deferTimer
     clock.set(20);
     session.dispatch(df('up', 20, [], [pt(15, 15, 20, 1)]));
     expect(events).toEqual(['tap']);
 
-    // 4. Settling timers 300ms MUST NOT replay the stale buffered down into hold
+    // 4. Settling timers 300ms must not replay the stale buffered down into hold
     clock.advance(300);
     expect(events).toEqual(['tap']);
     expect(session.isActive).toBe(false);
@@ -202,7 +202,7 @@ describe('PalmGuard & withPalmGuard', () => {
       session.dispose();
     }
 
-    // Unrelated oversized palm landing during a double-tap ITI must NOT cancel tap #1's pending ITI
+    // Unrelated oversized palm landing during a double-tap ITI must not cancel tap #1's pending ITI
     const clock2 = createManualClock(0);
     let doubleTaps = 0;
     const sTap = new GestureSession({
@@ -380,7 +380,7 @@ describe('PalmGuard & withPalmGuard', () => {
     // ITI expires at 110ms while touch #2 is buffered -> timer queued in deferredInnerTimers
     clock.advance(25); // t=115
     expect(events).toEqual([]);
-    // Pen hover arrives at 120ms -> rejects buffered touch #2 and drains expired ITI timer -> MUST flush deferred single tap!
+    // Pen hover arrives at 120ms -> rejects buffered touch #2 and drains expired ITI timer -> must flush deferred single tap
     clock.advance(5); // t=120
     const penHover = pt(50, 50, 120, 3, { deviceKind: 'pen', buttons: 0 });
     session.dispatch(df('hover', 120, [c2], [penHover]));
@@ -420,7 +420,7 @@ describe('PalmGuard & withPalmGuard', () => {
       isTrusted: true,
       modifiers: 0,
     });
-    // Tap #2 lifts at 95ms -> flushes buffered Tap #2 and commits double-tap!
+    // Tap #2 lifts at 95ms -> flushes buffered Tap #2 and commits double-tap
     session.dispatch(df('up', 95, [], [pt(40, 40, 95, 2, { buttons: 0 })]));
 
     expect(doubleTaps).toBe(1);
@@ -497,7 +497,7 @@ describe('PalmGuard & withPalmGuard', () => {
     const session = new GestureSession({ clock, gestures: makeTree(80) });
     session.dispatch(df('down', 0, [pt(100, 0, 0, 1)]));
     session.updateOptions({ gestures: makeTree(0) });
-    // Move after disabling deferral must flush buffered down(100) then move(125) => totalX = 25, not replay down(100) later!
+    // Move after disabling deferral must flush buffered down(100) then move(125) => totalX = 25, not replay down(100) later
     session.dispatch(df('move', 16, [pt(125, 0, 16, 1)]));
     expect(changes).toEqual(['start:25', 'change:25']);
     clock.advance(100);
@@ -523,7 +523,7 @@ describe('PalmGuard & withPalmGuard', () => {
       sPalm.dispatch(df('down', 0, [pt(50, 50, 0, 1, { deviceKind: 'pen' })]));
       sPalm.dispatch(df('up', 20, [], [pt(50, 50, 20, 1, { deviceKind: 'pen' })]));
       expect(hits).toEqual(['tap']);
-      // Touch 100ms after pen lift is STILL within 300ms cooldown -> rejected!
+      // Touch 100ms after pen lift is STILL within 300ms cooldown -> rejected
       sPalm.dispatch(df('down', 120, [pt(80, 80, 120, 2, { deviceKind: 'touch' })]));
       sPalm.dispatch(df('up', 140, [], [pt(80, 80, 140, 2, { deviceKind: 'touch' })]));
       expect(hits).toEqual(['tap']);

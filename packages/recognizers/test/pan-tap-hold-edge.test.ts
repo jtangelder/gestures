@@ -58,13 +58,13 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       ],
     });
 
-    // Right-click (button: 2) and middle-click (button: 1) must NOT fire tap() or pan()
+    // Right-click (button: 2) and middle-click (button: 1) must not fire tap() or pan()
     s.dispatch(df('down', 0, [pt(100, 100, 0, 1, { deviceKind: 'mouse', button: 2, buttons: 2 })]));
     s.dispatch(df('up', 30, [], [pt(100, 100, 30, 1, { deviceKind: 'mouse', button: 2, buttons: 0 })]));
     s.dispatch(df('down', 60, [pt(100, 100, 60, 2, { deviceKind: 'mouse', button: 1, buttons: 4 })]));
     s.dispatch(df('move', 80, [pt(150, 100, 80, 2, { deviceKind: 'mouse', button: -1, buttons: 4 })]));
     s.dispatch(df('up', 100, [], [pt(150, 100, 100, 2, { deviceKind: 'mouse', button: 1, buttons: 0 })]));
-    // macOS Ctrl + Left-Drag must NOT activate plain left-drag pan
+    // macOS Ctrl + Left-Drag must not activate plain left-drag pan
     s.dispatch(df('down', 120, [pt(100, 100, 120, 3, { deviceKind: 'mouse', button: 0, buttons: 1 })], undefined, { modifiers: MOD_CTRL }));
     s.dispatch(df('move', 140, [pt(160, 100, 140, 3, { deviceKind: 'mouse', button: -1, buttons: 1 })], undefined, { modifiers: MOD_CTRL }));
     s.dispatch(df('up', 160, [], [pt(160, 100, 160, 3, { deviceKind: 'mouse', button: 0, buttons: 0 })], { modifiers: MOD_CTRL }));
@@ -234,7 +234,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     sWhip.dispatch(df('up', 55, [], [pt(100, 38, 55, 1)]));
     expect(whipEnd?.vx).toBeGreaterThanOrEqual(0);
 
-    // 3. Rolling sticky-rail breakout: 300px horizontal pan followed by 25px 90-degree vertical turn MUST break out,
+    // 3. Rolling sticky-rail breakout: 300px horizontal pan followed by 25px 90-degree vertical turn must break out,
     // while +150/-150px horizontal scrub with 22px gradual vertical drift stays locked to 'x'
     let turnLast: PanPayload | undefined;
     const sTurn = new GestureSession({
@@ -330,7 +330,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       gestures: pan({ axis: 'x', slopPx: 10, onStart: (p) => starts.push(p.totalX) }),
     });
     session.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
-    // Vertical wheel event arrives while direct touch is sub-slop possible (axis mismatch would fail pan!)
+    // Vertical wheel event arrives while direct touch is sub-slop possible (axis mismatch would fail pan)
     session.dispatch({
       kind: 'indirect',
       modality: 'scroll',
@@ -358,7 +358,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       isTrusted: true,
       modifiers: 0,
     });
-    // Direct touch now exceeds slop -> MUST still begin!
+    // Direct touch now exceeds slop -> must still begin
     session.dispatch(df('move', 30, [pt(20, 0, 30, 1)]));
     expect(starts.length).toBe(1);
     session.dispose();
@@ -388,7 +388,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     const session = new GestureSession({ gestures: makeAsync(true) });
     // Start touch stroke epoch 1
     session.dispatch(df('down', 0, [pt(10, 10, 0, 1)]));
-    // Blocked right-click during active stroke must NOT fail/abort epoch 1
+    // Blocked right-click during active stroke must not fail/abort epoch 1
     session.dispatch(
       df('down', 10, [pt(10, 10, 10, 1), pt(80, 80, 10, 2, { deviceKind: 'mouse', button: 2, buttons: 2, isPrimary: false })], [
         pt(80, 80, 10, 2, { deviceKind: 'mouse', button: 2, buttons: 2, isPrimary: false }),
@@ -397,7 +397,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     session.dispatch(df('up', 20, [], [pt(20, 20, 20, 1, { buttons: 0 })]));
     expect(calls).toBe(1);
 
-    // Disable while classify promise is in flight -> rejection must NOT fire onError
+    // Disable while classify promise is in flight -> rejection must not fire onError
     session.updateOptions({ gestures: makeAsync(false) });
     rejectClassify(new Error('late'));
     await Promise.resolve();
@@ -482,7 +482,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       gestures: edge({ edge: 'inline-start' }),
       onPolicyChange: (p) => policyUpdates.push(p),
     });
-    // In vertical-rl, inline-start is the TOP edge -> must claimPanY, NOT claimPanX, BEFORE any touch arrives!
+    // In vertical-rl, inline-start is the TOP edge -> must claimPanY, not claimPanX, before any touch arrives
     expect(session.policy.claimPanY).toBe(true);
     expect(session.policy.claimPanX).toBeFalsy();
 
@@ -599,7 +599,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     });
 
     it('tap unblocks exclusive(dbl, sgl) on semantic tap, handles 2F staggered lift, uses 12px desktop interTapSlop, and propagates policy', () => {
-      // 1. exclusive(dbl, sgl) + semantic tap -> sgl fires immediately!
+      // 1. exclusive(dbl, sgl) + semantic tap -> sgl fires immediately
       const hits: string[] = [];
       const dbl = tap({ taps: 2, onRecognize: () => hits.push('dbl') });
       const sgl = tap({ taps: 1, onRecognize: () => hits.push('sgl') });
@@ -645,7 +645,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       s.dispatch(df('up', 30, [], [pt(100, 100, 30, 1)]));
       expect(taps).toHaveLength(1);
 
-      // Stationary 2F tap with wide span (200px) and staggered lift must NOT fire a swipe!
+      // Stationary 2F tap with wide span (200px) and staggered lift must not fire a swipe
       s.dispatch(df('down', 100, [pt(100, 100, 100, 2), pt(300, 100, 100, 3)]));
       s.dispatch(df('up', 120, [pt(100, 100, 120, 2)], [pt(300, 100, 120, 3)]));
       s.dispatch(df('up', 130, [], [pt(100, 100, 130, 2)]));
@@ -694,7 +694,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       s.dispatch(df('up', 640, [], [pt(150, 100, 640, 4)]));
       expect(log).toEqual(['sgl@100', 'pan:start', 'pan:end']);
 
-      // Case 3: Tap at x=50, then 100ms later tap at x=300 (> interTapSlop) -> both single taps recognize!
+      // Case 3: Tap at x=50, then 100ms later tap at x=300 (> interTapSlop) -> both single taps recognize
       log.length = 0;
       clock.set(1200);
       s.dispatch(df('down', 1200, [pt(50, 50, 1200, 5)]));

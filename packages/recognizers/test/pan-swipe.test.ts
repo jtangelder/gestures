@@ -39,7 +39,7 @@ describe('pan recognizer', () => {
     session.dispatch(df('move', 10, [c(8, 0, 10)])); // under 10px slop
     expect(moves).toHaveLength(0);
 
-    // Exactly at slop (10px): smoothstep u=0 -> starts at 0px totalX (zero snap jump!)
+    // Exactly at slop (10px): smoothstep u=0 -> starts at 0px totalX (zero snap jump)
     session.dispatch(df('move', 20, [c(10, 0, 20)]));
     expect(moves).toHaveLength(1);
     expect(moves[0]?.totalX).toBeCloseTo(0, 5);
@@ -48,7 +48,7 @@ describe('pan recognizer', () => {
     session.dispatch(df('move', 30, [c(25, 0, 30)]));
     expect(moves[1]?.totalX).toBeCloseTo(20, 5);
 
-    // Past slop + catch-up (50px -> u=1, k=1): exact 1:1 finger tracking (totalX = 50)!
+    // Past slop + catch-up (50px -> u=1, k=1): exact 1:1 finger tracking (totalX = 50)
     session.dispatch(df('move', 40, [c(50, 0, 40)]));
     expect(moves[2]?.totalX).toBeCloseTo(50, 5);
   });
@@ -78,7 +78,7 @@ describe('pan recognizer', () => {
     expect(moves[1]?.lockedAxis).toBe('x');
     expect(moves[1]?.deltaY).toBe(0);
 
-    // Cross breakoutDistancePx (30px orthogonal) -> unlocks to both!
+    // Cross breakoutDistancePx (30px orthogonal) -> unlocks to both
     session.dispatch(df('move', 48, [c(40, 45, 48)]));
     expect(moves[2]?.lockedAxis).toBe('both');
     expect(moves[2]?.deltaY).not.toBe(0);
@@ -377,7 +377,7 @@ describe('swipe recognizer', () => {
     const panSession = new GestureSession({
       gestures: pan({ slopPx: 50, onStart: () => oldCb.push(1), onChange: () => oldCb.push(2) }),
     });
-    // Replace with default slopPx (10 for touch) and only onChange (old onStart must NOT fire!)
+    // Replace with default slopPx (10 for touch) and only onChange (old onStart must not fire)
     panSession.updateOptions({
       gestures: pan({ onChange: (p) => newCb.push(p.totalX) }),
     });

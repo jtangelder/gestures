@@ -10,7 +10,7 @@ const centralWeight = (ageMs: number): number =>
 
 /**
  * Solves centered least-squares velocity at the newest sample (tRef = times[count - 1]).
- * Downgrades cleanly to linear OLS for count <= 4 (3-4 sample quadratic fits ring under capacitive digitizer
+ * Downgrades to linear OLS for count <= 4 (3-4 sample quadratic fits ring under capacitive digitizer
  * quantization) and uses squared weights (w_i^2) matching AOSP `VelocityTracker`.
  */
 function solveLsq(

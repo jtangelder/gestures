@@ -146,7 +146,7 @@ describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physic
           });
         }
 
-        // Terminal cleanup: release all remaining pointers + advance timers -> MUST return to non-active!
+        // Terminal cleanup: release all remaining pointers + advance timers -> must return to non-active
         if (active.size > 0) {
           const remaining = [...active.values()];
           active.clear();

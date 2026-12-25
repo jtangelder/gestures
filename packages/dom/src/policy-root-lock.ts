@@ -45,7 +45,7 @@ function releaseRootLock(doc: Document, state: RootLockState): void {
 /**
  * Per-Document root selection lock on `document.documentElement`:
  * tracks active PolicyStack holders in a Set so off-surface drags never highlight sibling text,
- * and fail-safe release on blur/pagehide/hide clears every holder cleanly without stale ref-count drift.
+ * and fail-safe release on blur/pagehide/hide clears every holder without stale ref-count drift.
  */
 export function setRootSelectionLock(doc: Document | null | undefined, holder: RootLockHolder, acquire: boolean): void {
   if (!doc || !doc.documentElement) return;

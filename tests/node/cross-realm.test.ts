@@ -304,7 +304,7 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     const realmA = createVmDomRealm('opener-realm');
     const realmB = createVmDomRealm('pip-realm');
 
-    // Sanity check: events from realmA and realmB do NOT share prototypes or global Event
+    // Sanity check: events from realmA and realmB do not share prototypes or global Event
     const evA = realmA.createPointerEvent('pointerdown', { pointerId: 1, clientX: 10, clientY: 10 });
     const evB = realmB.createPointerEvent('pointerdown', { pointerId: 1, clientX: 10, clientY: 10 });
     expect(Object.getPrototypeOf(evA)).not.toBe(Object.getPrototypeOf(evB));
@@ -343,7 +343,7 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     expect(el.ownerDocument).toBe(realmB.document);
     handle.adopt();
 
-    // Active drag was cleanly cancelled, realmA RootSelectionLock & listeners are 100% detached!
+    // Active drag was cleanly cancelled, realmA RootSelectionLock & listeners are 100% detached
     expect(events).toContain('pan:cancelled');
     expect(realmA.document.documentElement.style.getPropertyValue('user-select')).toBe('');
     expect(realmA.document.__listenerCount()).toBe(0);
@@ -380,7 +380,7 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     realmB.window.__flushRaf();
     expect(events).toContain('pan:began');
 
-    // 5. Dispose leaves ZERO listeners in either realm
+    // 5. Dispose leaves zero listeners in either realm
     handle.dispose();
     expect(realmA.document.__listenerCount()).toBe(0);
     expect(realmA.window.__listenerCount()).toBe(0);
@@ -401,11 +401,11 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
       onEmit: (ev) => events.push(`${ev.kind}:${ev.state}`),
     });
 
-    // Silently adopt shadow inner & host into realmB WITHOUT calling handle.adopt()
+    // Silently adopt shadow inner & host into realmB without calling handle.adopt()
     realmB.document.adoptNode(host);
     realmB.document.adoptNode(inner);
 
-    // Next pointerdown in realmB automatically rebinds doc/win tracking listeners to realmB!
+    // Next pointerdown in realmB automatically rebinds doc/win tracking listeners to realmB
     inner.dispatchEvent(
       realmB.createPointerEvent('pointerdown', { pointerId: 7, pointerType: 'touch', clientX: 30, clientY: 50, buttons: 1, timeStamp: 10 }),
     );

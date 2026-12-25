@@ -138,7 +138,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     document.dispatchEvent(pe('pointermove', 20, 0, 16));
     expect(log).toEqual(['v1-start', 'v1-change']);
 
-    // In-place callback update MID-DRAG (must NOT cancel or drop drag!)
+    // In-place callback update MID-DRAG (must not cancel or drop drag)
     handle.update({
       gestures: [
         pan({
@@ -165,7 +165,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     expect(handle.isDisposed).toBe(true);
     expect(el.style.getPropertyValue('touch-action')).toBe('auto');
 
-    // Re-entrant dispose() inside onCancel during adopt() MUST NOT re-bind sensors or styles
+    // Re-entrant dispose() inside onCancel during adopt() must not re-bind sensors or styles
     let connectCount = 0;
     const hAdopt = attach(el, {
       sensors: [
@@ -228,14 +228,14 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
       document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync onSync, onStart, AND initial onChange!
       expect(events).toEqual(['sync:began', 'start', 'change:10']);
 
-      // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onChange!
+      // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onChange
       document.dispatchEvent(pe('pointermove', 25, 0, 20));
       document.dispatchEvent(pe('pointermove', 35, 0, 24));
       document.dispatchEvent(pe('pointermove', 50, 0, 28));
       expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10']);
       expect(rafQueue).toHaveLength(1);
 
-      // Flush rAF -> delivers ONLY latest coalesced change!
+      // Flush rAF -> delivers ONLY latest coalesced change
       rafQueue[0]?.(32);
       expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10', 'change:45']);
 
@@ -352,7 +352,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
           gestures: sequence(hold({ delayMs: 200 }), pan({ axis: 'both' })),
         });
 
-        // Idle: pan is locked -> touch-action MUST NOT be 'none', and idle 1F touchmove MUST NOT preventDefault
+        // Idle: pan is locked -> touch-action must not be 'none', and idle 1F touchmove must not preventDefault
         expect(el.style.getPropertyValue('touch-action')).toBe('');
         el.dispatchEvent(makeTouch('touchstart', [[100, 100]], 100));
         const idleMove = makeTouch('touchmove', [[100, 140]], 116);
@@ -468,7 +468,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     document.body.appendChild(el);
 
     // Handle A is manual with horizontal pan (claimPanX); Handle B is auto with vertical pan (claimPanY -> pan-x)
-    // Handle A's manual claims must NOT leak into Handle B's auto touch-action (which would narrow to 'none')
+    // Handle A's manual claims must not leak into Handle B's auto touch-action (which would narrow to 'none')
     const hManual = attach(el, {
       touchActionMode: 'manual',
       gestures: pan({ axis: 'x' }),
@@ -491,7 +491,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     });
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
     hSwitch.update({ touchActionMode: 'manual' });
-    // Only hPanY remains managed (mode 'pan-y'), so touch-action must stay 'pan-y', not reset to 'pan-x' via 'auto'!
+    // Only hPanY remains managed (mode 'pan-y'), so touch-action must stay 'pan-y', not reset to 'pan-x' via 'auto'
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
 
     hSwitch.dispose();
@@ -576,7 +576,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     el.remove();
   });
 
-  it('cleans up plugins, styles, and sessions if bindRealm throws during attach() and updates touchActionMode before gestures (R5)', () => {
+  it('cleans up plugins, styles, and sessions if bindRealm throws during attach() and updates touchActionMode before gestures', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     let aborted = false;

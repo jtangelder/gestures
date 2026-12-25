@@ -37,7 +37,7 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   await page.locator('.preset-chip[data-preset="all"]').click();
   await expect(page.locator('#appliedTouchAction')).toHaveText('none');
 
-  // 2. Drag on stage -> detected gesture banner & JSON event payload clearly update!
+  // 2. Drag on stage -> detected gesture banner & JSON event payload clearly update
   const box = await page.locator('#stage').boundingBox();
   expect(box).not.toBeNull();
   const cx = (box?.x ?? 0) + (box?.width ?? 300) * 0.35;

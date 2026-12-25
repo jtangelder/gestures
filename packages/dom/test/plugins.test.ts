@@ -161,7 +161,7 @@ describe('AttachPlugins and hoverSensor', () => {
     document.dispatchEvent(pe('pointerup', 10, 10, 20));
     expect(log).toEqual(['child:tap']);
 
-    // Child 1F pan wins at 8px; parent's 1F pan (on a surface that also has 2F pinch) must NOT preempt child!
+    // Child 1F pan wins at 8px; parent's 1F pan (on a surface that also has 2F pinch) must not preempt child
     log.length = 0;
     child.dispatchEvent(pe('pointerdown', 0, 0, 100));
     document.dispatchEvent(pe('pointermove', 8, 0, 116));
@@ -382,7 +382,7 @@ describe('AttachPlugins and hoverSensor', () => {
     window.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
     expect(events).toEqual(['start', 'cancel:drag-start']);
 
-    // <details> toggle MUST NOT cancel an active gesture, while modal <dialog> toggle MUST cancel
+    // <details> toggle must not cancel an active gesture, while modal <dialog> toggle must cancel
     events.length = 0;
     const details = document.createElement('details');
     const dialog = document.createElement('dialog');
@@ -605,8 +605,8 @@ describe('AttachPlugins and hoverSensor', () => {
     expect(roDisconnects).toBe(1);
   });
 
-  it('cleans up shared hubs on initial throw, skips disposed subscribers during hub dispatch, and isolates DocumentDispatcher errors (R5, R19b, R19c)', () => {
-    // 1. observeReducedMotion must NOT leak MediaQueryList listener if initial onChange throws
+  it('cleans up shared hubs on initial throw, skips disposed subscribers during hub dispatch, and isolates DocumentDispatcher errors', () => {
+    // 1. observeReducedMotion must not leak MediaQueryList listener if initial onChange throws
     let added = 0;
     let removed = 0;
     const listeners = new Set<(ev: MediaQueryListEvent) => void>();
@@ -631,7 +631,7 @@ describe('AttachPlugins and hoverSensor', () => {
     ).toThrow('init boom');
     expect(added - removed).toBe(0);
 
-    // 2. If subscriber 1 unsubscribes subscriber 2 synchronously during change dispatch, subscriber 2 must NOT fire
+    // 2. If subscriber 1 unsubscribes subscriber 2 synchronously during change dispatch, subscriber 2 must not fire
     let sub2Calls = 0;
     let unsub2: (() => void) | null = null;
     const unsub1 = observeReducedMotion(fakeWin, () => {
@@ -684,7 +684,7 @@ describe('AttachPlugins and hoverSensor', () => {
     // Shared pointerId 1 bubbles from elInner to elOuter; both start tracking it
     elInner.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
     document.dispatchEvent(pe('pointermove', 20, 0, 16, { pointerId: 1 }));
-    // Single pointerup(pointerId: 1) triggers inner's throw; outer MUST still receive the same pointerup
+    // Single pointerup(pointerId: 1) triggers inner's throw; outer must still receive the same pointerup
     let upErr: unknown;
     try {
       document.dispatchEvent(pe('pointerup', 20, 0, 32, { pointerId: 1 }));
@@ -719,15 +719,15 @@ describe('AttachPlugins and hoverSensor', () => {
     unreg1();
     const unreg2 = coord.registerSurface(box, id, { onPreempt: () => {}, onDeny: () => {}, onYieldReceive: () => {} });
     expect(coord.claim(epoch, id)).toBe('claimed');
-    // Calling stale unreg1 a second time must NOT purge unreg2's active claim
+    // Calling stale unreg1 a second time must not purge unreg2's active claim
     unreg1();
     expect(coord.activeEpochCount).toBe(1);
     unreg2();
     box.remove();
   });
 
-  it('suppresses unpaired onCancel on coordinator denial (Cross-Pkg R1), isolates multi-handle same-element wheel events (Cross-Pkg R2), and rebinds trackpadSensor on re-entrant update (DOM R2)', () => {
-    // 1. Cross-Pkg R1: denied 'began' behind a coordinator barrier must NOT emit unpaired onCancel or cancelled snapshot
+  it('suppresses unpaired onCancel on coordinator denial, isolates multi-handle same-element wheel events, and rebinds trackpadSensor on re-entrant update', () => {
+    // 1. Cross-Pkg R1: denied 'began' behind a coordinator barrier must not emit unpaired onCancel or cancelled snapshot
     const el1 = document.createElement('div');
     document.body.appendChild(el1);
     let starts = 0;
@@ -770,7 +770,7 @@ describe('AttachPlugins and hoverSensor', () => {
     h1.dispose();
     el1.remove();
 
-    // 2. Cross-Pkg R2: two sibling attachSurface handles on the SAME element (pinch + vertical pan) must NOT black-hole wheel scroll
+    // 2. Cross-Pkg R2: two sibling attachSurface handles on the SAME element (pinch + vertical pan) must not black-hole wheel scroll
     const el2 = document.createElement('div');
     document.body.appendChild(el2);
     let panWheelDeltas = 0;
@@ -827,7 +827,7 @@ describe('AttachPlugins and hoverSensor', () => {
     const { withPalmGuard } = await import('@gestures/recognizers');
     const { forceTouchSensor, simultaneous, webkitGestureSensor } = await import('../src/index.js');
 
-    // 1. Cross-Pkg C1: live hover/wheel recognizer on parent does NOT claim child direct ContactEpoch
+    // 1. Cross-Pkg C1: live hover/wheel recognizer on parent does not claim child direct ContactEpoch
     const parent = document.createElement('div');
     const child = document.createElement('button');
     parent.appendChild(child);
@@ -855,7 +855,7 @@ describe('AttachPlugins and hoverSensor', () => {
     Object.defineProperty(hoverEv1, 'timeStamp', { value: 100_000 });
     parent.dispatchEvent(hoverEv1);
     expect(hParent.session.isActive).toBe(true);
-    // Clicking child must NOT be denied by parent's live hover recognizer
+    // Clicking child must not be denied by parent's live hover recognizer
     child.dispatchEvent(pe('pointerdown', 10, 10, 100_020));
     document.dispatchEvent(pe('pointerup', 10, 10, 100_030));
     expect(childTaps).toBe(1);
@@ -863,7 +863,7 @@ describe('AttachPlugins and hoverSensor', () => {
     hChild.dispose();
     parent.remove();
 
-    // 2. Cross-Pkg R2: live hover/wheel recognizer must NOT wipe active user text selection or lock document user-select
+    // 2. Cross-Pkg R2: live hover/wheel recognizer must not wipe active user text selection or lock document user-select
     const selEl = document.createElement('div');
     document.body.appendChild(selEl);
     const removeAllRanges = vi.fn();
@@ -978,13 +978,13 @@ describe('AttachPlugins and hoverSensor', () => {
       sibEl.dispatchEvent(ge);
       expect(sibPinches).toBeGreaterThan(0);
 
-      // Orphan AT click reaches BOTH sibling handles on the same element
+      // Orphan AT click reaches both sibling handles on the same element
       const atClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 });
       sibEl.dispatchEvent(atClick);
       expect(sibTapsA).toBe(1);
       expect(sibTapsB).toBe(1);
 
-      // Force touch reaches BOTH sibling handles on the same element
+      // Force touch reaches both sibling handles on the same element
       const fc = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
       Object.defineProperty(fc, 'webkitForce', { value: 1.5 });
       sibEl.dispatchEvent(fc);
@@ -1000,54 +1000,55 @@ describe('AttachPlugins and hoverSensor', () => {
     }
   });
 
-  it('prevents semantic nudge poisoning, preserves 1F->2F escalation on mixed child, clears Windows AltGr CTRL_BIT, re-syncs IMG projector on load, shares a11y keydown across siblings, and yields selection during live hover', async () => {
+  it('does not let a one-shot semantic nudge interfere with subsequent direct drag ownership', () => {
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+    let parentDrags = 0;
+    let childDrags = 0;
+    const parentHandle = attachSurface(parent, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { parentDrags++; } })] });
+    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { childDrags++; } })] });
+    try {
+      childHandle.trigger({ action: 'nudge', deltaX: 10, deltaY: 0 });
+      childDrags = parentDrags = 0;
+      child.dispatchEvent(pe('pointerdown', 0, 0, 10));
+      document.dispatchEvent(pe('pointermove', 30, 0, 26));
+      expect(childDrags).toBeGreaterThan(0);
+      expect(parentDrags).toBe(0);
+      expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
+      document.dispatchEvent(pe('pointerup', 30, 0, 40));
+    } finally {
+      parentHandle.dispose();
+      childHandle.dispose();
+      parent.remove();
+    }
+  });
+
+  it('allows 1F-to-2F subtree escalation when child combines pan and rotate', async () => {
     const { rotate } = await import('@gestures/recognizers');
-    const { contentRectProjector } = await import('../src/projectors.js');
-    const { selectionArbiterPlugin, simultaneous } = await import('../src/index.js');
-    const { acquireKeyModifiers, CTRL_BIT } = await import('../src/sensor-state.js');
-
-    // 1. Cross-Pkg C1: one-shot semantic nudge must NOT poison coordinatorPlugin or surfacePolicyPlugin on the next direct drag
-    const pEl = document.createElement('div');
-    const cEl = document.createElement('div');
-    pEl.appendChild(cEl);
-    document.body.appendChild(pEl);
-    let pDragCount = 0;
-    let cDragCount = 0;
-    const hp = attachSurface(pEl, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { pDragCount++; } })] });
-    const hc = attachSurface(cEl, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { cDragCount++; } })] });
-    // Trigger one-shot semantic nudge on child
-    hc.trigger({ action: 'nudge', deltaX: 10, deltaY: 0 });
-    cDragCount = pDragCount = 0;
-    // Direct drag on child must still claim ownership in coordinatorPlugin (blocking parent) and lock root user-select
-    cEl.dispatchEvent(pe('pointerdown', 0, 0, 10));
-    document.dispatchEvent(pe('pointermove', 30, 0, 26));
-    expect(cDragCount).toBeGreaterThan(0);
-    expect(pDragCount).toBe(0);
-    expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
-    document.dispatchEvent(pe('pointerup', 30, 0, 40));
-    hp.dispose();
-    hc.dispose();
-    pEl.remove();
-
-    // 2. DOM R1: 1F->2F subtree escalation succeeds when child combines [pan(), rotate()]
-    const escParent = document.createElement('div');
-    const escChild = document.createElement('div');
-    escParent.appendChild(escChild);
-    document.body.appendChild(escParent);
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
     let parentPinches = 0;
-    const hEscP = attachSurface(escParent, { gestures: [pinch({ scaleSlop: 0.01, onChange: () => { parentPinches++; } })] });
-    const hEscC = attachSurface(escChild, { gestures: [pan({ axis: 'x', slopPx: 4 }), rotate({ angleSlopRad: 0.5 })] });
-    escChild.dispatchEvent(pe('pointerdown', 0, 0, 100, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
-    document.dispatchEvent(pe('pointermove', 20, 0, 116, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
-    // Finger 2 lands on child -> must claim with activeMinContacts (1), allowing parent pinch (2) to escalate!
-    escChild.dispatchEvent(pe('pointerdown', 100, 0, 120, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
-    document.dispatchEvent(pe('pointermove', 160, 0, 136, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
-    expect(parentPinches).toBeGreaterThan(0);
-    hEscP.dispose();
-    hEscC.dispose();
-    escParent.remove();
+    const parentHandle = attachSurface(parent, { gestures: [pinch({ scaleSlop: 0.01, onChange: () => { parentPinches++; } })] });
+    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4 }), rotate({ angleSlopRad: 0.5 })] });
+    try {
+      child.dispatchEvent(pe('pointerdown', 0, 0, 100, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+      document.dispatchEvent(pe('pointermove', 20, 0, 116, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+      child.dispatchEvent(pe('pointerdown', 100, 0, 120, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+      document.dispatchEvent(pe('pointermove', 160, 0, 136, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+      expect(parentPinches).toBeGreaterThan(0);
+    } finally {
+      parentHandle.dispose();
+      childHandle.dispose();
+      parent.remove();
+    }
+  });
 
-    // 3. DOM R2: Windows AltGr (AltGraph with ctrlKey: true) must NOT leave CTRL_BIT stuck after release
+  it('clears tracked Ctrl modifier after Windows AltGraph release', async () => {
+    const { acquireKeyModifiers, CTRL_BIT } = await import('../src/sensor-state.js');
     const [getMask, releaseMods] = acquireKeyModifiers(document);
     try {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'AltGraph', ctrlKey: true, altKey: true }));
@@ -1056,35 +1057,46 @@ describe('AttachPlugins and hoverSensor', () => {
     } finally {
       releaseMods();
     }
+  });
 
-    // 4. DOM R3: viewportMetricsPlugin re-syncs contentRectProjector when <img> finishes loading
+  it('re-syncs contentRectProjector when an img finishes loading', async () => {
+    const { contentRectProjector } = await import('../src/projectors.js');
     const img = document.createElement('img');
     document.body.appendChild(img);
     const proj = contentRectProjector(img, { fit: 'contain' });
     const syncSpy = vi.spyOn(proj, 'sync');
-    const hImg = attachSurface(img, { gestures: [pinch()], projector: proj });
-    syncSpy.mockClear();
-    img.dispatchEvent(new Event('load'));
-    expect(syncSpy).toHaveBeenCalled();
-    hImg.dispose();
-    img.remove();
+    const handle = attachSurface(img, { gestures: [pinch()], projector: proj });
+    try {
+      syncSpy.mockClear();
+      img.dispatchEvent(new Event('load'));
+      expect(syncSpy).toHaveBeenCalled();
+    } finally {
+      handle.dispose();
+      img.remove();
+    }
+  });
 
-    // 5. Cross-Pkg R1: sibling handles on the same element share a11ySensor keydown without starving each other
-    const kbEl = document.createElement('div');
-    document.body.appendChild(kbEl);
-    let kbPan = 0;
-    const hKb1 = attachSurface(kbEl, { gestures: [pinch()] });
-    const hKb2 = attachSurface(kbEl, { gestures: [pan({ axis: 'x', onChange: () => { kbPan++; } })] });
-    kbEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-    expect(kbPan).toBe(1);
-    hKb1.dispose();
-    hKb2.dispose();
-    kbEl.remove();
+  it('shares a11ySensor keydown events across sibling handles on the same element', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let panCount = 0;
+    const pinchHandle = attachSurface(el, { gestures: [pinch()] });
+    const panHandle = attachSurface(el, { gestures: [pan({ axis: 'x', onChange: () => { panCount++; } })] });
+    try {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+      expect(panCount).toBe(1);
+    } finally {
+      pinchHandle.dispose();
+      panHandle.dispose();
+      el.remove();
+    }
+  });
 
-    // 6. Cross-Pkg R2: selectionArbiterPlugin yields on selectionchange even while hover recognizer is live
-    const txtEl = document.createElement('div');
-    txtEl.textContent = 'selectable text';
-    document.body.appendChild(txtEl);
+  it('yields selection during selectionchange even while a hover recognizer is live', async () => {
+    const { selectionArbiterPlugin, simultaneous } = await import('../src/index.js');
+    const el = document.createElement('div');
+    el.textContent = 'selectable text';
+    document.body.appendChild(el);
     let dragStarted = false;
     const hoverRec = {
       id: 'sel-hover' as never,
@@ -1096,7 +1108,7 @@ describe('AttachPlugins and hoverSensor', () => {
         return f.kind === 'direct' && f.phase === 'hover' ? { state: 'began' as const, payload: {} } : { state: 'unchanged' as const };
       },
     };
-    const hSel = attachSurface(txtEl, {
+    const handle = attachSurface(el, {
       plugins: [selectionArbiterPlugin()],
       gestures: [simultaneous(hoverRec, pan({ axis: 'x', slopPx: 10, onStart: () => { dragStarted = true; } }))],
     });
@@ -1105,168 +1117,190 @@ describe('AttachPlugins and hoverSensor', () => {
     try {
       const hv = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 2, clientY: 2, bubbles: true });
       Object.defineProperty(hv, 'timeStamp', { value: 300_000 });
-      txtEl.dispatchEvent(hv);
-      expect(hSel.session.isActive).toBe(true);
-      // Start a mouse drag on blank space, then native selection expands during slop window -> selectionchange MUST yield
-      txtEl.dispatchEvent(pe('pointerdown', 0, 0, 300_010));
+      el.dispatchEvent(hv);
+      expect(handle.session.isActive).toBe(true);
+      el.dispatchEvent(pe('pointerdown', 0, 0, 300_010));
       document.getSelection = (() => ({
         isCollapsed: false,
-        anchorNode: txtEl.firstChild,
-        focusNode: txtEl.firstChild,
+        anchorNode: el.firstChild,
+        focusNode: el.firstChild,
         rangeCount: 0,
         removeAllRanges,
       })) as unknown as typeof document.getSelection;
       document.dispatchEvent(new Event('selectionchange'));
-      // Moving past slop must NOT start pan or wipe user selection
       document.dispatchEvent(pe('pointermove', 40, 0, 300_026));
       expect(dragStarted).toBe(false);
       expect(removeAllRanges).not.toHaveBeenCalled();
     } finally {
       document.getSelection = origGetSel;
-      hSel.dispose();
-      txtEl.remove();
+      handle.dispose();
+      el.remove();
+    }
+  });
+
+  it('does not swallow Space on a pan-only child when an ancestor handles tap', () => {
+    const ancestor = document.createElement('div');
+    const child = document.createElement('div');
+    child.tabIndex = 0;
+    ancestor.appendChild(child);
+    document.body.appendChild(ancestor);
+    let ancestorTaps = 0;
+    const ancestorHandle = attachSurface(ancestor, { gestures: [tap({ onRecognize: () => { ancestorTaps++; } })] });
+    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x' })] });
+    try {
+      const spaceWithAncestor = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      child.dispatchEvent(spaceWithAncestor);
+      expect(ancestorTaps).toBe(1);
+      expect(spaceWithAncestor.defaultPrevented).toBe(true);
+      ancestorHandle.dispose();
+
+      // Without a tappable ancestor, Space on a pan-only surface stays unprevented for native page scroll.
+      const spaceAlone = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+      child.dispatchEvent(spaceAlone);
+      expect(spaceAlone.defaultPrevented).toBe(false);
+    } finally {
+      ancestorHandle.dispose();
+      childHandle.dispose();
+      ancestor.remove();
+    }
+  });
+
+  it('escalates a nested 2-finger pan child over an active 1-finger pan parent', () => {
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+    let childPans = 0;
+    const parentHandle = attachSurface(parent, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
+    const childHandle = attachSurface(child, { gestures: [pan({ pointers: 2, axis: 'x', slopPx: 4, onChange: () => { childPans++; } })] });
+    try {
+      child.dispatchEvent(pe('pointerdown', 0, 0, 500, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+      document.dispatchEvent(pe('pointermove', 20, 0, 516, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+      child.dispatchEvent(pe('pointerdown', 80, 0, 520, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+      document.dispatchEvent(pe('pointermove', 30, 0, 532, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+      document.dispatchEvent(pe('pointermove', 110, 0, 548, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+      expect(childPans).toBeGreaterThan(0);
+    } finally {
+      parentHandle.dispose();
+      childHandle.dispose();
+      parent.remove();
+    }
+  });
+
+  it('leaves Escape unprevented on an idle surface and lets it cancel an active ancestor gesture', () => {
+    const ancestor = document.createElement('div');
+    const child = document.createElement('div');
+    child.tabIndex = 0;
+    ancestor.appendChild(child);
+    document.body.appendChild(ancestor);
+    let ancestorCancelled = false;
+    const ancestorHandle = attachSurface(ancestor, {
+      gestures: [pan({ axis: 'x', slopPx: 4, onCancel: () => { ancestorCancelled = true; } })],
+    });
+    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x' })] });
+    try {
+      const idleEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      child.dispatchEvent(idleEsc);
+      expect(idleEsc.defaultPrevented).toBe(false);
+
+      ancestor.dispatchEvent(pe('pointerdown', 0, 0, 600));
+      document.dispatchEvent(pe('pointermove', 30, 0, 616));
+      const activeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      child.dispatchEvent(activeEsc);
+      expect(ancestorCancelled).toBe(true);
+      expect(activeEsc.defaultPrevented).toBe(true);
+    } finally {
+      ancestorHandle.dispose();
+      childHandle.dispose();
+      ancestor.remove();
+    }
+  });
+
+  it('gates a11ySensor keydown prevention on actual semantic commitment', async () => {
+    const { rotate } = await import('@gestures/recognizers');
+    const ancestor = document.createElement('div');
+    const child = document.createElement('div');
+    child.tabIndex = 0;
+    ancestor.appendChild(child);
+    document.body.appendChild(ancestor);
+    let ancestorRotates = 0;
+    const ancestorHandle = attachSurface(ancestor, {
+      gestures: [rotate({ onChange: () => { ancestorRotates++; } })],
+    });
+    const childHandle = attachSurface(child, { gestures: [pinch({})] });
+    try {
+      const rotKeyEv = new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true });
+      child.dispatchEvent(rotKeyEv);
+      expect(ancestorRotates).toBe(1);
+      expect(rotKeyEv.defaultPrevented).toBe(true);
+    } finally {
+      ancestorHandle.dispose();
+      childHandle.dispose();
+      ancestor.remove();
     }
 
-    // 7. DOM R1 (Round 6): focusable pan-only surface does NOT preventDefault/claim Space or block ancestor tap
-    const tapAnc = document.createElement('div');
-    const panChild = document.createElement('div');
-    panChild.tabIndex = 0;
-    tapAnc.appendChild(panChild);
-    document.body.appendChild(tapAnc);
-    let ancTaps = 0;
-    const hAncTap = attachSurface(tapAnc, { gestures: [tap({ onRecognize: () => { ancTaps++; } })] });
-    const hPanOnly = attachSurface(panChild, { gestures: [pan({ axis: 'x' })] });
-    const spaceEv = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
-    panChild.dispatchEvent(spaceEv);
-    expect(ancTaps).toBe(1);
-    expect(spaceEv.defaultPrevented).toBe(true);
-    hAncTap.dispose();
-    // With no tappable ancestor, Space on pan-only surface must NOT be prevented (preserves native page scroll)
-    const spaceEv2 = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
-    panChild.dispatchEvent(spaceEv2);
-    expect(spaceEv2.defaultPrevented).toBe(false);
-    hPanOnly.dispose();
-    tapAnc.remove();
+    const noSemanticEl = document.createElement('div');
+    noSemanticEl.tabIndex = 0;
+    document.body.appendChild(noSemanticEl);
+    const noSemanticHandle = attachSurface(noSemanticEl, { gestures: [pan({ axis: 'x', acceptSemantic: false })] });
+    try {
+      const arrowEv = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+      noSemanticEl.dispatchEvent(arrowEv);
+      expect(arrowEv.defaultPrevented).toBe(false);
+    } finally {
+      noSemanticHandle.dispose();
+      noSemanticEl.remove();
+    }
+  });
 
-    // 8. Cross-Pkg R1 (Round 6): nested child pan({ pointers: 2 }) escalates 1F->2F over active 1F pan() parent
-    const p1f = document.createElement('div');
-    const c2f = document.createElement('div');
-    p1f.appendChild(c2f);
-    document.body.appendChild(p1f);
-    let child2fPans = 0;
-    const hP1f = attachSurface(p1f, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
-    const hC2f = attachSurface(c2f, { gestures: [pan({ pointers: 2, axis: 'x', slopPx: 4, onChange: () => { child2fPans++; } })] });
-    c2f.dispatchEvent(pe('pointerdown', 0, 0, 500, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
-    document.dispatchEvent(pe('pointermove', 20, 0, 516, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
-    // Finger 2 lands on child -> parent claims ep2 (denying child), then 2F move must re-seed child pan(2F) and escalate
-    c2f.dispatchEvent(pe('pointerdown', 80, 0, 520, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
-    document.dispatchEvent(pe('pointermove', 30, 0, 532, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
-    document.dispatchEvent(pe('pointermove', 110, 0, 548, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
-    expect(child2fPans).toBeGreaterThan(0);
-    hP1f.dispose();
-    hC2f.dispose();
-    p1f.remove();
-
-    // 9. Cross-Pkg R1 (Round 7): idle Escape keydown must NOT preventDefault() or block ancestor active gesture cancellation
-    const escAnc = document.createElement('div');
-    const escChildIdle = document.createElement('div');
-    escChildIdle.tabIndex = 0;
-    escAnc.appendChild(escChildIdle);
-    document.body.appendChild(escAnc);
-    let ancCancelled = false;
-    const hAncActive = attachSurface(escAnc, {
-      gestures: [pan({ axis: 'x', slopPx: 4, onCancel: () => { ancCancelled = true; } })],
-    });
-    const hChildIdle = attachSurface(escChildIdle, { gestures: [pan({ axis: 'x' })] });
-    // Idle surface alone: Escape must NOT be prevented (preserves native <dialog>/[popover]/bindDismiss)
-    const idleEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    escChildIdle.dispatchEvent(idleEsc);
-    expect(idleEsc.defaultPrevented).toBe(false);
-    // Start active drag on ancestor, then press Escape on idle child: must bubble to ancestor and cancel it
-    escAnc.dispatchEvent(pe('pointerdown', 0, 0, 600));
-    document.dispatchEvent(pe('pointermove', 30, 0, 616));
-    const activeEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-    escChildIdle.dispatchEvent(activeEsc);
-    expect(ancCancelled).toBe(true);
-    expect(activeEsc.defaultPrevented).toBe(true);
-    hAncActive.dispose();
-    hChildIdle.dispose();
-    escAnc.remove();
-
-    // 10. Cross-Pkg R1 (Round 8): a11ySensor must gate preventDefault + claimedIndirectOwner on actual
-    // semantic commitment (not static policy flags): pinch() child inside rotate() ancestor must let `[`/`]`
-    // bubble to rotate(), and pan({ acceptSemantic: false }) must not prevent/claim Arrow keys.
-    const rotAnc = document.createElement('div');
-    const pinchChild = document.createElement('div');
-    pinchChild.tabIndex = 0;
-    rotAnc.appendChild(pinchChild);
-    document.body.appendChild(rotAnc);
-    let ancRotates = 0;
-    const hRotAnc = attachSurface(rotAnc, {
-      gestures: [rotate({ onChange: () => { ancRotates++; } })],
-    });
-    const hPinchChild = attachSurface(pinchChild, { gestures: [pinch({})] });
-    const rotKeyEv = new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true });
-    pinchChild.dispatchEvent(rotKeyEv);
-    expect(ancRotates).toBe(1);
-    expect(rotKeyEv.defaultPrevented).toBe(true);
-    hRotAnc.dispose();
-    hPinchChild.dispose();
-    rotAnc.remove();
-
-    const noSemPanEl = document.createElement('div');
-    noSemPanEl.tabIndex = 0;
-    document.body.appendChild(noSemPanEl);
-    const hNoSemPan = attachSurface(noSemPanEl, { gestures: [pan({ axis: 'x', acceptSemantic: false })] });
-    const arrowEv = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
-    noSemPanEl.dispatchEvent(arrowEv);
-    expect(arrowEv.defaultPrevented).toBe(false);
-    hNoSemPan.dispose();
-    noSemPanEl.remove();
-
-    // 11. Cross-Pkg Critical (Round 9): denied nested 2F parent must NOT call setPointerCapture()
-    // before DocumentCoordinator approves the claim (prevents stealing capture & lostpointercapture on child).
-    const capParent = document.createElement('div');
-    const capChild = document.createElement('div');
-    capParent.appendChild(capChild);
-    document.body.appendChild(capParent);
+  it('does not call setPointerCapture on a denied nested 2-finger parent surface', () => {
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    parent.appendChild(child);
+    document.body.appendChild(parent);
     let parentCaptures = 0;
-    capParent.setPointerCapture = () => { parentCaptures++; };
-    capChild.setPointerCapture = () => {};
+    parent.setPointerCapture = () => { parentCaptures++; };
+    child.setPointerCapture = () => {};
     let childPinchChanges = 0;
-    const hCapP = attachSurface(capParent, { gestures: [pinch({ scaleSlop: 0.05 })] });
-    const hCapC = attachSurface(capChild, { gestures: [pinch({ scaleSlop: 0.05, onChange: () => { childPinchChanges++; } })] });
-    capChild.dispatchEvent(pe('pointerdown', 0, 0, 700, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
-    capChild.dispatchEvent(pe('pointerdown', 100, 0, 704, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
-    document.dispatchEvent(pe('pointermove', 0, 0, 716, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
-    document.dispatchEvent(pe('pointermove', 130, 0, 720, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
-    // Continued 2F movement after child wins: parent re-enters possible and gets denied; must never steal capture
-    document.dispatchEvent(pe('pointermove', 0, 0, 732, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
-    document.dispatchEvent(pe('pointermove', 180, 0, 736, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
-    expect(childPinchChanges).toBeGreaterThan(0);
-    expect(parentCaptures).toBe(0);
-    hCapP.dispose();
-    hCapC.dispose();
-    capParent.remove();
+    const parentHandle = attachSurface(parent, { gestures: [pinch({ scaleSlop: 0.05 })] });
+    const childHandle = attachSurface(child, { gestures: [pinch({ scaleSlop: 0.05, onChange: () => { childPinchChanges++; } })] });
+    try {
+      child.dispatchEvent(pe('pointerdown', 0, 0, 700, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
+      child.dispatchEvent(pe('pointerdown', 100, 0, 704, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
+      document.dispatchEvent(pe('pointermove', 0, 0, 716, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
+      document.dispatchEvent(pe('pointermove', 130, 0, 720, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
+      document.dispatchEvent(pe('pointermove', 0, 0, 732, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
+      document.dispatchEvent(pe('pointermove', 180, 0, 736, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
+      expect(childPinchChanges).toBeGreaterThan(0);
+      expect(parentCaptures).toBe(0);
+    } finally {
+      parentHandle.dispose();
+      childHandle.dispose();
+      parent.remove();
+    }
+  });
 
-    // 12. Cross-Pkg Required (Round 9): calling handle.update({ projector: undefined }) mid-drag when projector
-    // is unchanged must NOT trigger a synchronous getBoundingClientRect() reflow.
-    const reflowEl = document.createElement('div');
-    document.body.appendChild(reflowEl);
-    const hReflow = attachSurface(reflowEl, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
-    reflowEl.dispatchEvent(pe('pointerdown', 0, 0, 800, { pointerId: 20 }));
-    document.dispatchEvent(pe('pointermove', 20, 0, 816, { pointerId: 20 }));
-    const rectSpy = vi.spyOn(reflowEl, 'getBoundingClientRect');
-    hReflow.update({ gestures: [pan({ axis: 'x', slopPx: 4 })], projector: undefined });
-    expect(rectSpy).not.toHaveBeenCalled();
-    document.dispatchEvent(pe('pointerup', 20, 0, 832, { pointerId: 20 }));
-    hReflow.dispose();
-    reflowEl.remove();
+  it('skips getBoundingClientRect reflows when handle.update() passes an unchanged projector mid-drag', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const handle = attachSurface(el, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
+    try {
+      el.dispatchEvent(pe('pointerdown', 0, 0, 800, { pointerId: 20 }));
+      document.dispatchEvent(pe('pointermove', 20, 0, 816, { pointerId: 20 }));
+      const rectSpy = vi.spyOn(el, 'getBoundingClientRect');
+      handle.update({ gestures: [pan({ axis: 'x', slopPx: 4 })], projector: undefined });
+      expect(rectSpy).not.toHaveBeenCalled();
+      document.dispatchEvent(pe('pointerup', 20, 0, 832, { pointerId: 20 }));
+    } finally {
+      handle.dispose();
+      el.remove();
+    }
+  });
 
-    // 13. DOM Required (Round 9): cancelling an active direct recognizer during a non-direct dispatch
-    // must clear activeDirect so root user-select lock does not stay stuck while a non-direct gesture continues.
-    const mixEl = document.createElement('div');
-    document.body.appendChild(mixEl);
+  it('releases root user-select lock when a direct recognizer cancels during an indirect dispatch', async () => {
+    const { simultaneous } = await import('../src/index.js');
+    const el = document.createElement('div');
+    document.body.appendChild(el);
     let directLive = false;
     const directCancelsOnIndirect: Recognizer<Record<string, never>> = {
       id: 'direct-cancel-on-indirect' as Recognizer<Record<string, never>>['id'],
@@ -1287,28 +1321,30 @@ describe('AttachPlugins and hoverSensor', () => {
       onCancel() { directLive = false; },
       reset() { directLive = false; },
     };
-    const hMix = attachSurface(mixEl, {
+    const handle = attachSurface(el, {
       gestures: simultaneous(directCancelsOnIndirect, pinch({})),
     });
-    mixEl.dispatchEvent(pe('pointerdown', 0, 0, 900, { pointerId: 30, pointerType: 'mouse' }));
-    document.dispatchEvent(pe('pointermove', 20, 0, 916, { pointerId: 30, pointerType: 'mouse' }));
-    expect(document.documentElement.style.userSelect).toBe('none');
-    // Indirect ctrl+wheel pinch begins and cancels the direct recognizer during the non-direct dispatch
-    const wheelPinch = new WheelEvent('wheel', {
-      deltaX: 0,
-      deltaY: -20,
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(wheelPinch, 'ctrlKey', { value: true });
-    Object.defineProperty(wheelPinch, 'timeStamp', { value: 932 });
-    mixEl.dispatchEvent(wheelPinch);
-    expect(directLive).toBe(false);
-    expect(hMix.session.isActive).toBe(true);
-    expect(document.documentElement.style.userSelect).toBe('');
-    document.dispatchEvent(pe('pointerup', 20, 0, 948, { pointerId: 30, pointerType: 'mouse' }));
-    hMix.dispose();
-    mixEl.remove();
+    try {
+      el.dispatchEvent(pe('pointerdown', 0, 0, 900, { pointerId: 30, pointerType: 'mouse' }));
+      document.dispatchEvent(pe('pointermove', 20, 0, 916, { pointerId: 30, pointerType: 'mouse' }));
+      expect(document.documentElement.style.userSelect).toBe('none');
+      const wheelPinch = new WheelEvent('wheel', {
+        deltaX: 0,
+        deltaY: -20,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(wheelPinch, 'ctrlKey', { value: true });
+      Object.defineProperty(wheelPinch, 'timeStamp', { value: 932 });
+      el.dispatchEvent(wheelPinch);
+      expect(directLive).toBe(false);
+      expect(handle.session.isActive).toBe(true);
+      expect(document.documentElement.style.userSelect).toBe('');
+      document.dispatchEvent(pe('pointerup', 20, 0, 948, { pointerId: 30, pointerType: 'mouse' }));
+    } finally {
+      handle.dispose();
+      el.remove();
+    }
   });
 });

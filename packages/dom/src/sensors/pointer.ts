@@ -312,7 +312,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             return;
           }
           if (!isUp && canChord && !buttons && prev.buttons) {
-            // Mouse/pen button released outside the window while uncaptured -> cancel cleanly
+            // Mouse/pen button released outside the window while uncaptured -> cancel contact
             cancelKey(key, event);
             return;
           }

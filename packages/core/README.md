@@ -1,6 +1,6 @@
 # @gestures/core
 
-Pure ES2022, zero-DOM gesture microkernel — canonical `InputFrame` types, deterministic `GestureSession` FSM, declarative DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), zero-allocation `VelocityEngine`, Procrustes `MultiTouchGeometry`, and `createManualClock` testing utilities.
+Pure ES2022, zero-DOM gesture microkernel: canonical `InputFrame` types, deterministic `GestureSession` FSM, declarative DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), zero-allocation `VelocityEngine`, Procrustes `MultiTouchGeometry`, and `createManualClock` testing utilities.
 
 ## Install
 
@@ -10,11 +10,11 @@ pnpm add @gestures/core
 
 ## Subpaths
 
-- `@gestures/core` — `GestureSession`, `GestureSnapshot`, `simultaneous`, `exclusive`, `sequence`, `race`, canonical `InputFrame` types
-- `@gestures/core/algebra` — `isCombinatorNode`, `mapGestureTree`, `compileGestureTree`, combinator constructors & errors
-- `@gestures/core/velocity` — `VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`
-- `@gestures/core/geometry` — `MultiTouchGeometry`, `projectLogicalAxes`, `shortestAngleDelta`, `tiltToSpherical`, `sphericalToTilt`, `normalizeStylusContact`
-- `@gestures/core/testing` — `createManualClock`, `createDirectContact`, `compileGestureTree`
+- `@gestures/core`: `GestureSession`, `GestureSnapshot`, `simultaneous`, `exclusive`, `sequence`, `race`, canonical `InputFrame` types
+- `@gestures/core/algebra`: `isCombinatorNode`, `mapGestureTree`, `compileGestureTree`, combinator constructors & errors
+- `@gestures/core/velocity`: `VelocityEngine`, `lsq2Restricted`, `impulse`, `wlsq2Central`
+- `@gestures/core/geometry`: `MultiTouchGeometry`, `projectLogicalAxes`, `shortestAngleDelta`, `tiltToSpherical`, `sphericalToTilt`, `normalizeStylusContact`
+- `@gestures/core/testing`: `createManualClock`, `createDirectContact`, `compileGestureTree`
 
 ## Links
 

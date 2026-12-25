@@ -171,7 +171,7 @@ describe('Core geometry, velocity, and arbitration browser/OS quirks', () => {
       });
       const c = makeContact(1, 0, 0);
       session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, changed: [c], active: [c], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
-      // fallback triggers 'began' on move, but blocker is still 'possible' -> fallback MUST stay deferred
+      // fallback triggers 'began' on move, but blocker is still 'possible' -> fallback must stay deferred
       session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, changed: [c], active: [c], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
       expect(events).toEqual([]);
 

@@ -118,7 +118,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
         tap({ onRecognize: (p) => tapHits.push(p.x) }),
       ],
     });
-    // Sub-slop 3px touch wiggle -> transform stays possible and fails on up, tap wins!
+    // Sub-slop 3px touch wiggle -> transform stays possible and fails on up, tap wins
     sTr.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
     sTr.dispatch(df('move', 16, [pt(103, 100, 16, 1)]));
     sTr.dispatch(df('up', 32, [], [pt(103, 100, 32, 1)]));
@@ -255,7 +255,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     sSem.dispatch(df('move', 16, [pt(0, 0, 16, 1), pt(141, 51, 16, 2, { isPrimary: false })]));
     sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 2, timeStamp: 24, isTrusted: true });
     sSem.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.5, timeStamp: 26, isTrusted: true });
-    // Tiny further expansion + rotation -> deltas MUST stay positive / > 1, never undo the semantic step!
+    // Tiny further expansion + rotation -> deltas must stay positive / > 1, never undo the semantic step
     sSem.dispatch(df('move', 32, [pt(0, 0, 32, 1), pt(143, 56, 32, 2, { isPrimary: false })]));
     expect(pinchDeltas.at(-1)).toBeGreaterThan(1);
     expect(rotDeltas.at(-1)).toBeGreaterThan(0);
@@ -447,7 +447,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     });
     expect(log).toEqual(['start']);
 
-    // Stray disabled scroll 'end' and unsupported 'force' 'cancel' MUST NOT terminate active pinch
+    // Stray disabled scroll 'end' and unsupported 'force' 'cancel' must not terminate active pinch
     session.dispatch({
       kind: 'indirect',
       modality: 'scroll',
@@ -529,7 +529,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     expect(startsA).toBe(0);
     sA.dispose();
 
-    // 8b: sequence(hold, transform) with active contact: zero-motion move after unlock must NOT emit began
+    // 8b: sequence(hold, transform) with active contact: zero-motion move after unlock must not emit began
     let startsB = 0;
     const clock = createManualClock(0);
     const sB = new GestureSession({
@@ -559,7 +559,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
         onEnd: (p) => { endTrusted = p.isTrusted; },
       }),
     });
-    // 2F down with span 100, 3rd finger joins at x=200 (span changes) while still possible -> must NOT falsely fire pinch slop on 0px move!
+    // 2F down with span 100, 3rd finger joins at x=200 (span changes) while still possible -> must not falsely fire pinch slop on 0px move
     const c1 = pt(0, 0, 0, 1);
     const c2 = pt(100, 0, 0, 2, { isPrimary: false });
     const c3 = pt(200, 0, 10, 3, { isPrimary: false });
@@ -568,7 +568,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     session.dispatch(df('move', 20, [c1, c2, c3]));
     expect(starts).toBe(0);
 
-    // Move past slop to begin, then untrusted partial up of c3, then trusted up of c1/c2 -> endTrusted MUST be false
+    // Move past slop to begin, then untrusted partial up of c3, then trusted up of c1/c2 -> endTrusted must be false
     session.dispatch(df('move', 30, [pt(40, 0, 30, 1), pt(140, 0, 30, 2, { isPrimary: false }), pt(240, 0, 30, 3, { isPrimary: false })]));
     expect(starts).toBe(1);
     session.dispatch(
@@ -611,7 +611,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     session.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.5, timeStamp: 10, isTrusted: true });
     expect(events).toEqual([{ state: 'change', rot: 0.5, dRot: 0.5 }]);
 
-    // Another zero-rotation indirect frame MUST stay possible (not falsely begin!)
+    // Another zero-rotation indirect frame must stay possible (not falsely begin)
     session.dispatch({
       kind: 'indirect',
       modality: 'rotate',
@@ -626,7 +626,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     });
     expect(events.length).toBe(1);
 
-    // Indirect pinch-with-rotation carrying deltaRotationRad = +0.1 MUST start from semanticRot (0.5 -> 0.6, dRot = +0.1)
+    // Indirect pinch-with-rotation carrying deltaRotationRad = +0.1 must start from semanticRot (0.5 -> 0.6, dRot = +0.1)
     session.dispatch({
       kind: 'indirect',
       modality: 'pinch',
@@ -659,7 +659,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     // 2F down and sub-slop move (span 100 -> 105, slight angle)
     session.dispatch(df('down', 0, [pt(0, 0, 0, 1), pt(100, 0, 0, 2, { isPrimary: false })]));
     session.dispatch(df('move', 16, [pt(0, 0, 16, 1), pt(104, 5, 16, 2, { isPrimary: false })]));
-    // Interleaved semantic zoom(2) and rotate(0.5) must report exact 2.0 and 0.5, NOT 2.08 / 0.55!
+    // Interleaved semantic zoom(2) and rotate(0.5) must report exact 2.0 and 0.5, not 2.08 / 0.55
     session.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 2, timeStamp: 20, isTrusted: true });
     session.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.5, timeStamp: 22, isTrusted: true });
     expect(scales[0]).toBeCloseTo(2, 5);
@@ -688,7 +688,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     sEdge.dispatch(df('down', 24, [e1m, rm], [rm]));
     sEdge.dispatch(df('up', 30, [e1m], [pt(150, 150, 30, 2, { deviceKind: 'mouse', button: 2, buttons: 0, isPrimary: false })]));
     expect(edgeLog).toEqual(['start']); // right-mouse up must NOT end active edge!
-    // Now tracked touch cancels while another contact remains active -> MUST cancel!
+    // Now tracked touch cancels while another contact remains active -> must cancel
     sEdge.dispatch(df('cancel', 40, [rm], [e1m]));
     expect(edgeLog).toEqual(['start', 'cancel']);
     sEdge.dispose();
@@ -759,7 +759,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     });
     sHold.dispatch(df('down', 0, [pt(20, 20, 0, 1)]));
     clock.advance(60); // highlighted = true
-    // Stale-recovery fresh down with Shift held must keep Shift after abort()!
+    // Stale-recovery fresh down with Shift held must keep Shift after abort()
     sHold.dispatch(df('down', 100, [pt(20, 20, 100, 2)], undefined, { modifiers: MOD_SHIFT }));
     clock.advance(200);
     expect(holdStartMods).toBe(MOD_SHIFT);
@@ -802,7 +802,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     session.dispatch(df('up', 20, [], [pt(100, 100, 20, 1, { buttons: 0 })]));
     expect(session.policy.claimPinchZoom).toBe(true);
 
-    // Calling reset() directly (as GestureSession.#resetAllSlots / #resetEligibleDoneSlots does) MUST sync policy back!
+    // Calling reset() directly (as GestureSession.#resetAllSlots / #resetEligibleDoneSlots does) must sync policy back
     qs.reset();
     expect(session.policy.claimPinchZoom).toBeFalsy();
     expect(policies.at(-1)?.claimPinchZoom).toBeFalsy();
@@ -828,7 +828,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       s.dispatch(df('up', 30, [], [pt(100, 100, 30, 1)]));
       expect(taps).toEqual(['tap']);
 
-      // Symmetric 2F pinch (centroid stays fixed at 150, 100, each finger moves 40px) must FAIL 2F hold!
+      // Symmetric 2F pinch (centroid stays fixed at 150, 100, each finger moves 40px) must FAIL 2F hold
       clock.set(100);
       s.dispatch(df('down', 100, [pt(100, 100, 100, 2), pt(200, 100, 100, 3)]));
       s.dispatch(df('move', 130, [pt(60, 100, 130, 2), pt(240, 100, 130, 3)]));
@@ -917,7 +917,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
         metrics: { width: 400, height: 800, direction: 'rtl', safeInsets: { top: 0, right: 40, bottom: 0, left: 40 } },
         gestures: edge({ edge: 'inline-start', edgeWidthPx: 24, slopPx: 10, excludeSafeArea: false, onStart: (p) => edgeEvs.push(p) }),
       });
-      // With excludeSafeArea=false, right edge zone is [376..400], NOT [336..400]!
+      // With excludeSafeArea=false, right edge zone is [376..400], not [336..400]
       sEdge.dispatch(df('down', 0, [pt(390, 200, 0)]));
       sEdge.dispatch(df('move', 16, [pt(375, 200, 16)])); // 15px inward, slop 10px -> began deltaX = -5 (not -15 jump!)
       expect(edgeEvs).toHaveLength(1);
@@ -953,7 +953,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       expect(qs.at(-1)?.deltaY).toBeCloseTo(0, 4);
       expect(qs.at(-1)?.totalY).toBeCloseTo(20, 4);
 
-      // 3. Natural slightly-angled vertical drag (dist >= dragSlop while |dy| < dragSlop on crossing frame) MUST NOT fail quickScale
+      // 3. Natural slightly-angled vertical drag (dist >= dragSlop while |dy| < dragSlop on crossing frame) must not fail quickScale
       const angled: QuickScalePayload[] = [];
       const sAngled = new GestureSession({
         clock,
@@ -991,7 +991,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       expect(sPol.policy.claimPinchZoom).toBe(true);
       expect(policyHistory.at(-1)).toBe(true);
 
-      // If 300ms ITI expires without Tap #2 -> automatically relaxes claimPinchZoom back to false!
+      // If 300ms ITI expires without Tap #2 -> automatically relaxes claimPinchZoom back to false
       clock.advance(310);
       expect(sPol.policy.claimPinchZoom).toBeFalsy();
       expect(policyHistory.at(-1)).toBe(false);

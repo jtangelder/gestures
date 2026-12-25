@@ -262,8 +262,8 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const onWheel = (raw: Event) => {
         const event = raw as NativeMomentumWheelEvent;
-        // CRITICAL: Line 1 MUST read `deltaMode` BEFORE `deltaX`/`deltaY`/`deltaZ` — Firefox `WheelEvent::DeltaX()`
-        // (`dom/events/WheelEvent.cpp`) lazily mutates `mDeltaMode` into `DOM_DELTA_PIXEL` if `deltaX` is accessed first!
+        // Read `deltaMode` before `deltaX`/`deltaY`/`deltaZ`: Firefox `WheelEvent::DeltaX()`
+        // (`dom/events/WheelEvent.cpp`) lazily converts `mDeltaMode` to `DOM_DELTA_PIXEL` if `deltaX` is read first.
         const deltaMode = event.deltaMode;
         const rawX = event.deltaX;
         const rawY = event.deltaY;

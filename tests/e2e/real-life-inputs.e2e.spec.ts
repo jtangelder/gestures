@@ -204,7 +204,7 @@ test('nested attachSurface parent canvas + child card arbitrate 1F tap/pan, 1F->
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   expect(await page.evaluate(() => (window as unknown as { __N: { log: string[] } }).__N.log)).toEqual(['child:tap']);
 
-  // 2. 1F horizontal drag on child hits child's 40px boundary -> yields overflow + seamlessly hands off direct drag to parent!
+  // 2. 1F horizontal drag on child hits child's 40px boundary -> yields overflow + seamlessly hands off direct drag to parent
   await page.evaluate(() => (window as unknown as { __N: { reset: () => void } }).__N.reset());
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 150, y: 180 }] });
   for (let i = 1; i <= 8; i++) {
@@ -227,7 +227,7 @@ test('nested attachSurface parent canvas + child card arbitrate 1F tap/pan, 1F->
   expect(yieldRes.childX).toBeLessThanOrEqual(45);
   expect(yieldRes.parentYieldX).toBeGreaterThan(25);
 
-  // 3. 1F->2F escalation across nested surfaces: Finger 1 starts panning child, Finger 2 lands -> parent pinch preempts child!
+  // 3. 1F->2F escalation across nested surfaces: Finger 1 starts panning child, Finger 2 lands -> parent pinch preempts child
   await page.evaluate(() => (window as unknown as { __N: { reset: () => void } }).__N.reset());
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: 160, y: 180 }] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1, x: 180, y: 180 }] });
@@ -286,7 +286,7 @@ test('interactive <input> text selection and child <button> touch tap vs drag in
     });
   });
 
-  // 1. Mouse drag across <input> selects text inside <input> and MUST NOT trigger card pan
+  // 1. Mouse drag across <input> selects text inside <input> and must not trigger card pan
   const fieldBox = await page.locator('#field').boundingBox();
   if (!fieldBox) throw new Error('missing field box');
   await page.mouse.move(fieldBox.x + 12, fieldBox.y + fieldBox.height / 2);
@@ -305,7 +305,7 @@ test('interactive <input> text selection and child <button> touch tap vs drag in
   expect(afterInputDrag.pans).toBe(0);
   expect(afterInputDrag.selLen).toBeGreaterThan(2);
 
-  // 2. Touch tap on child <button> fires button click (and 0 pans); touch drag starting on child <button> pans card cleanly!
+  // 2. Touch tap on child <button> fires button click (and 0 pans); touch drag starting on child <button> pans card cleanly
   const btnBox = await page.locator('#btn').boundingBox();
   if (!btnBox) throw new Error('missing button box');
   const bx = Math.round(btnBox.x + btnBox.width / 2);
@@ -409,7 +409,7 @@ test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclus
   const mapLog = await page.evaluate(() => (window as unknown as { __OUT: { mapLog: string[] } }).__OUT.mapLog);
   expect(mapLog).toEqual(['pinch:start', 'pinch:end']);
 
-  // 2. Real mouse double-click -> immediate drag on #doc -> ONLY double + pan (ZERO single!)
+  // 2. Real mouse double-click -> immediate drag on #doc -> ONLY double + pan (zero single)
   const docBox = await page.locator('#doc').boundingBox();
   if (!docBox) throw new Error('missing doc box');
   const dx = Math.round(docBox.x + 80);
@@ -428,7 +428,7 @@ test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclus
   let docLog = await page.evaluate(() => [...(window as unknown as { __OUT: { docLog: string[] } }).__OUT.docLog]);
   expect(docLog).toEqual(['double', 'pan:start', 'pan:end']);
 
-  // 3. Real mouse triple-click on #doc -> ONLY triple!
+  // 3. Real mouse triple-click on #doc -> ONLY triple
   await page.evaluate(() => {
     (window as unknown as { __OUT: { docLog: string[] } }).__OUT.docLog.length = 0;
   });
@@ -525,7 +525,7 @@ test('3D viewport multi-button mouse routing (left/middle/right drag + contextme
     await page.waitForTimeout(80);
   }
 
-  // Idle keyboard/non-drag contextmenu (after right-drag timer clears) must NOT be prevented by policy
+  // Idle keyboard/non-drag contextmenu (after right-drag timer clears) must not be prevented by policy
   await page.waitForTimeout(30);
   await page.evaluate(() => {
     const vp = document.getElementById('viewport') as HTMLElement;
@@ -552,7 +552,7 @@ test('3D viewport multi-button mouse routing (left/middle/right drag + contextme
       ).__VP,
   );
   expect(vp.log).toEqual(['left:start', 'left:end', 'mid:start', 'mid:end', 'right:start', 'right:end']);
-  // Right-drag contextmenu was prevented by policy; idle non-drag contextmenu was NOT prevented
+  // Right-drag contextmenu was prevented by policy; idle non-drag contextmenu was not prevented
   expect(vp.ctxPrevented[0]).toBe(true);
   expect(vp.idleCtxPrevented).toBe(false);
   expect(vp.wheelPinches).toBeGreaterThan(0);

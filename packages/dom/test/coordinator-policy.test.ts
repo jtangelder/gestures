@@ -43,7 +43,7 @@ describe('Document Coordinator', () => {
     expect(coord.yieldBoundary(ep1, child, 25, 0)).toBe(true);
     expect(log).toContain('parent:yield:25,0');
 
-    // 1F -> 2F escalation: child holds 1F claim, parent escalates with minContacts=2 -> preempts child!
+    // 1F -> 2F escalation: child holds 1F claim, parent escalates with minContacts=2 -> preempts child
     const ep2 = asContactEpoch(2);
     coord.observe(ep2, sid(1));
     coord.observe(ep2, sid(2));
@@ -97,7 +97,7 @@ describe('Ref-Counted SurfacePolicy', () => {
     lease2.release();
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
 
-    // Releasing final lease1 restores exact prior value AND !important priority!
+    // Releasing final lease1 restores exact prior value and !important priority
     lease1.release();
     expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
     expect(el.style.getPropertyPriority('touch-action')).toBe('important');
@@ -126,7 +126,7 @@ describe('Ref-Counted SurfacePolicy', () => {
     expect(editableTouchCtx.defaultPrevented).toBe(false);
 
     const divLease = applySurfacePolicy(div, { suppressTouchContextMenu: true });
-    // Mouse right-click MUST NOT be suppressed
+    // Mouse right-click must not be suppressed
     getElementState(div).lastPointerType = 'mouse';
     const mouseCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
     div.dispatchEvent(mouseCtx);
@@ -150,7 +150,7 @@ describe('Ref-Counted SurfacePolicy', () => {
     document.body.appendChild(el);
     const lease = applySurfacePolicy(el, { claimPanX: true }, { suppressRightDragContextMenu: true });
 
-    // Primary left-button drag (button 0) MUST NOT arm right-drag suppression
+    // Primary left-button drag (button 0) must not arm right-drag suppression
     const st = getElementState(el);
     st.lastPointerType = 'mouse';
     st.lastMouseButton = 0;
@@ -240,7 +240,7 @@ describe('Ref-Counted SurfacePolicy', () => {
     );
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
 
-    // Idle 1F vertical swipe MUST NOT preventDefault (native vertical scroll stays free!)
+    // Idle 1F vertical swipe must not preventDefault (native vertical scroll stays free)
     const s1 = makeTouch('touchstart', [[100, 200]], 10);
     el.dispatchEvent(s1);
     expect(s1.defaultPrevented).toBe(false);
@@ -249,7 +249,7 @@ describe('Ref-Counted SurfacePolicy', () => {
     expect(m1.defaultPrevented).toBe(false);
     el.dispatchEvent(makeTouch('touchend', [], 42));
 
-    // 2F touch MUST preventDefault on both touchstart and touchmove
+    // 2F touch must preventDefault on both touchstart and touchmove
     const s2 = makeTouch('touchstart', [[80, 200], [160, 200]], 100);
     el.dispatchEvent(s2);
     expect(s2.defaultPrevented).toBe(true);
@@ -258,7 +258,7 @@ describe('Ref-Counted SurfacePolicy', () => {
     expect(m2.defaultPrevented).toBe(true);
     el.dispatchEvent(makeTouch('touchend', [], 132));
 
-    // Active continuous gesture (e.g. hold -> pan) MUST preventDefault on 1F touchmove
+    // Active continuous gesture (e.g. hold -> pan) must preventDefault on 1F touchmove
     const sHold = makeTouch('touchstart', [[100, 200]], 300);
     el.dispatchEvent(sHold);
     expect(sHold.defaultPrevented).toBe(false);
@@ -269,7 +269,7 @@ describe('Ref-Counted SurfacePolicy', () => {
     lease.setActive(false);
     el.dispatchEvent(makeTouch('touchend', [], 600));
 
-    // Tap-and-a-half (quickScale): quick tap #1 followed within 300ms by tap #2 leaves touchstart unprevented but prevents touchmove!
+    // Tap-and-a-half (quickScale): quick tap #1 followed within 300ms by tap #2 leaves touchstart unprevented but prevents touchmove
     el.dispatchEvent(makeTouch('touchstart', [[120, 200]], 1000));
     el.dispatchEvent(makeTouch('touchend', [], 1040));
     const sTap2 = makeTouch('touchstart', [[122, 202]], 1140);

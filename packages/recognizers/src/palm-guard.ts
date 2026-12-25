@@ -26,7 +26,7 @@ export interface PalmGuardOptions {
 export interface WithPalmGuardOptions extends PalmGuardOptions {
   /**
    * Optional 30-50ms temporal deferral buffer for single-touch strokes to atomically absorb resting-palm pointercancels.
-   * Note: single-touch strokes that are cancelled before `touchDeferralMs` elapses are dropped cleanly without firing `onStart`.
+   * Note: single-touch strokes that are cancelled before `touchDeferralMs` elapses are dropped without firing `onStart`.
    */
   readonly touchDeferralMs?: number;
 }

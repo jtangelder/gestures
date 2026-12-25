@@ -85,7 +85,7 @@ describe('pinch, rotate, transform, and quickScale', () => {
     session.dispatch(df('move', 16, [c(-200 * Math.cos(a4), -200 * Math.sin(a4), 16, 1), c(200 * Math.cos(a4), 200 * Math.sin(a4), 16, 2)]));
     expect(events).toHaveLength(0);
 
-    // Rotate by 10 deg -> exceeds 6 deg -> begins!
+    // Rotate by 10 deg -> exceeds 6 deg -> begins
     const a10 = (10 * Math.PI) / 180;
     session.dispatch(df('move', 32, [c(-200 * Math.cos(a10), -200 * Math.sin(a10), 32, 1), c(200 * Math.cos(a10), 200 * Math.sin(a10), 32, 2)]));
     expect(events).toHaveLength(1);
@@ -122,7 +122,7 @@ describe('pinch, rotate, transform, and quickScale', () => {
       }),
     });
 
-    // At maxScale=4, indirect pinch tries to zoom 1.5x at focal (150, 150) -> ZERO camera drift!
+    // At maxScale=4, indirect pinch tries to zoom 1.5x at focal (150, 150) -> zero camera drift
     session.dispatch({
       kind: 'indirect',
       modality: 'pinch',
@@ -152,7 +152,7 @@ describe('pinch, rotate, transform, and quickScale', () => {
       }),
     });
 
-    // 1. 2-finger pinch 2x centered at (300, 200) -> zero translation drift!
+    // 1. 2-finger pinch 2x centered at (300, 200) -> zero translation drift
     session.dispatch(df('down', 0, [c(250, 200, 0, 1), c(350, 200, 0, 2)]));
     session.dispatch(df('move', 16, [c(200, 200, 16, 1), c(400, 200, 16, 2)]));
     expect(out.at(-1)?.scale).toBeCloseTo(2, 5);
@@ -161,7 +161,7 @@ describe('pinch, rotate, transform, and quickScale', () => {
     expect(out.at(-1)?.deltaX).toBeCloseTo(0, 5);
     expect(out.at(-1)?.deltaY).toBeCloseTo(0, 5);
 
-    // 2. 2-finger rotate 90deg centered at (300, 200) -> zero translation drift + rotationDeg === 90!
+    // 2. 2-finger rotate 90deg centered at (300, 200) -> zero translation drift + rotationDeg === 90
     session.dispatch(df('move', 32, [c(300, 100, 32, 1), c(300, 300, 32, 2)]));
     expect(out.at(-1)?.x).toBeCloseTo(0, 5);
     expect(out.at(-1)?.y).toBeCloseTo(0, 5);
@@ -226,7 +226,7 @@ describe('pinch, rotate, transform, and quickScale', () => {
       }),
     });
 
-    // 1F drag (+20, 0), then a chord frame joins finger 2 200px away while finger 1 moves +5px -> zero centroid jump!
+    // 1F drag (+20, 0), then a chord frame joins finger 2 200px away while finger 1 moves +5px -> zero centroid jump
     session.dispatch(df('down', 0, [c(100, 200, 0, 1)]));
     session.dispatch(df('move', 16, [c(120, 200, 16, 1)]));
     expect(out.at(-1)?.x).toBeCloseTo(20, 5);
@@ -235,7 +235,7 @@ describe('pinch, rotate, transform, and quickScale', () => {
     expect(out.at(-1)?.x).toBeCloseTo(25, 5);
     session.dispatch(df('up', 48, [], [c(125, 200, 48, 1), c(325, 200, 48, 2)]));
 
-    // External spring/reset restores pose to (0, 0, 1, 0) between gestures; next pinch at center must NOT drift!
+    // External spring/reset restores pose to (0, 0, 1, 0) between gestures; next pinch at center must not drift
     external.x = 0;
     external.y = 0;
     external.scale = 1;
@@ -255,14 +255,14 @@ describe('pinch, rotate, transform, and quickScale', () => {
       gestures: quickScale({ dragSlopPx: 8, onChange: (p) => out.push(p) }),
     });
 
-    // Tap 1 + Tap 2 release WITHOUT drag -> aborts (zero scale events)
+    // Tap 1 + Tap 2 release without drag -> aborts (zero scale events)
     session.dispatch(df('down', 0, [c(100, 100, 0, 1)]));
     session.dispatch(df('up', 40, [], [c(100, 100, 40, 1)]));
     session.dispatch(df('down', 120, [c(100, 100, 120, 2)]));
     session.dispatch(df('up', 160, [], [c(100, 100, 160, 2)]));
     expect(out).toHaveLength(0);
 
-    // Tap 1 + Tap 2 + vertical drag down -> smooth exponential zoom!
+    // Tap 1 + Tap 2 + vertical drag down -> smooth exponential zoom
     clock.set(500);
     session.dispatch(df('down', 500, [c(100, 100, 500, 3)]));
     session.dispatch(df('up', 540, [], [c(100, 100, 540, 3)]));
@@ -286,7 +286,7 @@ describe('pinch, rotate, transform, and quickScale', () => {
 
     // Direct 2-finger down puts both pinch and rotate into 'possible'
     session.dispatch(df('down', 0, [c(100, 100, 0, 1), c(200, 100, 0, 2)]));
-    // Stray indirect pinch/rotate end must NOT reset direct 'possible' back to 'idle'
+    // Stray indirect pinch/rotate end must not reset direct 'possible' back to 'idle'
     session.dispatch({
       kind: 'indirect',
       modality: 'pinch',

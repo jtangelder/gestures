@@ -242,7 +242,7 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     } as unknown as Window;
 
     const stab = createViewportKeyboardStabilizer(fakeWin);
-    // 422 * 2 = 844 -> NOT falsely detected as an open keyboard under 2x pinch-zoom
+    // 422 * 2 = 844 -> not falsely detected as an open keyboard under 2x pinch-zoom
     vv.dispatchEvent(new Event('resize'));
     expect(stab.state.isKeyboardOpen).toBe(false);
 
@@ -341,7 +341,7 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
   });
 
   it('resets baseline across portrait-to-landscape orientation swaps and falls back to Tier-3 window.resize when visualViewport is absent', () => {
-    // 1. Portrait -> landscape axis swap via visualViewport.resize does NOT report a bogus open keyboard
+    // 1. Portrait -> landscape axis swap via visualViewport.resize does not report a bogus open keyboard
     const vv = createFakeVisualViewport({ width: 390, height: 844, scale: 1 });
     const winWithVv = Object.assign(new EventTarget(), {
       innerWidth: 390,
@@ -387,11 +387,11 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     focusInputSynchronously(input);
     expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
 
-    // Button is not text-editable -> must NOT be blurred
+    // Button is not text-editable -> must not be blurred
     button.focus();
     expect(dismissKeyboardWithoutJump(document)).toBe(false);
 
-    // Input inside open Shadow DOM -> MUST be blurred
+    // Input inside open Shadow DOM -> must be blurred
     const host = document.createElement('div');
     const shadow = host.attachShadow({ mode: 'open' });
     const shadowInput = document.createElement('input');
