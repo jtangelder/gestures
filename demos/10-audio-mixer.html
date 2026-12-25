@@ -1595,6 +1595,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // packages/devtools/src/warnings.ts
   var DIRECTIONAL_RE = /\bpan-(left|right|up|down)\b/;
+  var RAW_DIRECTIONAL_TA_RE = /(?:^|[;\s])touch-action\s*:[^;]*\bpan-(left|right|up|down)\b/i;
+  var USER_SELECT_CONTAIN_RE = /(?:^|[;\s])(?:-webkit-)?user-select\s*:\s*contain\b/i;
+  var UNPREFIXED_USER_SELECT_NONE_RE = /(?:^|[;\s])user-select\s*:\s*none\b/i;
+  var WEBKIT_USER_SELECT_NONE_RE = /(?:^|[;\s])-webkit-user-select\s*:\s*none\b/i;
   var DYNAMIC_VP_RE = /(?:^|[^\w.])(?:\d+(?:\.\d+)?|\.\d+)(?:dvh|dvw|dvb|dvi|dvmin|dvmax)\b/i;
   var KEYBOARD_INSET_NO_FALLBACK_RE = /env\(\s*keyboard-inset-height\s*\)/i;
   var KEYBOARD_INSET_BOTTOM_RE = /env\(\s*keyboard-inset-bottom\b/i;
@@ -1692,11 +1696,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
     return false;
   }
   function auditTouchActionAndLayout(el2, style, cs, ta, tag, textEditable, warnings) {
-    if (DIRECTIONAL_RE.test(ta)) {
+    const rawStyle = el2.getAttribute("style") ?? "";
+    if (DIRECTIONAL_RE.test(ta) || RAW_DIRECTIONAL_TA_RE.test(rawStyle)) {
       warnings.push({
         code: "TOUCH_ACTION_DIRECTIONAL_TRAP",
         severity: "error",
-        message: `Avoid unguarded directional touch-action "${ta}" (unsupported on Safari/iOS WebKit).`
+        message: `Avoid unguarded directional touch-action "${ta || "pan-*"}" (unsupported on Safari/iOS WebKit).`
       });
     }
     if (ta === "pinch-zoom") {
@@ -1755,7 +1760,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
   }
   function auditViewportAndSelection(el2, style, cs, textEditable, warnings) {
-    const cssText = `${style?.cssText ?? ""} ${el2.getAttribute("style") ?? ""}`;
+    const rawStyle = el2.getAttribute("style") ?? "";
+    const cssText = `${style?.cssText ?? ""} ${rawStyle}`;
     if (DYNAMIC_VP_RE.test(cssText)) {
       warnings.push({
         code: "DYNAMIC_VIEWPORT_UNIT_THRASH",
@@ -1773,14 +1779,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const inlineSel = style ? style.getPropertyValue("user-select").trim() : "";
     const inlineWebkitSel = style ? style.getPropertyValue("-webkit-user-select").trim() : "";
     const selVal = inlineSel || inlineWebkitSel || (cs?.userSelect || cs?.getPropertyValue("-webkit-user-select") || "").trim();
-    if (selVal === "contain") {
+    if (selVal === "contain" || USER_SELECT_CONTAIN_RE.test(cssText)) {
       warnings.push({
         code: "USER_SELECT_CONTAIN_UNSHIPPED",
         severity: "warn",
         message: "user-select: contain is unshipped across browsers; use selectionArbiterPlugin() instead."
       });
     }
-    if (inlineSel === "none" && inlineWebkitSel !== "none") {
+    if (inlineSel === "none" && inlineWebkitSel !== "none" || UNPREFIXED_USER_SELECT_NONE_RE.test(rawStyle) && !WEBKIT_USER_SELECT_NONE_RE.test(rawStyle)) {
       warnings.push({
         code: "USER_SELECT_MISSING_WEBKIT_PREFIX",
         severity: "warn",
@@ -3419,14 +3425,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
       let rafId = null;
       let rafWin = null;
       let disposed = false;
+      const cancelledIds = /* @__PURE__ */ new Set();
+      const isLiveRecognizer = (id) => {
+        if (disposed || ctx.session.isDisposed || cancelledIds.has(id)) return false;
+        const rec = ctx.session.getRecognizer(id);
+        return Boolean(rec) && rec?.config?.["enabled"] !== false;
+      };
       const flush = () => {
         rafId = null;
         rafWin = null;
         if (disposed || pendingChanges.size === 0) return;
-        const batch = [...pendingChanges.values()];
+        const batch = [...pendingChanges.entries()];
         pendingChanges.clear();
-        for (const [payload, invoke] of batch) {
-          if (!disposed) invoke(payload);
+        for (const [id, [payload, invoke]] of batch) {
+          if (isLiveRecognizer(id)) invoke(payload);
         }
       };
       const schedule = () => {
@@ -3445,6 +3457,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       ctx.session.updateOptions({
         deferChange(id, payload, invoke) {
           if (disposed) return false;
+          cancelledIds.delete(id);
           const existing = pendingChanges.get(id);
           pendingChanges.set(id, [existing ? mergeChangePayload(existing[0], payload) : payload, invoke]);
           schedule();
@@ -3463,7 +3476,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (frame.kind === "semantic" && frame.action !== "cancel") flush();
         return nextDispatch(frame);
       };
-      const cancelledIds = /* @__PURE__ */ new Set();
       const nextEmit = ctx.emit;
       ctx.emit = (snapshot) => {
         if (snapshot.state === "cancelled") {
@@ -3477,10 +3489,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (snapshot.state === "ended" || isSemanticChange) {
           cancelledIds.delete(snapshot.recognizerId);
           flushRecognizer(snapshot.recognizerId);
-          const rec = ctx.session.getRecognizer(snapshot.recognizerId);
-          if (disposed || ctx.session.isDisposed || cancelledIds.has(snapshot.recognizerId) || !rec || rec.config?.["enabled"] === false) {
-            return;
-          }
+          if (!isLiveRecognizer(snapshot.recognizerId)) return;
         }
         nextEmit(snapshot);
       };
