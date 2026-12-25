@@ -4611,7 +4611,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
                 const originEl = origin && typeof origin === "object" && "tagName" in origin ? origin : null;
                 const nativeTarget = originEl && isActivatableElement(originEl) || hasNativeActivatableAncestor(origin, target);
                 if (nativeTarget) return null;
-                return { frame: { kind: "semantic", action: "tap", timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }, shouldPrevent: true };
+                return {
+                  frame: { kind: "semantic", action: "tap", timeStamp: ev.timeStamp, isTrusted: ev.isTrusted },
+                  shouldPrevent: !elState.sessions?.size
+                };
               }
               case "Escape":
                 return {
@@ -4638,9 +4641,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
               const mapped = mapKeydown(ev, origin);
               if (mapped) {
                 elState.lastFrameCommitted = false;
-                if (mapped.shouldPrevent && ev.cancelable) ev.preventDefault();
                 sink(mapped.frame);
-                if (mapped.shouldPrevent || !elState.sessions?.size || elState.lastFrameCommitted) {
+                const shouldPrevent = mapped.shouldPrevent || elState.lastFrameCommitted;
+                if (shouldPrevent && ev.cancelable) ev.preventDefault();
+                if (shouldPrevent || !elState.sessions?.size) {
                   claimedIndirectOwner.set(ev, target);
                 }
               }
@@ -6634,8 +6638,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       return holdState();
     };
-    const onDirectMove = (frame, ctx, axis, minPtrs) => {
-      if (phase === "idle" || frame.active.length < minPtrs) return holdState();
+    const onDirectMove = (frame, ctx, axis, minPtrs, maxPtrs) => {
+      if (frame.active.length < minPtrs || frame.active.length > maxPtrs) return holdState();
+      if (phase === "idle") {
+        if (minPtrs < 2) return holdState();
+        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        updateCentroid(frame.active);
+        deviceKind = frame.active[0]?.deviceKind ?? "touch";
+        totalX = totalY = 0;
+        phase = "possible";
+        velocity.addSample(frame.timeStamp, rawX, rawY);
+        return { state: "possible" };
+      }
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       const prevRX = rawX;
       const prevRY = rawY;
@@ -6739,7 +6753,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const minPtrs = Math.max(1, cfg.pointers ?? 1);
       const maxPtrs = cfg.maxPointers !== void 0 ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
       if (frame.phase === "down") return onDirectDown(frame, minPtrs, maxPtrs);
-      if (frame.phase === "move" || frame.phase === "chord") return onDirectMove(frame, ctx, axis, minPtrs);
+      if (frame.phase === "move" || frame.phase === "chord") return onDirectMove(frame, ctx, axis, minPtrs, maxPtrs);
       if (frame.phase === "up" || frame.phase === "cancel") return onDirectUpOrCancel(frame, ctx, minPtrs);
       return holdState();
     };
