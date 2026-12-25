@@ -420,7 +420,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return { cx, cy, span: n >= 2 ? 2 * Math.sqrt(spp / n) : 0, spp };
   }
-  var safeMinSpan = (v) => v !== void 0 && v >= 0 ? v : 16;
+  var safeMinSpan = (v) => v !== void 0 && Number.isFinite(v) && v >= 0 ? v : 16;
   var MultiTouchGeometry = class {
     #minSpan;
     #anchors = [];
@@ -610,12 +610,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return set.size === other.size && [...set].every((v) => other.has(v));
     });
   }
-  function hasSequenceAncestor(sequencePredecessors, node, target, seen = /* @__PURE__ */ new Set()) {
-    for (const pred of sequencePredecessors[node]) {
-      if (pred === target) return true;
-      if (!seen.has(pred)) {
-        seen.add(pred);
-        if (hasSequenceAncestor(sequencePredecessors, pred, target, seen)) return true;
+  function hasSequenceAncestor(sequencePredecessors, node, target, seen) {
+    const preds = sequencePredecessors[node];
+    if (preds.size === 0) return false;
+    if (preds.has(target)) return true;
+    const visited = seen ?? /* @__PURE__ */ new Set();
+    for (const pred of preds) {
+      if (!visited.has(pred)) {
+        visited.add(pred);
+        if (hasSequenceAncestor(sequencePredecessors, pred, target, visited)) return true;
       }
     }
     return false;
@@ -631,9 +634,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
   function isPeerBlockedSlot(simultaneousWith, sequencePredecessors, blockedBy, states, leafMinContacts, slot, contactCount, matchPeer) {
     const minContacts = leafMinContacts[slot] ?? 1;
-    return states.some(
-      (peerState, peerSlot) => matchPeer(peerState) && isCompetingSlots(simultaneousWith, sequencePredecessors, slot, peerSlot) && (minContacts < 2 || contactCount < minContacts || (leafMinContacts[peerSlot] ?? 1) >= minContacts || blockedBy[slot].has(peerSlot))
-    );
+    const blockers = blockedBy[slot];
+    for (let peerSlot = 0; peerSlot < states.length; peerSlot++) {
+      if (matchPeer(states[peerSlot]) && isCompetingSlots(simultaneousWith, sequencePredecessors, slot, peerSlot) && (minContacts < 2 || contactCount < minContacts || (leafMinContacts[peerSlot] ?? 1) >= minContacts || blockers.has(peerSlot))) {
+        return true;
+      }
+    }
+    return false;
   }
   function isSameTopologyPlan(current, nextPlan) {
     return nextPlan.leaves.length === current.leaves.length && sameAdjacency(current.simultaneousWith, nextPlan.simultaneousWith) && sameAdjacency(current.blockedBy, nextPlan.blockedBy) && sameAdjacency(current.sequencePredecessors, nextPlan.sequencePredecessors) && current.leaves.every((existing, i) => {
@@ -1019,7 +1026,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const timerId = this.#clock.schedule(delayMs, () => {
             this.#activeTimers.delete(timerId);
             const onTimer = this.#leaves[slot]?.onTimer;
-            if (this.#isStopped() || this.#generation !== generation || !onTimer || !this.#canRunSlot(slot)) return;
+            if (this.#isStopped() || this.#generation !== generation || !onTimer || !this.#canRunSlot(slot) || hasEnded(this.#deferredQueues[slot])) {
+              return;
+            }
             this.#runReentrantSafe(() => {
               const now = this.#currentTime();
               const result = onTimer(timerId, now, this.#contexts[slot]);
@@ -1166,7 +1175,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         }
       }
-      if (this.#generation === generation && (state === "began" || state === "ended")) {
+      if (this.#generation === generation && isWinning(this.#states[slot]) && (state === "began" || state === "ended")) {
         this.#unlockSuccessors(slot, timeStamp, state === "ended");
       }
     }
@@ -1244,6 +1253,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
         if (!isLive(prevState) && this.#hasBlocker(slot, isPossible)) {
           this.#states[slot] = "possible";
+          if (nextState === "ended") this.#clearTimers(slot);
           if (!queued && nextState !== "changed") {
             this.#deferredQueues[slot] = [event];
             this.#deferredEpoch[slot] = this.#strokeEpoch;
@@ -1431,7 +1441,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (styleDir === "rtl" || styleDir === "ltr") return styleDir;
       const d = cur.getAttribute?.("dir")?.toLowerCase();
       if (d === "rtl" || d === "ltr") {
-        if (d === "rtl" && computed === "ltr" && cur !== el2 && win?.getComputedStyle?.(cur).direction === "rtl") {
+        if (d === "rtl" && computed === "ltr" && cur !== el2 && win?.getComputedStyle?.(cur)?.direction === "rtl") {
           return "ltr";
         }
         return d;
@@ -1457,9 +1467,22 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let ordered = [];
     let armedController = null;
     const broadcastCancel = (reason, timeStamp) => {
-      ordered.forEach((fn) => {
-        if (activeListeners.has(fn)) fn(null, reason, timeStamp);
-      });
+      let firstErr;
+      let hasErr = false;
+      const snapshot = ordered;
+      for (let i = 0; i < snapshot.length; i++) {
+        const fn = snapshot[i];
+        if (!fn || !activeListeners.has(fn)) continue;
+        try {
+          fn(null, reason, timeStamp);
+        } catch (err) {
+          if (!hasErr) {
+            firstErr = err;
+            hasErr = true;
+          }
+        }
+      }
+      if (hasErr) throw firstErr;
     };
     return {
       get isArmed() {
@@ -1486,11 +1509,22 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const signal = (armedController = new AbortController()).signal;
           const listen = (type, handler, capture = false) => doc.addEventListener(type, handler, { passive: true, capture, signal });
           const onDocumentPointer = (event) => {
+            let firstErr;
+            let hasErr = false;
             const snapshot = ordered;
             for (let i = 0; i < snapshot.length; i++) {
               const sub = snapshot[i];
-              if (sub && activeListeners.has(sub)) sub(event);
+              if (!sub || !activeListeners.has(sub)) continue;
+              try {
+                sub(event);
+              } catch (err) {
+                if (!hasErr) {
+                  firstErr = err;
+                  hasErr = true;
+                }
+              }
             }
+            if (hasErr) throw firstErr;
           };
           DOC_POINTER_EVENTS.forEach((t) => listen(t, onDocumentPointer, true));
           listen("contextmenu", (ev) => {
@@ -1983,7 +2017,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (!disposed) {
         syncAutoTouchAction(false);
         activeProjector?.invalidate();
-        bindRealm();
+        try {
+          bindRealm();
+        } catch (err) {
+          dispose();
+          throw err;
+        }
       }
     }
     function dispose() {
@@ -2021,18 +2060,28 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return () => {
       };
     }
-    let hub = REDUCED_MOTION_HUBS.get(win);
-    if (!hub) {
-      const mq = win.matchMedia("(prefers-reduced-motion: reduce)");
-      if (!mq) {
+    const existingHub = REDUCED_MOTION_HUBS.get(win);
+    let mq;
+    if (existingHub) {
+      mq = existingHub.mq;
+    } else {
+      const query = win.matchMedia("(prefers-reduced-motion: reduce)");
+      if (!query) {
         onChange(false);
         return () => {
         };
       }
+      mq = query;
+    }
+    onChange(Boolean(mq.matches));
+    let hub = REDUCED_MOTION_HUBS.get(win);
+    if (!hub) {
       const listeners = /* @__PURE__ */ new Set();
       const onMediaChange = (ev) => {
         const reduced = Boolean(ev.matches);
-        for (const fn of [...listeners]) fn(reduced);
+        for (const fn of [...listeners]) {
+          if (listeners.has(fn)) fn(reduced);
+        }
       };
       if (typeof mq.addEventListener === "function") {
         mq.addEventListener("change", onMediaChange);
@@ -2040,7 +2089,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
       REDUCED_MOTION_HUBS.set(win, hub = { mq, listeners, onMediaChange });
     }
     hub.listeners.add(onChange);
-    onChange(Boolean(hub.mq.matches));
     let unsubscribed = false;
     return () => {
       if (unsubscribed) return;
@@ -2090,7 +2138,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         detach();
         currentHub.dpr = readWindowDpr(win);
         if (notify) {
-          for (const fn of [...listeners]) fn(currentHub.dpr);
+          for (const fn of [...listeners]) {
+            if (listeners.has(fn)) fn(currentHub.dpr);
+          }
         }
         if (closed || typeof win.matchMedia !== "function") return;
         let mq = win.matchMedia(`(resolution: ${currentHub.dpr}dppx)`);
@@ -2161,15 +2211,23 @@ a { color: var(--accent); text-underline-offset: 3px; }
       set.add(entry);
       this.#byId.set(id, new WeakRef(entry));
       this.#finalizer?.register(entry, id, entry);
+      let unregistered = false;
       return () => {
+        if (unregistered) return;
+        unregistered = true;
         this.#finalizer?.unregister(entry);
         const current = this.#byEl.get(el2);
         if (current) {
           current.delete(entry);
           if (current.size === 0) this.#byEl.delete(el2);
         }
-        if (this.#byId.get(id)?.deref() === entry) this.#byId.delete(id);
-        this.#purgeSurfaceFromEpochs(id);
+        const live = this.#byId.get(id)?.deref();
+        if (live === entry) {
+          this.#byId.delete(id);
+          this.#purgeSurfaceFromEpochs(id);
+        } else if (live === void 0) {
+          this.#purgeSurfaceFromEpochs(id);
+        }
       };
     }
     observe(epoch, id) {
@@ -2371,6 +2429,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
       const observeNewEpochs = (active) => {
         for (const c of active) {
+          if (ctx.signal.aborted) return;
           if (activeEpochs.has(c.epoch)) continue;
           activeEpochs.add(c.epoch);
           coordinator.observe(c.epoch, surfaceId);
@@ -2431,6 +2490,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if ((snapshot.state === "began" || snapshot.state === "ended") && activeEpochs.size > 0) {
             const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
             for (const epoch of [...activeEpochs]) {
+              if (ctx.signal.aborted) return;
               const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
               if (outcome === "denied" || outcome === "waiting-barrier") {
                 elState.emitDenied = true;
@@ -2440,7 +2500,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             }
           }
         }
-        nextEmit(snapshot);
+        if (!ctx.signal.aborted) nextEmit(snapshot);
       };
     });
   }
@@ -2668,6 +2728,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
       ctx.session.updateOptions({
         deferChange(id, payload, invoke) {
+          if (disposed) return false;
           const existing = pendingChanges.get(id);
           pendingChanges.set(id, [existing ? mergeChangePayload(existing[0], payload) : payload, invoke]);
           schedule();
@@ -2913,7 +2974,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       "pointerdown",
       (raw) => {
         const ev = raw;
-        if (ev.pointerType === "mouse" && ev.button === 2) {
+        if (stack.suppressRightDragCtx && ev.pointerType === "mouse" && ev.button === 2) {
           clearRightDown();
           stack.rightButtonDown = true;
           const doc = el2.ownerDocument;
@@ -3260,10 +3321,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (ev.cancelable) ev.preventDefault();
         ev.stopImmediatePropagation();
       };
+      let clickDoc = null;
       const disarmClickSuppress = () => {
         if (armedClickSuppress) {
           armedClickSuppress = false;
-          target.ownerDocument.removeEventListener("click", onDocClick, { capture: true });
+          clickDoc?.removeEventListener("click", onDocClick, { capture: true });
+          clickDoc = null;
         }
         if (disarmTimer !== null) {
           clearTimeout(disarmTimer);
@@ -3273,7 +3336,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const armClickSuppress = () => {
         disarmClickSuppress();
         armedClickSuppress = true;
-        target.ownerDocument.addEventListener("click", onDocClick, { capture: true });
+        clickDoc = target.ownerDocument;
+        clickDoc.addEventListener("click", onDocClick, { capture: true });
         disarmTimer = setTimeout(disarmClickSuppress, 0);
       };
       ctx.signal.addEventListener(
@@ -3364,6 +3428,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const RO = win?.ResizeObserver ?? globalThis.ResizeObserver;
     if (typeof RO !== "function") return;
     let hub = RESIZE_HUBS.get(doc);
+    let createdHub = false;
     if (!hub) {
       const targets = /* @__PURE__ */ new Map();
       const ro = new RO((entries) => {
@@ -3371,16 +3436,25 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const entry = entries[i];
           const set2 = entry.target ? targets.get(entry.target) : targets.size === 1 ? targets.values().next().value : void 0;
           if (set2) {
-            for (const cb of [...set2]) cb(entry);
+            for (const cb of [...set2]) {
+              if (set2.has(cb)) cb(entry);
+            }
           }
         }
       });
-      RESIZE_HUBS.set(doc, hub = { ro, targets });
+      hub = { ro, targets };
+      createdHub = true;
     }
     let set = hub.targets.get(target);
     if (!set) {
+      try {
+        hub.ro.observe(target);
+      } catch (err) {
+        if (createdHub) hub.ro.disconnect();
+        throw err;
+      }
+      if (createdHub) RESIZE_HUBS.set(doc, hub);
       hub.targets.set(target, set = /* @__PURE__ */ new Set());
-      hub.ro.observe(target);
     }
     set.add(onResize);
     signal.addEventListener(
@@ -3421,10 +3495,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
       const fireScrollEnd = () => {
         clearTimer();
-        for (const s of [...subs]) s.onScrollEnd();
+        for (const s of [...subs]) {
+          if (subs.has(s)) s.onScrollEnd();
+        }
       };
       const handleScroll = (needsFallback) => {
-        for (const s of [...subs]) s.onScrollDirty();
+        for (const s of [...subs]) {
+          if (subs.has(s)) s.onScrollDirty();
+        }
         if (needsFallback) {
           clearTimer();
           fallbackTimer = setTimeout(fireScrollEnd, SCROLL_END_FALLBACK_MS);
@@ -3434,10 +3512,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const onVvScroll = () => handleScroll(!(vv && "onscrollend" in vv));
       const onViewportChange = () => {
         const scale = vv?.scale ?? 1;
-        for (const s of [...subs]) s.onViewportChange(scale);
+        for (const s of [...subs]) {
+          if (subs.has(s)) s.onViewportChange(scale);
+        }
       };
       const onEnvironmentSync = () => {
-        for (const s of [...subs]) s.onEnvironmentSync();
+        for (const s of [...subs]) {
+          if (subs.has(s)) s.onEnvironmentSync();
+        }
       };
       const passive = { passive: true, signal: ac.signal };
       const capturePassive = { capture: true, passive: true, signal: ac.signal };
@@ -3551,7 +3633,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (win && typeof win.requestAnimationFrame === "function") {
           syncRafId = win.requestAnimationFrame(() => {
             syncRafId = null;
-            if (pendingSync && !isStrokeBusy()) syncNow(!pendingTypography);
+            if (!ctx.signal.aborted && pendingSync && !isStrokeBusy()) syncNow(!pendingTypography);
           });
         }
       };
@@ -4999,7 +5081,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
           }
-          if (signal.aborted) return;
+          if (signal.aborted || !listenerAc || activeMode === null) return;
           clearIdle();
           idleTimer = setTimeout(() => finishSession("end", event.timeStamp + idleMs), idleMs);
         };
@@ -5283,11 +5365,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // packages/physics/src/rubber-band.ts
   function rubberBand(offset, dimension, constant = 0.55) {
-    if (offset === 0 || dimension <= 0 || constant <= 0) return 0;
+    if (!Number.isFinite(offset) || offset === 0 || Number.isNaN(dimension) || dimension <= 0 || !Number.isFinite(constant) || constant <= 0) {
+      return 0;
+    }
+    if (!Number.isFinite(dimension)) return constant * offset;
     return Math.sign(offset) * (dimension / (1 + dimension / (constant * Math.abs(offset))));
   }
   function rubberBandInverse(band, dimension, constant = 0.55) {
-    if (band === 0 || dimension <= 0 || constant <= 0) return 0;
+    if (!Number.isFinite(band) || band === 0 || Number.isNaN(dimension) || dimension <= 0 || !Number.isFinite(constant) || constant <= 0) {
+      return 0;
+    }
+    if (!Number.isFinite(dimension)) return band / constant;
     const a = Math.min(Math.abs(band), dimension * (1 - 1e-6));
     return Math.sign(band) * (a / (constant * (1 - a / dimension)));
   }
@@ -5376,6 +5464,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var WALL_IMPACT_DAMPING = 0.45;
   var AXES = ["scale", "rotationRad", "x", "y"];
   var isOut = (value, bounds) => Boolean(bounds && (value < bounds[0] || value > bounds[1]));
+  var sameAxisBounds = (a, b) => a === b || a !== void 0 && b !== void 0 && a[0] === b[0] && a[1] === b[1];
   function createDefaultTicker() {
     const host = globalThis;
     const { requestAnimationFrame: raf, cancelAnimationFrame: caf, performance: perf, setTimeout: setTimer, clearTimeout: clearTimer } = host;
@@ -5419,8 +5508,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
   function resolveRubberDim(opt, axis, bounds) {
     if (opt === false) return 0;
-    if (typeof opt === "number") return opt > 0 ? opt : 0;
-    if (axis === "scale" && bounds) return Math.max(0.25, (bounds[1] - bounds[0]) * 0.4);
+    if (typeof opt === "number") return Number.isFinite(opt) && opt > 0 ? opt : 0;
+    if (axis === "scale" && bounds) {
+      const span = bounds[1] - bounds[0];
+      return Number.isFinite(span) ? Math.max(0.25, span * 0.4) : 1;
+    }
     if (axis === "rotationRad") return Math.PI / 3;
     return DEFAULT_RUBBER_DIM;
   }
@@ -5560,9 +5652,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
         precision: sp.precision ?? (fine ? 1e-3 : 0.1),
         velocityPrecision: sp.velocityPrecision ?? (fine ? 0.01 : 0.5)
       });
-      anims[axis] = [
-        false,
-        (now) => {
+      anims[axis] = {
+        isDecay: false,
+        target: to,
+        bounds: void 0,
+        step: (now) => {
           const sample = evaluate(Math.max(0, now - startMs));
           if (sample.done) {
             setAxisRest(axis, to);
@@ -5572,7 +5666,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           vel[axis] = sample.velocity;
           return true;
         }
-      ];
+      };
     };
     const settleAxisTo = (axis, target, velocity, now) => {
       if (isReducedMotion()) setAxisRest(axis, target);
@@ -5603,7 +5697,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       for (const axis of AXES) {
         const a = anims[axis];
         if (a) {
-          if (a[0]) return "decaying";
+          if (a.isDecay) return "decaying";
           hasSpring = true;
         }
       }
@@ -5616,7 +5710,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const t = now + clockShift;
       let anyActive = false;
       for (const axis of AXES) {
-        if (anims[axis]?.[1](t)) anyActive = true;
+        if (anims[axis]?.step(t)) anyActive = true;
       }
       syncOverscroll();
       phase = anyActive ? computeAnimPhase() : "idle";
@@ -5639,7 +5733,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       phase = nextPhase;
       if (frameId === null) frameId = ticker.requestFrame(tick);
     };
-    const planAxisRelease = (axis, rawV, startMs, resolvedBounds) => {
+    const planAxisRelease = (axis, rawV, startMs, resolvedBounds, skipLaunchThreshold = false) => {
       const v = finiteOr(rawV, 0);
       const bounds = resolvedBounds?.[axis];
       const snap = opts.snap?.[axis];
@@ -5660,26 +5754,30 @@ a { color: var(--accent); text-underline-offset: 3px; }
         else settleAxisTo(axis, target, v, startMs);
         return target;
       }
-      if (!rate || Math.abs(v) < MIN_DECAY_LAUNCH_VEL || spline && (spline.durationMs <= 0 || Math.abs(spline.distance) < 0.1)) {
+      const minLaunchVel = skipLaunchThreshold ? DECAY_STOP_VEL : MIN_DECAY_LAUNCH_VEL;
+      if (!rate || Math.abs(v) < minLaunchVel || spline && (spline.durationMs <= 0 || Math.abs(spline.distance) < 0.1)) {
         vel[axis] = 0;
         anims[axis] = null;
         return current;
       }
+      const projected = project();
       if (isReducedMotion()) {
-        const rest = clampToBounds(project(), bounds);
+        const rest = clampToBounds(projected, bounds);
         setAxisRest(axis, rest);
         return rest;
       }
       const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate, spline) : null;
       const bounce = opts.bounceOnBoundary !== false;
-      anims[axis] = [
-        true,
-        (now) => {
+      anims[axis] = {
+        isDecay: true,
+        target: projected,
+        bounds,
+        step: (now) => {
           const elapsedMs = Math.max(0, now - startMs);
           if (impact && elapsedMs >= impact.timeMs) {
             if (bounce) {
               startSpring(axis, impact.bound, impact.bound, impact.velocity * WALL_IMPACT_DAMPING, startMs + impact.timeMs, 0);
-              return Boolean(anims[axis]?.[1](now));
+              return Boolean(anims[axis]?.step(now));
             }
             setAxisRest(axis, impact.bound);
             return false;
@@ -5693,8 +5791,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
           vel[axis] = frame.velocity;
           return true;
         }
-      ];
-      return clampToBounds(project(), bounds);
+      };
+      return clampToBounds(projected, bounds);
     };
     const syncRawFromPos = () => {
       const b = resolveBounds();
@@ -5722,15 +5820,42 @@ a { color: var(--accent); text-underline-offset: 3px; }
         rotationRad: finiteOr(target.rotationRad, pos.rotationRad)
       });
     };
+    const reconcileAxisBounds = (b) => {
+      const now = curTime();
+      let changed = false;
+      for (const axis of AXES) {
+        const nextBound = b?.[axis];
+        const anim = anims[axis];
+        if (anim?.isDecay) {
+          const boundsChanged = !sameAxisBounds(anim.bounds, nextBound);
+          if (boundsChanged && (isOut(pos[axis], nextBound) || isOut(anim.target, nextBound) || anim.bounds !== void 0)) {
+            planAxisRelease(axis, vel[axis], now, b, true);
+            changed = true;
+          }
+        } else if (anim) {
+          if (isOut(anim.target, nextBound)) {
+            settleAxisTo(axis, clampToBounds(anim.target, nextBound), vel[axis], now);
+            changed = true;
+          }
+        } else if (isOut(pos[axis], nextBound)) {
+          settleAxisTo(axis, clampToBounds(pos[axis], nextBound), 0, now);
+          changed = true;
+        }
+      }
+      if (changed) {
+        animGen++;
+        ensureRunning();
+      }
+    };
     const applyOptionsUpdate = (next, replace) => {
       if (disposed) return;
       if (next.ticker && next.ticker !== ticker) {
-        if (frameId !== null) {
+        if (frameId !== null || computeAnimPhase() !== "idle") {
           clockShift += ticker.now() - next.ticker.now();
-          ticker.cancelFrame(frameId);
         } else {
           clockShift = 0;
         }
+        if (frameId !== null) ticker.cancelFrame(frameId);
         ticker = next.ticker;
         if (frameId !== null) frameId = ticker.requestFrame(tick);
       }
@@ -5738,23 +5863,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if ((replace || "bounds" in next) && phase !== "dragging") {
         const b = resolveBounds();
         syncOverscroll(b);
-        if (phase === "decaying") {
-          controller.release({ vx: vel.x, vy: vel.y });
-        } else if (AXES.some((axis) => isOut(pos[axis], b?.[axis]))) {
-          controller.animateTo({});
-        }
+        reconcileAxisBounds(b);
       }
     };
     const controller = {
-      [MOTION_INTERNAL_TAG]: [
-        () => opts.reducedMotion !== void 0,
-        (value) => {
+      [MOTION_INTERNAL_TAG]: {
+        hasExplicitReducedMotion: () => opts.reducedMotion !== void 0,
+        setAutoReducedMotion: (value) => {
           autoReducedMotion = value;
         },
-        (next) => {
+        replaceOptions: (next) => {
           applyOptionsUpdate(next, true);
         }
-      ],
+      },
       get state() {
         return snapshot();
       },
@@ -5777,6 +5898,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
         raw.rotationRad += finiteOr(delta.deltaRotationRad, 0);
         const prevScale = pos.scale;
+        const prevRot = pos.rotationRad;
         let resolved = resolveBounds();
         for (const axis of AXES) {
           const bounds = resolved?.[axis];
@@ -5785,7 +5907,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           pos[axis] = val;
           if (dim <= 0) raw[axis] = val;
           if (axis !== "rotationRad") over[axis] = ov;
-          if (axis === "scale" && val !== prevScale) resolved = resolveBounds();
+          if (axis === "rotationRad" && (pos.scale !== prevScale || pos.rotationRad !== prevRot)) {
+            resolved = resolveBounds();
+          }
         }
         emitUpdate();
       },
@@ -5803,8 +5927,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const now = curTime();
         const curBounds = resolveBounds();
         const settledScale = planAxisRelease("scale", 0, now, curBounds);
-        planAxisRelease("rotationRad", 0, now, curBounds);
-        const spatialBounds = targetBoundsFor({ scale: settledScale });
+        const settledRot = planAxisRelease("rotationRad", 0, now, curBounds);
+        const spatialBounds = targetBoundsFor({ scale: settledScale, rotationRad: settledRot });
         planAxisRelease("x", vx, now, spatialBounds);
         planAxisRelease("y", vy, now, spatialBounds);
         ensureRunning();
@@ -5878,7 +6002,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let sharedOpts = initExternal ? void 0 : optionsOrMotion;
     const activeLeaves = /* @__PURE__ */ new Set();
     let liveLeaves = 0;
-    let explicitRm = initExternal ? motion[MOTION_INTERNAL_TAG][0]() : optionsOrMotion.reducedMotion !== void 0;
+    let explicitRm = initExternal ? motion[MOTION_INTERNAL_TAG].hasExplicitReducedMotion() : optionsOrMotion.reducedMotion !== void 0;
     let syncedRm;
     let lastVx = 0;
     let lastVy = 0;
@@ -5967,7 +6091,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const metricRm = ctx?.metrics?.reducedMotion;
         if (metricRm !== void 0 && metricRm !== syncedRm) {
           syncedRm = metricRm;
-          if (!explicitRm) motion[MOTION_INTERNAL_TAG][1](metricRm);
+          if (!explicitRm) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(metricRm);
         }
         return rawRes;
       };
@@ -6002,17 +6126,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
                 if (sharedOpts) motion.dispose();
                 motion = nextExtMotion;
                 sharedOpts = void 0;
-                explicitRm = motion[MOTION_INTERNAL_TAG][0]();
+                explicitRm = motion[MOTION_INTERNAL_TAG].hasExplicitReducedMotion();
                 syncedRm = void 0;
               }
             } else if (nextPhys && nextPhys !== sharedOpts) {
               const wasOwned = sharedOpts !== void 0;
               sharedOpts = nextPhys;
               explicitRm = nextPhys.reducedMotion !== void 0;
-              if (wasOwned) motion[MOTION_INTERNAL_TAG][2](nextPhys);
+              if (wasOwned) motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
               else motion = createMotion(nextPhys);
               if (!explicitRm && syncedRm !== void 0) {
-                motion[MOTION_INTERNAL_TAG][1](syncedRm);
+                motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
               }
             }
           }
@@ -6360,11 +6484,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let streamTrusted = true;
     let durTimer;
     let itiTimer;
+    let lastCtx;
     const downByEpoch = /* @__PURE__ */ new Map();
     const clearTimers = (ctx) => {
-      if (ctx) {
-        if (durTimer !== void 0) ctx.cancelTimer(durTimer);
-        if (itiTimer !== void 0) ctx.cancelTimer(itiTimer);
+      const targetCtx = ctx ?? lastCtx;
+      if (targetCtx) {
+        if (durTimer !== void 0) targetCtx.cancelTimer(durTimer);
+        if (itiTimer !== void 0) targetCtx.cancelTimer(itiTimer);
       }
       durTimer = void 0;
       itiTimer = void 0;
@@ -6531,6 +6657,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         cfg = { ...next };
       },
       onFrame(frame, ctx) {
+        lastCtx = ctx;
         const targetTaps = Math.max(1, cfg.taps ?? 1);
         const targetPtrs = Math.max(1, cfg.pointers ?? 1);
         if (frame.kind === "semantic") return onSemanticTap(frame, ctx, targetTaps);
@@ -6550,10 +6677,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return idleOrPossible();
       },
       onTimer(tid, _now, ctx) {
+        lastCtx = ctx;
         if (tid === durTimer || tid === itiTimer) return fail(ctx);
-        return { state: "possible" };
+        return idleOrPossible();
       },
       onCancel(_reason, ctx) {
+        lastCtx = ctx;
         reset(ctx);
       },
       reset: () => reset()
@@ -6624,7 +6753,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const minDist = cfg.minDistancePx ?? 30;
       const minVel = cfg.minVelocityPxPerSec ?? 300;
       const maxDeg = cfg.maxAngleDeg ?? (isFling ? 45 : 35);
-      const tanMax = maxDeg >= 45 ? Infinity : Math.tan(maxDeg * Math.PI / 180);
+      const tanMax = maxDeg >= 90 ? Infinity : Math.tan(maxDeg * Math.PI / 180) + 1e-9;
       const dirs = cfg.directions ?? ["left", "right", "up", "down"];
       const alignDisplacement = cfg.requireDisplacementAlignment ?? !isFling;
       if (dur > maxDur || (alignDisplacement ? dist : travelled) < minDist) return { state: "failed" };
@@ -6973,6 +7102,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             modality: "semantic",
             timeStamp: frame.timeStamp,
             isTrusted: frame.isTrusted,
+            v: ZERO_VEL,
             boundary: frame.boundary
           })
         };
@@ -6993,11 +7123,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
             pointers: 0,
             modality: "semantic",
             timeStamp: frame.timeStamp,
-            isTrusted: frame.isTrusted
+            isTrusted: frame.isTrusted,
+            v: ZERO_VEL,
+            boundary: void 0
           })
         };
       }
       if (frame.action === "rotate") {
+        if (cfg.allowRotate === false) return holdState();
         const fx = frame.x ?? defaultFX;
         const fy = frame.y ?? defaultFY;
         const s = applyStep(fx, fy, fx, fy, 1, frame.deltaRotationRad, originX, originY);
@@ -7013,7 +7146,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
             pointers: 0,
             modality: "semantic",
             timeStamp: frame.timeStamp,
-            isTrusted: frame.isTrusted
+            isTrusted: frame.isTrusted,
+            v: ZERO_VEL,
+            boundary: void 0
           })
         };
       }
@@ -7049,10 +7184,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return { state: "ended", payload };
     }
     function onIndirectPinchRotate(frame, ctx, first) {
-      const dScale = frame.modality === "pinch" ? frame.deltaScale : 1;
-      const dRot = frame.deltaRotationRad ?? 0;
+      const rawScale = frame.modality === "pinch" ? frame.deltaScale : 1;
+      const dScale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+      const rawRot = frame.deltaRotationRad ?? 0;
+      const dRot = cfg.allowRotate === false || !Number.isFinite(rawRot) ? 0 : rawRot;
       streamTrusted = streamTrusted && frame.isTrusted;
       if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
+        if (frame.modality === "rotate" && cfg.allowRotate === false) return holdState();
         indirectPossible = true;
         activeIndirectModality = "pinch-rotate";
         return { state: "possible" };
@@ -7075,7 +7213,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
           pointers: 0,
           modality: "indirect",
           timeStamp: frame.timeStamp,
-          isTrusted: streamTrusted
+          isTrusted: streamTrusted,
+          v: ZERO_VEL
         })
       };
     }
@@ -7136,15 +7275,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
     }
     function onIndirect(frame, ctx) {
-      const isPinchRotate = (frame.modality === "pinch" || frame.modality === "rotate") && cfg.acceptIndirect !== false;
+      const isClosing = frame.phase === "cancel" || frame.phase === "end";
+      const ownsPinchRotate = activeIndirectModality === "pinch-rotate" && (activeMode === "indirect" || indirectPossible);
+      const ownsScroll = activeIndirectModality === "scroll" && activeMode === "indirect";
+      const isPinchRotate = (frame.modality === "pinch" || frame.modality === "rotate" && (cfg.allowRotate !== false || isClosing && ownsPinchRotate)) && (cfg.acceptIndirect !== false || isClosing && ownsPinchRotate);
       const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
-      const isScroll = frame.modality === "scroll" && wheelAllowed;
+      const isScroll = frame.modality === "scroll" && (wheelAllowed || isClosing && ownsScroll);
       if (!isPinchRotate && !isScroll) return holdState();
       if (activeMode === "direct" || activeMode === "none" && geomSeeded) return holdState();
       const group = isScroll ? "scroll" : "pinch-rotate";
       if (activeIndirectModality !== "none" && activeIndirectModality !== group) return holdState();
       lastModifiers = frame.modifiers;
-      if (frame.phase === "cancel" || frame.phase === "end") return onIndirectEndOrCancel(frame);
+      if (isClosing) return onIndirectEndOrCancel(frame);
       const first = activeMode === "none";
       if (frame.modality === "pinch" || frame.modality === "rotate") return onIndirectPinchRotate(frame, ctx, first);
       if (frame.modality === "scroll") return onIndirectScroll(frame, first);
@@ -7171,8 +7313,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
         resetGesture();
         return { state: "failed" };
       }
+      if (frame.active.length === frame.changed.length) {
+        if (activeMode === "direct") {
+          resetGesture();
+          return { state: "cancelled" };
+        }
+        resetGesture();
+      }
       lastModifiers = frame.modifiers;
-      if (activeMode === "none" && frame.active.length === frame.changed.length) resetGesture();
       if (frame.active.length < minPtrs) return holdState();
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       deviceKind = frame.active[0]?.deviceKind ?? "touch";
@@ -7236,7 +7384,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
     }
     function onDirectUpOrCancel(frame, minPtrs) {
-      if (frame.active.length >= minPtrs) {
+      if (frame.active.length >= minPtrs && (activeMode === "direct" || geomSeeded)) {
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
         if (activeMode === "none") startSpan = snap.span;
