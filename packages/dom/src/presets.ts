@@ -20,8 +20,9 @@ export interface StandardSensorsOptions {
 }
 
 /**
- * Standard multi-device + WCAG 2.2 sensor bundle (pointer + trackpad + Safari GestureEvent + A11y).
- * Pass options to configure individual sensors or toggle opt-in sensors (`hover`, `pointerLock`, `forceTouch`).
+ * Standard multi-device + WCAG 2.2 sensor bundle (pointer + trackpad + Safari GestureEvent + A11y + lazy hover).
+ * Pass options to configure or disable default sensors (e.g. `hover: false`, or `hover: true` for eager hover)
+ * or enable opt-in sensors (`pointerLock`, `forceTouch`).
  */
 export function standardSensors(options: StandardSensorsOptions = {}): readonly Sensor<Element>[] {
   const list: Sensor<Element>[] = [];

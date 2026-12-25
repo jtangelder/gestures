@@ -77,44 +77,57 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<keyof HTMLEle
     const syncedHandleRef = useRef<{
       ref: SurfaceOnlyProps['handleRef'];
       handle: GestureHandle | null;
-    }>({ ref: undefined, handle: null });
+      cleanup: (() => void) | null;
+    }>({ ref: undefined, handle: null, cleanup: null });
 
-    // Sync external handleRef only when the live GestureHandle changes or a non-function ref object is swapped
+    const detachHandle = (fallbackRef?: SurfaceOnlyProps['handleRef']) => {
+      const prev = syncedHandleRef.current;
+      if (prev.cleanup) {
+        const fn = prev.cleanup;
+        syncedHandleRef.current = { ref: undefined, handle: null, cleanup: null };
+        fn();
+      } else if (prev.handle !== null) {
+        const targetRef = fallbackRef ?? prev.ref;
+        syncedHandleRef.current = { ref: undefined, handle: null, cleanup: null };
+        if (targetRef) assignRef(targetRef, null);
+      } else {
+        syncedHandleRef.current = { ref: undefined, handle: null, cleanup: null };
+      }
+    };
+
+    const attachHandle = (ref: NonNullable<SurfaceOnlyProps['handleRef']>, handle: GestureHandle) => {
+      const cleanup = assignRef(ref, handle);
+      syncedHandleRef.current = {
+        ref,
+        handle,
+        cleanup: typeof cleanup === 'function' ? cleanup : null,
+      };
+    };
+
+    // Sync external handleRef (supporting React 19 cleanup callbacks) when the live handle or ref changes
     useEffect(() => {
       const currentHandle = handleRef.current;
       const prev = syncedHandleRef.current;
       if (!externalHandleRef) {
-        if (prev.ref && prev.handle !== null) assignRef(prev.ref, null);
-        syncedHandleRef.current = { ref: undefined, handle: null };
+        detachHandle();
         return;
       }
       const bothFunctions = typeof prev.ref === 'function' && typeof externalHandleRef === 'function';
       if (prev.handle !== currentHandle) {
-        if (prev.ref && prev.ref !== externalHandleRef && prev.handle !== null && !bothFunctions) {
-          assignRef(prev.ref, null);
-        }
-        syncedHandleRef.current = { ref: externalHandleRef, handle: currentHandle };
-        assignRef(externalHandleRef, currentHandle);
+        detachHandle(bothFunctions && !prev.cleanup ? externalHandleRef : undefined);
+        if (currentHandle !== null) attachHandle(externalHandleRef, currentHandle);
       } else if (prev.ref !== externalHandleRef) {
-        if (prev.ref && prev.handle !== null && !bothFunctions) assignRef(prev.ref, null);
-        if (currentHandle !== null && !bothFunctions) {
-          assignRef(externalHandleRef, currentHandle);
+        if (bothFunctions) {
+          syncedHandleRef.current = { ...prev, ref: externalHandleRef };
+        } else {
+          detachHandle();
+          if (currentHandle !== null) attachHandle(externalHandleRef, currentHandle);
         }
-        syncedHandleRef.current = { ref: externalHandleRef, handle: currentHandle };
       }
     });
 
     // Clear external handleRef on unmount
-    useEffect(
-      () => () => {
-        const prev = syncedHandleRef.current;
-        if (prev.ref && prev.handle !== null) {
-          assignRef(prev.ref, null);
-        }
-        syncedHandleRef.current = { ref: undefined, handle: null };
-      },
-      [],
-    );
+    useEffect(() => () => detachHandle(), []);
 
     const mountedNodeRef = useRef<Element | null>(null);
     const syncedForwardedRef = useRef<{

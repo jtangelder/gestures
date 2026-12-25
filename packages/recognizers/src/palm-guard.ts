@@ -431,7 +431,10 @@ function wrapPalmGuardLeaf<TPayload>(
       if (filtered.phase === 'hover') return { state: 'possible' };
       if (filtered.phase === 'cancel') {
         clearDefer(ctx);
-        return drainDeferredTimers(ctx, holdCurrentState());
+        return drainDeferredTimers(
+          ctx,
+          innerState === 'idle' && filtered.active.length === 0 ? { state: 'failed' } : holdCurrentState(),
+        );
       }
       if (deferralMs === 0 || filtered.phase === 'up' || filtered.active.length >= 2 || buffered.length >= MAX_DEFERRED_FRAMES) {
         return flushBuffered(ctx, filtered);

@@ -282,11 +282,12 @@ export class GestureSession {
   shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {
     if (this.#isStopped()) return 'passthrough';
     const isStart = frame.phase === 'start';
+    const blockPred = isStart ? isLive : isWinning;
     const hasLive = this.#hasLive();
     const wantsIntercept = this.#leaves.some(
       (recognizer, slot) =>
-        this.#canRunSlot(slot, isStart && (!hasLive || !this.#hasLiveSequenceSuccessor(slot))) &&
-        (isLive(this.#states[slot]) || !this.#isPeerBlocked(slot, 1, isWinning)) &&
+        this.#canRunSlot(slot, isStart && (!hasLive || !this.#hasLiveSequenceSuccessor(slot)), blockPred) &&
+        (isLive(this.#states[slot]) || !this.#isPeerBlocked(slot, 1, blockPred)) &&
         recognizer.shouldInterceptWheel?.(frame, this.#contexts[slot] as RecognizerContext) === 'intercept',
     );
     return wantsIntercept ? 'intercept' : 'passthrough';
@@ -504,12 +505,16 @@ export class GestureSession {
     return hasBlockerState(this.#blockedBy, this.#states, slot, predicate);
   }
 
-  #canRunSlot(slot: number, allowDone?: boolean): boolean {
+  #canRunSlot(
+    slot: number,
+    allowDone?: boolean,
+    blockerPred: (state: RecognizerState | undefined) => boolean = isWinning,
+  ): boolean {
     return (
       this.#isSlotEnabled(slot) &&
       Boolean(this.#unlocked[slot]) &&
       (Boolean(allowDone) || !isDone(this.#states[slot])) &&
-      !this.#hasBlocker(slot, isWinning)
+      !this.#hasBlocker(slot, blockerPred)
     );
   }
 
@@ -689,14 +694,14 @@ export class GestureSession {
   ): void {
     for (let slot = 0; slot < this.#leaves.length; slot++) {
       if (!isDone(this.#states[slot])) {
-        if (resetAllDone && this.#states[slot] === 'idle') this.#untrusted[slot] = false;
+        if (resetUnblockedDone && this.#states[slot] === 'idle') this.#untrusted[slot] = false;
         continue;
       }
       const minContacts = this.#minContactsOf(slot);
       const canReviveSimultaneous =
         resetUnblockedDone &&
         (this.#unlocked[slot] || isSemantic) &&
-        !this.#isPeerBlocked(slot, contactCount, isWinning) &&
+        !this.#isPeerBlocked(slot, contactCount, isLive) &&
         !this.#hasLiveSequenceSuccessor(slot);
       const canReenterMultiTouch =
         this.#unlocked[slot] &&

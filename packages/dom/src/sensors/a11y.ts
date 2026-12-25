@@ -123,6 +123,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
       const elState = getElementState(target);
+      const ownerSession = elState.connectingSession ?? null;
       const ac = new AbortController();
       let composing = false;
       let composingTarget: Node | null = null;
@@ -226,6 +227,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         readonly claimPinchZoom?: boolean;
         readonly requireSafariGesture?: boolean;
       }) => boolean): boolean => {
+        if (ownerSession) return check(ownerSession.policy);
         if (!elState.sessions?.size) return true;
         for (const s of elState.sessions) {
           if (check(s.policy)) return true;
@@ -269,6 +271,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
         );
 
         const hasActiveSession = (): boolean => {
+          if (ownerSession) return ownerSession.isActive;
           if (!elState.sessions) return false;
           for (const s of elState.sessions) {
             if (s.isActive) return true;
@@ -383,11 +386,13 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           'keydown',
           (raw) => {
             const ev = raw as KeyboardEvent;
+            const claimedBy = claimedIndirectOwner.get(ev);
+            if (claimedBy !== undefined && claimedBy !== target) return;
             if (composing && composingTarget && !composingTarget.isConnected) resetComposing();
             const postImeDt = ev.timeStamp - lastCompEnd;
-            // Respect prior handlers, IME composition, and browser/OS modifier shortcuts
+            // Respect prior external handlers, IME composition, and browser/OS modifier shortcuts
             if (
-              ev.defaultPrevented ||
+              (ev.defaultPrevented && claimedBy !== target) ||
               ev.isComposing ||
               ev.keyCode === 229 ||
               composing ||
@@ -403,8 +408,12 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
 
             const mapped = mapKeydown(ev, origin);
             if (mapped) {
+              elState.lastFrameCommitted = false;
               if (mapped.shouldPrevent && ev.cancelable) ev.preventDefault();
               sink(mapped.frame);
+              if (mapped.shouldPrevent || !elState.sessions?.size || elState.lastFrameCommitted) {
+                claimedIndirectOwner.set(ev, target);
+              }
             }
           },
           { passive: false, signal: ac.signal },

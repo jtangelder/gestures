@@ -5,6 +5,9 @@ import { asContactEpoch, type CoordinateProjector, type DirectContact } from '@g
 const origOnScrollEndDesc = Object.getOwnPropertyDescriptor(window, 'onscrollend');
 const origVisualViewportDesc = Object.getOwnPropertyDescriptor(window, 'visualViewport');
 const origNavInkDesc = Object.getOwnPropertyDescriptor(navigator, 'ink');
+const origInnerWidthDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+const origInnerHeightDesc = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+const origVirtualKeyboardDesc = Object.getOwnPropertyDescriptor(window.navigator, 'virtualKeyboard');
 
 afterEach(() => {
   vi.useRealTimers();
@@ -15,6 +18,10 @@ afterEach(() => {
   else delete (window as unknown as Record<string, unknown>)['visualViewport'];
   if (origNavInkDesc) Object.defineProperty(navigator, 'ink', origNavInkDesc);
   else delete (navigator as unknown as Record<string, unknown>)['ink'];
+  if (origInnerWidthDesc) Object.defineProperty(window, 'innerWidth', origInnerWidthDesc);
+  if (origInnerHeightDesc) Object.defineProperty(window, 'innerHeight', origInnerHeightDesc);
+  if (origVirtualKeyboardDesc) Object.defineProperty(window.navigator, 'virtualKeyboard', origVirtualKeyboardDesc);
+  else delete (window.navigator as unknown as Record<string, unknown>)['virtualKeyboard'];
 });
 import { normalizeStylusContact } from '@gestures/core/geometry';
 import { pan } from '@gestures/recognizers';

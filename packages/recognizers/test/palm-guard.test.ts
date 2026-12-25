@@ -13,6 +13,7 @@ import {
   PalmGuard,
   pan,
   pinch,
+  swipe,
   tap,
   withPalmGuard,
   type StrokePoint,
@@ -647,6 +648,69 @@ describe('PalmGuard & withPalmGuard', () => {
       sPeel.dispatch(df('up', 42, [], [pt(124, 0, 42, 31)]));
       expect(endVx).toBeGreaterThan(500);
       sPeel.dispose();
+
+      // 5. hold allowableMovementPx breach while deferred in exclusive() still pairs onHighlight with onCancel
+      const holdLog: string[] = [];
+      const hClock = createManualClock(0);
+      const sHold = new GestureSession({
+        clock: hClock,
+        gestures: exclusive(
+          pan({ slopPx: 30 }),
+          hold({
+            highlightDelayMs: 100,
+            delayMs: 400,
+            allowableMovementPx: 15,
+            onHighlight: () => holdLog.push('highlight'),
+            onStart: () => holdLog.push('start'),
+            onCancel: (e) => holdLog.push(`cancel:${e.reason}`),
+          }),
+        ),
+      });
+      sHold.dispatch(df('down', 0, [pt(0, 0, 0, 41)]));
+      hClock.advance(100);
+      expect(holdLog).toEqual(['highlight']);
+      hClock.advance(300); // hold fires began -> deferred behind pan
+      sHold.dispatch(df('move', 420, [pt(20, 0, 420, 41)]));
+      expect(holdLog).toEqual(['highlight', 'cancel:platform-cancel']);
+      sHold.dispose();
+
+      // 6. withPalmGuard cancel while touchDeferralMs buffered & innerState === 'idle' returns 'failed' and flushes deferred exclusive sibling
+      let semTapHits = 0;
+      const pClock = createManualClock(0);
+      const sDef = new GestureSession({
+        clock: pClock,
+        gestures: exclusive(
+          withPalmGuard(hold({ delayMs: 400 }), { touchDeferralMs: 40 }),
+          tap({ acceptSemantic: true, onRecognize: () => { semTapHits++; } }),
+        ),
+      });
+      const palm = pt(10, 10, 0, 51);
+      sDef.dispatch(df('down', 0, [palm], [palm]));
+      sDef.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true });
+      sDef.dispatch(df('cancel', 20, [], [palm]));
+      expect(semTapHits).toBe(1);
+      sDef.dispose();
+
+      // 7. Multi-pointer hold(2) and swipe(2) stay 'possible' across interleaved hover frames during 1F stagger
+      const h2 = hold({ pointers: 2 });
+      const sw2 = swipe({ pointers: 2 });
+      const stubCtx = {
+        surfaceId: 1 as never,
+        metrics: { width: 400, height: 400, visualScale: 1, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const },
+        scheduleTimer: () => 1 as never,
+        cancelTimer: () => {},
+        yieldBoundary: () => false,
+        requestCapture: () => {},
+        projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: -dx, blockAdvance: -dy, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const }),
+        emit: () => {},
+        syncPolicy: () => {},
+      };
+      const fOne = pt(10, 10, 0, 61);
+      expect(h2.onFrame(df('down', 0, [fOne], [fOne]), stubCtx).state).toBe('possible');
+      expect(sw2.onFrame(df('down', 0, [fOne], [fOne]), stubCtx).state).toBe('possible');
+      const hoverF = { ...df('down', 5, [], [pt(20, 20, 5, 62, { deviceKind: 'pen' })]), phase: 'hover' as const };
+      expect(h2.onFrame(hoverF, stubCtx).state).toBe('possible');
+      expect(sw2.onFrame(hoverF, stubCtx).state).toBe('possible');
     });
   });
 });

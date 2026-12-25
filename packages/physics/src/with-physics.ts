@@ -118,8 +118,8 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
     let lastInnerH: PhysicsHandlersLike | undefined;
     let cachedHandlers: PhysicsHandlersLike | undefined;
 
-    const applyPayload = (payload?: Record<string, unknown>) => {
-      if (!payload) return;
+    const applyPayload = (payload?: Record<string, unknown>): boolean => {
+      if (!payload) return false;
       const deltaX = isQuickScale ? 0 : numOr(payload['deltaX']);
       const deltaY = isQuickScale ? 0 : numOr(payload['deltaY']);
       const deltaScale = numOr(payload['deltaScale'], 1);
@@ -136,7 +136,9 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       }
       if (deltaX || deltaY || deltaScale !== 1 || deltaRotationRad) {
         motion.move({ deltaX, deltaY, deltaScale, deltaRotationRad });
+        return true;
       }
+      return false;
     };
 
     const onSync = (rawPayload: unknown, state: string) => {
@@ -152,16 +154,15 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         applyPayload(payload);
       } else if (state === 'changed') {
         // One-shot semantic actions (keyboard nudge/zoom/rotate/Home/End) emit 'changed' without 'began'/'ended':
-        // release out of 'dragging' into snap/bound settlement immediately.
+        // release out of 'dragging' into snap/bound settlement immediately when a non-zero delta actually moved motion.
         const oneShot = !activeLeaves.has(leafToken);
         const boundary = payload?.['boundary'];
         if (oneShot && (boundary === 'min' || boundary === 'max')) {
           const inf = boundary === 'min' ? -Infinity : Infinity;
           const axis = unwrapLeafConfig(inner.config)?.['axis'];
           motion.animateTo(axis === 'x' ? { x: inf } : axis === 'y' ? { y: inf } : { x: inf, y: inf });
-        } else {
-          applyPayload(payload);
-          if (oneShot && activeLeaves.size === 0) motion.release();
+        } else if (applyPayload(payload) && oneShot && activeLeaves.size === 0) {
+          motion.release();
         }
       } else if (state === 'ended' && activeLeaves.delete(leafToken)) {
         applyPayload(payload);

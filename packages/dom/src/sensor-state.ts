@@ -150,10 +150,12 @@ export function acquireKeyModifiers(doc: Document): readonly [mask: () => number
       const evMask = readModifiers(ke);
       if (bit) {
         if (ev.type === 'keydown') {
-          t[0] = (t[0] | evMask) | bit;
-        } else if ((evMask & bit) === 0) {
+          t[0] |= k === 'AltGraph' ? bit : evMask | bit;
+        } else {
           // Only clear when the corresponding modifier flag is released (preserves state when both Shift/Ctrl keys are held)
-          t[0] &= ~bit;
+          if ((evMask & bit) === 0) t[0] &= ~bit;
+          // Windows AltGr maps to Ctrl+Alt; clear any synthetic CTRL_BIT when AltGraph releases without Ctrl held
+          if (k === 'AltGraph' && (evMask & CTRL_BIT) === 0) t[0] &= ~CTRL_BIT;
         }
       } else {
         // Reconcile stuck modifier bits (e.g. macOS Meta+key swallowing keyup) on any non-modifier key event

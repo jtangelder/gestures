@@ -1970,6 +1970,32 @@ describe('withPhysics() composition integration', () => {
       host['setTimeout'] = origSetTimeout;
       host['clearTimeout'] = origClearTimeout;
     }
+
+    // No-op clamped one-shot semantic zoom must NOT abort active x animation or emit spurious onSettle when idle
+    const tSem = createTestTicker(0);
+    let settles = 0;
+    const mSem = createMotion({
+      initial: { scale: 4 },
+      bounds: { x: [-300, 300], scale: [1, 4] },
+      ticker: tSem,
+      onSettle: () => {
+        settles++;
+      },
+    });
+    const sSem = new GestureSession({ gestures: withPhysics(transform({ minScale: 1, maxScale: 4 }), mSem) });
+    mSem.animateTo({ x: 200 });
+    expect(mSem.state.phase).toBe('settling');
+    sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: 16, isTrusted: true });
+    // Active x animation must still be running, not frozen by a no-op clamped zoom
+    expect(mSem.state.phase).toBe('settling');
+    tSem.drain(500);
+    expect(mSem.state.x).toBeCloseTo(200, 1);
+    const settlesAfterAnim = settles;
+    // Repeating clamped zoom while idle must NOT trigger spurious onSettle
+    sSem.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.25, timeStamp: 600, isTrusted: true });
+    expect(settles).toBe(settlesAfterAnim);
+    sSem.dispose();
+    mSem.dispose();
   });
 });
 

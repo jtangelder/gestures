@@ -70,6 +70,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   let vel = makeVel(cfg.velocityStrategy);
 
   let tracking = false;
+  let waiting = false;
   let frozen = false;
   let moved = false;
   let startTime = 0;
@@ -84,6 +85,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
 
   const reset = () => {
     tracking = false;
+    waiting = false;
     frozen = false;
     moved = false;
     startTime = freezeTime = startX = startY = lastX = lastY = pathDist = 0;
@@ -94,6 +96,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
   const startTracking = (contacts: readonly DirectContact[], timeStamp: number, trusted: boolean) => {
     const pos = centroidOf(contacts);
     tracking = true;
+    waiting = false;
     frozen = false;
     moved = false;
     startTime = timeStamp;
@@ -191,12 +194,17 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     if (tracking && frame.active.length === frame.changed.length) reset();
     if (frame.active.length === targetPtrs) {
       startTracking(frame.active, frame.timeStamp, isDirectFrameTrusted(frame));
+    } else {
+      waiting = frame.active.length > 0;
     }
     return { state: 'possible' };
   };
 
   const onMove = (frame: DirectContactFrame, targetPtrs: number, maxDur: number): RecognizerResult<SwipePayload> => {
-    if (!tracking) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
+    if (!tracking) {
+      waiting = frame.active.length > 0 && frame.active.length < targetPtrs;
+      return { state: waiting ? 'possible' : 'idle' };
+    }
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     if (frame.timeStamp - startTime > maxDur) {
       reset();
@@ -220,8 +228,12 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
     maxDur: number,
   ): RecognizerResult<SwipePayload> => {
     if (!tracking) {
-      if (frame.active.length === 0) return { state: 'failed' };
-      return { state: frame.active.length < targetPtrs ? 'possible' : 'idle' };
+      if (frame.active.length === 0) {
+        waiting = false;
+        return { state: 'failed' };
+      }
+      waiting = frame.active.length < targetPtrs;
+      return { state: waiting ? 'possible' : 'idle' };
     }
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     if (targetPtrs === 1) {
@@ -275,7 +287,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<SwipePayload> {
-      if (frame.kind !== 'direct') return { state: tracking ? 'possible' : 'idle' };
+      if (frame.kind !== 'direct') return { state: tracking || waiting ? 'possible' : 'idle' };
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const isFling = cfg.mode === 'fling';
       const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
@@ -288,7 +300,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
         reset();
         return { state: 'failed' };
       }
-      return { state: tracking ? 'possible' : 'idle' };
+      return { state: tracking || waiting ? 'possible' : 'idle' };
     },
     onCancel() {
       reset();

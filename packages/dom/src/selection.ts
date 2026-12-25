@@ -1,5 +1,5 @@
 import type { AttachPlugin } from './attach.js';
-import { tagPlugin } from './plugin-util.js';
+import { tagPlugin, trackDirectActivity } from './plugin-util.js';
 import {
   bindPageVisibilityCancel,
   eventOrigin,
@@ -325,11 +325,12 @@ export function selectionArbiterPlugin(options: SelectionArbiterOptions = {}): A
       { capture: true, passive: true, signal: ctx.signal },
     );
 
-    // Yield immediately if native selection starts expanding inside `target` before a gesture commits (e.g. touch long-press selection)
+    // Yield immediately if native selection starts expanding inside `target` before a direct gesture commits (e.g. touch long-press selection)
+    const direct = trackDirectActivity(ctx);
     doc.addEventListener(
       'selectionchange',
       () => {
-        if (ctx.session.isActive) return;
+        if (direct.hasActiveDirect()) return;
         const sel = getDocSelection(doc) as SelectionWithComposed | null;
         let hasNonCollapsed = Boolean(sel && !sel.isCollapsed);
         let touchesTarget = false;

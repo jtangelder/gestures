@@ -62,7 +62,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
   it('policy.ts cancels touchActionRafId on the scheduling window even after ownerDocument changes', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
-    const origCssSupports = globalThis.CSS?.supports;
+    const origCssDesc = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
     const cancelSpy = vi.fn();
     const origRaf = window.requestAnimationFrame;
     const origCaf = window.cancelAnimationFrame;
@@ -89,9 +89,9 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     } finally {
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
-      if (origCssSupports && globalThis.CSS) {
-        vi.restoreAllMocks();
-      }
+      vi.restoreAllMocks();
+      if (origCssDesc) Object.defineProperty(globalThis, 'CSS', origCssDesc);
+      else delete (globalThis as unknown as Record<string, unknown>)['CSS'];
       el.remove();
     }
   });

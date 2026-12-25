@@ -98,7 +98,6 @@ export class ElementGestureBinding {
   args: readonly unknown[];
   #snapshot: BindingSnapshot;
   #handle: GestureHandle | null = null;
-  #hasHoverSensor = false;
   #lastWheelIdleMs: number | undefined = undefined;
   #lastSurfaceMask = 0;
   #lastSurfaceConfig: UseGestureConfig;
@@ -141,7 +140,6 @@ export class ElementGestureBinding {
       this.#handle.dispose();
       this.#handle = null;
     }
-    this.#hasHoverSensor = false;
     this.#lastWheelIdleMs = undefined;
     this.#lastSurfaceMask = 0;
   }
@@ -217,8 +215,6 @@ export class ElementGestureBinding {
   #reconcile(initial: boolean): void {
     const { config, handlers } = this.#snapshot;
     const nextMask = surfaceHandlerMask(handlers);
-    const hasMove = !!(handlers.onMove || handlers.onMoveStart || handlers.onMoveEnd);
-    const needsHoverSensor = hasMove && config.sensorOptions?.hover !== false;
     const userTrackpad = config.sensorOptions?.trackpad;
     const effectiveWheelIdleMs =
       userTrackpad !== false && !(typeof userTrackpad === 'object' && userTrackpad.idleTimeoutMs !== undefined)
@@ -230,17 +226,11 @@ export class ElementGestureBinding {
       if (this.#handle) {
         this.#handle.dispose();
         this.#handle = null;
-        this.#hasHoverSensor = false;
         this.#lastWheelIdleMs = undefined;
       }
       this.#lastSurfaceMask = 0;
       this.#lastSurfaceConfig = config;
-    } else if (
-      !this.#handle ||
-      this.#handle.isDisposed ||
-      (needsHoverSensor && !this.#hasHoverSensor) ||
-      wheelIdleChanged
-    ) {
+    } else if (!this.#handle || this.#handle.isDisposed || wheelIdleChanged) {
       if (this.#handle) {
         this.#handle.dispose();
         this.#handle = null;
@@ -254,9 +244,7 @@ export class ElementGestureBinding {
         const sensorOptions: StandardSensorsOptions = {
           ...config.sensorOptions,
           ...(mergedTrackpad !== undefined ? { trackpad: mergedTrackpad } : {}),
-          ...(hasMove ? { hover: config.sensorOptions?.hover ?? true } : {}),
         };
-        this.#hasHoverSensor = Boolean(sensorOptions.hover);
         this.#lastWheelIdleMs = effectiveWheelIdleMs;
         this.#handle = attachSurface(this.element, {
           gestures: gestureTree,

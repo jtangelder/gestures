@@ -81,9 +81,11 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     holdTimer = undefined;
   };
 
+  let waiting = false;
   const reset = () => {
     clearTimers();
     active = false;
+    waiting = false;
     highlighted = false;
     held = false;
     committedHeld = false;
@@ -124,7 +126,9 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     return 400;
   };
 
-  const holdState = (): RecognizerResult<HoldPayload> => ({ state: held ? 'unchanged' : active ? 'possible' : 'idle' });
+  const holdState = (): RecognizerResult<HoldPayload> => ({
+    state: held ? 'unchanged' : active || waiting ? 'possible' : 'idle',
+  });
 
   const hasTrackedContactEnded = (frame: DirectContactFrame): boolean => {
     if (frame.changed.some((c) => trackedEpochs.has(c.epoch))) return true;
@@ -150,6 +154,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     }
     if (frame.active.length !== targetPtrs) {
       modifiers = frame.modifiers;
+      waiting = frame.active.length > 0;
       return { state: 'possible' };
     }
 
@@ -158,6 +163,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     const pos = centroidOf(frame.active);
     const first = frame.active[0];
     active = true;
+    waiting = false;
     highlighted = false;
     held = false;
     committedHeld = false;
@@ -187,7 +193,10 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   };
 
   const onMove = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
-    if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'idle' };
+    if (!active) {
+      waiting = frame.active.length > 0 && frame.active.length < targetPtrs;
+      return { state: waiting ? 'possible' : 'idle' };
+    }
     const tracked = frame.active.filter((c) => trackedEpochs.has(c.epoch));
     if (tracked.length < targetPtrs || frame.changed.every((c) => !trackedEpochs.has(c.epoch))) {
       return holdState();
@@ -210,8 +219,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     if (cfg.allowableMovementPx !== undefined) {
       const limit = cfg.allowableMovementPx / visualScale;
       if (Math.hypot(curX - startX, curY - startY) > limit || exceedsOriginLimit(origins, tracked, limit)) {
-        clearTimers(ctx);
-        reset();
+        abort(ctx, 'platform-cancel', committedHeld);
         return { state: 'cancelled' };
       }
     }
@@ -220,8 +228,12 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
 
   const onUp = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
     if (!active) {
-      if (frame.active.length === 0) return { state: 'failed' };
-      return { state: frame.active.length < targetPtrs ? 'possible' : 'idle' };
+      if (frame.active.length === 0) {
+        waiting = false;
+        return { state: 'failed' };
+      }
+      waiting = frame.active.length < targetPtrs;
+      return { state: waiting ? 'possible' : 'idle' };
     }
     if (!hasTrackedContactEnded(frame)) return holdState();
     trusted = trusted && isDirectFrameTrusted(frame);
@@ -237,7 +249,10 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   };
 
   const onCancelFrame = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number): RecognizerResult<HoldPayload> => {
-    if (!active) return { state: frame.active.length > 0 && frame.active.length < targetPtrs ? 'possible' : 'failed' };
+    if (!active) {
+      waiting = frame.active.length > 0 && frame.active.length < targetPtrs;
+      return { state: waiting ? 'possible' : 'failed' };
+    }
     if (!hasTrackedContactEnded(frame)) return holdState();
     const wasHeld = held;
     abort(ctx, frame.cancelReason ?? 'platform-cancel', committedHeld);

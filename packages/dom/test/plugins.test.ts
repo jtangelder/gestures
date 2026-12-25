@@ -999,4 +999,132 @@ describe('AttachPlugins and hoverSensor', () => {
       sibEl.remove();
     }
   });
+
+  it('prevents semantic nudge poisoning, preserves 1F->2F escalation on mixed child, clears Windows AltGr CTRL_BIT, re-syncs IMG projector on load, shares a11y keydown across siblings, and yields selection during live hover', async () => {
+    const { rotate } = await import('@gestures/recognizers');
+    const { contentRectProjector } = await import('../src/projectors.js');
+    const { selectionArbiterPlugin, simultaneous } = await import('../src/index.js');
+    const { acquireKeyModifiers, CTRL_BIT } = await import('../src/sensor-state.js');
+
+    // 1. Cross-Pkg C1: one-shot semantic nudge must NOT poison coordinatorPlugin or surfacePolicyPlugin on the next direct drag
+    const pEl = document.createElement('div');
+    const cEl = document.createElement('div');
+    pEl.appendChild(cEl);
+    document.body.appendChild(pEl);
+    let pDragCount = 0;
+    let cDragCount = 0;
+    const hp = attachSurface(pEl, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { pDragCount++; } })] });
+    const hc = attachSurface(cEl, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { cDragCount++; } })] });
+    // Trigger one-shot semantic nudge on child
+    hc.trigger({ action: 'nudge', deltaX: 10, deltaY: 0 });
+    cDragCount = pDragCount = 0;
+    // Direct drag on child must still claim ownership in coordinatorPlugin (blocking parent) and lock root user-select
+    cEl.dispatchEvent(pe('pointerdown', 0, 0, 10));
+    document.dispatchEvent(pe('pointermove', 30, 0, 26));
+    expect(cDragCount).toBeGreaterThan(0);
+    expect(pDragCount).toBe(0);
+    expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
+    document.dispatchEvent(pe('pointerup', 30, 0, 40));
+    hp.dispose();
+    hc.dispose();
+    pEl.remove();
+
+    // 2. DOM R1: 1F->2F subtree escalation succeeds when child combines [pan(), rotate()]
+    const escParent = document.createElement('div');
+    const escChild = document.createElement('div');
+    escParent.appendChild(escChild);
+    document.body.appendChild(escParent);
+    let parentPinches = 0;
+    const hEscP = attachSurface(escParent, { gestures: [pinch({ scaleSlop: 0.01, onChange: () => { parentPinches++; } })] });
+    const hEscC = attachSurface(escChild, { gestures: [pan({ axis: 'x', slopPx: 4 }), rotate({ angleSlopRad: 0.5 })] });
+    escChild.dispatchEvent(pe('pointerdown', 0, 0, 100, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 116, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    // Finger 2 lands on child -> must claim with activeMinContacts (1), allowing parent pinch (2) to escalate!
+    escChild.dispatchEvent(pe('pointerdown', 100, 0, 120, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+    document.dispatchEvent(pe('pointermove', 160, 0, 136, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+    expect(parentPinches).toBeGreaterThan(0);
+    hEscP.dispose();
+    hEscC.dispose();
+    escParent.remove();
+
+    // 3. DOM R2: Windows AltGr (AltGraph with ctrlKey: true) must NOT leave CTRL_BIT stuck after release
+    const [getMask, releaseMods] = acquireKeyModifiers(document);
+    try {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'AltGraph', ctrlKey: true, altKey: true }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { key: 'AltGraph', ctrlKey: false, altKey: false }));
+      expect(getMask() & CTRL_BIT).toBe(0);
+    } finally {
+      releaseMods();
+    }
+
+    // 4. DOM R3: viewportMetricsPlugin re-syncs contentRectProjector when <img> finishes loading
+    const img = document.createElement('img');
+    document.body.appendChild(img);
+    const proj = contentRectProjector(img, { fit: 'contain' });
+    const syncSpy = vi.spyOn(proj, 'sync');
+    const hImg = attachSurface(img, { gestures: [pinch()], projector: proj });
+    syncSpy.mockClear();
+    img.dispatchEvent(new Event('load'));
+    expect(syncSpy).toHaveBeenCalled();
+    hImg.dispose();
+    img.remove();
+
+    // 5. Cross-Pkg R1: sibling handles on the same element share a11ySensor keydown without starving each other
+    const kbEl = document.createElement('div');
+    document.body.appendChild(kbEl);
+    let kbPan = 0;
+    const hKb1 = attachSurface(kbEl, { gestures: [pinch()] });
+    const hKb2 = attachSurface(kbEl, { gestures: [pan({ axis: 'x', onChange: () => { kbPan++; } })] });
+    kbEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    expect(kbPan).toBe(1);
+    hKb1.dispose();
+    hKb2.dispose();
+    kbEl.remove();
+
+    // 6. Cross-Pkg R2: selectionArbiterPlugin yields on selectionchange even while hover recognizer is live
+    const txtEl = document.createElement('div');
+    txtEl.textContent = 'selectable text';
+    document.body.appendChild(txtEl);
+    let dragStarted = false;
+    const hoverRec = {
+      id: 'sel-hover' as never,
+      kind: 'move',
+      policy: { requireHoverFrames: true },
+      reset() {},
+      onCancel() {},
+      onFrame(f: InputFrame) {
+        return f.kind === 'direct' && f.phase === 'hover' ? { state: 'began' as const, payload: {} } : { state: 'unchanged' as const };
+      },
+    };
+    const hSel = attachSurface(txtEl, {
+      plugins: [selectionArbiterPlugin()],
+      gestures: [simultaneous(hoverRec, pan({ axis: 'x', slopPx: 10, onStart: () => { dragStarted = true; } }))],
+    });
+    const origGetSel = document.getSelection;
+    const removeAllRanges = vi.fn();
+    try {
+      const hv = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 2, clientY: 2, bubbles: true });
+      Object.defineProperty(hv, 'timeStamp', { value: 300_000 });
+      txtEl.dispatchEvent(hv);
+      expect(hSel.session.isActive).toBe(true);
+      // Start a mouse drag on blank space, then native selection expands during slop window -> selectionchange MUST yield
+      txtEl.dispatchEvent(pe('pointerdown', 0, 0, 300_010));
+      document.getSelection = (() => ({
+        isCollapsed: false,
+        anchorNode: txtEl.firstChild,
+        focusNode: txtEl.firstChild,
+        rangeCount: 0,
+        removeAllRanges,
+      })) as unknown as typeof document.getSelection;
+      document.dispatchEvent(new Event('selectionchange'));
+      // Moving past slop must NOT start pan or wipe user selection
+      document.dispatchEvent(pe('pointermove', 40, 0, 300_026));
+      expect(dragStarted).toBe(false);
+      expect(removeAllRanges).not.toHaveBeenCalled();
+    } finally {
+      document.getSelection = origGetSel;
+      hSel.dispose();
+      txtEl.remove();
+    }
+  });
 });

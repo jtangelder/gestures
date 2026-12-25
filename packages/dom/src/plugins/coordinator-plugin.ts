@@ -1,8 +1,8 @@
 import type { ContactEpoch, DirectContactFrame } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { getDocumentCoordinator } from '../coordinator.js';
-import { tagPlugin } from '../plugin-util.js';
-import { docNow, getElementState, isNonDirectPayload } from '../sensor-state.js';
+import { tagPlugin, trackDirectActivity } from '../plugin-util.js';
+import { docNow, getElementState } from '../sensor-state.js';
 
 /**
  * Pluggable per-Document transferable ownership coordinator (zero stopPropagation()):
@@ -12,14 +12,12 @@ export function coordinatorPlugin(): AttachPlugin {
   return tagPlugin('coordinator', (ctx) => {
     const coordinator = getDocumentCoordinator(ctx.target.ownerDocument);
     const elState = getElementState(ctx.target);
+    const direct = trackDirectActivity(ctx);
     const activeEpochs = new Set<ContactEpoch>();
-    const activeDirectRecognizers = new Set<string>();
-    const nonDirectRecognizers = new Set<string>();
     let primaryEpoch: ContactEpoch | null = null;
     let lastDirectFrame: DirectContactFrame | null = null;
     let reanchorEpoch: ContactEpoch | null = null;
     let suppressDiscreteEpoch: ContactEpoch | null = null;
-    let nonDirectDispatch = false;
 
     ctx.session.updateOptions({
       onYieldBoundary: (dx, dy, timeStamp, isTrusted) =>
@@ -34,9 +32,7 @@ export function coordinatorPlugin(): AttachPlugin {
       onPreempt: () => ctx.session.cancelAll('escalated'),
       onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
         const ts = timeStamp ?? docNow(ctx.target.ownerDocument);
-        const prevNonDirect = nonDirectDispatch;
-        nonDirectDispatch = true;
-        try {
+        direct.runNonDirect(() => {
           ctx.session.dispatch({
             kind: 'semantic',
             action: 'nudge',
@@ -45,9 +41,7 @@ export function coordinatorPlugin(): AttachPlugin {
             timeStamp: ts,
             isTrusted: isTrusted ?? true,
           });
-        } finally {
-          nonDirectDispatch = prevNonDirect;
-        }
+        });
         // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames flow seamlessly
         // without double-counting the yielding frame (including same-ms down+move) or firing a stray discrete tap.
         if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
@@ -70,8 +64,6 @@ export function coordinatorPlugin(): AttachPlugin {
       () => {
         for (const e of activeEpochs) coordinator.leaveEpoch(e, surfaceId);
         activeEpochs.clear();
-        activeDirectRecognizers.clear();
-        nonDirectRecognizers.clear();
         unsubCoordinator();
       },
       { once: true },
@@ -99,9 +91,9 @@ export function coordinatorPlugin(): AttachPlugin {
         if (activeEpochs.has(c.epoch)) continue;
         activeEpochs.add(c.epoch);
         coordinator.observe(c.epoch, surfaceId);
-        if (activeDirectRecognizers.size === 0) continue;
+        if (!direct.hasActiveDirect()) continue;
         const outcome = coordinator.claim(c.epoch, surfaceId, {
-          minContacts: Math.max(1, ctx.session.policy.minContacts ?? 1),
+          minContacts: direct.activeMinContacts(),
         });
         if (outcome === 'denied' || outcome === 'waiting-barrier') {
           ctx.session.cancelAll('arbitration-denied');
@@ -124,14 +116,7 @@ export function coordinatorPlugin(): AttachPlugin {
           outbound = { ...frame, phase: 'down', changed: frame.active, coalesced: frame.active };
         }
       }
-      const prevNonDirect = nonDirectDispatch;
-      nonDirectDispatch = !isDirectContact;
-      let committed: boolean;
-      try {
-        committed = nextDispatch(outbound);
-      } finally {
-        nonDirectDispatch = prevNonDirect;
-      }
+      const committed = nextDispatch(outbound);
       if (isDirectContact && (frame.phase === 'up' || frame.phase === 'cancel')) {
         pruneStaleEpochs(frame.active);
         primaryEpoch = frame.active[0]?.epoch ?? null;
@@ -146,16 +131,11 @@ export function coordinatorPlugin(): AttachPlugin {
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
-      const recId = snapshot.recognizerId as string;
-      const isNonDirect = nonDirectDispatch || isNonDirectPayload(snapshot.payload) || nonDirectRecognizers.has(recId);
-      if (isNonDirect) {
-        if (snapshot.state === 'began' || snapshot.state === 'changed') nonDirectRecognizers.add(recId);
-        else nonDirectRecognizers.delete(recId);
-      } else {
+      if (direct.isDirectEmit(snapshot)) {
         if (suppressDiscreteEpoch !== null && primaryEpoch === suppressDiscreteEpoch) {
           if (snapshot.state === 'began') {
             suppressDiscreteEpoch = null;
-          } else if (snapshot.state === 'ended' && activeDirectRecognizers.size === 0) {
+          } else if (snapshot.state === 'ended' && !direct.hasActiveDirect()) {
             elState.emitDenied = true;
             ctx.session.cancelAll('arbitration-denied');
             return;
@@ -177,8 +157,6 @@ export function coordinatorPlugin(): AttachPlugin {
             if (outcome === 'claimed') claimedEpochs.push(epoch);
           }
         }
-        if (snapshot.state === 'began' || snapshot.state === 'changed') activeDirectRecognizers.add(recId);
-        else activeDirectRecognizers.delete(recId);
       }
       if (!ctx.signal.aborted) nextEmit(snapshot);
     };

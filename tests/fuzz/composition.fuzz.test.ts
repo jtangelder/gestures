@@ -1443,7 +1443,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
               const receiver = yieldedLog.at(-1)?.surf;
               expect(receiver).toBeDefined();
               expect(receiver as number).toBeLessThan(s);
-              modelOwner.set(act.epoch, { surf: receiver as number, minC: modelOwner.get(act.epoch)?.minC ?? 1 });
+              modelOwner.set(act.epoch, { surf: receiver as number, minC: Math.min(modelOwner.get(act.epoch)?.minC ?? 1, 1) });
             }
           } else if (act.kind === 'leave') {
             coord.leaveEpoch(ep, sid);

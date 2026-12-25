@@ -2085,6 +2085,92 @@ describe('Algebra & GestureSession', () => {
     expect(policyEvents[0]?.deferTouch).toBeUndefined();
     s5.dispose();
   });
+
+  it('revives competing peers after stale ended stroke, intercepts wheel Tick 1 after ended tap, and clears untrusted taint on idle slots while simultaneous hover is live', () => {
+    const hoverLive = makeStubRecognizer('r5-hover', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'hover' ? { state: 'began', payload: 'h' } : { state: 'unchanged' }),
+    });
+
+    // 1. Core C1: simultaneous(hover, race(pan, tap)) must revive pan (slot 1) even though tap (slot 2) ended on Stroke 1
+    const log1: string[] = [];
+    const pan1 = makeStubRecognizer('r5-pan', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'drag' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'failed' };
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+    });
+    const tap1 = makeStubRecognizer('r5-tap', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'tap' };
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+    });
+    const s1 = new GestureSession({
+      gestures: simultaneous(hoverLive, race(pan1, tap1)),
+      onEmit: (ev) => log1.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    s1.dispatch({ ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const });
+    const c1 = makeDownFrame(10, 5, 5, 2);
+    s1.dispatch(c1);
+    s1.dispatch({ ...c1, phase: 'up', timeStamp: 20, active: [], changed: c1.active });
+    expect(log1).toContain('r5-tap:ended');
+    // Stroke 2 drag: pan1 must revive and win despite tap1 having been 'ended'
+    const c2 = makeDownFrame(30, 5, 5, 3);
+    s1.dispatch(c2);
+    s1.dispatch({ ...c2, phase: 'move', timeStamp: 40 });
+    expect(log1).toContain('r5-pan:began');
+    s1.dispose();
+
+    // 2. Core R1: shouldInterceptWheel returns 'intercept' on Tick 1 after tap ended while simultaneous hover is live
+    const wheel1 = makeStubRecognizer('r5-wheel', {
+      shouldInterceptWheel: () => 'intercept',
+      onFrame: (f) => (f.kind === 'indirect' && f.modality === 'scroll' ? { state: 'began', payload: 'w' } : { state: 'failed' }),
+    });
+    const s2 = new GestureSession({ gestures: simultaneous(hoverLive, race(wheel1, tap1)) });
+    s2.dispatch({ ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const });
+    const tDown = makeDownFrame(10, 5, 5, 2);
+    s2.dispatch(tDown);
+    s2.dispatch({ ...tDown, phase: 'up', timeStamp: 20, active: [], changed: tDown.active });
+    expect(
+      s2.shouldInterceptWheel({
+        kind: 'indirect',
+        modality: 'scroll',
+        phase: 'start',
+        deltaX: 0,
+        deltaY: 12,
+        x: 5,
+        y: 5,
+        isMomentum: false,
+        isDiscrete: false,
+        modifiers: 0,
+        timeStamp: 30,
+        isTrusted: true,
+      }),
+    ).toBe('intercept');
+    s2.dispose();
+
+    // 3. Core R2: untrusted one-shot semantic nudge does NOT permanently taint idle slot while simultaneous hover is live
+    const trustedFlags: boolean[] = [];
+    const nudger = makeStubRecognizer('r5-nudger', {
+      onFrame: (f) => {
+        if (f.kind === 'semantic' && f.action === 'nudge') return { state: 'changed', payload: 'n' };
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'd' };
+        return f.kind === 'direct' && f.phase === 'down' ? { state: 'possible' } : { state: 'unchanged' };
+      },
+    });
+    const s3 = new GestureSession({
+      gestures: simultaneous(hoverLive, nudger),
+      onEmit: (ev) => {
+        if (ev.recognizerId === ('r5-nudger' as unknown)) trustedFlags.push(ev.isTrusted);
+      },
+    });
+    s3.dispatch({ ...makeDownFrame(0, 5, 5, 1), phase: 'hover' as const });
+    s3.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 10, isTrusted: false });
+    s3.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 20, isTrusted: true });
+    expect(trustedFlags).toEqual([false, true]);
+    s3.dispose();
+  });
 });
 
 
