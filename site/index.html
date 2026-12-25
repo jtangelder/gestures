@@ -14,151 +14,151 @@
   <body>
     <a href="#main-content" class="skip-link">Skip to main content</a>
 
-    <div class="splash">
-      <header class="site-header">
-        <div class="wide header-inner">
-          <a href="./" class="brand" aria-label="@gestures home">@gestures</a>
-          <nav aria-label="Primary" class="header-nav">
-            <a href="./api/index.html">API</a>
-            <a href="./playground.html">Playground</a>
-            <a
-              href="https://github.com/jtangelder/gestures"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              GitHub <span aria-hidden="true">↗</span>
-            </a>
-          </nav>
-        </div>
-      </header>
-
-      <section class="intro">
-        <div class="col intro-inner">
-          <h1>Gestures for every input.</h1>
-          <p class="lead">
-            Touch, trackpads, mice, pens, and keyboard without broken Safari pinch, hijacked mobile
-            scrolling, or stolen button clicks, in one 4.8&nbsp;KB zero-dependency TypeScript engine.
-          </p>
-
-          <div class="intro-actions">
-            <button
-              type="button"
-              id="heroCopyInstallBtn"
-              class="install-btn"
-              data-copy="pnpm add @gestures/dom @gestures/recognizers"
-              aria-label="Copy install command: pnpm add @gestures/dom @gestures/recognizers"
-            >
-              <span class="install-prompt" aria-hidden="true">$</span>
-              <code>pnpm add @gestures/dom @gestures/recognizers</code>
-              <span class="install-tag" id="heroCopyInstallTag">Copy</span>
-            </button>
-            <a href="./playground.html" class="splash-link">
-              Open Playground <span aria-hidden="true">→</span>
-            </a>
-          </div>
-        </div>
-      </section>
-
-      <section class="showcase-section" aria-label="Interactive gesture demo">
-        <div class="wide">
-          <div class="showcase">
-            <div class="showcase-bar">
-              <div class="mode-tabs" role="group" aria-label="Demo mode">
-                <button type="button" id="modeCanvasBtn" class="mode-tab" aria-pressed="true">
-                  Canvas
-                </button>
-                <button type="button" id="modeSequenceBtn" class="mode-tab" aria-pressed="false">
-                  Hold → Drag
-                </button>
-                <button type="button" id="modeFlingBtn" class="mode-tab" aria-pressed="false">
-                  Fling
-                </button>
-              </div>
-              <button type="button" id="heroResetBtn" class="reset-btn">Reset</button>
-            </div>
-
-            <div id="heroHud" class="stage-status" data-state="idle">
-              <span class="status-dot" aria-hidden="true"></span>
-              <span id="heroGestureLabel" class="status-text">
-                Drag, flick, pinch, rotate, double-tap, or scroll
-              </span>
-              <span id="heroStateBadge" class="status-state">idle</span>
-            </div>
-            <div id="heroAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
-            <div id="heroAnnouncerB" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
-
-            <!-- Mode 1 & 2: Canvas & Hold -> Drag stage -->
-            <div
-              id="heroStage"
-              class="stage"
-              role="region"
-              aria-roledescription="interactive gesture canvas"
-              tabindex="0"
-              aria-label="Interactive gesture canvas. Drag, swipe, pinch, rotate, hold, double-tap, scroll on a trackpad, or use arrow, plus, minus, and bracket keys."
-            >
-              <svg id="heroOverlay" class="stage-overlay" aria-hidden="true"></svg>
-              <div id="heroCard" class="stage-card">
-                <strong id="heroCardTitle">Try a gesture</strong>
-                <span id="heroCardMeta" class="card-meta">(0, 0) · 1.00× · 0°</span>
-                <small id="heroCardHint">Touch, trackpad, mouse, or pen</small>
-              </div>
-            </div>
-
-            <!-- Mode 3: Spring fling track -->
-            <div id="flingPane" class="fling-pane" hidden>
-              <div
-                id="flingTrack"
-                class="fling-track"
-                role="region"
-                tabindex="0"
-                aria-label="Interactive horizontal spring track. Drag or flick the puck past the soft walls, use arrow keys, or use the fling buttons below."
-              >
-                <div class="fling-wall fling-wall-left" aria-hidden="true"><span>Min</span></div>
-                <div class="fling-wall fling-wall-right" aria-hidden="true"><span>Max</span></div>
-                <div class="fling-rail" aria-hidden="true"></div>
-                <div id="flingMarker" class="fling-marker" aria-hidden="true"></div>
-                <div id="flingPuck" class="fling-puck" data-overscroll="false" aria-hidden="true">
-                  <span>⇄</span>
-                </div>
-              </div>
-              <div class="fling-actions" role="toolbar" aria-label="Fling impulses">
-                <button type="button" class="small-btn" data-fling-action="left">← Fling left</button>
-                <button type="button" class="small-btn" data-fling-action="right">Fling right →</button>
-                <span id="flingReadout" class="fling-readout">0 px · 0 px/s</span>
-              </div>
-            </div>
-
-            <div class="showcase-foot">
-              <span id="heroModeDesc" class="mode-desc">
-                <code>simultaneous(pan, swipe, pinch, rotate)</code> + <code>exclusive(dblTap, tap)</code> +
-                <code>quickScale</code>
-              </span>
-
-              <details id="stageControlsDisclosure" class="controls-disclosure">
-                <summary>Controls</summary>
-                <div class="controls-drawer">
-                  <div class="a11y-controls" role="toolbar" aria-label="Single-pointer transform controls">
-                    <button type="button" class="small-btn" data-hero-action="pan-left" aria-label="Pan left">←</button>
-                    <button type="button" class="small-btn" data-hero-action="pan-right" aria-label="Pan right">→</button>
-                    <button type="button" class="small-btn" data-hero-action="pan-up" aria-label="Pan up">↑</button>
-                    <button type="button" class="small-btn" data-hero-action="pan-down" aria-label="Pan down">↓</button>
-                    <button type="button" class="small-btn" data-hero-action="zoom-out" aria-label="Zoom out">−</button>
-                    <button type="button" class="small-btn" data-hero-action="zoom-in" aria-label="Zoom in">+</button>
-                    <button type="button" class="small-btn" data-hero-action="rot-ccw" aria-label="Rotate counter-clockwise">↺</button>
-                    <button type="button" class="small-btn" data-hero-action="rot-cw" aria-label="Rotate clockwise">↻</button>
-                  </div>
-                  <span class="kbd-hint">
-                    <kbd>←↑↓→</kbd> pan · <kbd>+</kbd><kbd>-</kbd> zoom · <kbd>[</kbd><kbd>]</kbd> rotate
-                  </span>
-                </div>
-              </details>
-            </div>
-          </div>
-        </div>
-      </section>
-    </div>
+    <header class="site-header splash">
+      <div class="wide header-inner">
+        <a href="./" class="brand" aria-label="@gestures home">@gestures</a>
+        <nav aria-label="Primary" class="header-nav">
+          <a href="./api/index.html">API</a>
+          <a href="./playground.html">Playground</a>
+          <a
+            href="https://github.com/jtangelder/gestures"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            GitHub <span aria-hidden="true">↗</span>
+          </a>
+        </nav>
+      </div>
+    </header>
 
     <main id="main-content" tabindex="-1">
+      <div class="splash">
+        <section class="intro">
+          <div class="col intro-inner">
+            <h1>Gestures for every input.</h1>
+            <p class="lead">
+              Touch, trackpads, mice, pens, and keyboard without broken Safari pinch, hijacked mobile
+              scrolling, or stolen button clicks, in one 4.8&nbsp;KB zero-dependency TypeScript engine.
+            </p>
+
+            <div class="intro-actions">
+              <button
+                type="button"
+                id="heroCopyInstallBtn"
+                class="install-btn"
+                data-copy="pnpm add @gestures/dom @gestures/recognizers"
+                aria-label="Copy install command: pnpm add @gestures/dom @gestures/recognizers"
+              >
+                <span class="install-prompt" aria-hidden="true">$</span>
+                <code>pnpm add @gestures/dom @gestures/recognizers</code>
+                <span class="install-tag" id="heroCopyInstallTag">Copy</span>
+              </button>
+              <a href="./playground.html" class="splash-link">
+                Open Playground <span aria-hidden="true">→</span>
+              </a>
+            </div>
+          </div>
+        </section>
+
+        <section class="showcase-section" aria-label="Interactive gesture demo">
+          <div class="wide">
+            <div class="showcase">
+              <div class="showcase-bar">
+                <div class="mode-tabs" role="group" aria-label="Demo mode">
+                  <button type="button" id="modeCanvasBtn" class="mode-tab" aria-pressed="true">
+                    Canvas
+                  </button>
+                  <button type="button" id="modeSequenceBtn" class="mode-tab" aria-pressed="false">
+                    Hold → Drag
+                  </button>
+                  <button type="button" id="modeFlingBtn" class="mode-tab" aria-pressed="false">
+                    Fling
+                  </button>
+                </div>
+                <button type="button" id="heroResetBtn" class="reset-btn">Reset</button>
+              </div>
+
+              <div id="heroHud" class="stage-status" data-state="idle">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span id="heroGestureLabel" class="status-text">
+                  Drag, flick, pinch, rotate, double-tap, or scroll
+                </span>
+                <span id="heroStateBadge" class="status-state">idle</span>
+              </div>
+              <div id="heroAnnouncer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+              <div id="heroAnnouncerB" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+
+              <!-- Mode 1 & 2: Canvas & Hold -> Drag stage -->
+              <div
+                id="heroStage"
+                class="stage"
+                role="region"
+                aria-roledescription="interactive gesture canvas"
+                tabindex="0"
+                aria-label="Interactive gesture canvas. Drag, swipe, pinch, rotate, hold, double-tap, scroll on a trackpad, or use arrow, plus, minus, and bracket keys."
+              >
+                <svg id="heroOverlay" class="stage-overlay" aria-hidden="true"></svg>
+                <div id="heroCard" class="stage-card">
+                  <strong id="heroCardTitle">Try a gesture</strong>
+                  <span id="heroCardMeta" class="card-meta">(0, 0) · 1.00× · 0°</span>
+                  <small id="heroCardHint">Touch, trackpad, mouse, or pen</small>
+                </div>
+              </div>
+
+              <!-- Mode 3: Spring fling track -->
+              <div id="flingPane" class="fling-pane" hidden>
+                <div
+                  id="flingTrack"
+                  class="fling-track"
+                  role="region"
+                  tabindex="0"
+                  aria-label="Interactive horizontal spring track. Drag or flick the puck past the soft walls, use arrow keys, or use the fling buttons below."
+                >
+                  <div class="fling-wall fling-wall-left" aria-hidden="true"><span>Min</span></div>
+                  <div class="fling-wall fling-wall-right" aria-hidden="true"><span>Max</span></div>
+                  <div class="fling-rail" aria-hidden="true"></div>
+                  <div id="flingMarker" class="fling-marker" aria-hidden="true"></div>
+                  <div id="flingPuck" class="fling-puck" data-overscroll="false" aria-hidden="true">
+                    <span>⇄</span>
+                  </div>
+                </div>
+                <div class="fling-actions" role="group" aria-label="Fling impulses">
+                  <button type="button" class="small-btn" data-fling-action="left">← Fling left</button>
+                  <button type="button" class="small-btn" data-fling-action="right">Fling right →</button>
+                  <span id="flingReadout" class="fling-readout">0 px · 0 px/s</span>
+                </div>
+              </div>
+
+              <div class="showcase-foot">
+                <span id="heroModeDesc" class="mode-desc">
+                  <code>simultaneous(pan, swipe, pinch, rotate)</code> + <code>exclusive(dblTap, tap)</code> +
+                  <code>quickScale</code>
+                </span>
+
+                <details id="stageControlsDisclosure" class="controls-disclosure">
+                  <summary>Controls</summary>
+                  <div class="controls-drawer">
+                    <div class="a11y-controls" role="group" aria-label="Single-pointer transform controls">
+                      <button type="button" class="small-btn" data-hero-action="pan-left" aria-label="Pan left">←</button>
+                      <button type="button" class="small-btn" data-hero-action="pan-right" aria-label="Pan right">→</button>
+                      <button type="button" class="small-btn" data-hero-action="pan-up" aria-label="Pan up">↑</button>
+                      <button type="button" class="small-btn" data-hero-action="pan-down" aria-label="Pan down">↓</button>
+                      <button type="button" class="small-btn" data-hero-action="zoom-out" aria-label="Zoom out">−</button>
+                      <button type="button" class="small-btn" data-hero-action="zoom-in" aria-label="Zoom in">+</button>
+                      <button type="button" class="small-btn" data-hero-action="rot-ccw" aria-label="Rotate counter-clockwise">↺</button>
+                      <button type="button" class="small-btn" data-hero-action="rot-cw" aria-label="Rotate clockwise">↻</button>
+                    </div>
+                    <span class="kbd-hint">
+                      <kbd>←↑↓→</kbd> pan · <kbd>+</kbd><kbd>-</kbd> zoom · <kbd>[</kbd><kbd>]</kbd> rotate
+                    </span>
+                  </div>
+                </details>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
       <section id="demos" class="chapter">
         <div class="col">
           <h2>Demos</h2>

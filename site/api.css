@@ -32,19 +32,28 @@ pre,
 }
 
 .tsd-page-toolbar {
-  background: #e63b34;
+  background: #d42f28;
   border-bottom: 0;
   color: #ffffff;
 }
 
-.tsd-page-toolbar a,
 .tsd-page-toolbar .title,
-.tsd-toolbar-contents a {
+.tsd-page-toolbar > .tsd-toolbar-contents > a,
+.tsd-page-toolbar #tsd-toolbar-links a {
   color: #ffffff;
 }
 
-.tsd-page-toolbar a:hover {
+.tsd-page-toolbar > .tsd-toolbar-contents > a:hover,
+.tsd-page-toolbar #tsd-toolbar-links a:hover {
+  color: #ffffff;
   text-decoration: underline;
+}
+
+.tsd-page-toolbar > .tsd-toolbar-contents > a:focus-visible,
+.tsd-page-toolbar #tsd-toolbar-links a:focus-visible,
+.tsd-page-toolbar .tsd-widget:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
 }
 
 .tsd-page-toolbar .tsd-widget,
@@ -59,19 +68,30 @@ pre,
   stroke: #ffffff;
 }
 
+/* TypeDoc mounts <dialog id="tsd-search"> inside .tsd-page-toolbar; restore theme text colors so results stay legible */
+#tsd-search {
+  background: var(--color-background);
+  color: var(--color-text);
+}
+
+#tsd-search-input {
+  color: var(--color-text);
+}
+
+#tsd-search-results a,
+#tsd-search-results > li > a {
+  color: var(--color-text);
+}
+
+#tsd-search-results > li:is(:hover, [aria-selected='true']) > a,
+#tsd-search-results a:hover {
+  color: var(--color-contrast-text, var(--color-text));
+  text-decoration: none;
+}
+
 .tsd-toolbar-contents .title {
   font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
   font-weight: 700;
-}
-
-.tsd-page-toolbar .tsd-toolbar-links a {
-  color: rgba(255, 255, 255, 0.94);
-  font-weight: 500;
-}
-
-.tsd-page-toolbar .tsd-toolbar-links a:hover,
-#tsd-toolbar-links a:hover {
-  color: #ffffff;
 }
 
 .tsd-page-toolbar #tsd-toolbar-links {
@@ -83,7 +103,6 @@ pre,
 }
 
 .tsd-page-toolbar #tsd-toolbar-links a {
-  color: rgba(255, 255, 255, 0.94);
   font-size: 0.9rem;
   font-weight: 500;
   white-space: nowrap;
@@ -96,7 +115,6 @@ pre,
 
   .tsd-page-toolbar #tsd-toolbar-links a:first-child::before {
     content: '← ';
-    opacity: 0.85;
   }
 }
 

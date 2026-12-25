@@ -326,6 +326,7 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     activeBtn?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   };
 
+  const copyTimers = new Set<ReturnType<typeof setTimeout>>();
   QUICK_START_EXAMPLES.forEach((example, idx) => {
     const tabId = `qs-tab-${example.id}`;
     const panelId = `qs-panel-${example.id}`;
@@ -380,27 +381,31 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     copyBtn.textContent = 'Copy';
     copyBtn.setAttribute('aria-label', `Copy ${example.label} example`);
     let resetCopyTimer: ReturnType<typeof setTimeout> | null = null;
+    const setCopyFeedback = (label: string, announcement: string) => {
+      copyBtn.textContent = label;
+      statusLive.textContent = announcement;
+      if (resetCopyTimer) {
+        clearTimeout(resetCopyTimer);
+        copyTimers.delete(resetCopyTimer);
+      }
+      resetCopyTimer = setTimeout(() => {
+        copyTimers.delete(resetCopyTimer as ReturnType<typeof setTimeout>);
+        resetCopyTimer = null;
+        copyBtn.textContent = 'Copy';
+      }, 1500);
+      copyTimers.add(resetCopyTimer);
+    };
     copyBtn.addEventListener('click', () => {
       const text = example.code;
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         void navigator.clipboard
           .writeText(text)
-          .then(() => {
-            copyBtn.textContent = 'Copied';
-            statusLive.textContent = `Copied ${example.label} code example`;
-            if (resetCopyTimer) clearTimeout(resetCopyTimer);
-            resetCopyTimer = setTimeout(() => {
-              copyBtn.textContent = 'Copy';
-            }, 1500);
-          })
-          .catch(() => {
-            copyBtn.textContent = 'Copy failed';
-            statusLive.textContent = 'Clipboard permission denied';
-            if (resetCopyTimer) clearTimeout(resetCopyTimer);
-            resetCopyTimer = setTimeout(() => {
-              copyBtn.textContent = 'Copy';
-            }, 1500);
-          });
+          .then(
+            () => setCopyFeedback('Copied', `Copied ${example.label} code example`),
+            () => setCopyFeedback('Copy failed', 'Clipboard permission denied'),
+          );
+      } else {
+        setCopyFeedback('Unavailable', 'Clipboard unavailable');
       }
     });
 
@@ -444,5 +449,9 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     ],
   });
 
-  return () => swipeHandle.dispose();
+  return () => {
+    for (const timer of copyTimers) clearTimeout(timer);
+    copyTimers.clear();
+    swipeHandle.dispose();
+  };
 }

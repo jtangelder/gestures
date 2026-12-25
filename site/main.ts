@@ -263,6 +263,7 @@ function mountShowcase(): () => void {
   };
 
   const applyPoseDelta = (patch: Partial<CardPose>) => {
+    cancelSpring();
     pose = {
       x: pose.x + (patch.x ?? 0),
       y: pose.y + (patch.y ?? 0),
@@ -348,11 +349,7 @@ function mountShowcase(): () => void {
                 setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
               },
               onEnd: (e) => endSequence(`Hold → Pan (${Math.round(e.speed)} px/s)`, 'ended', 'recognized', e.vx * 0.15, e.vy * 0.15),
-              onCancel: () => {
-                clearHoldStyles();
-                resetCardTitle('sequence');
-                springToRest();
-              },
+              onCancel: () => endSequence('Pan cancelled', 'cancelled', 'idle'),
             }),
             swipe({
               mode: 'fling',
@@ -495,6 +492,8 @@ function mountShowcase(): () => void {
     cancelSpring();
     clearHoldStyles();
     if (idleResetTimer) clearTimeout(idleResetTimer);
+    activeContacts = [];
+    renderPointerOverlay(overlaySvg, stageWidth, stageHeight, []);
     stageHandle?.dispose();
     stageHandle = null;
     flingHandle?.dispose();
@@ -668,22 +667,29 @@ function mountHeroInstallCopy(): void {
   const btn = byId<HTMLButtonElement>('heroCopyInstallBtn');
   const tag = byId('heroCopyInstallTag');
   if (!btn || !tag) return;
+  const announcePolite = createPoliteAnnouncer([byId('heroAnnouncer'), byId('heroAnnouncerB')]);
   let timer: ReturnType<typeof setTimeout> | null = null;
   btn.addEventListener('click', () => {
     const cmd = btn.dataset['copy'] ?? 'pnpm add @gestures/dom @gestures/recognizers';
-    const done = () => {
-      tag.textContent = 'Copied';
-      btn.dataset['copied'] = 'true';
+    const setStatusLabel = (label: string, copied: boolean, announcement: string) => {
+      tag.textContent = label;
+      if (copied) btn.dataset['copied'] = 'true';
+      else delete btn.dataset['copied'];
+      announcePolite(announcement);
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
+        timer = null;
         tag.textContent = 'Copy';
         delete btn.dataset['copied'];
       }, 1600);
     };
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(cmd).then(done, done);
+      void navigator.clipboard.writeText(cmd).then(
+        () => setStatusLabel('Copied', true, 'Copied install command'),
+        () => setStatusLabel('Copy failed', false, 'Failed to copy install command'),
+      );
     } else {
-      done();
+      setStatusLabel('Unavailable', false, 'Clipboard unavailable');
     }
   });
 }

@@ -149,12 +149,15 @@ function boot(): void {
   let childClicks = 0;
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
   let logRenderRaf: number | null = null;
+  let payloadRenderRaf: number | null = null;
+  const copyTimers = new Set<ReturnType<typeof setTimeout>>();
 
   const startEpochMs = performance.now();
   let logSeq = 0;
   const logs: LogItem[] = [];
   const recordedFrames: InputFrame[] = [];
   let lastPayloadJson = '';
+  let lastPayloadMeta = 'No events yet';
   const seenAnomalies = new Set<string>();
 
   // Baseline transform for non-cumulative gestures
@@ -165,6 +168,17 @@ function boot(): void {
 
   // Progressive ariaNotify with dual-slot polite live regions so repeated announcements always fire
   const announcePolite = createPoliteAnnouncer([stageAnnouncer, stageAnnouncerB]);
+
+  const flushPayload = () => {
+    payloadRenderRaf = null;
+    payloadCode.textContent = lastPayloadJson;
+    payloadMeta.textContent = lastPayloadMeta;
+  };
+
+  const schedulePayloadRender = () => {
+    if (payloadRenderRaf !== null) return;
+    payloadRenderRaf = requestAnimationFrame(flushPayload);
+  };
 
   const renderLogs = () => {
     logRenderRaf = null;
@@ -239,8 +253,8 @@ function boot(): void {
       (_k, v: unknown) => (typeof v === 'number' ? round(v, 3) : v),
       2,
     );
-    payloadCode.textContent = lastPayloadJson;
-    payloadMeta.textContent = `${name} (${state}) @ +${Math.round(performance.now() - startEpochMs)}ms`;
+    lastPayloadMeta = `${name} (${state}) @ +${Math.round(performance.now() - startEpochMs)}ms`;
+    schedulePayloadRender();
   };
 
   const settleIfNotPersisting = (vx = 0, vy = 0) => {
@@ -297,7 +311,6 @@ function boot(): void {
 
   const buildGestures = (cfg: PlaygroundConfig): GestureNode[] => {
     const nodes: GestureNode[] = [];
-    const wrapPalm = <T>(rec: Recognizer<T>): Recognizer<T> => (cfg.enablePalmGuard ? withPalmGuard(rec) : rec);
 
     // 1. Tap family
     const makeTapCb = (label: string, toggleZoom = false) => (p: TapPayload) => {
@@ -314,16 +327,14 @@ function boot(): void {
     };
 
     const dbl = cfg.enableDoubleTap
-      ? wrapPalm(tap({ id: 'double-tap', taps: 2, onRecognize: makeTapCb('Double Tap', true) }))
+      ? tap({ id: 'double-tap', taps: 2, onRecognize: makeTapCb('Double Tap', true) })
       : null;
     const sgl = cfg.enableSingleTap
-      ? wrapPalm(
-          tap({
-            id: 'single-tap',
-            taps: 1,
-            onRecognize: makeTapCb(dbl && cfg.exclusiveDoubleTap ? 'Single Tap (Confirmed)' : 'Single Tap'),
-          }),
-        )
+      ? tap({
+          id: 'single-tap',
+          taps: 1,
+          onRecognize: makeTapCb(dbl && cfg.exclusiveDoubleTap ? 'Single Tap (Confirmed)' : 'Single Tap'),
+        })
       : null;
 
     if (dbl && sgl) {
@@ -334,51 +345,49 @@ function boot(): void {
     }
 
     if (cfg.enableTwoFingerTap) {
-      nodes.push(wrapPalm(tap({ id: 'two-finger-tap', taps: 1, pointers: 2, onRecognize: makeTapCb('2-Finger Tap') })));
+      nodes.push(tap({ id: 'two-finger-tap', taps: 1, pointers: 2, onRecognize: makeTapCb('2-Finger Tap') }));
     }
 
     // 2. Pan helper
     const createPanRecognizer = (id: string) =>
-      wrapPalm(
-        pan({
-          id,
-          axis: cfg.panAxis,
-          pointers: cfg.panPointers,
-          preservePinchZoom: cfg.preservePinchZoom,
-          ...(cfg.panAxis === 'lock' ? { breakoutDistancePx: cfg.panBreakoutPx } : {}),
-          onStart: (p: PanPayload) => {
-            originTx = stageCtrl.current.tx;
-            originTy = stageCtrl.current.ty;
-            pushLog('lifecycle', 'Pan:start', `axis=${p.lockedAxis ?? cfg.panAxis} modality=${p.modality}`);
-          },
-          onChange: (p: PanPayload) => {
-            if (p.modality === 'wheel' || p.modality === 'semantic' || p.modality === 'delta') {
-              stageCtrl.apply({ tx: stageCtrl.current.tx + p.deltaX, ty: stageCtrl.current.ty + p.deltaY });
-            } else {
-              stageCtrl.apply({ tx: originTx + p.totalX, ty: originTy + p.totalY });
-            }
-            showDetected(`Pan (${p.lockedAxis ?? cfg.panAxis})`, 'changed', p.modality, p, {
-              delta: `dx=${round(p.totalX)} dy=${round(p.totalY)} px`,
-              velocity: `${Math.round(p.speed)} px/s`,
-              pointers: `${p.pointers} active`,
-            });
-            pushLog('move', 'Pan:change', `dx=${round(p.deltaX)} dy=${round(p.deltaY)} v=${Math.round(p.speed)}`);
-          },
-          onEnd: (p: PanPayload) => {
-            showDetected(`Pan (${p.lockedAxis ?? cfg.panAxis})`, 'ended', p.modality, p, {
-              delta: `dx=${round(p.totalX)} dy=${round(p.totalY)} px`,
-              velocity: `${Math.round(p.speed)} px/s`,
-            });
-            pushLog('lifecycle', 'Pan:end', `total=(${round(p.totalX)},${round(p.totalY)}) v=${Math.round(p.speed)}`);
-            settleIfNotPersisting(p.vx, p.vy);
-          },
-          onCancel: ({ reason }) => {
-            showDetected('Pan', 'cancelled', 'direct', { reason });
-            pushLog('lifecycle', 'Pan:cancel', `reason=${reason}`);
-            settleIfNotPersisting();
-          },
-        }),
-      );
+      pan({
+        id,
+        axis: cfg.panAxis,
+        pointers: cfg.panPointers,
+        preservePinchZoom: cfg.preservePinchZoom,
+        ...(cfg.panAxis === 'lock' ? { breakoutDistancePx: cfg.panBreakoutPx } : {}),
+        onStart: (p: PanPayload) => {
+          originTx = stageCtrl.current.tx;
+          originTy = stageCtrl.current.ty;
+          pushLog('lifecycle', 'Pan:start', `axis=${p.lockedAxis ?? cfg.panAxis} modality=${p.modality}`);
+        },
+        onChange: (p: PanPayload) => {
+          if (p.modality === 'wheel' || p.modality === 'semantic' || p.modality === 'delta') {
+            stageCtrl.apply({ tx: stageCtrl.current.tx + p.deltaX, ty: stageCtrl.current.ty + p.deltaY });
+          } else {
+            stageCtrl.apply({ tx: originTx + p.totalX, ty: originTy + p.totalY });
+          }
+          showDetected(`Pan (${p.lockedAxis ?? cfg.panAxis})`, 'changed', p.modality, p, {
+            delta: `dx=${round(p.totalX)} dy=${round(p.totalY)} px`,
+            velocity: `${Math.round(p.speed)} px/s`,
+            pointers: `${p.pointers} active`,
+          });
+          pushLog('move', 'Pan:change', `dx=${round(p.deltaX)} dy=${round(p.deltaY)} v=${Math.round(p.speed)}`);
+        },
+        onEnd: (p: PanPayload) => {
+          showDetected(`Pan (${p.lockedAxis ?? cfg.panAxis})`, 'ended', p.modality, p, {
+            delta: `dx=${round(p.totalX)} dy=${round(p.totalY)} px`,
+            velocity: `${Math.round(p.speed)} px/s`,
+          });
+          pushLog('lifecycle', 'Pan:end', `total=(${round(p.totalX)},${round(p.totalY)}) v=${Math.round(p.speed)}`);
+          settleIfNotPersisting(p.vx, p.vy);
+        },
+        onCancel: ({ reason }) => {
+          showDetected('Pan', 'cancelled', 'direct', { reason });
+          pushLog('lifecycle', 'Pan:cancel', `reason=${reason}`);
+          settleIfNotPersisting();
+        },
+      });
 
     const panRec = cfg.enablePan && !cfg.sequenceHoldToPan ? createPanRecognizer('pan') : null;
     const seqPanActive = cfg.enableHold && cfg.sequenceHoldToPan;
@@ -386,33 +395,31 @@ function boot(): void {
 
     // 3. Swipe recognizer — when composed alongside pan/transform, uses fling mode so fast release always flicks
     const swipeRec = cfg.enableSwipe
-      ? wrapPalm(
-          swipe({
-            id: 'swipe',
-            pointers: hasAnyPan && !cfg.enableTransform ? cfg.panPointers : 1,
-            directions:
-              cfg.panAxis === 'x'
-                ? (['left', 'right'] as const)
-                : cfg.panAxis === 'y'
-                  ? (['up', 'down'] as const)
-                  : (['left', 'right', 'up', 'down'] as const),
-            ...(hasAnyPan
-              ? {
-                  mode: 'fling' as const,
-                  maxAngleDeg: cfg.panAxis === 'x' || cfg.panAxis === 'y' ? 35 : 45,
-                }
-              : {}),
-            onRecognize: (p: SwipePayload) => {
-              flashStage();
-              showDetected(`Swipe (${p.direction})`, 'ended', 'direct', p, {
-                delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
-                velocity: `${Math.round(p.speed)} px/s`,
-              });
-              pushLog('lifecycle', `Swipe:${p.direction}`, `dist=(${round(p.deltaX)},${round(p.deltaY)}) v=${Math.round(p.speed)}`);
-              settleIfNotPersisting(p.vx * 0.6, p.vy * 0.6);
-            },
-          }),
-        )
+      ? swipe({
+          id: 'swipe',
+          pointers: hasAnyPan && !cfg.enableTransform ? cfg.panPointers : 1,
+          directions:
+            cfg.panAxis === 'x'
+              ? (['left', 'right'] as const)
+              : cfg.panAxis === 'y'
+                ? (['up', 'down'] as const)
+                : (['left', 'right', 'up', 'down'] as const),
+          ...(hasAnyPan
+            ? {
+                mode: 'fling' as const,
+                maxAngleDeg: cfg.panAxis === 'x' || cfg.panAxis === 'y' ? 35 : 45,
+              }
+            : {}),
+          onRecognize: (p: SwipePayload) => {
+            flashStage();
+            showDetected(`Swipe (${p.direction})`, 'ended', 'direct', p, {
+              delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
+              velocity: `${Math.round(p.speed)} px/s`,
+            });
+            pushLog('lifecycle', `Swipe:${p.direction}`, `dist=(${round(p.deltaX)},${round(p.deltaY)}) v=${Math.round(p.speed)}`);
+            settleIfNotPersisting(p.vx * 0.6, p.vy * 0.6);
+          },
+        })
       : null;
 
     let swipePlaced = false;
@@ -420,38 +427,36 @@ function boot(): void {
     // 4. Hold & optional sequence(hold, simultaneous(pan, swipe))
     if (cfg.enableHold) {
       let holdDevice = 'touch';
-      const holdRec = wrapPalm(
-        hold({
-          id: 'hold',
-          highlightDelayMs: cfg.holdHighlightMs,
-          delayMs: cfg.holdDelayMs,
-          onHighlight: (p: HoldPayload) => {
-            holdDevice = p.deviceKind;
-            showDetected('Hold (Highlight)', 'highlight', p.deviceKind, p, {
-              delta: `(${Math.round(p.x)}, ${Math.round(p.y)}) px`,
-            });
-            pushLog('lifecycle', 'Hold:highlight', `${Math.round(p.durationMs)}ms`);
-          },
-          onStart: (p: HoldPayload) => {
-            holdDevice = p.deviceKind;
-            flashStage();
-            showDetected('Hold (Held)', 'began', p.deviceKind, p, {
-              delta: `(${Math.round(p.x)}, ${Math.round(p.y)}) px`,
-            });
-            pushLog('lifecycle', 'Hold:start', `held ${Math.round(p.durationMs)}ms`);
-          },
-          onEnd: (p: HoldPayload) => {
-            showDetected('Hold', 'ended', p.deviceKind, p);
-            pushLog('lifecycle', 'Hold:end', `duration=${Math.round(p.durationMs)}ms`);
-          },
-          onCancel: ({ reason }) => {
-            pushLog('lifecycle', 'Hold:cancel', `reason=${reason}`);
-            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
-              showDetected('Hold', 'cancelled', holdDevice, { reason });
-            }
-          },
-        }),
-      );
+      const holdRec = hold({
+        id: 'hold',
+        highlightDelayMs: cfg.holdHighlightMs,
+        delayMs: cfg.holdDelayMs,
+        onHighlight: (p: HoldPayload) => {
+          holdDevice = p.deviceKind;
+          showDetected('Hold (Highlight)', 'highlight', p.deviceKind, p, {
+            delta: `(${Math.round(p.x)}, ${Math.round(p.y)}) px`,
+          });
+          pushLog('lifecycle', 'Hold:highlight', `${Math.round(p.durationMs)}ms`);
+        },
+        onStart: (p: HoldPayload) => {
+          holdDevice = p.deviceKind;
+          flashStage();
+          showDetected('Hold (Held)', 'began', p.deviceKind, p, {
+            delta: `(${Math.round(p.x)}, ${Math.round(p.y)}) px`,
+          });
+          pushLog('lifecycle', 'Hold:start', `held ${Math.round(p.durationMs)}ms`);
+        },
+        onEnd: (p: HoldPayload) => {
+          showDetected('Hold', 'ended', p.deviceKind, p);
+          pushLog('lifecycle', 'Hold:end', `duration=${Math.round(p.durationMs)}ms`);
+        },
+        onCancel: ({ reason }) => {
+          pushLog('lifecycle', 'Hold:cancel', `reason=${reason}`);
+          if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+            showDetected('Hold', 'cancelled', holdDevice, { reason });
+          }
+        },
+      });
 
       if (cfg.sequenceHoldToPan) {
         const seqPan = createPanRecognizer('seq-pan');
@@ -468,106 +473,98 @@ function boot(): void {
 
     // 5. Pinch, Rotate, Pan & Swipe composition (pan ordered before swipe so swipe wins release HUD on flick)
     const pinchRec = cfg.enablePinch
-      ? wrapPalm(
-          pinch({
-            id: 'pinch',
-            onStart: (p: PinchPayload) => {
-              originScale = stageCtrl.current.scale;
-              pushLog('lifecycle', 'Pinch:start', `modality=${p.modality} span=${round(p.span)}px`);
-            },
-            onChange: (p: PinchPayload) => {
-              const nextScale = p.modality === 'direct' ? originScale * p.scale : stageCtrl.current.scale * p.deltaScale;
-              stageCtrl.apply({ scale: nextScale });
-              showDetected('Pinch', 'changed', p.modality, p, {
-                scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
-              });
-              pushLog('move', 'Pinch:change', `scale=${p.scale.toFixed(2)}× Δ=${p.deltaScale.toFixed(3)}`);
-            },
-            onEnd: (p: PinchPayload) => {
-              showDetected('Pinch', 'ended', p.modality, p);
-              pushLog('lifecycle', 'Pinch:end', `scale=${p.scale.toFixed(2)}×`);
-              settleIfNotPersisting();
-            },
-          }),
-        )
+      ? pinch({
+          id: 'pinch',
+          onStart: (p: PinchPayload) => {
+            originScale = stageCtrl.current.scale;
+            pushLog('lifecycle', 'Pinch:start', `modality=${p.modality} span=${round(p.span)}px`);
+          },
+          onChange: (p: PinchPayload) => {
+            const nextScale = p.modality === 'direct' ? originScale * p.scale : stageCtrl.current.scale * p.deltaScale;
+            stageCtrl.apply({ scale: nextScale });
+            showDetected('Pinch', 'changed', p.modality, p, {
+              scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
+            });
+            pushLog('move', 'Pinch:change', `scale=${p.scale.toFixed(2)}× Δ=${p.deltaScale.toFixed(3)}`);
+          },
+          onEnd: (p: PinchPayload) => {
+            showDetected('Pinch', 'ended', p.modality, p);
+            pushLog('lifecycle', 'Pinch:end', `scale=${p.scale.toFixed(2)}×`);
+            settleIfNotPersisting();
+          },
+        })
       : null;
 
     const rotateRec = cfg.enableRotate
-      ? wrapPalm(
-          rotate({
-            id: 'rotate',
-            onStart: (p: RotatePayload) => {
-              originRot = stageCtrl.current.rotDeg;
-              pushLog('lifecycle', 'Rotate:start', `deg=${p.rotationDeg.toFixed(1)}°`);
-            },
-            onChange: (p: RotatePayload) => {
-              const nextDeg = p.modality === 'direct' ? originRot + p.rotationDeg : stageCtrl.current.rotDeg + (p.deltaRotationRad * 180) / Math.PI;
-              stageCtrl.apply({ rotDeg: nextDeg });
-              showDetected('Rotate', 'changed', p.modality, p, {
-                scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
-              });
-              pushLog('move', 'Rotate:change', `rot=${p.rotationDeg.toFixed(1)}°`);
-            },
-            onEnd: (p: RotatePayload) => {
-              showDetected('Rotate', 'ended', p.modality, p);
-              pushLog('lifecycle', 'Rotate:end', `rot=${p.rotationDeg.toFixed(1)}°`);
-              settleIfNotPersisting();
-            },
-          }),
-        )
+      ? rotate({
+          id: 'rotate',
+          onStart: (p: RotatePayload) => {
+            originRot = stageCtrl.current.rotDeg;
+            pushLog('lifecycle', 'Rotate:start', `deg=${p.rotationDeg.toFixed(1)}°`);
+          },
+          onChange: (p: RotatePayload) => {
+            const nextDeg = p.modality === 'direct' ? originRot + p.rotationDeg : stageCtrl.current.rotDeg + (p.deltaRotationRad * 180) / Math.PI;
+            stageCtrl.apply({ rotDeg: nextDeg });
+            showDetected('Rotate', 'changed', p.modality, p, {
+              scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
+            });
+            pushLog('move', 'Rotate:change', `rot=${p.rotationDeg.toFixed(1)}°`);
+          },
+          onEnd: (p: RotatePayload) => {
+            showDetected('Rotate', 'ended', p.modality, p);
+            pushLog('lifecycle', 'Rotate:end', `rot=${p.rotationDeg.toFixed(1)}°`);
+            settleIfNotPersisting();
+          },
+        })
       : null;
 
     // 5. Specialized 1F drags (QuickScale, Edge) precede generic Pan/Transform so they win race ties
     if (cfg.enableQuickScale) {
       nodes.push(
-        wrapPalm(
-          quickScale({
-            id: 'quick-scale',
-            onStart: (p: QuickScalePayload) => {
-              originScale = stageCtrl.current.scale;
-              pushLog('lifecycle', 'QuickScale:start', `focal=(${Math.round(p.focalX)},${Math.round(p.focalY)})`);
-            },
-            onChange: (p: QuickScalePayload) => {
-              stageCtrl.apply({ scale: originScale * p.scale });
-              showDetected('QuickScale', 'changed', 'direct', p, {
-                scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
-              });
-              pushLog('move', 'QuickScale:change', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
-            },
-            onEnd: (p: QuickScalePayload) => {
-              showDetected('QuickScale', 'ended', 'direct', p);
-              pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
-              settleIfNotPersisting();
-            },
-          }),
-        ),
+        quickScale({
+          id: 'quick-scale',
+          onStart: (p: QuickScalePayload) => {
+            originScale = stageCtrl.current.scale;
+            pushLog('lifecycle', 'QuickScale:start', `focal=(${Math.round(p.focalX)},${Math.round(p.focalY)})`);
+          },
+          onChange: (p: QuickScalePayload) => {
+            stageCtrl.apply({ scale: originScale * p.scale });
+            showDetected('QuickScale', 'changed', 'direct', p, {
+              scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
+            });
+            pushLog('move', 'QuickScale:change', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
+          },
+          onEnd: (p: QuickScalePayload) => {
+            showDetected('QuickScale', 'ended', 'direct', p);
+            pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
+            settleIfNotPersisting();
+          },
+        }),
       );
     }
 
     if (cfg.enableEdge) {
       nodes.push(
-        wrapPalm(
-          edge({
-            id: 'edge',
-            edge: cfg.edgeSide,
-            edgeWidthPx: 36,
-            onStart: (p: EdgePayload) => {
-              pushLog('lifecycle', `Edge:${p.edge}:start`, `x=${round(p.x)} y=${round(p.y)}`);
-            },
-            onChange: (p: EdgePayload) => {
-              stageCtrl.apply({ tx: p.totalX, ty: p.totalY });
-              showDetected(`Edge (${p.edge})`, 'changed', 'direct', p, {
-                delta: `progress=${Math.round(p.progress * 100)}%`,
-              });
-              pushLog('move', `Edge:${p.edge}:change`, `progress=${Math.round(p.progress * 100)}%`);
-            },
-            onEnd: (p: EdgePayload) => {
-              showDetected(`Edge (${p.edge})`, 'ended', 'direct', p);
-              pushLog('lifecycle', `Edge:${p.edge}:end`, `progress=${Math.round(p.progress * 100)}%`);
-              settleIfNotPersisting(p.vx, p.vy);
-            },
-          }),
-        ),
+        edge({
+          id: 'edge',
+          edge: cfg.edgeSide,
+          edgeWidthPx: 36,
+          onStart: (p: EdgePayload) => {
+            pushLog('lifecycle', `Edge:${p.edge}:start`, `x=${round(p.x)} y=${round(p.y)}`);
+          },
+          onChange: (p: EdgePayload) => {
+            stageCtrl.apply({ tx: p.totalX, ty: p.totalY });
+            showDetected(`Edge (${p.edge})`, 'changed', 'direct', p, {
+              delta: `progress=${Math.round(p.progress * 100)}%`,
+            });
+            pushLog('move', `Edge:${p.edge}:change`, `progress=${Math.round(p.progress * 100)}%`);
+          },
+          onEnd: (p: EdgePayload) => {
+            showDetected(`Edge (${p.edge})`, 'ended', 'direct', p);
+            pushLog('lifecycle', `Edge:${p.edge}:end`, `progress=${Math.round(p.progress * 100)}%`);
+            settleIfNotPersisting(p.vx, p.vy);
+          },
+        }),
       );
     }
 
@@ -600,48 +597,46 @@ function boot(): void {
 
     // 6. Unified Transform (2D Camera)
     if (cfg.enableTransform) {
-      const transformRec = wrapPalm(
-        transform({
-          id: 'transform',
-          minScale: 0.35,
-          maxScale: 4,
-          origin: {
-            get x() {
-              return cardOriginX;
-            },
-            get y() {
-              return cardOriginY;
-            },
+      const transformRec: Recognizer<TransformPayload> = transform({
+        id: 'transform',
+        minScale: 0.35,
+        maxScale: 4,
+        origin: {
+          get x() {
+            return cardOriginX;
           },
-          getState: () => ({
-            x: stageCtrl.current.tx,
-            y: stageCtrl.current.ty,
-            scale: stageCtrl.current.scale,
-            rotationRad: (stageCtrl.current.rotDeg * Math.PI) / 180,
-          }),
-          onStart: (p: TransformPayload) => {
-            pushLog('lifecycle', 'Transform:start', `modality=${p.modality}`);
+          get y() {
+            return cardOriginY;
           },
-          onChange: (p: TransformPayload) => {
-            stageCtrl.apply({
-              tx: p.x,
-              ty: p.y,
-              scale: p.scale,
-              rotDeg: p.rotationDeg,
-            });
-            showDetected('Transform (2D Camera)', 'changed', p.modality, p, {
-              delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
-              scaleRot: `${p.scale.toFixed(2)}× · ${p.rotationDeg.toFixed(1)}°`,
-            });
-            pushLog('move', 'Transform:change', `s=${p.scale.toFixed(2)}× r=${p.rotationDeg.toFixed(1)}°`);
-          },
-          onEnd: (p: TransformPayload) => {
-            showDetected('Transform (2D Camera)', 'ended', p.modality, p);
-            pushLog('lifecycle', 'Transform:end', `s=${p.scale.toFixed(2)}×`);
-            settleIfNotPersisting();
-          },
+        },
+        getState: () => ({
+          x: stageCtrl.current.tx,
+          y: stageCtrl.current.ty,
+          scale: stageCtrl.current.scale,
+          rotationRad: (stageCtrl.current.rotDeg * Math.PI) / 180,
         }),
-      );
+        onStart: (p: TransformPayload) => {
+          pushLog('lifecycle', 'Transform:start', `modality=${p.modality}`);
+        },
+        onChange: (p: TransformPayload) => {
+          stageCtrl.apply({
+            tx: p.x,
+            ty: p.y,
+            scale: p.scale,
+            rotDeg: p.rotationDeg,
+          });
+          showDetected('Transform (2D Camera)', 'changed', p.modality, p, {
+            delta: `dx=${round(p.deltaX)} dy=${round(p.deltaY)} px`,
+            scaleRot: `${p.scale.toFixed(2)}× · ${p.rotationDeg.toFixed(1)}°`,
+          });
+          pushLog('move', 'Transform:change', `s=${p.scale.toFixed(2)}× r=${p.rotationDeg.toFixed(1)}°`);
+        },
+        onEnd: (p: TransformPayload) => {
+          showDetected('Transform (2D Camera)', 'ended', p.modality, p);
+          pushLog('lifecycle', 'Transform:end', `s=${p.scale.toFixed(2)}×`);
+          settleIfNotPersisting();
+        },
+      });
       if (swipeRec && !swipePlaced) {
         nodes.push(simultaneous(transformRec, swipeRec));
         swipePlaced = true;
@@ -654,6 +649,13 @@ function boot(): void {
       nodes.push(swipeRec);
     }
 
+    // Wrap the composed gesture tree once so PalmGuard shares one pen/palm/cooldown state across all recognizers
+    if (cfg.enablePalmGuard && nodes.length > 0) {
+      const first = nodes[0] as GestureNode;
+      const second = nodes[1];
+      const combined = second ? simultaneous(first, second, ...nodes.slice(2)) : first;
+      return [withPalmGuard(combined)];
+    }
     return nodes;
   };
 
@@ -676,6 +678,10 @@ function boot(): void {
 
   const mountEngine = () => {
     handle?.dispose();
+    activeContacts = [];
+    renderPointerOverlay(pointerOverlay, stageWidth, stageHeight, []);
+    telPointers.textContent = '0 active';
+
     const sensors = buildSensors(config);
     const gestures = buildGestures(config);
     const plugins = [
@@ -690,6 +696,7 @@ function boot(): void {
       projector,
       touchActionMode: config.touchActionMode,
       onFrame: (frame) => {
+        if (frame.kind === 'direct' && frame.phase === 'hover') return;
         recordedFrames.push(frame);
         if (recordedFrames.length > 500) recordedFrames.shift();
 
@@ -698,9 +705,7 @@ function boot(): void {
           const sz = getSize();
           renderPointerOverlay(pointerOverlay, sz.width, sz.height, activeContacts);
           telPointers.textContent = `${activeContacts.length} active${activeContacts[0] ? ` (${activeContacts[0].deviceKind})` : ''}`;
-          if (frame.phase !== 'hover') {
-            pushLog('frame', `direct:${frame.phase}`, `active=${frame.active.length} trusted=${frame.isTrusted}`);
-          }
+          pushLog('frame', `direct:${frame.phase}`, `active=${frame.active.length} trusted=${frame.isTrusted}`);
         } else if (frame.kind === 'indirect') {
           pushLog('frame', `indirect:${frame.modality}`, `phase=${frame.phase}`);
           if (frame.modality === 'force') {
@@ -802,9 +807,31 @@ function boot(): void {
       persist = false;
       persistToggle.checked = false;
       stageCtrl.reset(true);
+      logs.length = 0;
+      recordedFrames.length = 0;
+      logSeq = 0;
+      lastPayloadJson = '';
+      lastPayloadMeta = 'No events yet';
+      if (payloadRenderRaf !== null) {
+        cancelAnimationFrame(payloadRenderRaf);
+        payloadRenderRaf = null;
+      }
+      payloadCode.textContent = '{\n  "hint": "Interact on the stage (or press Arrow / + / - / [ / ] keys) to inspect canonical event data."\n}';
+      payloadMeta.textContent = 'No events yet';
+      detectedHud.dataset['state'] = 'idle';
+      hudGestureName.textContent = 'Ready — interact on stage';
+      hudStatePill.textContent = 'idle';
+      cardGestureLabel.textContent = 'Touch · Drag · Pinch · Scroll';
+      telGesture.textContent = '—';
+      telModality.textContent = '—';
+      telPointers.textContent = '0 active';
+      telDelta.textContent = '0, 0 px';
+      telVelocity.textContent = '0 px/s';
+      telScaleRot.textContent = '1.00× · 0.0°';
       recorder.clear();
       seenAnomalies.clear();
       syncAnomalies();
+      renderLogs();
       mountEngine();
     },
     { signal: pageAc.signal },
@@ -895,17 +922,28 @@ function boot(): void {
   );
 
   const bindCopyButton = (btn: HTMLButtonElement, getText: () => string, okLabel: string, idleLabel: string) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const setFeedback = (label: string) => {
+      btn.textContent = label;
+      if (timer !== null) {
+        clearTimeout(timer);
+        copyTimers.delete(timer);
+      }
+      timer = setTimeout(() => {
+        copyTimers.delete(timer as ReturnType<typeof setTimeout>);
+        timer = null;
+        btn.textContent = idleLabel;
+      }, 1200);
+      copyTimers.add(timer);
+    };
     btn.addEventListener(
       'click',
       () => {
         const text = getText();
-        if (!text) return;
-        const setFeedback = (label: string) => {
-          btn.textContent = label;
-          setTimeout(() => {
-            btn.textContent = idleLabel;
-          }, 1200);
-        };
+        if (!text) {
+          setFeedback('Nothing to copy');
+          return;
+        }
         if (navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(text).then(
             () => setFeedback(okLabel),
@@ -927,6 +965,9 @@ function boot(): void {
       if (ev.persisted) return;
       if (flashTimer !== null) clearTimeout(flashTimer);
       if (logRenderRaf !== null) cancelAnimationFrame(logRenderRaf);
+      if (payloadRenderRaf !== null) cancelAnimationFrame(payloadRenderRaf);
+      for (const timer of copyTimers) clearTimeout(timer);
+      copyTimers.clear();
       stageCtrl.stopSpring();
       recorder.stop();
       handle?.dispose();

@@ -154,7 +154,7 @@ export const PRESETS: readonly PresetDef[] = [
     id: 'feed-card',
     label: 'Feed Card (Tap + 2-Stage Hold)',
     shortLabel: 'Feed Card',
-    description: 'Zero touch-action override (scrolls freely); tests exclusive(doubleTap, singleTap) and 100ms highlight + 400ms hold.',
+    description: 'touch-action: manipulation (scrolls and pinch-zooms freely); tests exclusive(doubleTap, singleTap) and 100ms highlight + 400ms hold.',
     patch: {
       enablePan: false,
       enableSwipe: false,
