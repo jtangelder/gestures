@@ -139,9 +139,13 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     ctx.emit = (snapshot) => {
       const prevDenied = Boolean(elState.emitDenied);
       elState.emitDenied = false;
-      nextEmit(snapshot);
-      const denied = Boolean(elState.emitDenied);
-      elState.emitDenied = prevDenied;
+      let denied = false;
+      try {
+        nextEmit(snapshot);
+        denied = Boolean(elState.emitDenied);
+      } finally {
+        elState.emitDenied = prevDenied;
+      }
       // Arm post-drag click suppression only when an accepted direct gesture became active (or a discrete swipe
       // recognized) during the current non-touch stroke — never from hover or an unrelated indirect wheel tail.
       const p = snapshot.payload as { readonly modality?: string; readonly deviceKind?: string } | undefined;

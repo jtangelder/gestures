@@ -214,7 +214,6 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         // Ignore zero-delta wheel pings (macOS smartMagnify / Chromium pinch-end / Tick-#0 phase-began pings) and Ctrl+horizontal wheel
         if (isCtrl ? deltaY === 0 : deltaX === 0 && deltaY === 0) return;
 
-        if (activeMode === null) elState.projector?.sync?.();
         const clientX = event.clientX || 0;
         const clientY = event.clientY || 0;
         // Reject out-of-content-rect wheel starts before preventDefault(); clamp/retain while active
@@ -309,6 +308,14 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           }
           // Element-scoped ONLY — never attach passive: false on window or document
           target.addEventListener('wheel', onWheel, { passive: false, signal: listenerAc.signal });
+          // Cold-boundary projector sync on cursor entry so wheel never forces a layout reflow
+          target.addEventListener(
+            'pointerenter',
+            () => {
+              if (activeMode === null) elState.projector?.sync?.();
+            },
+            { passive: true, signal: listenerAc.signal },
+          );
           // Cancel active wheel/pinch session immediately on blur, pagehide, or tab hide
           bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), listenerAc.signal);
         } else if (!want && listenerAc) {

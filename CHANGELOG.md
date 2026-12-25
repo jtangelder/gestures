@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`@gestures/react`**: Preserved simultaneous combinator trees across `useGesture` option updates; exposed `.config`/`onCancel` on wheel and move recognizers; keyed multi-element `bind()` maps by DOM `Element` identity so keyed list reorders retain offsets and active drags; reconciled dynamic `target`, `hover`, and `scroll` bindings cleanly; eliminated `<GestureSurface>` `handleRef` re-render loops and inline-ref teardown churn while preserving React 19 ref cleanup functions.
+- **`@gestures/core` & `@gestures/recognizers`**: Eliminated exponential `hasSequenceAncestor` DFS blowup on nested `simultaneous`/`sequence` DAGs; hardened `GestureSession` against non-finite frame timestamps, re-entrant `updateOptions()`/`dispose()` inside `onFrame`/`onCancel`, and unbounded deferred queues; guarded `VelocityEngine.addSample` against non-finite inputs; shared `withPalmGuard()` pen cooldown across wrapped leaves with bounded deferral queues; preserved `isTrusted` downgrade on partial multi-touch releases in `pan`; guarded `quickScale`, `transform`, and `edge` against overflow, non-finite deltas, and out-of-zone reset leaks.
+- **`@gestures/physics`**: Hardened `Spring`, `applyFocalTransform`, `sampleDecay`, and `createMotion()` against non-finite inputs, zero-precision spin, open-ended `[-Infinity, max]` bounds, negative custom decay rates, bounds updates during active flings, and ticker epoch swaps; deduplicated multi-leaf `withPhysics()` option updates, disposed owned `MotionController` instances cleanly, and tracked timer timestamps in `onTimer`.
+- **`@gestures/dom`**: Removed synchronous `projector.sync()` reflow from `trackpadSensor` `wheel` handling (syncing on cold `pointerenter` instead) and avoided duplicate `getComputedStyle()` refreshes inside `viewportMetricsPlugin` `ResizeObserver`; cleaned up partial `attach()` state on throwing plugins/sensors and updated `touchActionMode` before gestures; marked `coordinatorPlugin` yield nudges as non-direct dispatches; honored third-party barriers in `DocumentCoordinator.yieldBoundary()` and guarded `FinalizationRegistry` cleanup against superseded registrations; prevented synchronous `lostpointercapture` re-entrancy in `pointerSensor` and restored `emitDenied` in `try/finally` in `surfacePolicyPlugin`.
+- **`@gestures/devtools`**: Stripped `__proto__`/`constructor`/`prototype` keys in JSONL trace parsing and hardened `parseTrace()` / `parseDomTrace()` validation for frame enums, direct contact elements, and optional DOM trace fields.
+
 ## [0.0.1] - 2026-12-23
 
 Initial public release of the `@gestures/*` package suite.

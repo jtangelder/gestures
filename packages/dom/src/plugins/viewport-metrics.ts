@@ -97,17 +97,17 @@ export function viewportMetricsPlugin(): AttachPlugin {
     };
     const onDocScroll = () => markScrollDirty(!hasScrollEnd);
     const onVvScroll = () => markScrollDirty(!hasVvScrollEnd);
-    const syncNow = () => {
+    const syncNow = (skipTypography?: unknown) => {
       cancelDeferredSync();
       pendingSync = false;
       elState.projector?.invalidate();
       elState.projector?.sync?.();
-      refreshTypographyMetrics();
+      if (skipTypography !== true) refreshTypographyMetrics();
       syncBoundsOrigin();
     };
-    const syncWhenIdle = () => {
+    const syncWhenIdle = (skipTypography?: unknown) => {
       if (isStrokeBusy()) pendingSync = true;
-      else syncNow();
+      else syncNow(skipTypography);
     };
     const schedulePostStrokeSync = () => {
       // Invalidate projector synchronously on stroke end, but defer `getBoundingClientRect()` / `getComputedStyle()`
@@ -145,14 +145,15 @@ export function viewportMetricsPlugin(): AttachPlugin {
         const entry = entries[0];
         const border = entry?.borderBoxSize?.[0];
         const rect = entry?.contentRect;
-        if (!isStrokeBusy()) refreshTypographyMetrics();
+        const refreshed = !isStrokeBusy();
+        if (refreshed) refreshTypographyMetrics();
         // Per CSS Box Sizing / ResizeObserver L1, `inlineSize` is physical HEIGHT and `blockSize` is physical WIDTH
         // in vertical/sideways writing modes (`vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr`).
         const isVertical = writingMode !== 'horizontal-tb';
         const width = border ? (isVertical ? border.blockSize : border.inlineSize) : rect?.width;
         const height = border ? (isVertical ? border.inlineSize : border.blockSize) : rect?.height;
         if (width !== undefined && height !== undefined) ctx.session.updateMetrics({ width, height });
-        syncWhenIdle();
+        syncWhenIdle(refreshed);
       });
       resizeObserver.observe(ctx.target);
     }

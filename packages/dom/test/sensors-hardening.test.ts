@@ -1705,4 +1705,63 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       vi.useRealTimers();
     }
   });
+
+  it('never calls projector.sync() inside wheel (C6) and guards synchronous lostpointercapture re-entrancy', () => {
+    // 1. C6: wheel must NEVER call projector.sync() (zero hot-path reflows); cold pointerenter may sync instead
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let syncCalls = 0;
+    const spyProjector = {
+      id: 'spy',
+      invalidate() {},
+      sync() {
+        syncCalls++;
+      },
+      projectPoint(x: number, y: number) {
+        return { x, y };
+      },
+      projectDelta(px: number, py: number, cx: number, cy: number) {
+        return { dx: cx - px, dy: cy - py };
+      },
+    };
+    const hWheel = attach(el, {
+      sensors: [trackpadSensor()],
+      gestures: pan({ acceptWheel: true }),
+      projector: spyProjector,
+    });
+    syncCalls = 0;
+    // Cold pointerenter when idle may sync the projector
+    el.dispatchEvent(new Event('pointerenter'));
+    expect(syncCalls).toBe(1);
+    // Wheel events must NEVER call projector.sync()
+    el.dispatchEvent(we({ deltaX: 0, deltaY: 20, deltaMode: 0, timeStamp: 10 }));
+    el.dispatchEvent(we({ deltaX: 0, deltaY: 20, deltaMode: 0, timeStamp: 26 }));
+    expect(syncCalls).toBe(1);
+    hWheel.dispose();
+
+    // 2. Synchronous lostpointercapture fired during releasePointerCapture must not re-enter with stale contact state
+    const capEl = document.createElement('div');
+    document.body.appendChild(capEl);
+    const phases: string[] = [];
+    capEl.setPointerCapture = vi.fn();
+    capEl.hasPointerCapture = () => true;
+    capEl.releasePointerCapture = (pid: number) => {
+      capEl.dispatchEvent(pe('lostpointercapture', { pointerId: pid, pointerType: 'touch', isPrimary: true, timeStamp: 32 }));
+    };
+    const hCap = attach(capEl, {
+      sensors: [pointerSensor()],
+      gestures: pan({ slopPx: 5 }),
+      onFrame: (f) => {
+        if (f.kind === 'direct') phases.push(f.phase);
+      },
+    });
+    capEl.dispatchEvent(pe('pointerdown', { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 0 }));
+    document.dispatchEvent(pe('pointermove', { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 25, clientY: 0, buttons: 1, timeStamp: 16 }));
+    document.dispatchEvent(pe('pointerup', { pointerId: 7, pointerType: 'touch', isPrimary: true, clientX: 25, clientY: 0, buttons: 0, timeStamp: 32 }));
+    // Exactly one up and zero spurious cancel from synchronous lostpointercapture
+    expect(phases).toEqual(['down', 'move', 'up']);
+    hCap.dispose();
+    capEl.remove();
+    el.remove();
+  });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
-import { type ContactEpoch, type InputFrame, type SurfaceId } from '@gestures/core';
+import { asContactEpoch, type ContactEpoch, type InputFrame, type SurfaceId } from '@gestures/core';
 import {
   hold,
   pan,
@@ -734,5 +734,106 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     handle.dispose();
     expect(removeSpy).toHaveBeenCalledWith('abort', expect.any(Function));
     el.remove();
+  });
+
+  it('respects third-party barriers in yieldBoundary (R7), marks yield nudges nonDirect (R6), and restores emitDenied on throwing onEmit', () => {
+    // 1. R7: yieldBoundary must not promote ancestor while a third-party peer holds an active barrier
+    const doc = document;
+    const coord = getDocumentCoordinator(doc);
+    const parent = doc.createElement('div');
+    const child = doc.createElement('div');
+    const peer = doc.createElement('div');
+    parent.appendChild(child);
+    doc.body.append(parent, peer);
+
+    const idParent = 'surf-parent-r7' as SurfaceId;
+    const idChild = 'surf-child-r7' as SurfaceId;
+    const idPeer = 'surf-peer-r7' as SurfaceId;
+    let parentYields = 0;
+    const uP = coord.registerSurface(parent, idParent, { onDeny() {}, onPreempt() {}, onYieldReceive: () => parentYields++ });
+    const uC = coord.registerSurface(child, idChild, { onDeny() {}, onPreempt() {}, onYieldReceive() {} });
+    const uB = coord.registerSurface(peer, idPeer, { onDeny() {}, onPreempt() {}, onYieldReceive() {} });
+
+    const ep = asContactEpoch(9001);
+    coord.observe(ep, idParent);
+    coord.observe(ep, idChild);
+    expect(coord.claim(ep, idChild)).toBe('claimed');
+    // Third-party peer installs a capture barrier on the epoch
+    coord.registerBarrier(ep, idPeer);
+    expect(coord.yieldBoundary(ep, child, 10, 0)).toBe(false);
+    expect(parentYields).toBe(0);
+    // Once peer releases its barrier, yieldBoundary succeeds
+    coord.releaseBarrier(ep, idPeer);
+    expect(coord.yieldBoundary(ep, child, 10, 0)).toBe(true);
+    expect(parentYields).toBe(1);
+    uP();
+    uC();
+    uB();
+
+    // 2. R6: onYieldReceive semantic nudge runs under nonDirectDispatch so discrete/claim arbitration does not deny it
+    const outer = doc.createElement('div');
+    const inner = doc.createElement('div');
+    outer.appendChild(inner);
+    doc.body.appendChild(outer);
+    const outerEvents: string[] = [];
+    const hOuter = attach(outer, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      gestures: pan({
+        axis: 'x',
+        slopPx: 5,
+        onChange: (p) => outerEvents.push(`outer:${p.deltaX}`),
+      }),
+    });
+    let liveEpoch: ContactEpoch | null = null;
+    const hInner = attach(inner, {
+      sensors: [pointerSensor()],
+      plugins: [coordinatorPlugin()],
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.active[0]) liveEpoch = f.active[0].epoch;
+      },
+      gestures: pan({
+        axis: 'x',
+        slopPx: 5,
+      }),
+    });
+    const claimSpy = vi.spyOn(coord, 'claim');
+    inner.dispatchEvent(pe('pointerdown', { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
+    inner.dispatchEvent(pe('pointermove', { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 0, buttons: 1, timeStamp: 20 }));
+    expect(liveEpoch).not.toBeNull();
+    if (liveEpoch === null) throw new Error('expected liveEpoch');
+    claimSpy.mockClear();
+    // Trigger boundary yield from inner to outer -> outer's semantic nudge must NOT invoke coordinator.claim()
+    expect(coord.yieldBoundary(liveEpoch, inner, 15, 0, 20, true)).toBe(true);
+    expect(claimSpy).not.toHaveBeenCalled();
+    expect(outerEvents).toContain('outer:15');
+    claimSpy.mockRestore();
+    hInner.dispose();
+    hOuter.dispose();
+    outer.remove();
+
+    // 3. surfacePolicyPlugin restores elState.emitDenied even if user onEmit throws
+    const spEl = doc.createElement('div');
+    doc.body.appendChild(spEl);
+    let throwOnce = true;
+    const hSp = attachSurface(spEl, {
+      gestures: tap(),
+      onEmit: () => {
+        if (throwOnce) {
+          throwOnce = false;
+          getElementState(spEl).emitDenied = true;
+          throw new Error('emit boom');
+        }
+      },
+    });
+    expect(() => {
+      spEl.dispatchEvent(pe('pointerdown', { pointerId: 12, pointerType: 'mouse', isPrimary: true, clientX: 5, clientY: 5, button: 0, buttons: 1, timeStamp: 100 }));
+      doc.dispatchEvent(pe('pointerup', { pointerId: 12, pointerType: 'mouse', isPrimary: true, clientX: 5, clientY: 5, button: 0, buttons: 0, timeStamp: 120 }));
+    }).toThrow('emit boom');
+    expect(getElementState(spEl).emitDenied).toBe(false);
+    hSp.dispose();
+    spEl.remove();
+    parent.remove();
+    peer.remove();
   });
 });

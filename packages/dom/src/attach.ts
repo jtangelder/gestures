@@ -189,9 +189,9 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     if ('onEmit' in patch) userOnEmit = patch.onEmit;
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
     if ('projector' in patch) setProjector(patch.projector);
+    if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
     if (disposed) return;
-    if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     syncTouch();
   };
 
@@ -244,7 +244,12 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     // Register session in per-element Set so trackpadSensor supports order-independent Tick-#1 wheel checks
     sessions.add(session);
 
-    bindRealm();
+    try {
+      bindRealm();
+    } catch (err) {
+      dispose();
+      throw err;
+    }
     if (options.signal?.aborted) {
       dispose();
     } else {

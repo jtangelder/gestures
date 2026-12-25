@@ -38,8 +38,10 @@ export class DocumentCoordinator {
   #finalizer =
     typeof FinalizationRegistry === 'function'
       ? new FinalizationRegistry<SurfaceId>((id) => {
-          this.#byId.delete(id);
-          this.#purgeSurfaceFromEpochs(id);
+          if (!this.#byId.get(id)?.deref()) {
+            this.#byId.delete(id);
+            this.#purgeSurfaceFromEpochs(id);
+          }
         })
       : null;
 
@@ -62,7 +64,7 @@ export class DocumentCoordinator {
         current.delete(entry);
         if (current.size === 0) this.#byEl.delete(el);
       }
-      this.#byId.delete(id);
+      if (this.#byId.get(id)?.deref() === entry) this.#byId.delete(id);
       this.#purgeSurfaceFromEpochs(id);
     };
   }
@@ -166,6 +168,14 @@ export class DocumentCoordinator {
           if (!rec.states.has(anc.id)) continue;
           const st = rec.states.get(anc.id);
           if (st === 'observing' || st === 'denied' || st === 'waiting-barrier') {
+            let blockedByPeer = false;
+            for (const b of rec.barriers) {
+              if (b !== anc.id && b !== fromEntry.id) {
+                blockedByPeer = true;
+                break;
+              }
+            }
+            if (blockedByPeer) continue;
             rec.states.set(fromEntry.id, 'yielded');
             rec.owner = anc.id;
             // Reset ownerMinContacts to 1 so a yielded ancestor can still be escalated by 2F gestures

@@ -67,16 +67,41 @@ const TOUCH_BOUNCE_WINDOW_MS = 40;
 const TOUCH_BOUNCE_RADIUS_PX = 50;
 const MAX_COALESCED_SAMPLES = 32;
 
+const DOM_ENTRY_OPTIONAL_NUMS = [
+  'pointerId',
+  'clientX',
+  'clientY',
+  'width',
+  'height',
+  'pressure',
+  'button',
+  'buttons',
+  'tiltX',
+  'tiltY',
+  'persistentDeviceId',
+  'coalescedCount',
+] as const;
+
 function isValidDomTraceEntry(value: unknown): value is DomTraceEntry {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const e = value as Record<string, unknown>;
-  return (
-    typeof e['type'] === 'string' &&
-    typeof e['timeStamp'] === 'number' &&
-    Number.isFinite(e['timeStamp']) &&
-    typeof e['isTrusted'] === 'boolean' &&
-    typeof e['defaultPrevented'] === 'boolean'
-  );
+  if (
+    typeof e['type'] !== 'string' ||
+    typeof e['timeStamp'] !== 'number' ||
+    !Number.isFinite(e['timeStamp']) ||
+    typeof e['isTrusted'] !== 'boolean' ||
+    typeof e['defaultPrevented'] !== 'boolean'
+  ) {
+    return false;
+  }
+  if (e['pointerType'] !== undefined && typeof e['pointerType'] !== 'string') return false;
+  if (e['isPrimary'] !== undefined && typeof e['isPrimary'] !== 'boolean') return false;
+  if (e['ctrlKey'] !== undefined && typeof e['ctrlKey'] !== 'boolean') return false;
+  for (const key of DOM_ENTRY_OPTIONAL_NUMS) {
+    const v = e[key];
+    if (v !== undefined && (typeof v !== 'number' || !Number.isFinite(v))) return false;
+  }
+  return true;
 }
 
 /** Parses JSONL exported by `DomTraceRecorder.exportJsonl()` back into versioned metadata and entries. */

@@ -40,42 +40,79 @@ export class TraceParseError extends Error {
 }
 
 const VALID_FRAME_KINDS = new Set(['direct', 'indirect', 'semantic', 'custom']);
+const VALID_DIRECT_PHASES = new Set(['hover', 'down', 'move', 'chord', 'up', 'cancel']);
+const VALID_INDIRECT_MODALITIES = new Set(['scroll', 'pinch', 'rotate', 'force', 'delta']);
+const VALID_INDIRECT_PHASES = new Set(['start', 'move', 'end', 'cancel']);
+const VALID_SEMANTIC_ACTIONS = new Set(['tap', 'nudge', 'zoom', 'rotate', 'cancel']);
+const BLOCKED_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isValidDirectContact(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const c = value as Record<string, unknown>;
+  return (
+    isFiniteNum(c['epoch']) &&
+    isFiniteNum(c['pointerId']) &&
+    isFiniteNum(c['x']) &&
+    isFiniteNum(c['y']) &&
+    isFiniteNum(c['timeStamp']) &&
+    typeof c['isTrusted'] === 'boolean'
+  );
+}
+
+function isValidContactArray(value: unknown): boolean {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) {
+    if (!isValidDirectContact(value[i])) return false;
+  }
+  return true;
+}
 
 function validateInputFrame(value: unknown): string | null {
-  if (value === null || typeof value !== 'object') return 'frame must be an object';
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return 'frame must be an object';
   const f = value as Record<string, unknown>;
   const kind = f['kind'];
   if (typeof kind !== 'string' || !VALID_FRAME_KINDS.has(kind)) {
     return `unsupported frame kind "${String(kind)}"`;
   }
-  if (typeof f['timeStamp'] !== 'number' || !Number.isFinite(f['timeStamp'])) {
+  if (!isFiniteNum(f['timeStamp'])) {
     return 'frame.timeStamp must be a finite number';
   }
   if (typeof f['isTrusted'] !== 'boolean') {
     return 'frame.isTrusted must be a boolean';
   }
   if (kind === 'direct') {
-    if (typeof f['phase'] !== 'string') return 'direct frame requires string phase';
-    if (
-      !Array.isArray(f['changed']) ||
-      !Array.isArray(f['active']) ||
-      !Array.isArray(f['coalesced']) ||
-      !Array.isArray(f['predicted'])
-    ) {
-      return 'direct frame requires changed, active, coalesced, and predicted arrays';
+    if (typeof f['phase'] !== 'string' || !VALID_DIRECT_PHASES.has(f['phase'])) {
+      return `unsupported direct frame phase "${String(f['phase'])}"`;
     }
-    if (typeof f['modifiers'] !== 'number' || !Number.isFinite(f['modifiers'])) {
+    if (
+      !isValidContactArray(f['changed']) ||
+      !isValidContactArray(f['active']) ||
+      !isValidContactArray(f['coalesced']) ||
+      !isValidContactArray(f['predicted'])
+    ) {
+      return 'direct frame requires valid changed, active, coalesced, and predicted contact arrays';
+    }
+    if (!isFiniteNum(f['modifiers'])) {
       return 'direct frame requires finite numeric modifiers';
     }
   } else if (kind === 'indirect') {
-    if (typeof f['modality'] !== 'string' || typeof f['phase'] !== 'string') {
-      return 'indirect frame requires string modality and phase';
+    if (typeof f['modality'] !== 'string' || !VALID_INDIRECT_MODALITIES.has(f['modality'])) {
+      return `unsupported indirect frame modality "${String(f['modality'])}"`;
     }
-    if (typeof f['modifiers'] !== 'number' || !Number.isFinite(f['modifiers'])) {
+    if (typeof f['phase'] !== 'string' || !VALID_INDIRECT_PHASES.has(f['phase'])) {
+      return `unsupported indirect frame phase "${String(f['phase'])}"`;
+    }
+    if (!isFiniteNum(f['modifiers'])) {
       return 'indirect frame requires finite numeric modifiers';
     }
   } else if (kind === 'semantic') {
-    if (typeof f['action'] !== 'string') return 'semantic frame requires string action';
+    if (typeof f['action'] !== 'string' || !VALID_SEMANTIC_ACTIONS.has(f['action'])) {
+      return `unsupported semantic frame action "${String(f['action'])}"`;
+    }
   } else if (kind === 'custom') {
     if (typeof f['sensorType'] !== 'string') return 'custom frame requires string sensorType';
   }
@@ -102,6 +139,10 @@ export function serializeTrace(frames: readonly InputFrame[]): string {
   return lines.join('\n');
 }
 
+function safeJsonReviver(key: string, value: unknown): unknown {
+  return BLOCKED_JSON_KEYS.has(key) ? undefined : value;
+}
+
 /** Internal JSONL line parser shared by `parseTrace` and `parseDomTrace`; returning `false` from `visit` stops early. */
 export function forEachJsonlObject(
   jsonl: string,
@@ -116,9 +157,15 @@ export function forEachJsonlObject(
     const lineNum = i + 1;
     let parsed: unknown;
     try {
-      parsed = JSON.parse(line);
+      parsed = JSON.parse(line, safeJsonReviver);
     } catch (err) {
-      if (strict) throw new TraceParseError(lineNum, err instanceof Error ? err.message : 'invalid JSON');
+      if (strict) {
+        const msg =
+          err && typeof err === 'object' && typeof (err as { message?: unknown }).message === 'string'
+            ? (err as { message: string }).message
+            : 'invalid JSON';
+        throw new TraceParseError(lineNum, msg);
+      }
       continue;
     }
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {

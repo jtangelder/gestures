@@ -32,14 +32,20 @@ export function coordinatorPlugin(): AttachPlugin {
       onPreempt: () => ctx.session.cancelAll('escalated'),
       onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
         const ts = timeStamp ?? docNow(ctx.target.ownerDocument);
-        ctx.session.dispatch({
-          kind: 'semantic',
-          action: 'nudge',
-          deltaX: dx,
-          deltaY: dy,
-          timeStamp: ts,
-          isTrusted: isTrusted ?? true,
-        });
+        const prevNonDirect = nonDirectDispatch;
+        nonDirectDispatch = true;
+        try {
+          ctx.session.dispatch({
+            kind: 'semantic',
+            action: 'nudge',
+            deltaX: dx,
+            deltaY: dy,
+            timeStamp: ts,
+            isTrusted: isTrusted ?? true,
+          });
+        } finally {
+          nonDirectDispatch = prevNonDirect;
+        }
         // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames flow seamlessly
         // without double-counting the yielding frame (including same-ms down+move) or firing a stray discrete tap.
         if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {

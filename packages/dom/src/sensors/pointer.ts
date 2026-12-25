@@ -147,7 +147,10 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       };
 
       const dropContact = (key: string, contact = contactsByKey.get(key)): boolean => {
-        if (capturedKeys.delete(key) && contact) {
+        const hadCapture = capturedKeys.delete(key);
+        startMaskByKey.delete(key);
+        const removed = contactsByKey.delete(key);
+        if (hadCapture && contact) {
           try {
             if (!target.hasPointerCapture || target.hasPointerCapture(contact.pointerId)) {
               target.releasePointerCapture?.(contact.pointerId);
@@ -156,8 +159,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             // Non-fatal if target was detached or capture already released by the UA
           }
         }
-        startMaskByKey.delete(key);
-        return contactsByKey.delete(key);
+        return removed;
       };
 
       const clearAll = () => {

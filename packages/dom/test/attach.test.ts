@@ -573,5 +573,44 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     expect(el.style.getPropertyValue('touch-action')).toBe('');
     el.remove();
   });
+
+  it('cleans up plugins, styles, and sessions if bindRealm throws during attach() and updates touchActionMode before gestures (R5)', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let aborted = false;
+    const goodPlugin: AttachPlugin = (ctx) => {
+      ctx.signal.addEventListener('abort', () => {
+        aborted = true;
+      });
+    };
+    const badPlugin: AttachPlugin = () => {
+      throw new Error('plugin init boom');
+    };
+
+    expect(() =>
+      attach(el, {
+        plugins: [goodPlugin, badPlugin],
+        gestures: [pan({ axis: 'x' })],
+      }),
+    ).toThrow('plugin init boom');
+    expect(aborted).toBe(true);
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+
+    // Simultaneous gestures + touchActionMode update should not write an intermediate stale touch-action value
+    const handle = attach(el, {
+      gestures: [pan({ axis: 'x' })],
+      touchActionMode: 'auto',
+    });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+    const setPropSpy = vi.spyOn(el.style, 'setProperty');
+    const removePropSpy = vi.spyOn(el.style, 'removeProperty');
+    handle.update({ gestures: [pan({ axis: 'both' })], touchActionMode: 'manual' });
+    // Switching to manual while changing gestures must never transiently write 'none' before removing touch-action
+    expect(setPropSpy).not.toHaveBeenCalled();
+    expect(removePropSpy).toHaveBeenCalledWith('touch-action');
+    expect(el.style.getPropertyValue('touch-action')).toBe('');
+    handle.dispose();
+    el.remove();
+  });
 });
 
