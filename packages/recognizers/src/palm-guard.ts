@@ -24,7 +24,10 @@ export interface PalmGuardOptions {
 }
 
 export interface WithPalmGuardOptions extends PalmGuardOptions {
-  /** Optional 30-50ms temporal deferral buffer for single-touch strokes to atomically absorb resting-palm pointercancels. */
+  /**
+   * Optional 30-50ms temporal deferral buffer for single-touch strokes to atomically absorb resting-palm pointercancels.
+   * Note: single-touch strokes that are cancelled before `touchDeferralMs` elapses are dropped cleanly without firing `onStart`.
+   */
   readonly touchDeferralMs?: number;
 }
 
@@ -399,9 +402,8 @@ function wrapPalmGuardLeaf<TPayload>(
     ctx: RecognizerContext,
   ): RecognizerResult<TPayload> | null => {
     if (filtered === frame || passedEpochs.size === 0) return null;
-    const filteredActiveEpochs = new Set(filtered.active.map((c) => c.epoch));
     const strippedPassed = frame.active.filter(
-      (c) => passedEpochs.has(c.epoch) && !filteredActiveEpochs.has(c.epoch),
+      (c) => passedEpochs.has(c.epoch) && !filtered.active.some((f) => f.epoch === c.epoch),
     );
     if (strippedPassed.length === 0) return null;
     for (const c of strippedPassed) passedEpochs.delete(c.epoch);
@@ -479,6 +481,18 @@ function wrapPalmGuardLeaf<TPayload>(
       : undefined;
   };
 
+  let lastInnerConfig: Readonly<Record<string, unknown>> | undefined;
+  let cachedConfig: Readonly<Record<string, unknown>> | undefined;
+  const buildConfig = (): Readonly<Record<string, unknown>> => {
+    lastInnerConfig = inner.config;
+    cachedConfig = {
+      ...(lastInnerConfig && 'enabled' in lastInnerConfig ? { enabled: lastInnerConfig['enabled'] } : {}),
+      innerConfig: lastInnerConfig,
+      palmGuard: guardOpts,
+    } as unknown as Readonly<Record<string, unknown>>;
+    return cachedConfig;
+  };
+
   const wrapped: Recognizer<TPayload> = {
     ...inner,
     kind: `palm-guard:${inner.kind}`,
@@ -489,11 +503,7 @@ function wrapPalmGuardLeaf<TPayload>(
       return inner.handlers ?? {};
     },
     get config() {
-      return {
-        ...(inner.config && 'enabled' in inner.config ? { enabled: inner.config['enabled'] } : {}),
-        innerConfig: inner.config,
-        palmGuard: guardOpts,
-      } as unknown as Readonly<Record<string, unknown>>;
+      return cachedConfig && inner.config === lastInnerConfig ? cachedConfig : buildConfig();
     },
     updateOptions(next) {
       const wrappedNext = next as unknown as WrappedPalmGuardConfig;
@@ -502,6 +512,7 @@ function wrapPalmGuardLeaf<TPayload>(
         deferralMs = Math.max(0, guardOpts.touchDeferralMs ?? 0);
         guard.updateOptions(guardOpts);
         if (wrappedNext.innerConfig !== undefined) inner.updateOptions?.(wrappedNext.innerConfig);
+        cachedConfig = undefined;
         if (deferralMs === 0 && buffered.length > 0 && lastCtx && deferTimer !== undefined) {
           lastCtx.cancelTimer(deferTimer);
           deferTimer = lastCtx.scheduleTimer(0);

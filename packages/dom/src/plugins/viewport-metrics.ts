@@ -227,6 +227,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
     };
 
     const initRect = typeof ctx.target.getBoundingClientRect === 'function' ? ctx.target.getBoundingClientRect() : null;
+    if (initRect && initRect.height > 0) elState.cachedPageHeight = initRect.height;
     ctx.session.updateMetrics({
       ...(initRect && (initRect.width > 0 || initRect.height > 0)
         ? { width: initRect.width, height: initRect.height }
@@ -302,13 +303,18 @@ export function viewportMetricsPlugin(): AttachPlugin {
     ctx.update = (patch) => {
       const prevProjector = elState.projector;
       nextUpdate(patch);
-      if (!ctx.signal.aborted && elState.projector !== prevProjector) syncWhenIdle(true);
+      if (!ctx.signal.aborted && elState.projector !== prevProjector) {
+        if (isStrokeBusy()) pendingSync = true;
+        else syncBoundsOrigin();
+      }
     };
 
     observeElementResize(
       ctx.target,
       (entry) => {
-        const border = entry.borderBoxSize?.[0];
+        // Firefox 90-91 exposed entry.borderBoxSize as a single ResizeObserverSize object rather than an array
+        const rawBorder = entry.borderBoxSize as ResizeObserverSize | readonly ResizeObserverSize[] | undefined;
+        const border = Array.isArray(rawBorder) ? rawBorder[0] : rawBorder;
         const rect = entry.contentRect;
         const refreshed = !isStrokeBusy();
         if (refreshed) refreshTypographyMetrics();

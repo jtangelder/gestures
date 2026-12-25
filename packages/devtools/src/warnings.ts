@@ -100,8 +100,8 @@ function isKeyboardFocusable(el: Element): boolean {
   const tag = el.localName.toLowerCase();
   if (tag === 'a' || tag === 'area') return el.hasAttribute('href');
   if (NATIVELY_FOCUSABLE_ALWAYS.has(tag)) return true;
-  const ce = el.getAttribute('contenteditable');
-  return ce !== null && ce.toLowerCase() !== 'false';
+  const ce = el.getAttribute('contenteditable')?.toLowerCase();
+  return ce === '' || ce === 'true' || ce === 'plaintext-only';
 }
 
 function hasAccessibleName(el: Element): boolean {

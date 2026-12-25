@@ -162,14 +162,32 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   const session = new GestureSession({
     gestures: options.gestures,
     invokeHandlers: !disposed,
-    onRequestCapture: (epoch) => elState.captureCallbacks?.forEach((cb) => cb(epoch)),
+    onRequestCapture: (epoch) => {
+      elState.captureCallbacks?.forEach((cb) => {
+        if (!cb.owner || cb.owner === session) cb(epoch);
+      });
+    },
     onEmit: (snapshot) => ctx.emit(snapshot),
     onPolicyChange: syncTouch,
   });
 
   const setProjector = (next?: CoordinateProjector) => {
-    if (activeProjector && elState.projector === activeProjector) elState.projector = null;
-    if ((activeProjector = next)) (elState.projector = next).sync?.();
+    const map = elState.projectors;
+    if (next) {
+      (elState.projectors ??= new Map()).set(session, next);
+      activeProjector = next;
+      elState.projector = next;
+      const busy = session.isActive || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
+      if (!busy) next.sync?.();
+    } else {
+      map?.delete(session);
+      if (activeProjector && elState.projector === activeProjector) {
+        let fallback: CoordinateProjector | null = null;
+        map?.forEach((p) => { fallback = p; });
+        elState.projector = fallback;
+      }
+      activeProjector = undefined;
+    }
   };
 
   const baseDispatch = (frame: InputFrame): boolean => {
@@ -177,6 +195,9 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     userOnFrame?.(frame);
     const committed = session.dispatch(frame);
     elState.lastFrameCommitted = committed;
+    if (holdsTouchGuard && !session.policy.deferTouch && !session.isActive) {
+      syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');
+    }
     return committed;
   };
 
@@ -257,7 +278,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     }
     if (options.signal?.aborted) {
       dispose();
-    } else {
+    } else if (!disposed) {
       options.signal?.addEventListener('abort', dispose, { once: true });
     }
   }

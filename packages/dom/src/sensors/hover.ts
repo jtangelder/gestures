@@ -103,6 +103,7 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
         if (want && !listenerAc) {
           listenerAc = new AbortController();
           target.addEventListener('pointermove', onPointerMove, { passive: true, signal: listenerAc.signal });
+          target.addEventListener('pointerenter', () => elState.projector?.sync?.(), { passive: true, signal: listenerAc.signal });
         } else if (!want && listenerAc) {
           listenerAc.abort();
           listenerAc = null;

@@ -26,7 +26,7 @@ export interface ReplayTraceOptions {
   readonly flushMs?: number;
 }
 
-/** Error raised by `parseTrace(jsonl, { mode: 'strict' })` when a trace line fails schema validation. */
+/** Error raised by `parseTrace()` and `parseDomTrace()` in `'strict'` mode when a trace line fails schema validation. */
 export class TraceParseError extends Error {
   readonly line: number;
   readonly reason: string;

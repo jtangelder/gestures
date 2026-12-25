@@ -292,6 +292,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
         claimPinchZoom: ptrs > 1,
         // Multi-tap surfaces set touch-action: manipulation so iOS Safari drops its 350ms double-tap-to-zoom delay
         suppressDoubleTapZoom: taps > 1,
+        suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
       };
     },
     get handlers() {

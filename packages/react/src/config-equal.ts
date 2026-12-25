@@ -62,11 +62,16 @@ export function surfaceHandlerMask(h: UseGestureHandlers): number {
   return mask;
 }
 
+function pluginTouchMode(cfg: UseGestureConfig): string | undefined {
+  const sp = cfg.pluginOptions?.surfacePolicy;
+  return typeof sp === 'object' ? sp.touchActionMode : undefined;
+}
+
 export function surfaceConfigEqual(a: UseGestureConfig, b: UseGestureConfig): boolean {
   return (
     a.touchActionMode === b.touchActionMode &&
     a.projector === b.projector &&
-    shallowEqual(a.pluginOptions, b.pluginOptions) &&
+    pluginTouchMode(a) === pluginTouchMode(b) &&
     shallowEqual(a.drag, b.drag, 0, EMIT_ONLY_KEYS) &&
     shallowEqual(a.pinch, b.pinch, 0, EMIT_ONLY_KEYS) &&
     shallowEqual(a.wheel, b.wheel, 0, EMIT_ONLY_KEYS) &&

@@ -107,7 +107,6 @@ export interface MotionOptions {
 }
 
 export interface MotionInternalBridge {
-  hasExplicitReducedMotion(): boolean;
   setAutoReducedMotion(value: boolean): void;
   replaceOptions(options: MotionOptions): void;
 }
@@ -435,6 +434,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       precision: sp.precision ?? (fine ? 1e-3 : 0.1),
       velocityPrecision: sp.velocityPrecision ?? (fine ? 1e-2 : 0.5),
     });
+    if (evaluate(0).done) {
+      setAxisRest(axis, to);
+      return;
+    }
     vel[axis] = finiteOr(velocity, 0);
     anims[axis] = {
       isDecay: false,
@@ -589,6 +592,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
     const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate, spline) : null;
     const bounce = opts.bounceOnBoundary !== false;
+    if (impact && impact.timeMs === 0 && !bounce) {
+      setAxisRest(axis, impact.bound);
+      return impact.bound;
+    }
     vel[axis] = v;
     anims[axis] = {
       isDecay: true,
@@ -725,7 +732,6 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
   const controller: MotionController = {
     [MOTION_INTERNAL_TAG]: {
-      hasExplicitReducedMotion: () => opts.reducedMotion !== undefined,
       setAutoReducedMotion: (value: boolean) => {
         autoReducedMotion = value;
       },
@@ -828,12 +834,14 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     jumpTo(target) {
       if (disposed) return;
       clearAnims();
+      const prevScale = pos.scale;
+      const prevRot = pos.rotationRad;
       const b = targetBoundsFor(target);
       for (const axis of AXES) {
         const clamped = resolveAxisTarget(axis, target, b);
         if (clamped !== undefined) setAxisRest(axis, clamped);
       }
-      syncOverscroll();
+      syncOverscroll(pos.scale === prevScale && pos.rotationRad === prevRot ? b : undefined);
       phase = 'idle';
       emitUpdate();
     },

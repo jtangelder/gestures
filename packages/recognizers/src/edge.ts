@@ -332,6 +332,7 @@ export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
         claimPanY: vert,
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
+        suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
         minContacts: 1,
       };
     },

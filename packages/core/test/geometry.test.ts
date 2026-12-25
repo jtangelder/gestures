@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asContactEpoch, type DirectContact } from '../src/index.js';
-import { MultiTouchGeometry, shortestAngleDelta } from '../src/geometry.js';
+import { MultiTouchGeometry, normalizeStylusContact, shortestAngleDelta } from '../src/geometry.js';
 
 function makeContact(epoch: number, x: number, y: number, t = 0): DirectContact {
   return {
@@ -266,6 +266,26 @@ describe('MultiTouchGeometry', () => {
       { epoch: asContactEpoch(2), x: 200, y: 0 },
     ]);
     expect(scaled.scale).toBeCloseTo(2, 5);
+  });
+
+  it('normalizes stylus tilt and spherical angles bidirectionally via normalizeStylusContact', () => {
+    const fromTilt = normalizeStylusContact({ tiltX: 30, tiltY: 0, pressure: 0.5 });
+    expect(fromTilt.altitudeAngle).toBeCloseTo((60 * Math.PI) / 180, 5);
+    expect(fromTilt.azimuthAngle).toBeCloseTo(0, 5);
+
+    const fromSpherical = normalizeStylusContact({
+      altitudeAngle: Math.PI / 4,
+      azimuthAngle: Math.PI / 2,
+      pressure: 0.75,
+    });
+    expect(fromSpherical.tiltX).toBeCloseTo(0, 4);
+    expect(fromSpherical.tiltY).toBeCloseTo(45, 4);
+
+    const empty = normalizeStylusContact({});
+    expect(empty.altitudeAngle).toBeUndefined();
+    expect(empty.azimuthAngle).toBeUndefined();
+    expect(empty.tiltX).toBeUndefined();
+    expect(empty.tiltY).toBeUndefined();
   });
 });
 

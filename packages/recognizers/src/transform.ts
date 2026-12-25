@@ -402,11 +402,28 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
         : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
     const fx = 'x' in frame ? frame.x : 0;
     const fy = 'y' in frame ? frame.y : 0;
+    let dx = 0;
+    let dy = 0;
+    let dScale = 1;
+    let dRot = 0;
+    if (frame.modality === 'pinch' || frame.modality === 'rotate') {
+      const rawScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
+      const ds = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+      const rawRot = frame.deltaRotationRad ?? 0;
+      const dr = cfg.allowRotate === false || !Number.isFinite(rawRot) ? 0 : rawRot;
+      if (Math.abs(ds - 1) >= 1e-6 || Math.abs(dr) >= 1e-6) {
+        const s = applyStep(fx, fy, fx, fy, ds, dr, originX, originY);
+        dx = s.dx;
+        dy = s.dy;
+        dScale = s.effScale;
+        dRot = s.effRot;
+      }
+    }
     const payload = makePayload({
-      dx: 0,
-      dy: 0,
-      dScale: 1,
-      dRot: 0,
+      dx,
+      dy,
+      dScale,
+      dRot,
       fx,
       fy,
       pointers: 0,
@@ -430,7 +447,6 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     const dRot = cfg.allowRotate === false || !Number.isFinite(rawRot) ? 0 : rawRot;
     streamTrusted = streamTrusted && frame.isTrusted;
     if (first && Math.abs(dScale - 1) < 1e-6 && Math.abs(dRot) < 1e-6) {
-      if (frame.modality === 'rotate' && cfg.allowRotate === false) return holdState();
       indirectPossible = true;
       activeIndirectModality = 'pinch-rotate';
       return { state: 'possible' };

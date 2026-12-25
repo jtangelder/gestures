@@ -279,6 +279,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         if (
           isCtrl &&
           (elState.safariGestureActive ||
+            (elState.safariGestureCount ?? 0) > 0 ||
             event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity) < SAFARI_GESTURE_SUPPRESS_MS)
         ) {
           claimedIndirectOwner.set(event, target);

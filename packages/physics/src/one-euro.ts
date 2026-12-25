@@ -21,19 +21,48 @@ export type OneEuroFilterOptions = OneEuroFilter2DOptions;
 
 /** Scalar 1D 1-Euro low-pass filter with dt <= 0 guard and division-free high-rate stability. */
 export class OneEuroFilter {
-  #inner: OneEuroFilter2D;
+  readonly #minC: number;
+  readonly #beta: number;
+  readonly #dC: number;
+  #init = false;
+  #t = 0;
+  #x = 0;
+  #dx = 0;
 
   constructor(options: OneEuroFilterOptions = {}) {
-    this.#inner = new OneEuroFilter2D(options);
+    const minC = finiteOr(options.minCutoff, 1.0);
+    const beta = finiteOr(options.beta, 0.007);
+    const dC = finiteOr(options.dCutoff, 1.0);
+    this.#minC = minC > 0 ? minC : 1.0;
+    this.#beta = beta >= 0 ? beta : 0.007;
+    this.#dC = dC > 0 ? dC : 1.0;
   }
 
   /** Filters a scalar `value` at timestamp `timeStamp` (ms). */
   filter(value: number, timeStamp: number): number {
-    return this.#inner.filter({ x: value, y: 0, timeStamp }).x;
+    if (!Number.isFinite(value + timeStamp)) return this.#x;
+    if (!this.#init) {
+      this.#init = true;
+      this.#t = timeStamp;
+      this.#x = value;
+      this.#dx = 0;
+    } else {
+      const dt = (timeStamp - this.#t) * 0.001;
+      if (dt > 0) {
+        const kd = TAU * this.#dC;
+        this.#dx = (this.#dx + kd * (value - this.#x)) / (1 + kd * dt);
+        const r = TAU * (this.#minC + this.#beta * Math.abs(this.#dx)) * dt;
+        const a = r > 0 ? 1 / (1 + 1 / r) : 0;
+        this.#x += a * (value - this.#x);
+        this.#t = timeStamp;
+      }
+    }
+    return this.#x;
   }
 
   reset(): void {
-    this.#inner.reset();
+    this.#init = false;
+    this.#t = this.#x = this.#dx = 0;
   }
 }
 

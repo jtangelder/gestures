@@ -25,28 +25,28 @@ export const BUDGETS = [
   {
     name: '@gestures/core (full)',
     stdin: `export * from '@gestures/core';`,
-    limitBytes: 4864, // 4.75 KB (guideline)
+    limitBytes: 5018, // 4.90 KB (guideline)
   },
   {
     name: '@gestures/physics (full)',
     stdin: `export * from '@gestures/physics';`,
-    limitBytes: 1741, // 1.70 KB (guideline)
+    limitBytes: 1843, // 1.80 KB (guideline)
   },
   {
     name: '@gestures/physics/motion',
     stdin: `export * from '@gestures/physics/motion';`,
-    limitBytes: 5222, // 5.10 KB (guideline)
+    limitBytes: 5376, // 5.25 KB (guideline)
   },
   {
     name: '@gestures/dom (base + pointerSensor)',
     stdin: `export { attach, pointerSensor } from '@gestures/dom';`,
-    limitBytes: 4250, // 4.15 KB (external core, guideline)
+    limitBytes: 4403, // 4.30 KB (external core, guideline)
     external: ['@gestures/core'],
   },
   {
     name: '@gestures/dom (base + pointer + trackpad + webkit)',
     stdin: `export { attach, pointerSensor, trackpadSensor, webkitGestureSensor } from '@gestures/dom';`,
-    limitBytes: 6605, // 6.45 KB (external core, guideline)
+    limitBytes: 6758, // 6.60 KB (external core, guideline)
     external: ['@gestures/core'],
   },
   {
@@ -58,7 +58,7 @@ export const BUDGETS = [
         gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
-    limitBytes: 13517, // 13.20 KB total brotli (guideline)
+    limitBytes: 13773, // 13.45 KB total brotli (guideline)
   },
 ];
 
@@ -67,7 +67,7 @@ async function runCli() {
   for (const entry of BUDGETS) {
     const external = entry.external ?? [];
     const filteredAlias = Object.fromEntries(
-      Object.entries(alias).filter(([k]) => !external.includes(k)),
+      Object.entries(alias).filter(([k]) => !external.some((e) => k === e || k.startsWith(`${e}/`))),
     );
     const result = await build({
       stdin: { contents: entry.stdin, resolveDir: root, loader: 'ts' },

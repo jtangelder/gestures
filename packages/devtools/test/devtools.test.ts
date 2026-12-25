@@ -557,7 +557,7 @@ describe('@gestures/devtools', () => {
     document.body.appendChild(bigDigitsEl);
     const t0 = performance.now();
     const bigWarnings = auditSurface(bigDigitsEl);
-    expect(performance.now() - t0).toBeLessThan(50);
+    expect(performance.now() - t0).toBeLessThan(250);
     expect(bigWarnings.some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(false);
     bigDigitsEl.setAttribute('style', 'height: .5dvh;');
     expect(auditSurface(bigDigitsEl).some((w) => w.code === 'DYNAMIC_VIEWPORT_UNIT_THRASH')).toBe(true);

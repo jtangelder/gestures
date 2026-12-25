@@ -128,6 +128,7 @@ export class ElementGestureBinding {
   }
 
   update(snapshot: BindingSnapshot, args: readonly unknown[]): void {
+    if (snapshot === this.#snapshot && args === this.args) return;
     this.#snapshot = snapshot;
     this.args = args;
     this.#reconcile(false);

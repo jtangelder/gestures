@@ -259,6 +259,15 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     return { state: wasHeld ? 'cancelled' : 'failed' };
   };
 
+  const onSync = (payload: HoldPayload, state: 'began' | 'changed' | 'ended') => {
+    if (state === 'began') {
+      highlighted = false;
+      committedHeld = true;
+    }
+    cfg.onSync?.(payload, state);
+  };
+  let cachedHandlers = { ...cfg, onSync };
+
   return {
     id,
     explicitId,
@@ -269,25 +278,18 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         suppressCallout: true,
         suppressSelection: cfg.suppressSelection ?? ('surface' as const),
         suppressTouchContextMenu: cfg.suppressTouchContextMenu ?? true,
+        suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
       };
     },
     get handlers() {
-      return {
-        ...cfg,
-        onSync(payload: HoldPayload, state: 'began' | 'changed' | 'ended') {
-          if (state === 'began') {
-            highlighted = false;
-            committedHeld = true;
-          }
-          cfg.onSync?.(payload, state);
-        },
-      };
+      return cachedHandlers;
     },
     get config() {
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
       cfg = { ...(next as HoldOptions) };
+      cachedHandlers = { ...cfg, onSync };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
       lastCtx = ctx;

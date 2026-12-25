@@ -21,6 +21,7 @@ function solveLsq(
 ): number {
   if (count < 2) return 0;
   const latestTime = times[count - 1] as number;
+  const baseValue = values[count - 1] as number;
   const useQuadratic = count > 4;
   let sumW = 0;
   let sumX = 0;
@@ -36,7 +37,7 @@ function solveLsq(
     const rawW = weightForAge ? weightForAge(ageMs) : 1;
     const weight = rawW * rawW;
     const dtSec = -ageMs * 0.001;
-    const value = values[i] as number;
+    const value = (values[i] as number) - baseValue;
     const wx = weight * dtSec;
     const wx2 = wx * dtSec;
     sumW += weight;
@@ -127,137 +128,143 @@ export interface VelocityEngineOptions {
   readonly maxSpeedPxPerSec?: number;
 }
 
+const minOr = (v: number | undefined, min: number, fallback: number): number =>
+  v !== undefined && v >= min ? v : fallback;
+
 /** Zero-alloc steady-state 2D velocity tracker backed by Float64Array ring buffers (CSS px/s). */
 export class VelocityEngine {
-  declare readonly addSample: (timeMs: number, x: number, y: number) => void;
-  declare readonly endSample: (timeMs: number, isMouse?: boolean) => void;
-  declare readonly compute: (nowMs?: number, isMouse?: boolean) => VelocityEstimate;
-  declare readonly reset: () => void;
+  readonly #strategy: VelocityStrategy;
+  readonly #horizonMs: number;
+  readonly #stopMs: number;
+  readonly #mouseStopMs: number;
+  readonly #minGapMs: number;
+  readonly #minSpeed: number;
+  readonly #maxSpeed: number;
+
+  // Pre-allocated ring buffers + linear scratch slices (+1 for pending trailing sample) stay allocation-free
+  readonly #ringT = new Float64Array(RING_CAPACITY);
+  readonly #ringX = new Float64Array(RING_CAPACITY);
+  readonly #ringY = new Float64Array(RING_CAPACITY);
+  readonly #workT = new Float64Array(RING_CAPACITY + 1);
+  readonly #workX = new Float64Array(RING_CAPACITY + 1);
+  readonly #workY = new Float64Array(RING_CAPACITY + 1);
+
+  #head = 0;
+  #size = 0;
+  #lastTime = -Infinity;
+  #hasPending = false;
+  #pendT = 0;
+  #pendX = 0;
+  #pendY = 0;
 
   constructor(options: VelocityEngineOptions = {}) {
-    const minOr = (v: number | undefined, min: number, fallback: number) =>
-      v !== undefined && v >= min ? v : fallback;
-    const strategy = options.strategy ?? lsq2Restricted();
-    const horizonMs = options.horizonMs !== undefined && options.horizonMs > 0 ? options.horizonMs : 100;
-    const stopMs = minOr(options.assumeStoppedMs, 0, 40);
+    this.#strategy = options.strategy ?? lsq2Restricted();
+    this.#horizonMs = options.horizonMs !== undefined && options.horizonMs > 0 ? options.horizonMs : 100;
+    this.#stopMs = minOr(options.assumeStoppedMs, 0, 40);
     // Optical mice stop emitting pointermove the instant the hand pauses before releasing the microswitch,
     // unlike capacitive touchscreens which stream continuous ~8-16ms frames until lift-off.
-    const mouseStopMs = minOr(options.mouseLiftGapMs, 0, stopMs);
-    const minGapMs = minOr(options.minSampleGapMs, 0, 1);
-    const minSpeed = minOr(options.minSpeedPxPerSec, 0, 50);
-    const maxSpeed = minOr(options.maxSpeedPxPerSec, minSpeed, Math.max(minSpeed, 8000));
+    this.#mouseStopMs = minOr(options.mouseLiftGapMs, 0, this.#stopMs);
+    this.#minGapMs = minOr(options.minSampleGapMs, 0, 1);
+    this.#minSpeed = minOr(options.minSpeedPxPerSec, 0, 50);
+    this.#maxSpeed = minOr(options.maxSpeedPxPerSec, this.#minSpeed, Math.max(this.#minSpeed, 8000));
+  }
 
-    // Pre-allocated ring buffers + linear scratch slices (+1 for pending trailing sample) stay allocation-free
-    const ringT = new Float64Array(RING_CAPACITY);
-    const ringX = new Float64Array(RING_CAPACITY);
-    const ringY = new Float64Array(RING_CAPACITY);
-    const workT = new Float64Array(RING_CAPACITY + 1);
-    const workX = new Float64Array(RING_CAPACITY + 1);
-    const workY = new Float64Array(RING_CAPACITY + 1);
-    let head = 0;
-    let size = 0;
-    let lastTime = -Infinity;
-    let hasPending = false;
-    let pendT = 0;
-    let pendX = 0;
-    let pendY = 0;
+  #latestSampleTime(): number {
+    return this.#hasPending ? this.#pendT : this.#lastTime;
+  }
 
-    const reset = () => {
-      head = 0;
-      size = 0;
-      lastTime = -Infinity;
-      hasPending = false;
-    };
+  #isStale(timeMs: number, isMouse: boolean): boolean {
+    return timeMs - this.#latestSampleTime() > (isMouse ? this.#mouseStopMs : this.#stopMs);
+  }
 
-    const latestSampleTime = () => (hasPending ? pendT : lastTime);
-    const isStale = (timeMs: number, isMouse: boolean) => timeMs - latestSampleTime() > (isMouse ? mouseStopMs : stopMs);
+  reset(): void {
+    this.#head = 0;
+    this.#size = 0;
+    this.#lastTime = -Infinity;
+    this.#hasPending = false;
+  }
 
-    return Object.setPrototypeOf(
-      {
-        addSample(timeMs: number, x: number, y: number) {
-          if (!Number.isFinite(timeMs + x + y)) return;
-          let slot = head;
-          if (size > 0) {
-            const latestT = latestSampleTime();
-            if (timeMs < latestT) return;
-            if (timeMs - latestT > stopMs) {
-              reset();
-              slot = 0;
-            } else if (!hasPending && timeMs === lastTime) {
-              // Firefox `privacy.resistFingerprinting` / `reduceTimerPrecision` quantizes `timeStamp` to 1-2ms steps,
-              // collapsing 120-240 Hz coalesced samples onto `dt === 0`; overwrite in-place to avoid singular 0/0 intervals.
-              slot = (head - 1) & RING_MASK;
-              ringX[slot] = x;
-              ringY[slot] = y;
-              return;
-            } else if (timeMs - lastTime < minGapMs) {
-              // Keep the latest sub-minGapMs sample as a pending tail so high-Hz bursts neither starve nor drop final motion
-              hasPending = true;
-              pendT = timeMs;
-              pendX = x;
-              pendY = y;
-              return;
-            }
-          }
-          hasPending = false;
-          ringT[slot] = timeMs;
-          ringX[slot] = x;
-          ringY[slot] = y;
-          head = (slot + 1) & RING_MASK;
-          if (size < RING_CAPACITY) size++;
-          lastTime = timeMs;
-        },
-        endSample(timeMs: number, isMouse = false) {
-          if (size > 0 && isStale(timeMs, isMouse)) reset();
-        },
-        compute(nowMs?: number, isMouse = false): VelocityEstimate {
-          const totalSamples = size + (hasPending ? 1 : 0);
-          if (totalSamples < 2 || (nowMs !== undefined && isStale(nowMs, isMouse))) return ZERO_VELOCITY;
-          const latestT = latestSampleTime();
-          const cutoff = latestT - horizonMs;
-          const start = (head - size) & RING_MASK;
-          let count = 0;
-          for (let i = 0; i < size; i++) {
-            const idx = (start + i) & RING_MASK;
-            const sampleTime = ringT[idx] as number;
-            if (sampleTime >= cutoff) {
-              workT[count] = sampleTime;
-              workX[count] = ringX[idx] as number;
-              workY[count] = ringY[idx] as number;
-              count++;
-            }
-          }
-          if (hasPending && pendT >= cutoff) {
-            workT[count] = pendT;
-            workX[count] = pendX;
-            workY[count] = pendY;
-            count++;
-          }
-          if (count < 2) return ZERO_VELOCITY;
-          const refTime = nowMs ?? latestT;
-          let vx: number;
-          let vy: number;
-          if (strategy.compute2D) {
-            const v2 = strategy.compute2D(workT, workX, workY, count, refTime);
-            vx = v2.vx;
-            vy = v2.vy;
-          } else {
-            vx = strategy.compute(workT, workX, count, refTime);
-            vy = strategy.compute(workT, workY, count, refTime);
-          }
-          let speed = Math.hypot(vx, vy);
-          if (!Number.isFinite(speed) || speed < minSpeed) return ZERO_VELOCITY;
-          if (speed > maxSpeed) {
-            const scale = maxSpeed / speed;
-            vx *= scale;
-            vy *= scale;
-            speed = maxSpeed;
-          }
-          return { vx, vy, speed };
-        },
-        reset,
-      },
-      new.target.prototype,
-    ) as VelocityEngine;
+  addSample(timeMs: number, x: number, y: number): void {
+    if (!Number.isFinite(timeMs + x + y)) return;
+    let slot = this.#head;
+    if (this.#size > 0) {
+      const latestT = this.#latestSampleTime();
+      if (timeMs < latestT) return;
+      if (timeMs - latestT > this.#stopMs) {
+        this.reset();
+        slot = 0;
+      } else if (!this.#hasPending && timeMs === this.#lastTime) {
+        // Firefox `privacy.resistFingerprinting` / `reduceTimerPrecision` quantizes `timeStamp` to 1-2ms steps,
+        // collapsing 120-240 Hz coalesced samples onto `dt === 0`; overwrite in-place to avoid singular 0/0 intervals.
+        slot = (this.#head - 1) & RING_MASK;
+        this.#ringX[slot] = x;
+        this.#ringY[slot] = y;
+        return;
+      } else if (timeMs - this.#lastTime < this.#minGapMs) {
+        // Keep the latest sub-minGapMs sample as a pending tail so high-Hz bursts neither starve nor drop final motion
+        this.#hasPending = true;
+        this.#pendT = timeMs;
+        this.#pendX = x;
+        this.#pendY = y;
+        return;
+      }
+    }
+    this.#hasPending = false;
+    this.#ringT[slot] = timeMs;
+    this.#ringX[slot] = x;
+    this.#ringY[slot] = y;
+    this.#head = (slot + 1) & RING_MASK;
+    if (this.#size < RING_CAPACITY) this.#size++;
+    this.#lastTime = timeMs;
+  }
+
+  endSample(timeMs: number, isMouse = false): void {
+    if (this.#size > 0 && this.#isStale(timeMs, isMouse)) this.reset();
+  }
+
+  compute(nowMs?: number, isMouse = false): VelocityEstimate {
+    const totalSamples = this.#size + (this.#hasPending ? 1 : 0);
+    if (totalSamples < 2 || (nowMs !== undefined && this.#isStale(nowMs, isMouse))) return ZERO_VELOCITY;
+    const latestT = this.#latestSampleTime();
+    const cutoff = latestT - this.#horizonMs;
+    const start = (this.#head - this.#size) & RING_MASK;
+    let count = 0;
+    for (let i = 0; i < this.#size; i++) {
+      const idx = (start + i) & RING_MASK;
+      const sampleTime = this.#ringT[idx] as number;
+      if (sampleTime >= cutoff) {
+        this.#workT[count] = sampleTime;
+        this.#workX[count] = this.#ringX[idx] as number;
+        this.#workY[count] = this.#ringY[idx] as number;
+        count++;
+      }
+    }
+    if (this.#hasPending && this.#pendT >= cutoff) {
+      this.#workT[count] = this.#pendT;
+      this.#workX[count] = this.#pendX;
+      this.#workY[count] = this.#pendY;
+      count++;
+    }
+    if (count < 2) return ZERO_VELOCITY;
+    const refTime = nowMs ?? latestT;
+    let vx: number;
+    let vy: number;
+    if (this.#strategy.compute2D) {
+      const v2 = this.#strategy.compute2D(this.#workT, this.#workX, this.#workY, count, refTime);
+      vx = v2.vx;
+      vy = v2.vy;
+    } else {
+      vx = this.#strategy.compute(this.#workT, this.#workX, count, refTime);
+      vy = this.#strategy.compute(this.#workT, this.#workY, count, refTime);
+    }
+    let speed = Math.hypot(vx, vy);
+    if (!Number.isFinite(speed) || speed < this.#minSpeed) return ZERO_VELOCITY;
+    if (speed > this.#maxSpeed) {
+      const scale = this.#maxSpeed / speed;
+      vx *= scale;
+      vy *= scale;
+      speed = this.#maxSpeed;
+    }
+    return { vx, vy, speed };
   }
 }

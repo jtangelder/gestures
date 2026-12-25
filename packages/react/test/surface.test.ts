@@ -388,4 +388,32 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     addSpy.mockRestore();
     tree5.unmount();
   });
+
+  it('renders cleanly via react-dom/server renderToString (SSR) and mounts cleanly under <StrictMode>', async () => {
+    const { StrictMode } = await import('react');
+    const { renderToString } = await import('react-dom/server');
+
+    const html = renderToString(
+      createElement(GestureSurface, { gestures: [pan()], 'data-ssr': 'ok' }, 'SSR Content'),
+    );
+    expect(html).toContain('data-ssr="ok"');
+    expect(html).toContain('SSR Content');
+
+    const strictHandleRef = createRef<GestureHandle>();
+    const tree = mountReact(
+      createElement(
+        StrictMode,
+        null,
+        createElement(GestureSurface<'svg'>, {
+          as: 'svg',
+          handleRef: strictHandleRef,
+          gestures: [pan({ axis: 'x' })],
+        }),
+      ),
+    );
+    expect(strictHandleRef.current).not.toBeNull();
+    expect(strictHandleRef.current?.isDisposed).toBe(false);
+    tree.unmount();
+    expect(strictHandleRef.current).toBeNull();
+  });
 });

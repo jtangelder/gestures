@@ -144,8 +144,14 @@ export function coordinatorPlugin(): AttachPlugin {
         // Claim ownership across ALL active epochs atomically on continuous 'began' and discrete 'ended'
         if ((snapshot.state === 'began' || snapshot.state === 'ended') && activeEpochs.size > 0) {
           const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
+          const epochs = [...activeEpochs];
+          if (epochs.length > 1 && epochs.some((ep) => !coordinator.canClaim(ep, surfaceId, { minContacts }))) {
+            elState.emitDenied = true;
+            ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
+            return;
+          }
           const claimedEpochs: ContactEpoch[] = [];
-          for (const epoch of [...activeEpochs]) {
+          for (const epoch of epochs) {
             if (ctx.signal.aborted) return;
             const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
             if (outcome === 'denied' || outcome === 'waiting-barrier') {

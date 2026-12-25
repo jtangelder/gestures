@@ -397,8 +397,6 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     totalY = 0;
     phase = 'active';
     activeModality = 'direct';
-    const primary = frame.active[0];
-    if (primary) ctx.requestCapture(primary.epoch);
     return 'activated';
   };
 
@@ -521,6 +519,9 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
       reset();
       return { state: 'cancelled', cancelReason: 'yielded' };
     }
+    if (isFirstActive) {
+      for (const c of frame.active) ctx.requestCapture(c.epoch);
+    }
     const [dx, dy] = consumed;
     totalX += dx;
     totalY += dy;
@@ -545,7 +546,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     ctx: RecognizerContext,
     minPtrs: number,
   ): RecognizerResult<PanPayload> => {
-    if (frame.active.length >= minPtrs && phase !== 'idle') {
+    if (phase === 'idle') return { state: 'idle' };
+    if (frame.active.length >= minPtrs) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       updateCentroid(frame.active);
       return holdState();
@@ -553,7 +555,8 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
     const isMouse = deviceKind === 'mouse';
     velocity.endSample(frame.timeStamp, isMouse);
-    const endCenter = frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
+    const endCenter =
+      frame.active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: anchorX, y: anchorY };
     const result = buildResult({
       state: 'ended',
       ctx,

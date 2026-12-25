@@ -266,6 +266,7 @@ export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
         claimPanY: hasY,
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
+        suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
         minContacts: cfg.pointers ?? 1,
       };
     },

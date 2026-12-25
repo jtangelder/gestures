@@ -443,6 +443,8 @@ describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)
     vi.useRealTimers();
     if (origVisDesc) {
       Object.defineProperty(document, 'visibilityState', origVisDesc);
+    } else {
+      delete (document as unknown as Record<string, unknown>)['visibilityState'];
     }
     document.body.replaceChildren();
     document.documentElement.style.removeProperty('user-select');

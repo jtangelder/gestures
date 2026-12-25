@@ -33,9 +33,11 @@ export function readModifiers(ev: {
 /** Internal cross-sensor state shared per DOM Element (never exported from @gestures/dom public barrel). */
 export interface ElementSensorState {
   projector?: CoordinateProjector | null;
+  projectors?: Map<GestureSession, CoordinateProjector>;
   activeTouchCount?: number;
   activePenCount?: number;
   safariGestureActive?: boolean;
+  safariGestureCount?: number;
   lastSafariGestureEndTime?: number;
   lastPointerType?: DeviceKind | '';
   lastMouseButton?: number;
@@ -46,7 +48,7 @@ export interface ElementSensorState {
   selectionYielded?: boolean;
   emitDenied?: boolean;
   lastFrameCommitted?: boolean;
-  captureCallbacks?: Set<(epoch: ContactEpoch) => void>;
+  captureCallbacks?: Set<((epoch: ContactEpoch) => void) & { owner?: GestureSession | null }>;
   /** Callbacks notified when attached sessions or policies change on this element (e.g. lazy Safari GestureEvent binding). */
   sync?: Set<() => void>;
   sessions?: Set<GestureSession>;

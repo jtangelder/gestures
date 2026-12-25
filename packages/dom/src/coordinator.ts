@@ -107,6 +107,17 @@ export class DocumentCoordinator {
     this.#epochs.get(epoch)?.barriers.delete(id);
   }
 
+  /** Read-only pre-check for atomic multi-epoch claim loops (avoids partial onDeny side effects). */
+  canClaim(epoch: ContactEpoch, id: SurfaceId, opts: { readonly minContacts?: number } = {}): boolean {
+    const rec = this.#epochs.get(epoch);
+    if (!rec) return true;
+    for (const b of rec.barriers) {
+      if (b !== id) return false;
+    }
+    if (rec.owner === null || rec.owner === id) return true;
+    return (opts.minContacts ?? 1) >= 2 && rec.ownerMinContacts < 2;
+  }
+
   claim(epoch: ContactEpoch, id: SurfaceId, opts: { readonly minContacts?: number } = {}): OwnershipState {
     const rec = this.#ensureEpoch(epoch);
     const minC = opts.minContacts ?? 1;

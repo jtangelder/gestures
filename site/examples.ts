@@ -50,6 +50,7 @@ attachSurface(cardEl, {
     pan({
       onChange: (e) => cardEl.style.setProperty('--drag', \`\${e.totalX}px, \${e.totalY}px\`),
       onEnd: reset,
+      onCancel: reset,
     }),
   ),
 });`,

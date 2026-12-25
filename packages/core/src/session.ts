@@ -269,6 +269,7 @@ export class GestureSession {
         }
       }
       if (cancelledAny && !isStale()) {
+        this.#leafMinContacts = this.#leaves.map((r) => r.policy.minContacts ?? 1);
         this.#flushDeferred();
       }
     } else {
@@ -288,6 +289,7 @@ export class GestureSession {
     const wantsIntercept = this.#leaves.some(
       (recognizer, slot) =>
         this.#canRunSlot(slot, isStart && (!hasLive || !this.#hasLiveSequenceSuccessor(slot)), blockPred) &&
+        !hasEnded(this.#deferredQueues[slot]) &&
         (isLive(this.#states[slot]) || !this.#isPeerBlocked(slot, 1, blockPred)) &&
         recognizer.shouldInterceptWheel?.(frame, this.#contexts[slot] as RecognizerContext) === 'intercept',
     );
@@ -385,7 +387,7 @@ export class GestureSession {
           if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
             this.#resetAllSlots(true);
           }
-        } else if (isEndPhase && this.#activeContacts.length === 0) {
+        } else if ((isEndPhase || frame.kind === 'custom') && this.#activeContacts.length === 0) {
           this.#maybeResetIdle();
         }
       }
@@ -456,9 +458,12 @@ export class GestureSession {
     try {
       for (let slot = 0; slot < this.#leaves.length; slot++) {
         if (this.#generation !== generation) return;
-        if (isPendingOrLive(this.#states[slot])) {
+        const slotState = this.#states[slot];
+        if (isPendingOrLive(slotState)) {
           this.#cancelSlot(slot, reason, slot === suppressSlot);
           if (this.#generation !== generation) return;
+        } else if (!finalizeDispose && isTerminal(slotState)) {
+          (this.#leaves[slot] as Recognizer<unknown>).reset();
         }
         if (finalizeDispose) {
           const recognizer = this.#leaves[slot] as Recognizer<unknown>;
@@ -578,7 +583,10 @@ export class GestureSession {
       },
       scheduleTimer: (delayMs) => {
         const generation = this.#generation;
-        const timerId = this.#clock.schedule(delayMs, () => {
+        let fired = false;
+        let timerId = 0 as TimerId;
+        timerId = this.#clock.schedule(delayMs, () => {
+          fired = true;
           this.#activeTimers.delete(timerId);
           const onTimer = this.#leaves[slot]?.onTimer;
           if (
@@ -601,7 +609,7 @@ export class GestureSession {
             }
           });
         });
-        if (Number.isFinite(delayMs)) this.#activeTimers.set(timerId, slot);
+        if (!fired && Number.isFinite(delayMs)) this.#activeTimers.set(timerId, slot);
         return timerId;
       },
       cancelTimer: (timerId) => this.#cancelTimer(timerId),
@@ -845,7 +853,7 @@ export class GestureSession {
           }
         } else if (state === 'ended') {
           handlers.onEnd?.(payload);
-          if (this.#generation === generation) handlers.onRecognize?.(payload);
+          if (stillCurrent()) handlers.onRecognize?.(payload);
         } else {
           handlers.onCancel?.(payload as { readonly reason: CancelReason });
         }
@@ -999,6 +1007,8 @@ export class GestureSession {
       if (this.#generation === generation) {
         this.#flushDeferred();
       }
+    } else if (isPossible(prevState) && nextState === 'idle' && this.#generation === generation) {
+      this.#flushDeferred();
     }
   }
 }

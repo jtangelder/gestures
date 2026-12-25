@@ -56,7 +56,7 @@ function hasNativeActivatableAncestor(origin: EventTarget | null, stopAt: Elemen
 }
 
 /**
- * Progressive dismiss bridge using CloseWatcher (Chrome 126+, Firefox 149+, Safari 27.3+) for
+ * Progressive dismiss bridge using CloseWatcher (Chrome 126+, Firefox 149+, and Safari where supported) for
  * Android TalkBack L-gesture Back + iOS VoiceOver Z-scrub, with Escape keydown fallback.
  */
 export function bindDismiss(
@@ -253,6 +253,8 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             composing = false;
             composingTarget = null;
             lastCompEnd = ev.timeStamp;
+            compAc?.abort();
+            compAc = null;
           },
           { passive: true, signal: ac.signal },
         );
@@ -354,7 +356,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             case ' ': {
               if (ev.repeat) return null;
               // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
-              const originEl = origin && typeof origin === 'object' && 'tagName' in origin ? (origin as Element) : null;
+              const originEl = resolveElement(origin);
               const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);
               if (nativeTarget) return null;
               return {

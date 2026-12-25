@@ -395,10 +395,10 @@ export function mergePolicies(policies: readonly SurfacePolicyRequirements[]): S
   };
   for (const policy of policies) {
     for (const [key, value] of Object.entries(policy)) {
-      if (key in merged) {
-        if (policyRankOf(value) > policyRankOf(merged[key])) merged[key] = value;
-      } else if (value) {
-        merged[key] = true;
+      if (typeof value === 'boolean') {
+        if (value) merged[key] = true;
+      } else if (policyRankOf(value) > policyRankOf(merged[key])) {
+        merged[key] = value;
       }
     }
   }

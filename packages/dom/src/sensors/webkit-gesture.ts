@@ -86,8 +86,11 @@ export function webkitGestureSensor(): Sensor<Element> {
         });
 
       const endActive = (timeStamp: number) => {
-        active = false;
-        elState.safariGestureActive = false;
+        if (active) {
+          active = false;
+          elState.safariGestureCount = Math.max(0, (elState.safariGestureCount ?? 1) - 1);
+          elState.safariGestureActive = elState.safariGestureCount > 0;
+        }
         elState.lastSafariGestureEndTime = timeStamp;
       };
 
@@ -137,6 +140,7 @@ export function webkitGestureSensor(): Sensor<Element> {
 
         if (isStart) {
           active = true;
+          elState.safariGestureCount = (elState.safariGestureCount ?? 0) + 1;
           elState.safariGestureActive = true;
           prevScale = 1;
           prevRotationDeg = 0;
@@ -202,7 +206,11 @@ export function webkitGestureSensor(): Sensor<Element> {
         () => {
           elState.sync?.delete(syncBinding);
           unbind();
-          if (active) active = elState.safariGestureActive = false;
+          if (active) {
+            active = false;
+            elState.safariGestureCount = Math.max(0, (elState.safariGestureCount ?? 1) - 1);
+            elState.safariGestureActive = elState.safariGestureCount > 0;
+          }
         },
         { once: true },
       );

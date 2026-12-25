@@ -200,7 +200,10 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     if (stage === 'tap1-down') {
       const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
-      if (Math.hypot(pt.x - focalX, pt.y - focalY) > slop) {
+      if (
+        frame.timeStamp - downTime > (cfg.maxTapDurationMs ?? 300) ||
+        Math.hypot(pt.x - focalX, pt.y - focalY) > slop
+      ) {
         reset(ctx);
         return { state: 'failed' };
       }
@@ -296,6 +299,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
         suppressSelection: 'surface' as const,
         suppressCallout: true,
         suppressNativeDrag: 'surface' as const,
+        suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
         minContacts: 1,
       };
     },

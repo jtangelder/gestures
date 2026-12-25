@@ -49,6 +49,7 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
   const nodeRef = useRef<Element | null>(null);
   const handleRef = useRef<GestureHandle | null>(null);
   const attachedElRef = useRef<Element | null>(null);
+  const lastSyncedOptsRef = useRef<UseSurfaceOptions<T> | null>(null);
   const lastExplicitTouchModeRef = useRef<UseSurfaceOptions<T>['touchActionMode']>(undefined);
 
   const detach = useCallback(() => {
@@ -56,6 +57,7 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
     if (existing) {
       handleRef.current = null;
       attachedElRef.current = null;
+      lastSyncedOptsRef.current = null;
       lastExplicitTouchModeRef.current = undefined;
       existing.dispose();
     }
@@ -76,6 +78,8 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
 
       const existing = handleRef.current;
       if (existing && !existing.isDisposed && attachedElRef.current === el) {
+        if (lastSyncedOptsRef.current === opts) return;
+        lastSyncedOptsRef.current = opts;
         const shouldSyncTouchMode =
           explicitTouchMode !== undefined || lastExplicitTouchModeRef.current !== undefined;
         lastExplicitTouchModeRef.current = explicitTouchMode;
@@ -91,6 +95,7 @@ export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceO
 
       detach();
       attachedElRef.current = el;
+      lastSyncedOptsRef.current = opts;
       lastExplicitTouchModeRef.current = explicitTouchMode;
       handleRef.current = attachSurface(el, opts);
     },

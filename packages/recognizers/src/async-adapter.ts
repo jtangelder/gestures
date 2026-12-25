@@ -76,7 +76,12 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
     id,
     explicitId,
     kind: 'async',
-    policy: { minContacts: 1 },
+    get policy() {
+      return {
+        minContacts: 1,
+        suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
+      };
+    },
     get handlers() {
       return cfg;
     },
@@ -114,7 +119,7 @@ export function asyncRecognizer<TResult>(options: AsyncRecognizerOptions<TResult
 
       if ((frame.phase === 'move' || frame.phase === 'chord') && activeEpoch !== undefined) {
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        const samples = frame.coalesced.length > 0 ? frame.coalesced : frame.active;
+        const samples = frame.coalesced.length > 0 ? frame.coalesced : frame.changed;
         for (let i = 0; i < samples.length; i++) {
           const s = samples[i];
           if (s && s.epoch === activeEpoch) pushPoint(s, s.timeStamp, frame.isTrusted);

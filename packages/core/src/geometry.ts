@@ -210,10 +210,14 @@ export class MultiTouchGeometry {
     const n = contacts.length;
     if (n === 0) return this.#snap(0, this.#acx, this.#acy, 0, 0, 0, 1, 1, 0);
 
-    const sorted =
-      n === 1 || contacts.every((p, i) => !i || (contacts[i - 1] as ContactPosition).epoch <= p.epoch)
-        ? contacts
-        : [...contacts].sort(byEpoch);
+    let isSorted = true;
+    for (let i = 1; i < n; i++) {
+      if ((contacts[i - 1] as ContactPosition).epoch > (contacts[i] as ContactPosition).epoch) {
+        isSorted = false;
+        break;
+      }
+    }
+    const sorted = isSorted ? contacts : [...contacts].sort(byEpoch);
 
     let same = sorted.length === this.#anchors.length;
     for (let i = 0; same && i < n; i++) {

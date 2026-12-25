@@ -6,8 +6,6 @@ import {
   useRef,
   type ComponentPropsWithoutRef,
   type ElementType,
-  type ForwardedRef,
-  type MutableRefObject,
   type ReactElement,
   type ReactNode,
   type Ref,
@@ -15,16 +13,19 @@ import {
 import type { GestureHandle } from '@gestures/dom';
 import { useSurface, type UseSurfaceOptions } from './surface.js';
 
+type SurfaceTagMap = HTMLElementTagNameMap & SVGElementTagNameMap;
+type SurfaceTagName = keyof SurfaceTagMap;
+
 type SurfaceOnlyProps = Omit<UseSurfaceOptions<Element>, 'target'> & {
   /** Underlying DOM element tag to render (default: `'div'`). */
-  readonly as?: keyof HTMLElementTagNameMap;
+  readonly as?: SurfaceTagName;
   /** Optional ref receiving the live `GestureHandle` (or `null` when detached). */
   readonly handleRef?: Ref<GestureHandle>;
   readonly children?: ReactNode;
 };
 
-/** Props for `<GestureSurface>`, combining gesture surface options with standard HTML element attributes. */
-export type GestureSurfaceProps<T extends keyof HTMLElementTagNameMap = 'div'> = SurfaceOnlyProps &
+/** Props for `<GestureSurface>`, combining gesture surface options with standard HTML/SVG element attributes. */
+export type GestureSurfaceProps<T extends SurfaceTagName = 'div'> = SurfaceOnlyProps &
   Omit<ComponentPropsWithoutRef<T>, keyof SurfaceOnlyProps> & {
     readonly as?: T;
   };
@@ -36,11 +37,61 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): (() => void) | 
     if (typeof cleanup === 'function') return cleanup;
     return undefined;
   }
-  (ref as MutableRefObject<T | null>).current = value;
+  (ref as { current: T | null }).current = value;
   return undefined;
 }
 
-const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<keyof HTMLElementTagNameMap>>(
+interface RefSlot<T> {
+  ref: Ref<T> | undefined;
+  value: T | null;
+  cleanup: (() => void) | null;
+}
+
+function emptySlot<T>(): RefSlot<T> {
+  return { ref: undefined, value: null, cleanup: null };
+}
+
+function detachSlot<T>(slotRef: { current: RefSlot<T> }, fallbackRef?: Ref<T>): void {
+  const prev = slotRef.current;
+  slotRef.current = emptySlot();
+  if (prev.cleanup) {
+    prev.cleanup();
+  } else if (prev.value !== null) {
+    const targetRef = fallbackRef ?? prev.ref;
+    if (targetRef) assignRef(targetRef, null);
+  }
+}
+
+function attachSlot<T>(slotRef: { current: RefSlot<T> }, ref: Ref<T>, value: T): void {
+  const cleanup = assignRef(ref, value);
+  slotRef.current = {
+    ref,
+    value,
+    cleanup: typeof cleanup === 'function' ? cleanup : null,
+  };
+}
+
+function syncSlot<T>(slotRef: { current: RefSlot<T> }, nextRef: Ref<T> | undefined, nextValue: T | null): void {
+  const prev = slotRef.current;
+  if (!nextRef) {
+    detachSlot(slotRef);
+    return;
+  }
+  const bothFunctions = typeof prev.ref === 'function' && typeof nextRef === 'function';
+  if (prev.value !== nextValue) {
+    detachSlot(slotRef, bothFunctions && !prev.cleanup ? nextRef : undefined);
+    if (nextValue !== null) attachSlot(slotRef, nextRef, nextValue);
+  } else if (prev.ref !== nextRef) {
+    if (bothFunctions) {
+      slotRef.current = { ...prev, ref: nextRef };
+    } else {
+      detachSlot(slotRef);
+      if (nextValue !== null) attachSlot(slotRef, nextRef, nextValue);
+    }
+  }
+}
+
+const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagName>>(
   function GestureSurface(props, forwardedRef): ReactElement {
     const {
       as = 'div',
@@ -74,105 +125,26 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<keyof HTMLEle
       ...(enabled !== undefined ? { enabled } : {}),
     });
 
-    const syncedHandleRef = useRef<{
-      ref: SurfaceOnlyProps['handleRef'];
-      handle: GestureHandle | null;
-      cleanup: (() => void) | null;
-    }>({ ref: undefined, handle: null, cleanup: null });
-
-    const detachHandle = (fallbackRef?: SurfaceOnlyProps['handleRef']) => {
-      const prev = syncedHandleRef.current;
-      if (prev.cleanup) {
-        const fn = prev.cleanup;
-        syncedHandleRef.current = { ref: undefined, handle: null, cleanup: null };
-        fn();
-      } else if (prev.handle !== null) {
-        const targetRef = fallbackRef ?? prev.ref;
-        syncedHandleRef.current = { ref: undefined, handle: null, cleanup: null };
-        if (targetRef) assignRef(targetRef, null);
-      } else {
-        syncedHandleRef.current = { ref: undefined, handle: null, cleanup: null };
-      }
-    };
-
-    const attachHandle = (ref: NonNullable<SurfaceOnlyProps['handleRef']>, handle: GestureHandle) => {
-      const cleanup = assignRef(ref, handle);
-      syncedHandleRef.current = {
-        ref,
-        handle,
-        cleanup: typeof cleanup === 'function' ? cleanup : null,
-      };
-    };
+    const syncedHandleRef = useRef<RefSlot<GestureHandle>>(emptySlot());
 
     // Sync external handleRef (supporting React 19 cleanup callbacks) when the live handle or ref changes
     useEffect(() => {
-      const currentHandle = handleRef.current;
-      const prev = syncedHandleRef.current;
-      if (!externalHandleRef) {
-        detachHandle();
-        return;
-      }
-      const bothFunctions = typeof prev.ref === 'function' && typeof externalHandleRef === 'function';
-      if (prev.handle !== currentHandle) {
-        detachHandle(bothFunctions && !prev.cleanup ? externalHandleRef : undefined);
-        if (currentHandle !== null) attachHandle(externalHandleRef, currentHandle);
-      } else if (prev.ref !== externalHandleRef) {
-        if (bothFunctions) {
-          syncedHandleRef.current = { ...prev, ref: externalHandleRef };
-        } else {
-          detachHandle();
-          if (currentHandle !== null) attachHandle(externalHandleRef, currentHandle);
-        }
-      }
+      syncSlot(syncedHandleRef, externalHandleRef, handleRef.current);
     });
 
     // Clear external handleRef on unmount
-    useEffect(() => () => detachHandle(), []);
+    useEffect(() => () => detachSlot(syncedHandleRef), []);
 
     const mountedNodeRef = useRef<Element | null>(null);
-    const syncedForwardedRef = useRef<{
-      ref: ForwardedRef<Element>;
-      node: Element | null;
-      cleanup: (() => void) | null;
-    }>({ ref: null, node: null, cleanup: null });
+    const syncedForwardedRef = useRef<RefSlot<Element>>(emptySlot());
     const forwardedRefRef = useRef(forwardedRef);
     forwardedRefRef.current = forwardedRef;
-
-    const detachForwarded = () => {
-      const prev = syncedForwardedRef.current;
-      if (prev.cleanup) {
-        const fn = prev.cleanup;
-        syncedForwardedRef.current = { ref: null, node: null, cleanup: null };
-        fn();
-      } else if (prev.ref && prev.node !== null) {
-        const prevRef = prev.ref;
-        syncedForwardedRef.current = { ref: null, node: null, cleanup: null };
-        assignRef(prevRef, null);
-      }
-    };
-
-    const attachForwarded = (ref: ForwardedRef<Element>, node: Element) => {
-      const cleanup = assignRef(ref, node);
-      syncedForwardedRef.current = {
-        ref,
-        node,
-        cleanup: typeof cleanup === 'function' ? cleanup : null,
-      };
-    };
 
     // Sync swapped or conditionally attached forwardedRef without re-triggering surfaceRef
     useEffect(() => {
       const node = mountedNodeRef.current;
       if (!node) return;
-      const prev = syncedForwardedRef.current;
-      if (prev.ref === forwardedRef) return;
-      // Preserve inline callback-ref stability when both previous and next refs are functions
-      if (typeof prev.ref === 'function' && typeof forwardedRef === 'function') {
-        syncedForwardedRef.current = { ...prev, ref: forwardedRef };
-        return;
-      }
-      detachForwarded();
-      if (forwardedRef) attachForwarded(forwardedRef, node);
+      syncSlot(syncedForwardedRef, forwardedRef ?? undefined, node);
     });
 
     const mergedRef = useCallback(
@@ -180,17 +152,17 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<keyof HTMLEle
         mountedNodeRef.current = node;
         if (node === null) {
           surfaceRef(null);
-          detachForwarded();
+          detachSlot(syncedForwardedRef);
           return;
         }
         surfaceRef(node);
         const curForwarded = forwardedRefRef.current;
-        if (curForwarded) attachForwarded(curForwarded, node);
+        if (curForwarded) attachSlot(syncedForwardedRef, curForwarded, node);
         if (syncedForwardedRef.current.cleanup) {
           return () => {
             mountedNodeRef.current = null;
             surfaceRef(null);
-            detachForwarded();
+            detachSlot(syncedForwardedRef);
           };
         }
         return undefined;
@@ -206,6 +178,6 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<keyof HTMLEle
  * Declarative React wrapper component that renders a DOM element (default `'div'`) and attaches a `@gestures/dom` surface.
  * Forwards both the DOM element `ref` and an optional `handleRef` for imperative `trigger()` / inspection.
  */
-export const GestureSurface = GestureSurfaceImpl as <T extends keyof HTMLElementTagNameMap = 'div'>(
-  props: GestureSurfaceProps<T> & { readonly ref?: Ref<HTMLElementTagNameMap[T]> },
+export const GestureSurface = GestureSurfaceImpl as <T extends SurfaceTagName = 'div'>(
+  props: GestureSurfaceProps<T> & { readonly ref?: Ref<SurfaceTagMap[T]> },
 ) => ReactElement;

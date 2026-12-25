@@ -37,7 +37,7 @@ function mergeChangePayload(prev: unknown, next: unknown): unknown {
 /**
  * Coalesces continuous `onChange` callbacks (on `'changed'` frames) into a single requestAnimationFrame tick
  * while keeping `'began'` and semantic frames synchronous, accumulating incremental & logical deltas,
- * and flushing before `onEnd` only after coordinator arbitration succeeds.
+ * and flushing before `onEnd` (works cleanly in any plugin order, including `standardPlugins()`).
  */
 export function rafSchedulePlugin(): AttachPlugin {
   return tagPlugin('raf-schedule', (ctx) => {

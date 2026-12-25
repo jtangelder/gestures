@@ -261,7 +261,8 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           }
         });
       };
-      (elState.captureCallbacks ??= new Set()).add(captureCb);
+      const taggedCaptureCb = Object.assign(captureCb, { owner: elState.connectingSession ?? null });
+      (elState.captureCallbacks ??= new Set()).add(taggedCaptureCb);
 
       // Key by `${deviceKind}:${pointerId}` (never bare pointerId or dense array): Firefox mouse uses pointerId=0,
       // and iOS WebKit seeds touch IDs via arc4random() wrapping UINT_MAX -> 1 without excluding mousePointerID=1.

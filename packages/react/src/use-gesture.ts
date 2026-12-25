@@ -41,23 +41,27 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
 
   // Key live bindings and mounted args by DOM Element identity so keyed reorders,
   // multi-slot memoized bind(), and React 18/19 StrictMode preserve offsets & active gestures.
-  const bindingsByElRef = useRef<Map<Element, ElementGestureBinding>>(new Map());
-  const mountedArgsByElRef = useRef<Map<Element, readonly unknown[]>>(new Map());
-  const pendingDetachRef = useRef<Set<Element>>(new Set());
+  const bindingsByElRef = useRef<Map<Element, ElementGestureBinding> | null>(null);
+  const mountedArgsByElRef = useRef<Map<Element, readonly unknown[]> | null>(null);
+  const pendingDetachRef = useRef<Set<Element> | null>(null);
   const detachFlushScheduledRef = useRef(false);
   const targetBindingRef = useRef<ElementGestureBinding | null>(null);
 
   const flushPendingDetaches = useCallback(() => {
     detachFlushScheduledRef.current = false;
-    if (pendingDetachRef.current.size === 0) return;
-    for (const detachedEl of pendingDetachRef.current) {
-      const binding = bindingsByElRef.current.get(detachedEl);
-      if (binding) {
-        binding.dispose();
-        bindingsByElRef.current.delete(detachedEl);
+    const pending = pendingDetachRef.current;
+    if (!pending || pending.size === 0) return;
+    const bindings = bindingsByElRef.current;
+    if (bindings) {
+      for (const detachedEl of pending) {
+        const binding = bindings.get(detachedEl);
+        if (binding) {
+          binding.dispose();
+          bindings.delete(detachedEl);
+        }
       }
     }
-    pendingDetachRef.current.clear();
+    pending.clear();
   }, []);
 
   const scheduleDetachFlush = useCallback(() => {
@@ -67,13 +71,14 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
   }, [flushPendingDetaches]);
 
   const attachElement = useCallback((el: Element, args: readonly unknown[]) => {
-    pendingDetachRef.current.delete(el);
+    pendingDetachRef.current?.delete(el);
     const snap = snapshotRef.current;
-    const existing = bindingsByElRef.current.get(el);
+    const bindings = (bindingsByElRef.current ??= new Map());
+    const existing = bindings.get(el);
     if (snap.config.enabled === false) {
       if (existing) {
         existing.dispose();
-        bindingsByElRef.current.delete(el);
+        bindings.delete(el);
       }
       return;
     }
@@ -81,15 +86,17 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
       existing.update(snap, args);
       return;
     }
-    bindingsByElRef.current.set(el, new ElementGestureBinding(el, snap, args));
+    bindings.set(el, new ElementGestureBinding(el, snap, args));
   }, []);
 
   const disposeRefBindings = useCallback(() => {
-    for (const binding of bindingsByElRef.current.values()) {
-      binding.dispose();
+    if (bindingsByElRef.current) {
+      for (const binding of bindingsByElRef.current.values()) {
+        binding.dispose();
+      }
+      bindingsByElRef.current.clear();
     }
-    bindingsByElRef.current.clear();
-    pendingDetachRef.current.clear();
+    pendingDetachRef.current?.clear();
     detachFlushScheduledRef.current = false;
   }, []);
 
@@ -132,8 +139,10 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
     // Dispose elements whose refs detached and did NOT re-attach during this commit
     flushPendingDetaches();
 
-    for (const [el, args] of mountedArgsByElRef.current) {
-      attachElement(el, args);
+    if (mountedArgsByElRef.current) {
+      for (const [el, args] of mountedArgsByElRef.current) {
+        attachElement(el, args);
+      }
     }
   });
 
@@ -147,12 +156,12 @@ export function useGesture(handlers: UseGestureHandlers, config: UseGestureConfi
         const prevEl = currentEl;
         currentEl = node;
         if (prevEl && prevEl !== node) {
-          mountedArgsByElRef.current.delete(prevEl);
-          pendingDetachRef.current.add(prevEl);
+          mountedArgsByElRef.current?.delete(prevEl);
+          (pendingDetachRef.current ??= new Set()).add(prevEl);
           scheduleDetachFlush();
         }
         if (node) {
-          mountedArgsByElRef.current.set(node, args);
+          (mountedArgsByElRef.current ??= new Map()).set(node, args);
           if (snapshotRef.current.config.target === undefined) {
             attachElement(node, args);
           }

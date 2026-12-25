@@ -40,8 +40,11 @@ export function createRuntimeClock(): ClockScheduler {
       return id;
     },
     cancel(id) {
-      clearHandle(activeTimers?.get(id));
-      activeTimers?.delete(id);
+      const handle = activeTimers?.get(id);
+      if (handle !== undefined) {
+        activeTimers?.delete(id);
+        clearHandle(handle);
+      }
     },
     dispose() {
       activeTimers?.forEach(clearHandle);

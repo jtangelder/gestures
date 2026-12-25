@@ -18,7 +18,7 @@ const args = process.argv.slice(2);
 const tagFlagIdx = args.indexOf('--tag');
 const gitTag = tagFlagIdx >= 0 ? (args[tagFlagIdx + 1] ?? '') : (process.env.RELEASE_TAG ?? '');
 const distTagArgIdx = args.indexOf('--dist-tag');
-const requestedDistTag = distTagArgIdx >= 0 ? (args[distTagArgIdx + 1] ?? 'auto') : (process.env.DIST_TAG ?? 'auto');
+const requestedDistTag = (distTagArgIdx >= 0 ? args[distTagArgIdx + 1] : process.env.DIST_TAG) || 'auto';
 
 const errors = [];
 const versions = new Set();

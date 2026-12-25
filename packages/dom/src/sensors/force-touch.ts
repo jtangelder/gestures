@@ -125,6 +125,20 @@ export function forceTouchSensor(): Sensor<Element> {
         { passive: false, signal: ac.signal },
       );
 
+      const handleForcePress = (ev: WebKitForceEvent) => {
+        if (!active) {
+          elState.projector?.sync?.();
+          sessionTrusted = ev.isTrusted;
+        }
+        if (!emit(active ? 'move' : 'start', ev)) return;
+        claimedIndirectOwner.set(ev, target);
+        if (signal.aborted) return;
+        if (!active) {
+          active = true;
+          armRelease();
+        }
+      };
+
       target.addEventListener(
         'webkitmouseforcechanged',
         (raw) => {
@@ -139,18 +153,7 @@ export function forceTouchSensor(): Sensor<Element> {
             finish('end', ev);
             return;
           }
-          const phase = active ? 'move' : 'start';
-          if (!active) {
-            elState.projector?.sync?.();
-            sessionTrusted = ev.isTrusted;
-          }
-          if (!emit(phase, ev)) return;
-          claimedIndirectOwner.set(ev, target);
-          if (signal.aborted) return;
-          if (!active) {
-            active = true;
-            armRelease();
-          }
+          handleForcePress(ev);
         },
         { passive: true, signal: ac.signal },
       );
@@ -160,17 +163,7 @@ export function forceTouchSensor(): Sensor<Element> {
         (raw) => {
           const ev = raw as WebKitForceEvent;
           if (isClaimedByOther(ev) || (active && sessionTrusted && !ev.isTrusted)) return;
-          if (!active) {
-            elState.projector?.sync?.();
-            sessionTrusted = ev.isTrusted;
-          }
-          if (!emit(active ? 'move' : 'start', ev)) return;
-          claimedIndirectOwner.set(ev, target);
-          if (signal.aborted) return;
-          if (!active) {
-            active = true;
-            armRelease();
-          }
+          handleForcePress(ev);
         },
         { passive: true, signal: ac.signal },
       );

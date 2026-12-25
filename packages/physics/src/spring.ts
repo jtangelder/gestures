@@ -49,54 +49,60 @@ export function compileSpring(options: SpringOptions): (timeMs: number) => Sprin
   const eps = precisionFloor(options.precision, 1e-2);
   const veps = precisionFloor(options.velocityPrecision, 1e-1);
   const reduced = Boolean(options.reducedMotion) || !Number.isFinite(from + to);
+  const y0 = from - to;
+  const doneSample: SpringSample = { value: to, velocity: 0, done: true };
+  if (reduced) return () => doneSample;
 
+  const sampleAt = (y: number, v: number): SpringSample =>
+    Math.abs(y) <= eps && Math.abs(v) <= veps ? doneSample : { value: to + y, velocity: v, done: false };
+
+  if (z < 1 - 1e-6) {
+    const zw0 = z * w0;
+    const wd = w0 * Math.sqrt(1 - z * z);
+    const b = (v0 + zw0 * y0) / wd;
+    const vc = b * wd - y0 * zw0;
+    const vs = y0 * wd + b * zw0;
+    return (timeMs: number): SpringSample => {
+      if (!Number.isFinite(timeMs)) return doneSample;
+      if (timeMs <= 0) return sampleAt(y0, v0);
+      const t = timeMs * 0.001;
+      const e = Math.exp(-zw0 * t);
+      if (e === 0) return doneSample;
+      const c = Math.cos(wd * t);
+      const s = Math.sin(wd * t);
+      return sampleAt(e * (y0 * c + b * s), e * (vc * c - vs * s));
+    };
+  }
+
+  if (z <= 1 + 1e-6) {
+    const b = v0 + w0 * y0;
+    return (timeMs: number): SpringSample => {
+      if (!Number.isFinite(timeMs)) return doneSample;
+      if (timeMs <= 0) return sampleAt(y0, v0);
+      const t = timeMs * 0.001;
+      const e = Math.exp(-w0 * t);
+      if (e === 0) return doneSample;
+      const yt = y0 + b * t;
+      return sampleAt(e * yt, e * (b - w0 * yt));
+    };
+  }
+
+  const g = w0 * Math.sqrt(z * z - 1);
+  const r1 = -w0 * z + g;
+  const r2 = -w0 * z - g;
+  const inv2g = 1 / (2 * g);
+  const c1 = (v0 - r2 * y0) * inv2g;
+  const c2 = (r1 * y0 - v0) * inv2g;
+  const c1r1 = c1 * r1;
+  const c2r2 = c2 * r2;
   return (timeMs: number): SpringSample => {
-    let y = 0;
-    let v = 0;
-
-    if (!reduced && Number.isFinite(timeMs)) {
-      const y0 = from - to;
-      if (timeMs <= 0) {
-        y = y0;
-        v = v0;
-      } else {
-        const t = timeMs * 0.001;
-        if (z < 1 - 1e-6) {
-          const e = Math.exp(-z * w0 * t);
-          if (e !== 0) {
-            const wd = w0 * Math.sqrt(1 - z * z);
-            const b = (v0 + z * w0 * y0) / wd;
-            const c = Math.cos(wd * t);
-            const s = Math.sin(wd * t);
-            y = e * (y0 * c + b * s);
-            v = e * ((b * wd - y0 * z * w0) * c - (y0 * wd + b * z * w0) * s);
-          }
-        } else if (z <= 1 + 1e-6) {
-          const e = Math.exp(-w0 * t);
-          if (e !== 0) {
-            const b = v0 + w0 * y0;
-            y = e * (y0 + b * t);
-            v = e * (b - w0 * (y0 + b * t));
-          }
-        } else {
-          const g = w0 * Math.sqrt(z * z - 1);
-          const r1 = -w0 * z + g;
-          const r2 = -w0 * z - g;
-          const e1 = Math.exp(r1 * t);
-          const e2 = Math.exp(r2 * t);
-          if (e1 !== 0 || e2 !== 0) {
-            const c1 = (v0 - r2 * y0) / (2 * g);
-            const c2 = (r1 * y0 - v0) / (2 * g);
-            y = c1 * e1 + c2 * e2;
-            v = c1 * r1 * e1 + c2 * r2 * e2;
-          }
-        }
-      }
-    }
-
-    return Math.abs(y) <= eps && Math.abs(v) <= veps
-      ? { value: to, velocity: 0, done: true }
-      : { value: to + y, velocity: v, done: false };
+    if (!Number.isFinite(timeMs)) return doneSample;
+    if (timeMs <= 0) return sampleAt(y0, v0);
+    const t = timeMs * 0.001;
+    const e1 = Math.exp(r1 * t);
+    const e2 = Math.exp(r2 * t);
+    if (e1 === 0 && e2 === 0) return doneSample;
+    return sampleAt(c1 * e1 + c2 * e2, c1r1 * e1 + c2r2 * e2);
   };
 }
 
