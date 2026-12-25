@@ -119,7 +119,7 @@ const setTransformX = (el: HTMLElement, x: number): void => {
 
 // --- Showcase mount ---
 
-function mountShowcase(): () => void {
+function mountShowcase(announcePolite: (msg: string) => void): () => void {
   const els = requireElements({
     stage: 'heroStage',
     overlay: 'heroOverlay',
@@ -145,7 +145,6 @@ function mountShowcase(): () => void {
 
   const overlaySvg = els.overlay as unknown as SVGSVGElement;
   const controlsDisclosure = byId<HTMLDetailsElement>('stageControlsDisclosure');
-  const announcePolite = createPoliteAnnouncer([byId('heroAnnouncer'), byId('heroAnnouncerB')]);
   const showcaseAc = new AbortController();
   const modeButtons: Record<DemoMode, HTMLElement> = {
     canvas: els.modeCanvasBtn,
@@ -194,11 +193,11 @@ function mountShowcase(): () => void {
     flingMotion?.updateOptions({ reducedMotion: rm });
   });
 
-  const setHud = (label: string, badge: string, state: HudState) => {
+  const setHud = (label: string, badge: string, state: HudState, announce = state === 'recognized') => {
     els.hud.dataset['state'] = state;
     els.hudLabel.textContent = label;
     els.hudBadge.textContent = badge;
-    if (state === 'recognized') announcePolite(label);
+    if (announce) announcePolite(label);
   };
 
   const cancelSpring = () => {
@@ -405,6 +404,9 @@ function mountShowcase(): () => void {
             setHud('Quick Scale ended', 'ended', 'recognized');
             settleIfIdle(0, 0, true);
           },
+          onCancel: () => {
+            if (activeContacts.length === 0) springToRest();
+          },
         }),
         simultaneous(
           pan({
@@ -448,6 +450,9 @@ function mountShowcase(): () => void {
               setHud(`Pinch ended (${pose.scale.toFixed(2)}×)`, 'ended', 'recognized');
               settleIfIdle();
             },
+            onCancel: () => {
+              if (activeContacts.length === 0) springToRest();
+            },
           }),
           rotate({
             minAngleDeg: 5,
@@ -460,6 +465,9 @@ function mountShowcase(): () => void {
             onEnd: () => {
               setHud(`Rotate ended (${pose.rotDeg.toFixed(1)}°)`, 'ended', 'recognized');
               settleIfIdle();
+            },
+            onCancel: () => {
+              if (activeContacts.length === 0) springToRest();
             },
           }),
         ),
@@ -482,10 +490,12 @@ function mountShowcase(): () => void {
           onCancel: ({ reason }) => {
             const wasLifted = els.card.dataset['hold'] === 'lifted';
             clearHoldStyles();
-            if (wasLifted && reason !== 'arbitration-denied' && reason !== 'escalated') {
+            if (wasLifted) {
               resetCardTitle('canvas');
-              setHud('Hold cancelled', 'cancelled', 'idle');
-              scheduleIdleHud();
+              if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+                setHud('Hold cancelled', 'cancelled', 'idle');
+                scheduleIdleHud();
+              }
             }
           },
         }),
@@ -658,7 +668,7 @@ function mountShowcase(): () => void {
               : semantic?.action === 'rotate'
                 ? `${Math.round(pose.rotDeg)}°`
                 : `(${Math.round(pose.x)}, ${Math.round(pose.y)})`;
-          setHud(`${label} ${summary}`, 'changed', 'recognized');
+          setHud(`${label} ${summary}`, 'changed', 'recognized', false);
         }
         announcePolite(
           `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
@@ -677,12 +687,11 @@ function mountShowcase(): () => void {
   };
 }
 
-function mountHeroInstallCopy(): () => void {
+function mountHeroInstallCopy(announcePolite: (msg: string) => void): () => void {
   const btn = byId<HTMLButtonElement>('heroCopyInstallBtn');
   const tag = byId('heroCopyInstallTag');
   if (!btn || !tag) return () => {};
   const ac = new AbortController();
-  const announcePolite = createPoliteAnnouncer([byId('heroAnnouncer'), byId('heroAnnouncerB')]);
   let timer: ReturnType<typeof setTimeout> | null = null;
   btn.addEventListener(
     'click',
@@ -721,9 +730,10 @@ function mountHeroInstallCopy(): () => void {
 }
 
 function boot(): void {
+  const announcePolite = createPoliteAnnouncer([byId('heroAnnouncer'), byId('heroAnnouncerB')]);
   const cleanups: Array<() => void> = [];
-  cleanups.push(mountHeroInstallCopy());
-  const showcaseCleanup = mountShowcase();
+  cleanups.push(mountHeroInstallCopy(announcePolite));
+  const showcaseCleanup = mountShowcase(announcePolite);
   if (showcaseCleanup) cleanups.push(showcaseCleanup);
   const codeTabsRoot = byId('codeTabsRoot');
   if (codeTabsRoot) cleanups.push(mountCodeTabs(codeTabsRoot));

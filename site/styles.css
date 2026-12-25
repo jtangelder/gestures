@@ -712,7 +712,7 @@ a {
 
 .fling-actions {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
   min-inline-size: 0;
@@ -728,6 +728,13 @@ a {
   font-variant-numeric: tabular-nums;
   font-size: 0.76rem;
   color: var(--text);
+}
+
+@media (max-width: 440px) {
+  .fling-readout {
+    flex: 1 0 100%;
+    margin-inline-start: 0;
+  }
 }
 
 .small-btn {

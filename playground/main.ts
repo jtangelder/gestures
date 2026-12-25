@@ -492,6 +492,9 @@ function boot(): void {
             pushLog('lifecycle', 'Pinch:end', `scale=${p.scale.toFixed(2)}×`);
             settleIfNotPersisting();
           },
+          onCancel: () => {
+            settleIfNotPersisting();
+          },
         })
       : null;
 
@@ -513,6 +516,9 @@ function boot(): void {
           onEnd: (p: RotatePayload) => {
             showDetected('Rotate', 'ended', p.modality, p);
             pushLog('lifecycle', 'Rotate:end', `rot=${p.rotationDeg.toFixed(1)}°`);
+            settleIfNotPersisting();
+          },
+          onCancel: () => {
             settleIfNotPersisting();
           },
         })
@@ -539,6 +545,9 @@ function boot(): void {
             pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
             settleIfNotPersisting();
           },
+          onCancel: () => {
+            settleIfNotPersisting();
+          },
         }),
       );
     }
@@ -563,6 +572,9 @@ function boot(): void {
             showDetected(`Edge (${p.edge})`, 'ended', 'direct', p);
             pushLog('lifecycle', `Edge:${p.edge}:end`, `progress=${Math.round(p.progress * 100)}%`);
             settleIfNotPersisting(p.vx, p.vy);
+          },
+          onCancel: () => {
+            settleIfNotPersisting();
           },
         }),
       );
@@ -634,6 +646,9 @@ function boot(): void {
         onEnd: (p: TransformPayload) => {
           showDetected('Transform (2D Camera)', 'ended', p.modality, p);
           pushLog('lifecycle', 'Transform:end', `s=${p.scale.toFixed(2)}×`);
+          settleIfNotPersisting();
+        },
+        onCancel: () => {
           settleIfNotPersisting();
         },
       });

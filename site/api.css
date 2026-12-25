@@ -9,7 +9,7 @@
   --light-color-focus-outline: #e63b34;
   --light-color-accent: #e5e7eb;
   --light-color-ts-reference: #b81d52;
-  --light-color-active-menu-item: rgba(230, 59, 52, 0.12);
+  --light-color-active-menu-item: rgba(230, 59, 52, 0.08);
 
   --dark-color-background: #131416;
   --dark-color-background-secondary: #1b1d20;
@@ -61,16 +61,9 @@ pre,
   background-color: rgba(0, 0, 0, 0.18);
 }
 
-.tsd-page-toolbar .tsd-widget,
-.tsd-page-toolbar .tsd-widget svg {
+.tsd-page-toolbar .tsd-widget {
+  --color-icon-text: #ffffff;
   color: #ffffff;
-  fill: #ffffff;
-  stroke: #ffffff;
-}
-
-.tsd-page-toolbar .tsd-widget svg path,
-.tsd-page-toolbar .tsd-widget svg circle {
-  stroke: #ffffff;
 }
 
 /* TypeDoc mounts <dialog id="tsd-search"> inside .tsd-page-toolbar; restore theme text colors so results stay legible */

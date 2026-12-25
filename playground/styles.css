@@ -248,6 +248,7 @@ a {
   padding: 0.65rem 1.5rem;
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   align-items: safe center;
   justify-content: space-between;
   gap: 0.65rem 1.25rem;
@@ -298,6 +299,7 @@ a {
 .toolbar-controls {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   align-items: safe center;
   gap: 0.55rem 0.9rem;
   min-inline-size: 0;
@@ -343,6 +345,7 @@ input[type='number']:hover {
 /* Preserve 1rem on touch viewports so iOS Safari never auto-zooms form inputs */
 @media (pointer: coarse) {
   select,
+  .toolbar-controls select,
   input[type='number'] {
     font-size: 1rem;
   }
@@ -475,6 +478,7 @@ summary:focus-visible {
   background: var(--surface);
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   align-items: safe center;
   justify-content: space-between;
   gap: 0.5rem 0.75rem;
@@ -492,6 +496,7 @@ summary:focus-visible {
 .inline-row {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   align-items: safe center;
   gap: 0.45rem 0.7rem;
   min-inline-size: 0;
