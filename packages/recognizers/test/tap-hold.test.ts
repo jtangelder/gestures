@@ -120,7 +120,7 @@ describe('tap recognizer', () => {
   });
 });
 
-describe('hold recognizer (Task 5: two-stage highlight + hold)', () => {
+describe('hold recognizer (two-stage highlight + hold)', () => {
   it('fires stage-1 highlight at 100ms without claiming, then begins hold at 400ms and ends on up', () => {
     const clock = createManualClock(0);
     const log: string[] = [];
