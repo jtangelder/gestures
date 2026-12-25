@@ -20,6 +20,7 @@
     "docs:api": "typedoc",
     "dev:playground": "node scripts/serve-playground.mjs",
     "check:size": "node scripts/check-size.mjs",
+    "bench": "node --expose-gc scripts/bench.mjs",
     "version:set": "node scripts/set-version.mjs",
     "release:check": "node scripts/release-check.mjs",
     "test:unit": "vitest run --exclude 'tests/fuzz/**' --exclude 'tests/e2e/**' --exclude 'tests/node/package.test.ts'",
