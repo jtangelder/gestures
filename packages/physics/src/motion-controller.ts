@@ -106,11 +106,11 @@ export interface MotionOptions {
   readonly onSettle?: (state: MotionState) => void;
 }
 
-export type MotionInternalBridge = readonly [
-  hasExplicitReducedMotion: () => boolean,
-  setAutoReducedMotion: (value: boolean) => void,
-  replaceOptions: (options: MotionOptions) => void,
-];
+export interface MotionInternalBridge {
+  hasExplicitReducedMotion(): boolean;
+  setAutoReducedMotion(value: boolean): void;
+  replaceOptions(options: MotionOptions): void;
+}
 
 export const MOTION_INTERNAL_TAG: unique symbol = Symbol('gestures.motion');
 
@@ -142,7 +142,13 @@ interface GlobalTickerHost {
   clearTimeout?: (id: unknown) => void;
 }
 
-type AxisAnim = readonly [isDecay: boolean, step: (now: number) => boolean] | null;
+interface AxisAnimRecord {
+  readonly isDecay: boolean;
+  readonly target: number;
+  readonly bounds?: AxisBounds | undefined;
+  readonly step: (now: number) => boolean;
+}
+type AxisAnim = AxisAnimRecord | null;
 type AxisKey = 'x' | 'y' | 'scale' | 'rotationRad';
 
 const DEFAULT_RUBBER_DIM = 80;
@@ -159,6 +165,9 @@ const AXES: readonly AxisKey[] = ['scale', 'rotationRad', 'x', 'y'];
 
 const isOut = (value: number, bounds?: AxisBounds): boolean =>
   Boolean(bounds && (value < bounds[0] || value > bounds[1]));
+
+const sameAxisBounds = (a?: AxisBounds, b?: AxisBounds): boolean =>
+  a === b || (a !== undefined && b !== undefined && a[0] === b[0] && a[1] === b[1]);
 
 function createDefaultTicker(): MotionTicker {
   const host = globalThis as unknown as GlobalTickerHost;
@@ -211,8 +220,11 @@ function resolveDecay(opt?: MotionDecayOption): number {
 
 function resolveRubberDim(opt: boolean | number | undefined, axis: AxisKey, bounds?: AxisBounds): number {
   if (opt === false) return 0;
-  if (typeof opt === 'number') return opt > 0 ? opt : 0;
-  if (axis === 'scale' && bounds) return Math.max(0.25, (bounds[1] - bounds[0]) * 0.4);
+  if (typeof opt === 'number') return Number.isFinite(opt) && opt > 0 ? opt : 0;
+  if (axis === 'scale' && bounds) {
+    const span = bounds[1] - bounds[0];
+    return Number.isFinite(span) ? Math.max(0.25, span * 0.4) : 1;
+  }
   if (axis === 'rotationRad') return Math.PI / 3;
   return DEFAULT_RUBBER_DIM;
 }
@@ -423,9 +435,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       precision: sp.precision ?? (fine ? 1e-3 : 0.1),
       velocityPrecision: sp.velocityPrecision ?? (fine ? 1e-2 : 0.5),
     });
-    anims[axis] = [
-      false,
-      (now) => {
+    anims[axis] = {
+      isDecay: false,
+      target: to,
+      bounds: undefined,
+      step: (now) => {
         const sample = evaluate(Math.max(0, now - startMs));
         if (sample.done) {
           setAxisRest(axis, to);
@@ -435,7 +449,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         vel[axis] = sample.velocity;
         return true;
       },
-    ];
+    };
   };
 
   const settleAxisTo = (axis: AxisKey, target: number, velocity: number, now: number) => {
@@ -474,7 +488,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     for (const axis of AXES) {
       const a = anims[axis];
       if (a) {
-        if (a[0]) return 'decaying';
+        if (a.isDecay) return 'decaying';
         hasSpring = true;
       }
     }
@@ -489,7 +503,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
     let anyActive = false;
     for (const axis of AXES) {
-      if (anims[axis]?.[1](t)) anyActive = true;
+      if (anims[axis]?.step(t)) anyActive = true;
     }
 
     syncOverscroll();
@@ -517,7 +531,13 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     if (frameId === null) frameId = ticker.requestFrame(tick);
   };
 
-  const planAxisRelease = (axis: AxisKey, rawV: number, startMs: number, resolvedBounds?: MotionBounds): number => {
+  const planAxisRelease = (
+    axis: AxisKey,
+    rawV: number,
+    startMs: number,
+    resolvedBounds?: MotionBounds,
+    skipLaunchThreshold = false,
+  ): number => {
     const v = finiteOr(rawV, 0);
     const bounds = resolvedBounds?.[axis];
     const snap = opts.snap?.[axis];
@@ -544,9 +564,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     }
 
     // 3. Free coasting with iOS exponential decay or Android OverScroller spline (x / y only)
+    const minLaunchVel = skipLaunchThreshold ? DECAY_STOP_VEL : MIN_DECAY_LAUNCH_VEL;
     if (
       !rate ||
-      Math.abs(v) < MIN_DECAY_LAUNCH_VEL ||
+      Math.abs(v) < minLaunchVel ||
       (spline && (spline.durationMs <= 0 || Math.abs(spline.distance) < 0.1))
     ) {
       vel[axis] = 0;
@@ -554,24 +575,27 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       return current;
     }
 
+    const projected = project();
     if (isReducedMotion()) {
-      const rest = clampToBounds(project(), bounds);
+      const rest = clampToBounds(projected, bounds);
       setAxisRest(axis, rest);
       return rest;
     }
 
     const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate, spline) : null;
     const bounce = opts.bounceOnBoundary !== false;
-    anims[axis] = [
-      true,
-      (now) => {
+    anims[axis] = {
+      isDecay: true,
+      target: projected,
+      bounds,
+      step: (now) => {
         const elapsedMs = Math.max(0, now - startMs);
         if (impact && elapsedMs >= impact.timeMs) {
           if (bounce) {
             // Critically damped (bounce: 0) wall absorption starting at exact impact time (startMs + impact.timeMs)
             // so the axis overshoots smoothly past impact.bound and returns monotonically without oscillating back inside.
             startSpring(axis, impact.bound, impact.bound, impact.velocity * WALL_IMPACT_DAMPING, startMs + impact.timeMs, 0);
-            return Boolean(anims[axis]?.[1](now));
+            return Boolean(anims[axis]?.step(now));
           }
           setAxisRest(axis, impact.bound);
           return false;
@@ -585,8 +609,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         vel[axis] = frame.velocity;
         return true;
       },
-    ];
-    return clampToBounds(project(), bounds);
+    };
+    return clampToBounds(projected, bounds);
   };
 
   const syncRawFromPos = () => {
@@ -621,15 +645,44 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     });
   };
 
+  const reconcileAxisBounds = (b: MotionBounds | undefined): void => {
+    const now = curTime();
+    let changed = false;
+    for (const axis of AXES) {
+      const nextBound = b?.[axis];
+      const anim = anims[axis];
+      if (anim?.isDecay) {
+        const boundsChanged = !sameAxisBounds(anim.bounds, nextBound);
+        if (boundsChanged && (isOut(pos[axis], nextBound) || isOut(anim.target, nextBound) || anim.bounds !== undefined)) {
+          planAxisRelease(axis, vel[axis], now, b, true);
+          changed = true;
+        }
+      } else if (anim) {
+        if (isOut(anim.target, nextBound)) {
+          settleAxisTo(axis, clampToBounds(anim.target, nextBound), vel[axis], now);
+          changed = true;
+        }
+      } else if (isOut(pos[axis], nextBound)) {
+        settleAxisTo(axis, clampToBounds(pos[axis], nextBound), 0, now);
+        changed = true;
+      }
+    }
+    if (changed) {
+      animGen++;
+      ensureRunning();
+    }
+  };
+
   const applyOptionsUpdate = (next: MotionOptions, replace: boolean) => {
     if (disposed) return;
     if (next.ticker && next.ticker !== ticker) {
-      if (frameId !== null) {
+      // Rebase clock whenever an animation is running — including inside tick() where frameId is temporarily null
+      if (frameId !== null || computeAnimPhase() !== 'idle') {
         clockShift += ticker.now() - next.ticker.now();
-        ticker.cancelFrame(frameId);
       } else {
         clockShift = 0;
       }
+      if (frameId !== null) ticker.cancelFrame(frameId);
       ticker = next.ticker;
       if (frameId !== null) frameId = ticker.requestFrame(tick);
     }
@@ -637,24 +690,20 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     if ((replace || 'bounds' in next) && phase !== 'dragging') {
       const b = resolveBounds();
       syncOverscroll(b);
-      if (phase === 'decaying') {
-        controller.release({ vx: vel.x, vy: vel.y });
-      } else if (AXES.some((axis) => isOut(pos[axis], b?.[axis]))) {
-        controller.animateTo({});
-      }
+      reconcileAxisBounds(b);
     }
   };
 
   const controller: MotionController = {
-    [MOTION_INTERNAL_TAG]: [
-      () => opts.reducedMotion !== undefined,
-      (value: boolean) => {
+    [MOTION_INTERNAL_TAG]: {
+      hasExplicitReducedMotion: () => opts.reducedMotion !== undefined,
+      setAutoReducedMotion: (value: boolean) => {
         autoReducedMotion = value;
       },
-      (next: MotionOptions) => {
+      replaceOptions: (next: MotionOptions) => {
         applyOptionsUpdate(next, true);
       },
-    ],
+    },
     get state() {
       return snapshot();
     },
@@ -679,6 +728,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       raw.rotationRad += finiteOr(delta.deltaRotationRad, 0);
 
       const prevScale = pos.scale;
+      const prevRot = pos.rotationRad;
       let resolved = resolveBounds();
       for (const axis of AXES) {
         const bounds = resolved?.[axis];
@@ -688,7 +738,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         // Under hard clamping (rubberBand: false), keep raw pinned to the bound so reversing moves immediately
         if (dim <= 0) raw[axis] = val;
         if (axis !== 'rotationRad') over[axis] = ov;
-        if (axis === 'scale' && val !== prevScale) resolved = resolveBounds();
+        // AXES iterates ['scale', 'rotationRad', 'x', 'y']: re-resolve dynamic bounds once after scale/rotation
+        // if either changed, preserving 1x bounds() on pan-only moves and 2x when zooming or rotating.
+        if (axis === 'rotationRad' && (pos.scale !== prevScale || pos.rotationRad !== prevRot)) {
+          resolved = resolveBounds();
+        }
       }
       emitUpdate();
     },
@@ -707,9 +761,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       const now = curTime();
       const curBounds = resolveBounds();
       const settledScale = planAxisRelease('scale', 0, now, curBounds);
-      planAxisRelease('rotationRad', 0, now, curBounds);
-      // Evaluate dynamic spatial bounds at the planned resting scale (including snap.scale), not the pre-snap scale
-      const spatialBounds = targetBoundsFor({ scale: settledScale });
+      const settledRot = planAxisRelease('rotationRad', 0, now, curBounds);
+      // Evaluate dynamic spatial bounds at the planned resting scale & rotation (including snaps)
+      const spatialBounds = targetBoundsFor({ scale: settledScale, rotationRad: settledRot });
       planAxisRelease('x', vx, now, spatialBounds);
       planAxisRelease('y', vy, now, spatialBounds);
       ensureRunning();

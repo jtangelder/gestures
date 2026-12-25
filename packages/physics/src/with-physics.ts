@@ -87,7 +87,9 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   let sharedOpts: WithPhysicsOptions | undefined = initExternal ? undefined : optionsOrMotion;
   const activeLeaves = new Set<object>();
   let liveLeaves = 0;
-  let explicitRm = initExternal ? motion[MOTION_INTERNAL_TAG][0]() : optionsOrMotion.reducedMotion !== undefined;
+  let explicitRm = initExternal
+    ? motion[MOTION_INTERNAL_TAG].hasExplicitReducedMotion()
+    : optionsOrMotion.reducedMotion !== undefined;
   let syncedRm: boolean | undefined;
   let lastVx = 0;
   let lastVy = 0;
@@ -185,7 +187,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       const metricRm = ctx?.metrics?.reducedMotion;
       if (metricRm !== undefined && metricRm !== syncedRm) {
         syncedRm = metricRm;
-        if (!explicitRm) motion[MOTION_INTERNAL_TAG][1](metricRm);
+        if (!explicitRm) motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(metricRm);
       }
       return rawRes;
     };
@@ -221,17 +223,17 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
               if (sharedOpts) motion.dispose();
               motion = nextExtMotion;
               sharedOpts = undefined;
-              explicitRm = motion[MOTION_INTERNAL_TAG][0]();
+              explicitRm = motion[MOTION_INTERNAL_TAG].hasExplicitReducedMotion();
               syncedRm = undefined;
             }
           } else if (nextPhys && nextPhys !== sharedOpts) {
             const wasOwned = sharedOpts !== undefined;
             sharedOpts = nextPhys;
             explicitRm = nextPhys.reducedMotion !== undefined;
-            if (wasOwned) motion[MOTION_INTERNAL_TAG][2](nextPhys);
+            if (wasOwned) motion[MOTION_INTERNAL_TAG].replaceOptions(nextPhys);
             else motion = createMotion(nextPhys);
             if (!explicitRm && syncedRm !== undefined) {
-              motion[MOTION_INTERNAL_TAG][1](syncedRm);
+              motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
             }
           }
         }

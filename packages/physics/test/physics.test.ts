@@ -258,6 +258,14 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(Number.isFinite(camInf.x)).toBe(true);
     expect(Number.isFinite(camInf.y)).toBe(true);
     expect(camInf.scale).toBe(1);
+
+    // rubberBand / rubberBandInverse return finite analytical limits when dimension is Infinity and 0 on NaN
+    expect(rubberBand(-0.5, Infinity)).toBeCloseTo(-0.275, 6);
+    expect(rubberBand(10, Infinity, 0.5)).toBeCloseTo(5, 6);
+    expect(rubberBand(Number.NaN, 80)).toBe(0);
+    expect(rubberBand(10, Number.NaN)).toBe(0);
+    expect(rubberBandInverse(-0.275, Infinity)).toBeCloseTo(-0.5, 6);
+    expect(rubberBandInverse(Number.NaN, 80)).toBe(0);
   });
 });
 

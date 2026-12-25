@@ -1731,6 +1731,133 @@ describe('withPhysics() composition integration', () => {
     expect(calls).toBe(2);
     m.dispose();
   });
+
+  it('preserves active flings across unchanged options re-renders and replans only violated axes on shrinking bounds (C1)', () => {
+    // 1. Re-rendering with inline options during iOS fling must NOT cut off below MIN_DECAY_LAUNCH_VEL (60 px/s)
+    const tBase = createTestTicker(0);
+    const mBase = createMotion({ decay: 'ios', bounds: { x: [0, 500] }, ticker: tBase });
+    mBase.release({ vx: 200 });
+    tBase.drain(500);
+    const baselineX = mBase.state.x;
+    mBase.dispose();
+
+    const tRerender = createTestTicker(0);
+    const mRerender = createMotion({
+      decay: 'ios',
+      bounds: { x: [0, 500] },
+      ticker: tRerender,
+      onUpdate: () => {
+        // Simulate React/withPhysics passing a fresh inline options object on every animation frame
+        mRerender.updateOptions({ decay: 'ios', bounds: { x: [0, 500] }, ticker: tRerender });
+      },
+    });
+    mRerender.release({ vx: 200 });
+    tRerender.drain(500);
+    expect(mRerender.state.x).toBeCloseTo(baselineX, 1);
+    mRerender.dispose();
+
+    // 2. Shrinking bounds during an in-flight spring retargets x without cancelling sibling y animation
+    const tSpring = createTestTicker(0);
+    const mSpring = createMotion({ bounds: { x: [0, 600], y: [0, 600] }, ticker: tSpring });
+    mSpring.animateTo({ x: 500, y: 100 });
+    tSpring.advance(32); // pos.x is still < 200, y is mid-flight toward 100
+    mSpring.updateOptions({ bounds: { x: [0, 200], y: [0, 600] } });
+    tSpring.drain(500);
+    expect(mSpring.state.x).toBeCloseTo(200, 1);
+    expect(mSpring.state.y).toBeCloseTo(100, 1);
+    expect(mSpring.state.overscrollX).toBeCloseTo(0, 2);
+    mSpring.dispose();
+
+    // 3. Bounds shrinking past pos.x while y is animating rebounds x without cancelling y
+    const tShrink2 = createTestTicker(0);
+    const mShrink2 = createMotion({ initial: { x: 250, y: 0 }, bounds: { x: [0, 600], y: [0, 600] }, ticker: tShrink2 });
+    mShrink2.animateTo({ y: 100 });
+    tShrink2.advance(32);
+    mShrink2.updateOptions({ bounds: { x: [0, 200], y: [0, 600] } });
+    tShrink2.drain(500);
+    expect(mShrink2.state.x).toBeCloseTo(200, 1);
+    expect(mShrink2.state.y).toBeCloseTo(100, 1);
+    mShrink2.dispose();
+  });
+
+  it('keeps scale finite for open-ended scale bounds [min, Infinity] and rubberBand: Infinity (C2)', () => {
+    const m = createMotion({ initial: { scale: 1 }, bounds: { scale: [1, Infinity] } });
+    m.grab();
+    m.move({ deltaScale: 0.5 });
+    expect(Number.isFinite(m.state.scale)).toBe(true);
+    expect(m.state.scale).toBeGreaterThan(0);
+    expect(m.state.scale).toBeLessThan(1);
+    expect(Number.isFinite(m.state.overscrollScale)).toBe(true);
+    m.grab();
+    m.move({ deltaScale: 2 });
+    expect(Number.isFinite(m.state.scale)).toBe(true);
+    m.dispose();
+
+    const mInf = createMotion({ bounds: { x: [0, 100] }, rubberBand: Infinity });
+    mInf.grab();
+    mInf.move({ deltaX: -50 });
+    expect(Number.isFinite(mInf.state.x)).toBe(true);
+    mInf.dispose();
+  });
+
+  it('invalidates dynamic bounds() on rotationRad changes in move() and passes settled rotationRad in release() (R2)', () => {
+    const m = createMotion({
+      rubberBand: false,
+      bounds: (s) => {
+        const limit = Math.abs(s.rotationRad) > 0.5 ? 50 : 200;
+        return { x: [-limit, limit], y: [-limit, limit] };
+      },
+    });
+    m.grab();
+    m.move({ deltaX: 150 });
+    expect(m.state.x).toBe(150);
+    // Rotating without changing scale must re-evaluate dynamic bounds and clamp x to 50
+    m.move({ deltaRotationRad: Math.PI / 2 });
+    expect(m.state.x).toBe(50);
+    m.dispose();
+
+    const t = createTestTicker(0);
+    const mRel = createMotion({
+      ticker: t,
+      snap: { rotationRad: [0, Math.PI / 2] },
+      bounds: (s) => {
+        const limit = Math.abs(s.rotationRad) > 0.5 ? 50 : 200;
+        return { x: [-limit, limit] };
+      },
+    });
+    mRel.jumpTo({ x: 120, rotationRad: 1.2 }); // snaps rotationRad to PI/2 -> spatial limit shrinks to 50
+    mRel.release({ vx: 0 });
+    t.drain(500);
+    expect(mRel.state.rotationRad).toBeCloseTo(Math.PI / 2, 2);
+    expect(mRel.state.x).toBeCloseTo(50, 1);
+    mRel.dispose();
+  });
+
+  it('rebases clockShift when ticker is swapped synchronously inside onUpdate() (R3)', () => {
+    const tA = createTestTicker(1000);
+    const tB = createTestTicker(10);
+    let swapped = false;
+    const m = createMotion({
+      ticker: tA,
+      onUpdate: (s) => {
+        if (!swapped && s.phase === 'settling') {
+          swapped = true;
+          m.updateOptions({ ticker: tB });
+        }
+      },
+    });
+    m.animateTo({ x: 100 });
+    tA.advance(16); // triggers onUpdate which swaps ticker to tB (epoch 10)
+    expect(swapped).toBe(true);
+    // Must not snap immediately or freeze on first tick of tB; should smoothly advance and settle at 100
+    tB.advance(16);
+    expect(m.state.x).toBeGreaterThan(0);
+    expect(m.state.x).toBeLessThan(100);
+    tB.drain(500);
+    expect(m.state.phase).toBe('idle');
+    expect(m.state.x).toBeCloseTo(100, 1);
+    m.dispose();
+  });
 });
 
 
