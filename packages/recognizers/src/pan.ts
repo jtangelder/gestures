@@ -453,8 +453,19 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     ctx: RecognizerContext,
     axis: PanAxis,
     minPtrs: number,
+    maxPtrs: number,
   ): RecognizerResult<PanPayload> => {
-    if (phase === 'idle' || frame.active.length < minPtrs) return holdState();
+    if (frame.active.length < minPtrs || frame.active.length > maxPtrs) return holdState();
+    if (phase === 'idle') {
+      if (minPtrs < 2) return holdState();
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      updateCentroid(frame.active);
+      deviceKind = frame.active[0]?.deviceKind ?? 'touch';
+      totalX = totalY = 0;
+      phase = 'possible';
+      velocity.addSample(frame.timeStamp, rawX, rawY);
+      return { state: 'possible' };
+    }
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     const prevRX = rawX;
     const prevRY = rawY;
@@ -567,7 +578,7 @@ export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
     const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
 
     if (frame.phase === 'down') return onDirectDown(frame, minPtrs, maxPtrs);
-    if (frame.phase === 'move' || frame.phase === 'chord') return onDirectMove(frame, ctx, axis, minPtrs);
+    if (frame.phase === 'move' || frame.phase === 'chord') return onDirectMove(frame, ctx, axis, minPtrs, maxPtrs);
     if (frame.phase === 'up' || frame.phase === 'cancel') return onDirectUpOrCancel(frame, ctx, minPtrs);
     return holdState();
   };

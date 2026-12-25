@@ -369,7 +369,10 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               const originEl = origin && typeof origin === 'object' && 'tagName' in origin ? (origin as Element) : null;
               const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);
               if (nativeTarget) return null;
-              return { frame: { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted }, shouldPrevent: true };
+              return {
+                frame: { kind: 'semantic', action: 'tap', timeStamp: ev.timeStamp, isTrusted: ev.isTrusted },
+                shouldPrevent: !elState.sessions?.size,
+              };
             }
             case 'Escape':
               // Only prevent Escape default when a gesture is actively running so dialogs/popovers still close
@@ -409,9 +412,10 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             const mapped = mapKeydown(ev, origin);
             if (mapped) {
               elState.lastFrameCommitted = false;
-              if (mapped.shouldPrevent && ev.cancelable) ev.preventDefault();
               sink(mapped.frame);
-              if (mapped.shouldPrevent || !elState.sessions?.size || elState.lastFrameCommitted) {
+              const shouldPrevent = mapped.shouldPrevent || elState.lastFrameCommitted;
+              if (shouldPrevent && ev.cancelable) ev.preventDefault();
+              if (shouldPrevent || !elState.sessions?.size) {
                 claimedIndirectOwner.set(ev, target);
               }
             }

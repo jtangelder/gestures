@@ -225,7 +225,9 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
               motion = nextExtMotion;
               sharedOpts = undefined;
               explicitRm = motion[MOTION_INTERNAL_TAG].hasExplicitReducedMotion();
-              syncedRm = undefined;
+              if (!explicitRm && syncedRm !== undefined) {
+                motion[MOTION_INTERNAL_TAG].setAutoReducedMotion(syncedRm);
+              }
             }
           } else if (nextPhys && nextPhys !== sharedOpts) {
             const wasOwned = sharedOpts !== undefined;

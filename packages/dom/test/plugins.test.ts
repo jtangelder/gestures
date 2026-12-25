@@ -1126,5 +1126,45 @@ describe('AttachPlugins and hoverSensor', () => {
       hSel.dispose();
       txtEl.remove();
     }
+
+    // 7. DOM R1 (Round 6): focusable pan-only surface does NOT preventDefault/claim Space or block ancestor tap
+    const tapAnc = document.createElement('div');
+    const panChild = document.createElement('div');
+    panChild.tabIndex = 0;
+    tapAnc.appendChild(panChild);
+    document.body.appendChild(tapAnc);
+    let ancTaps = 0;
+    const hAncTap = attachSurface(tapAnc, { gestures: [tap({ onRecognize: () => { ancTaps++; } })] });
+    const hPanOnly = attachSurface(panChild, { gestures: [pan({ axis: 'x' })] });
+    const spaceEv = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    panChild.dispatchEvent(spaceEv);
+    expect(ancTaps).toBe(1);
+    expect(spaceEv.defaultPrevented).toBe(true);
+    hAncTap.dispose();
+    // With no tappable ancestor, Space on pan-only surface must NOT be prevented (preserves native page scroll)
+    const spaceEv2 = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    panChild.dispatchEvent(spaceEv2);
+    expect(spaceEv2.defaultPrevented).toBe(false);
+    hPanOnly.dispose();
+    tapAnc.remove();
+
+    // 8. Cross-Pkg R1 (Round 6): nested child pan({ pointers: 2 }) escalates 1F->2F over active 1F pan() parent
+    const p1f = document.createElement('div');
+    const c2f = document.createElement('div');
+    p1f.appendChild(c2f);
+    document.body.appendChild(p1f);
+    let child2fPans = 0;
+    const hP1f = attachSurface(p1f, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
+    const hC2f = attachSurface(c2f, { gestures: [pan({ pointers: 2, axis: 'x', slopPx: 4, onChange: () => { child2fPans++; } })] });
+    c2f.dispatchEvent(pe('pointerdown', 0, 0, 500, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 516, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    // Finger 2 lands on child -> parent claims ep2 (denying child), then 2F move must re-seed child pan(2F) and escalate
+    c2f.dispatchEvent(pe('pointerdown', 80, 0, 520, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+    document.dispatchEvent(pe('pointermove', 30, 0, 532, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    document.dispatchEvent(pe('pointermove', 110, 0, 548, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
+    expect(child2fPans).toBeGreaterThan(0);
+    hP1f.dispose();
+    hC2f.dispose();
+    p1f.remove();
   });
 });

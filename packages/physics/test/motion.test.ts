@@ -1996,6 +1996,22 @@ describe('withPhysics() composition integration', () => {
     expect(settles).toBe(settlesAfterAnim);
     sSem.dispose();
     mSem.dispose();
+
+    // External MotionController swap in withPhysics().updateOptions() preserves cached reducedMotion immediately
+    const tSwap = createTestTicker(0);
+    const mA = createMotion({ ticker: tSwap });
+    const mB = createMotion({ ticker: tSwap });
+    const sSwap = new GestureSession({
+      gestures: withPhysics(pan({ id: 'sw' }), mA),
+      metrics: { reducedMotion: true },
+    });
+    sSwap.updateOptions({ gestures: withPhysics(pan({ id: 'sw' }), mB) });
+    mB.animateTo({ x: 100 });
+    expect(mB.state.phase).toBe('idle');
+    expect(mB.state.x).toBe(100);
+    sSwap.dispose();
+    mA.dispose();
+    mB.dispose();
   });
 });
 
