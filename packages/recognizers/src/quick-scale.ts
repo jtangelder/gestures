@@ -85,6 +85,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastTotalY = 0;
     lastScale = 1;
     streamTrusted = true;
+    lastCtx = null;
     if (wasArmed) syncCtx?.syncPolicy?.();
   };
 

@@ -5,6 +5,7 @@ import type {
   GestureSession,
   IndirectPinchFrame,
   IndirectScrollFrame,
+  SurfacePolicyRequirements,
   TextDirection,
   WritingMode,
 } from '@gestures/core';
@@ -56,7 +57,7 @@ export interface ElementSensorState {
   connectingSession?: GestureSession | null;
   shouldInterceptWheel?: ((frame: IndirectScrollFrame | IndirectPinchFrame) => 'intercept' | 'passthrough') | null;
   autoTouch?: [
-    holders: Map<GestureSession, 'auto' | 'pan-x' | 'pan-y'>,
+    holders: Map<object, { readonly policy: SurfacePolicyRequirements; readonly mode: 'auto' | 'pan-x' | 'pan-y' }>,
     saved: readonly [value: string, priority: string] | null,
   ];
   /** Cached element height updated by viewportMetricsPlugin's shared ResizeObserver for trackpad DOM_DELTA_PAGE scaling. */

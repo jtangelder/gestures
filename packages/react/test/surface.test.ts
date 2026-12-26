@@ -524,5 +524,22 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(seen.at(-1)).toBeNull();
     tree.unmount();
   });
+
+  it('detaches prev.ref rather than nextRef when the underlying DOM element changes', () => {
+    let refADetached = 0;
+    let refBSpuriousNull = 0;
+    const refA = (el: HTMLDivElement | null) => {
+      if (el === null) refADetached++;
+    };
+    const refB = (el: HTMLDivElement | null) => {
+      if (el === null) refBSpuriousNull++;
+    };
+
+    const tree = mountReact(createElement(GestureSurface, { as: 'div', ref: refA, gestures: [pan()] }));
+    tree.rerender(createElement(GestureSurface, { as: 'section', ref: refB, gestures: [pan()] }));
+    expect(refADetached).toBe(1);
+    expect(refBSpuriousNull).toBe(0);
+    tree.unmount();
+  });
 });
 

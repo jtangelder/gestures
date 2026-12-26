@@ -1,6 +1,12 @@
-import type { SurfacePolicyRequirements } from '@gestures/core';
+import { mergePolicies, type SurfacePolicyRequirements } from '@gestures/core';
+import type { ElementSensorState } from './sensor-state.js';
 
 export type TouchActionMode = 'auto' | 'pan-y' | 'pan-x' | 'manual';
+
+export interface TouchActionEntry {
+  readonly policy: SurfacePolicyRequirements;
+  readonly mode: Exclude<TouchActionMode, 'manual'>;
+}
 
 /** Strict minimal touch-action lattice: avoids directional tokens and standalone pinch-zoom. */
 export function computeTouchAction(
@@ -13,4 +19,46 @@ export function computeTouchAction(
   if (req.claimPanX) return (isAuto ? 'pan-y' : mode) + pinch;
   if (req.claimPanY) return (isAuto ? 'pan-x' : mode) + pinch;
   return req.suppressDoubleTapZoom ? 'manipulation' : '';
+}
+
+/**
+ * Shared per-element ref-counted inline `touch-action` registry (including `!important` restoration)
+ * so base `attach()` and `attachSurface()`/`surfacePolicyPlugin()` never clobber or leak each other's styles.
+ * Returns true when the inline `touch-action` value or priority actually changed.
+ */
+export function syncElementTouchAction(
+  style: CSSStyleDeclaration,
+  elState: ElementSensorState,
+  owner: object,
+  entry: TouchActionEntry | null,
+  editable: boolean,
+): boolean {
+  const existing = elState.autoTouch;
+  if (!entry && !existing?.[0].has(owner)) return false;
+  const prop = 'touch-action';
+  const autoTouch = (elState.autoTouch ??= [new Map(), null]);
+  const map = autoTouch[0];
+  if (entry) {
+    if (!map.size) autoTouch[1] = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+    map.set(owner, entry);
+  } else {
+    map.delete(owner);
+  }
+  const saved = autoTouch[1];
+  if (!saved) return false;
+  let cssMode: Exclude<TouchActionMode, 'manual'> | '' = '';
+  const policies: SurfacePolicyRequirements[] = [];
+  map.forEach((held) => {
+    cssMode = !cssMode || cssMode === held.mode ? held.mode : 'auto';
+    policies.push(held.policy);
+  });
+  const computed = map.size && !editable ? computeTouchAction(mergePolicies(policies), cssMode || 'auto') : '';
+  const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
+  const changed = style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio;
+  if (changed) {
+    if (nextValue) style.setProperty(prop, nextValue, nextPrio);
+    else style.removeProperty(prop);
+  }
+  if (!map.size) autoTouch[1] = null;
+  return changed;
 }

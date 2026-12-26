@@ -80,7 +80,7 @@ function syncSlot<T>(slotRef: { current: RefSlot<T> }, nextRef: Ref<T> | undefin
   }
   const bothFunctions = typeof prev.ref === 'function' && typeof nextRef === 'function';
   if (prev.value !== nextValue) {
-    detachSlot(slotRef, bothFunctions && !prev.cleanup ? nextRef : undefined);
+    detachSlot(slotRef);
     if (nextValue !== null) attachSlot(slotRef, nextRef, nextValue);
   } else if (prev.ref !== nextRef) {
     if (bothFunctions) {

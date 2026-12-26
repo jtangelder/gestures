@@ -12,7 +12,8 @@ afterEach(() => {
   if (origGlobalRoDesc) Object.defineProperty(globalThis, 'ResizeObserver', origGlobalRoDesc);
   else delete (globalThis as unknown as Record<string, unknown>)['ResizeObserver'];
 });
-import { edge, pan, pinch, tap } from '@gestures/recognizers';
+import { edge, pan, pinch, quickScale, tap } from '@gestures/recognizers';
+import { makeWheel } from './dom-test-helpers.js';
 import {
   attach,
   attachSurface,
@@ -1568,6 +1569,95 @@ describe('AttachPlugins and hoverSensor', () => {
       el.remove();
       if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
       else delete (window as unknown as Record<string, unknown>)['visualViewport'];
+    }
+  });
+
+  it('shares touch-action baseline across attach() and attachSurface() with out-of-order dispose', () => {
+    const el = document.createElement('div');
+    el.style.setProperty('touch-action', 'manipulation', 'important');
+    document.body.appendChild(el);
+    const a = attach(el, { gestures: [pan({ axis: 'x' })] });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
+    const b = attachSurface(el, { gestures: [pinch()] });
+    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+    a.dispose();
+    // Must keep b's active touch-action: none intact
+    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+    b.dispose();
+    // Must restore original manipulation !important baseline
+    expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
+    expect(el.style.getPropertyPriority('touch-action')).toBe('important');
+    el.remove();
+  });
+
+  it('cancels pending rAF when rafSchedulePlugin flushes synchronously on a semantic frame', () => {
+    const origRaf = window.requestAnimationFrame;
+    const origCancel = window.cancelAnimationFrame;
+    let cancelled = 0;
+    window.requestAnimationFrame = () => 77;
+    window.cancelAnimationFrame = (id) => {
+      if (id === 77) cancelled++;
+    };
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const changes: number[] = [];
+    const handle = attachSurface(el, {
+      plugins: [rafSchedulePlugin()],
+      gestures: [pan({ axis: 'both', slopPx: 0, onChange: (p) => changes.push(p.deltaX) })],
+    });
+    try {
+      el.dispatchEvent(pe('pointerdown', 20, 20, 10, { pointerId: 1 }));
+      document.dispatchEvent(pe('pointermove', 40, 20, 20, { pointerId: 1 }));
+      document.dispatchEvent(pe('pointermove', 60, 20, 30, { pointerId: 1 }));
+      handle.trigger({ action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 35 });
+      expect(cancelled).toBeGreaterThanOrEqual(1);
+      expect(changes.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      handle.dispose();
+      el.remove();
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancel;
+    }
+  });
+
+  it('guards touch-guard and Safari wheel suppression against negative timestamp deltas', async () => {
+    const { trackpadSensor } = await import('../src/sensors/trackpad.js');
+    const { getElementState } = await import('../src/sensor-state.js');
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const ac = new AbortController();
+    const seen: unknown[] = [];
+    getElementState(el).lastSafariGestureEndTime = 1000;
+    trackpadSensor().connect(el, (f) => seen.push(f), ac.signal);
+    const backwardWheel = makeWheel({ deltaX: 0, deltaY: 20, ctrlKey: true, cancelable: true });
+    Object.defineProperty(backwardWheel, 'timeStamp', { value: 900 });
+    el.dispatchEvent(backwardWheel);
+    expect(seen.length).toBeGreaterThan(0);
+    ac.abort();
+
+    const handle = attachSurface(el, {
+      touchActionMode: 'pan-y',
+      gestures: [quickScale()],
+    });
+    try {
+      const mkTouchEv = (type: string, target: EventTarget, timeStamp: number, count = 1) => {
+        const touch = { clientX: 50, clientY: 50, identifier: 1, target };
+        const ev = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'touches', { value: Array.from({ length: count }, () => touch) });
+        Object.defineProperty(ev, 'changedTouches', { value: [touch] });
+        Object.defineProperty(ev, 'timeStamp', { value: timeStamp });
+        return ev;
+      };
+      // Tap #1 down at t=1000, up at t=950 (negative dt) -> must NOT arm tap2 lock
+      el.dispatchEvent(mkTouchEv('touchstart', el, 1000));
+      el.dispatchEvent(mkTouchEv('touchend', el, 950, 0));
+      el.dispatchEvent(mkTouchEv('touchstart', el, 960));
+      const moveEv = mkTouchEv('touchmove', el, 970);
+      el.dispatchEvent(moveEv);
+      expect(moveEv.defaultPrevented).toBe(false);
+    } finally {
+      handle.dispose();
+      el.remove();
     }
   });
 });

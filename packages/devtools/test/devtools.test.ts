@@ -763,6 +763,16 @@ describe('@gestures/devtools', () => {
       expect(() => parseTrace(makeLine(bad), { mode: 'strict' })).toThrow(TraceParseError);
     }
   });
+
+  it('handles JSON objects with non-callable toString without throwing raw TypeError', () => {
+    const badKind = '{"v":1,"frame":{"kind":{"toString":1},"timeStamp":0,"isTrusted":true}}';
+    expect(parseTrace(badKind)).toEqual([]);
+    expect(() => parseTrace(badKind, { mode: 'strict' })).toThrow(TraceParseError);
+
+    const badVer = '{"v":{"toString":1}}';
+    expect(() => parseTrace(badVer, { mode: 'strict' })).toThrow(TraceParseError);
+    expect(() => parseDomTrace(badVer, { mode: 'strict' })).toThrow(TraceParseError);
+  });
 });
 
 

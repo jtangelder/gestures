@@ -346,6 +346,7 @@ function wrapPalmGuardLeaf<TPayload>(
     passedEpochs.clear();
     innerState = 'idle';
     guard.resetActive(forceClearSharedPen);
+    lastCtx = null;
   };
 
   const handleFilteredNull = (
@@ -618,14 +619,10 @@ function wrapPalmGuardLeaf<TPayload>(
       clearInternalState();
       inner.reset();
     },
-    ...(inner.onDispose
-      ? {
-          onDispose() {
-            clearInternalState();
-            inner.onDispose?.();
-          },
-        }
-      : {}),
+    onDispose() {
+      clearInternalState();
+      inner.onDispose?.();
+    },
   };
   return wrapped;
 }

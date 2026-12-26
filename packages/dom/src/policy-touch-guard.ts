@@ -47,7 +47,9 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
     'touchstart',
     (raw) => {
       const ev = raw as TouchEvent;
-      strokeEditable = isEditableElement(eventOrigin(ev));
+      if (ev.touches.length === 1 || strokeEditable === null) {
+        strokeEditable = isEditableElement(eventOrigin(ev));
+      }
       if (strokeEditable) return;
       const touches = ev.touches;
       if (touches.length >= 2 && stack.touchNeedMultiLock) {

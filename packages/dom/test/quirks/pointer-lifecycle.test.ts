@@ -60,7 +60,7 @@ describe('Pointer lifecycle browser quirks', () => {
           document.dispatchEvent(new Event('visibilitychange'));
         } finally {
           if (prev) Object.defineProperty(document, 'visibilityState', prev);
-          else Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+          else delete (document as unknown as Record<string, unknown>)['visibilityState'];
         }
       } else {
         window.dispatchEvent(new Event(trigger));

@@ -84,6 +84,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   let waiting = false;
   const reset = () => {
     clearTimers();
+    lastCtx = undefined;
     active = false;
     waiting = false;
     highlighted = false;

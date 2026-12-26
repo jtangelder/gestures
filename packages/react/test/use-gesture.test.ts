@@ -1072,4 +1072,34 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       boxEl.remove();
     }
   });
+
+  it('does not double-fire onDragEnd when onDrag calls state.cancel() on release', () => {
+    const boxEl = document.createElement('div');
+    document.body.appendChild(boxEl);
+    const ends: boolean[] = [];
+    function Host() {
+      useGesture(
+        {
+          onDrag: (s) => {
+            if (!s.active) s.cancel();
+          },
+          onDragEnd: (s) => {
+            ends.push(s.canceled);
+          },
+        },
+        { target: boxEl, drag: { slopPx: 2 } },
+      );
+      return null;
+    }
+    const tree = mountReact(createElement(Host));
+    try {
+      boxEl.dispatchEvent(makePointer('pointerdown', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 10 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 30, clientY: 0, timeStamp: 26 }));
+      document.dispatchEvent(makePointer('pointerup', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 30, clientY: 0, timeStamp: 42 }));
+      expect(ends).toHaveLength(1);
+    } finally {
+      tree.unmount();
+      boxEl.remove();
+    }
+  });
 });

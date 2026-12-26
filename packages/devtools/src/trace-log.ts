@@ -80,12 +80,17 @@ function isValidContactArray(value: unknown): boolean {
   return true;
 }
 
+/** Formats untrusted JSON values safely for error messages (avoids TypeError on `{ "toString": 1 }`). */
+export function safeDescribe(value: unknown): string {
+  return typeof value === 'object' && value !== null ? '[object]' : String(value);
+}
+
 function validateInputFrame(value: unknown): string | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return 'frame must be an object';
   const f = value as Record<string, unknown>;
   const kind = f['kind'];
   if (typeof kind !== 'string' || !VALID_FRAME_KINDS.has(kind)) {
-    return `unsupported frame kind "${String(kind)}"`;
+    return `unsupported frame kind "${safeDescribe(kind)}"`;
   }
   if (!isFiniteNum(f['timeStamp'])) {
     return 'frame.timeStamp must be a finite number';
@@ -95,7 +100,7 @@ function validateInputFrame(value: unknown): string | null {
   }
   if (kind === 'direct') {
     if (typeof f['phase'] !== 'string' || !VALID_DIRECT_PHASES.has(f['phase'])) {
-      return `unsupported direct frame phase "${String(f['phase'])}"`;
+      return `unsupported direct frame phase "${safeDescribe(f['phase'])}"`;
     }
     if (
       !isValidContactArray(f['changed']) ||
@@ -111,10 +116,10 @@ function validateInputFrame(value: unknown): string | null {
   } else if (kind === 'indirect') {
     const modality = f['modality'];
     if (typeof modality !== 'string' || !VALID_INDIRECT_MODALITIES.has(modality)) {
-      return `unsupported indirect frame modality "${String(modality)}"`;
+      return `unsupported indirect frame modality "${safeDescribe(modality)}"`;
     }
     if (typeof f['phase'] !== 'string' || !VALID_INDIRECT_PHASES.has(f['phase'])) {
-      return `unsupported indirect frame phase "${String(f['phase'])}"`;
+      return `unsupported indirect frame phase "${safeDescribe(f['phase'])}"`;
     }
     if (!isFiniteNum(f['modifiers'])) {
       return 'indirect frame requires finite numeric modifiers';
@@ -161,7 +166,7 @@ function validateInputFrame(value: unknown): string | null {
   } else if (kind === 'semantic') {
     const action = f['action'];
     if (typeof action !== 'string' || !VALID_SEMANTIC_ACTIONS.has(action)) {
-      return `unsupported semantic frame action "${String(action)}"`;
+      return `unsupported semantic frame action "${safeDescribe(action)}"`;
     }
     if (action === 'nudge' && (!isFiniteNum(f['deltaX']) || !isFiniteNum(f['deltaY']))) {
       return 'semantic nudge frame requires finite deltaX and deltaY';
@@ -257,7 +262,7 @@ export function parseTrace(jsonl: string, options: ParseTraceOptions = {}): Inpu
   forEachJsonlObject(jsonl, strict, 'record must be a JSON object', (obj, lineNum) => {
     const rec = obj as Partial<TraceRecord>;
     if (rec.v !== TRACE_SCHEMA_VERSION) {
-      if (strict) throw new TraceParseError(lineNum, `unsupported schema version ${String(rec.v)}`);
+      if (strict) throw new TraceParseError(lineNum, `unsupported schema version ${safeDescribe(rec.v)}`);
       return true;
     }
     const frameError = validateInputFrame(rec.frame);

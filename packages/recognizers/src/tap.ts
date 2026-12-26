@@ -91,6 +91,7 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
 
   const reset = (ctx?: RecognizerContext) => {
     clearTimers(ctx);
+    lastCtx = undefined;
     tapCount = 0;
     downActive = false;
     pendingInterCheck = false;

@@ -13,7 +13,7 @@ import {
   isEditableElement,
   type ElementSensorState,
 } from './sensor-state.js';
-import { computeTouchAction, type TouchActionMode } from './touch-action.js';
+import { computeTouchAction, syncElementTouchAction, type TouchActionMode } from './touch-action.js';
 
 export { computeTouchAction, type TouchActionMode };
 
@@ -47,7 +47,6 @@ interface PolicyStack extends RootLockHolder, TouchGuardState {
   mounted: boolean;
   touchActionRafId: number | null;
   touchActionRafWin: Window | null;
-  managedTouchAction: boolean;
   rootLockDoc: Document | null;
   suppressRightDragCtx: boolean;
   rightButtonDown: boolean;
@@ -71,7 +70,6 @@ interface PolicyStack extends RootLockHolder, TouchGuardState {
 export type StyleableElement = HTMLElement | SVGElement | MathMLElement;
 
 const MANAGED_PROPS = [
-  'touch-action',
   'user-select',
   '-webkit-user-select',
   '-webkit-touch-callout',
@@ -226,8 +224,8 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
     stack.rootLockDoc = null;
   }
   syncTouchScrollGuard(el, stack, false);
+  syncElementTouchAction(el.style, getElementState(el), stack, null, isEditableElement(el));
   for (const prop of stack.saved.keys()) {
-    if (prop === 'touch-action' && !stack.managedTouchAction) continue;
     applyOrRestoreProp(el.style, stack.saved, prop, '');
   }
   stack.listenersAc.abort();
@@ -306,15 +304,8 @@ function syncTouchActionStyle(
   cssMode: Exclude<TouchActionMode, 'manual'>,
   editable: boolean,
 ): void {
-  let taChanged = false;
-  // Never narrow touch-action on editable elements; isolate manual leases & restore on managed->manual
-  if (managedMerged && !editable) {
-    stack.managedTouchAction = true;
-    taChanged = applyOrRestoreProp(el.style, stack.saved, 'touch-action', computeTouchAction(managedMerged, cssMode));
-  } else if (stack.managedTouchAction) {
-    stack.managedTouchAction = false;
-    taChanged = applyOrRestoreProp(el.style, stack.saved, 'touch-action', '');
-  }
+  const entry = managedMerged && !editable ? { policy: managedMerged, mode: cssMode } : null;
+  const taChanged = syncElementTouchAction(el.style, getElementState(el), stack, entry, editable);
   // iOS/iPadOS WebKit caches `touch-action` in `RenderLayer::EventRegion` inside the UIProcess compositor and
   // only flushes `invalidateEventRegion` during `Page::updateRendering()`: schedule a coalesced rAF when
   // `touch-action` mutates post-mount (e.g. `quickScale` Tap #1 -> Tap #2 or `handle.update()`) so WebKit commits
@@ -461,7 +452,6 @@ export function applySurfacePolicy(
       mounted: false,
       touchActionRafId: null,
       touchActionRafWin: null,
-      managedTouchAction: false,
       rootLockDoc: null,
       suppressRightDragCtx: false,
       rightButtonDown: false,

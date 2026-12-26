@@ -6,6 +6,7 @@ import { forceTouchSensor } from '../src/sensors/force-touch.js';
 import { pointerLockSensor, requestSmartPointerLock } from '../src/sensors/pointer-lock.js';
 import { trackpadSensor } from '../src/sensors/trackpad.js';
 import { webkitGestureSensor } from '../src/sensors/webkit-gesture.js';
+import { makeWheel } from './dom-test-helpers.js';
 
 const origGestureEventDesc = Object.getOwnPropertyDescriptor(window, 'GestureEvent');
 const origPointerLockDesc = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
@@ -18,14 +19,6 @@ afterEach(() => {
   if (origPointerLockDesc) Object.defineProperty(document, 'pointerLockElement', origPointerLockDesc);
   else delete (document as unknown as Record<string, unknown>)['pointerLockElement'];
 });
-
-function makeWheel(init: WheelEventInit): WheelEvent {
-  const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init });
-  if (init.ctrlKey !== undefined && ev.ctrlKey !== init.ctrlKey) {
-    Object.defineProperty(ev, 'ctrlKey', { value: init.ctrlKey, configurable: true });
-  }
-  return ev;
-}
 
 describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
   it('reads deltaMode BEFORE deltaX/Y, sync Tick-#1 preventDefault, smooth vs discrete pinch, and native momentum', () => {

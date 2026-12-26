@@ -93,7 +93,7 @@ function dispatchStream<TPayload, TState extends CommonGestureState>(
   tracker.firstPending = false;
   const ret = handlers.onChange?.(state);
   if (ret !== undefined) tracker.memo = ret;
-  if (phase === 'end') {
+  if (phase === 'end' && tracker.lastPayload !== null) {
     handlers.onEnd?.({ ...state, memo: tracker.memo });
     tracker.lastPayload = null;
     tracker.firstPending = false;

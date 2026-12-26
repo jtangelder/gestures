@@ -283,7 +283,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const eventType = event.type;
         // Detaching target while multi-touch is active cancels ALL tracked contacts on this surface
         if (eventType === 'lostpointercapture' && !target.isConnected) {
-          cancelContacts('lost-capture', event.timeStamp, event);
+          cancelContacts('lost-capture', event.timeStamp, event, (contact) => event.isTrusted || !contact.isTrusted);
           return;
         }
 

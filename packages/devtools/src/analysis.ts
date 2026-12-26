@@ -1,5 +1,6 @@
 import {
   forEachJsonlObject,
+  safeDescribe,
   TRACE_SCHEMA_VERSION,
   TraceParseError,
   type ParseTraceOptions,
@@ -117,7 +118,7 @@ export function parseDomTrace(jsonl: string, options: ParseTraceOptions = {}): P
     if (!headerSeen && entries.length === 0 && 'v' in obj && !('type' in obj)) {
       headerSeen = true;
       if (obj['v'] !== TRACE_SCHEMA_VERSION) {
-        if (strict) throw new TraceParseError(lineNum, `unsupported DOM trace schema version ${String(obj['v'])}`);
+        if (strict) throw new TraceParseError(lineNum, `unsupported DOM trace schema version ${safeDescribe(obj['v'])}`);
         versionMismatch = { version: typeof obj['v'] === 'number' ? obj['v'] : -1, entries: [] };
         return false;
       }

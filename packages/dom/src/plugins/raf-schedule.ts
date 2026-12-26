@@ -54,8 +54,11 @@ export function rafSchedulePlugin(): AttachPlugin {
     };
 
     const flush = () => {
-      rafId = null;
-      rafWin = null;
+      if (rafId !== null) {
+        (rafWin ?? globalThis).cancelAnimationFrame?.(rafId);
+        rafId = null;
+        rafWin = null;
+      }
       if (disposed || pendingChanges.size === 0) return;
       // Snapshot and clear before invoking so re-entrant changes scheduled inside onChange are preserved
       const batch = [...pendingChanges.entries()];

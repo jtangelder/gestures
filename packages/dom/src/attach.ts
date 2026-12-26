@@ -1,6 +1,5 @@
 import {
   GestureSession,
-  mergePolicies,
   type CoordinateProjector,
   type GestureNode,
   type GestureSnapshot,
@@ -10,7 +9,7 @@ import {
 } from '@gestures/core';
 import { docNow, eventOrigin, getElementState, isEditableElement } from './sensor-state.js';
 import { pointerSensor } from './sensors/pointer.js';
-import { computeTouchAction, type TouchActionMode } from './touch-action.js';
+import { syncElementTouchAction, type TouchActionMode } from './touch-action.js';
 
 /**
  * Middleware context passed to opt-in AttachPlugins.
@@ -123,32 +122,12 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
       if (wantGuard) target.addEventListener('touchmove', onTouchMove, { passive: false });
       else target.removeEventListener('touchmove', onTouchMove);
     }
-    if (!style || (!enabled && !elState.autoTouch?.[0].has(session))) return;
-    const prop = 'touch-action';
-    const autoTouch = (elState.autoTouch ??= [new Map(), null]);
-    const map = autoTouch[0];
-    if (enabled && userTouchActionMode !== 'manual') {
-      if (!map.size) autoTouch[1] = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
-      map.set(session, userTouchActionMode);
-    } else {
-      map.delete(session);
-    }
-    const saved = autoTouch[1];
-    if (!saved) return;
-    let cssMode: Exclude<TouchActionMode, 'manual'> | '' = '';
-    map.forEach((mode) => {
-      cssMode = !cssMode || cssMode === mode ? mode : 'auto';
-    });
-    const computed =
-      map.size && !editable
-        ? computeTouchAction(mergePolicies([...map.keys()].map((heldSession) => heldSession.policy)), cssMode || 'auto')
-        : '';
-    const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
-    if (style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio) {
-      if (nextValue) style.setProperty(prop, nextValue, nextPrio);
-      else style.removeProperty(prop);
-    }
-    if (!map.size) autoTouch[1] = null;
+    if (!style) return;
+    const entry =
+      enabled && userTouchActionMode !== 'manual'
+        ? { policy: session.policy, mode: userTouchActionMode }
+        : null;
+    syncElementTouchAction(style, elState, session, entry, editable);
   };
 
   const notifySensors = () => elState.sync?.forEach((fn) => fn());

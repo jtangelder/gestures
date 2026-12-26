@@ -29,7 +29,7 @@ const DOC_INPUT_GUARDS = /* @__PURE__ */ new WeakMap<Document, SharedInputGuards
 
 /**
  * Internal ref-counted per-Document IME composition blocking (+ detached-target recovery & 100ms post-guard),
- * editable-descendant yield, stacked top-layer dialog:modal blocking (Shadow DOM safe),
+ * editable-descendant yield, stacked light-DOM top-layer dialog:modal blocking (safe for surfaces inside modal shadow trees),
  * and environment/dragstart/top-layer-toggle cancel guards.
  */
 export function bindInputGuards(doc: Document, signal: AbortSignal): () => void {

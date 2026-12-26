@@ -157,6 +157,7 @@ export class GestureSession {
   #pendingDispose = false;
   #semanticDispatch = false;
   #frameCommitted = false;
+  #suppressPolicyNotify = false;
   #committingBeganSlot = -1;
   /** Incremented whenever the recognizer list is replaced or the session stops/disposes to invalidate stale callbacks. */
   #generation = 0;
@@ -263,14 +264,20 @@ export class GestureSession {
       }
       // Phase 2: cancel newly disabled slots (including queued ones), then flush remaining deferred slots
       let cancelledAny = false;
-      for (let slot = 0; slot < this.#leaves.length; slot++) {
-        if (isStale()) return;
-        if (!this.#isSlotEnabled(slot) && (isPendingOrLive(this.#states[slot]) || this.#deferredQueues[slot])) {
-          this.#cancelSlot(slot, 'reconfigured');
+      const prevSuppress = this.#suppressPolicyNotify;
+      this.#suppressPolicyNotify = true;
+      try {
+        for (let slot = 0; slot < this.#leaves.length; slot++) {
           if (isStale()) return;
-          this.#states[slot] = 'idle';
-          cancelledAny = true;
+          if (!this.#isSlotEnabled(slot) && (isPendingOrLive(this.#states[slot]) || this.#deferredQueues[slot])) {
+            this.#cancelSlot(slot, 'reconfigured');
+            if (isStale()) return;
+            this.#states[slot] = 'idle';
+            cancelledAny = true;
+          }
         }
+      } finally {
+        this.#suppressPolicyNotify = prevSuppress;
       }
       if (cancelledAny && !isStale()) {
         this.#leafMinContacts = this.#leaves.map((r) => r.policy.minContacts ?? 1);
@@ -339,7 +346,7 @@ export class GestureSession {
     const resetPhaseless = isSemantic || (!phase && this.#activeContacts.length === 0);
     const resetAllDone = (resetPhaseless || freshDirect || isIndirectStart) && !this.#hasLive();
     const resetUnblockedDone = resetPhaseless || freshDirect || isIndirectStart;
-    if (resetAllDone || resetUnblockedDone || (isDirect && phase === 'down')) {
+    if (resetUnblockedDone || (isDirect && phase === 'down')) {
       this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
     }
 
@@ -353,6 +360,7 @@ export class GestureSession {
     this.#frameCommitted = false;
     this.#dispatchDepth++;
 
+    let endedThisFrame = false;
     try {
       for (let slot = 0; slot < this.#leaves.length; slot++) {
         const currentState = this.#states[slot];
@@ -380,6 +388,7 @@ export class GestureSession {
           !this.#untrusted[slot],
           frameCancelReason,
         );
+        if (result.state === 'ended' && isDone(this.#states[slot])) endedThisFrame = true;
       }
 
       if (this.#generation === generation) {
@@ -392,7 +401,7 @@ export class GestureSession {
           if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
             this.#resetNonIdleSlots();
           }
-        } else if ((isEndPhase || frame.kind === 'custom') && this.#activeContacts.length === 0) {
+        } else if ((isEndPhase || endedThisFrame || frame.kind === 'custom') && this.#activeContacts.length === 0) {
           this.#maybeResetIdle();
         }
       }
@@ -459,6 +468,8 @@ export class GestureSession {
     if (this.#disposed || (!finalizeDispose && this.#pendingDispose)) return;
     const generation = ++this.#generation;
     if (finalizeDispose) this.#disposed = true;
+    const prevSuppress = this.#suppressPolicyNotify;
+    if (suppressPolicyNotify) this.#suppressPolicyNotify = true;
 
     try {
       for (let slot = 0; slot < this.#leaves.length; slot++) {
@@ -478,6 +489,7 @@ export class GestureSession {
         }
       }
     } finally {
+      this.#suppressPolicyNotify = prevSuppress;
       if (this.#generation === generation) {
         this.#clearTimers();
         this.#activeContacts = [];
@@ -679,7 +691,9 @@ export class GestureSession {
           });
         }
       },
-      syncPolicy: () => this.#syncPolicy(true),
+      syncPolicy: () => {
+        if (!this.#suppressPolicyNotify) this.#syncPolicy(true);
+      },
     };
   }
 
@@ -1130,8 +1144,10 @@ export class GestureSession {
       if (this.#generation === generation) {
         this.#flushDeferred();
       }
-    } else if (isPossible(prevState) && nextState === 'idle' && this.#generation === generation) {
-      this.#flushDeferred();
+    } else if (isPossible(prevState) && nextState === 'idle') {
+      this.#deferredQueues[slot] = undefined;
+      this.#clearTimers(slot);
+      if (this.#generation === generation) this.#flushDeferred();
     }
   }
 }

@@ -2812,6 +2812,102 @@ describe('Algebra & GestureSession', () => {
     expect(events).toEqual([]);
     session.dispose();
   });
+
+  it('suppresses intermediate ctx.syncPolicy() notifications during updateOptions teardown', () => {
+    const policyCalls: number[] = [];
+    const mkPolicyStub = (id: string) => {
+      let lastCtx: { syncPolicy?: () => void } | undefined;
+      return makeStubRecognizer(id, {
+        policy: { claimPanX: true },
+        onFrame(f, ctx) {
+          lastCtx = ctx;
+          if (f.kind === 'direct' && f.phase === 'down') return { state: 'possible' };
+          return { state: 'unchanged' };
+        },
+        onCancel() {
+          lastCtx?.syncPolicy?.();
+        },
+      });
+    };
+    const session = new GestureSession({
+      gestures: [mkPolicyStub('p1')],
+      onPolicyChange: () => policyCalls.push(1),
+    });
+    session.dispatch(makeDownFrame(0, 50, 50, 1));
+    policyCalls.length = 0;
+
+    // Non-preserving topology change cancels p1 -> calls ctx.syncPolicy() inside onCancel
+    session.updateOptions({ gestures: [simultaneous(mkPolicyStub('p1'), mkPolicyStub('p2'))] });
+    expect(policyCalls).toHaveLength(1);
+    session.dispose();
+  });
+
+  it('clears stale deferred queue and timers when a possible slot returns idle', () => {
+    const events: string[] = [];
+    let blockerDone = false;
+    let followerResetToIdle = false;
+    const blocker = makeStubRecognizer('blocker', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        return blockerDone ? { state: 'failed' } : { state: 'possible' };
+      },
+    });
+    const follower = makeStubRecognizer('follower', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'down') return { state: 'began', payload: 'stale' };
+        if (f.phase === 'move' && !followerResetToIdle) {
+          followerResetToIdle = true;
+          return { state: 'idle' };
+        }
+        return { state: 'idle' };
+      },
+    });
+    const session = new GestureSession({
+      gestures: exclusive(blocker, follower),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    session.dispatch(makeDownFrame(0, 10, 10, 1));
+    session.dispatch({ ...makeDownFrame(16, 20, 10, 1), phase: 'move' });
+    blockerDone = true;
+    session.dispatch({ ...makeDownFrame(32, 30, 10, 1), phase: 'move' });
+    expect(events).toEqual([]);
+    session.dispose();
+  });
+
+  it('resets idle after a wheel momentum-stop emits ended on phase move', () => {
+    const events: string[] = [];
+    let active = false;
+    const wheelStub = makeStubRecognizer('wheel', {
+      onFrame(f) {
+        if (f.kind !== 'indirect' || f.modality !== 'scroll') return { state: 'idle' };
+        if (f.isMomentum) {
+          active = false;
+          return { state: 'ended', payload: 'stop' };
+        }
+        if (!active || f.phase === 'start') {
+          active = true;
+          return { state: 'began', payload: 'start' };
+        }
+        return { state: 'changed', payload: 'move' };
+      },
+    });
+    const session = new GestureSession({
+      gestures: [wheelStub],
+      onEmit: (ev) => events.push(`${ev.state}`),
+    });
+    const base = { kind: 'indirect' as const, modality: 'scroll' as const, x: 50, y: 50, modifiers: 0, isDiscrete: false, isTrusted: true };
+    session.dispatch({ ...base, phase: 'start', deltaX: 12, deltaY: 0, isMomentum: false, timeStamp: 10 });
+    session.dispatch({ ...base, phase: 'move', deltaX: 12, deltaY: 0, isMomentum: false, timeStamp: 20 });
+    session.dispatch({ ...base, phase: 'move', deltaX: 8, deltaY: 0, isMomentum: true, timeStamp: 30 });
+    expect(events).toEqual(['began', 'changed', 'ended']);
+
+    events.length = 0;
+    // Follow-up wheel move without explicit start must still begin cleanly
+    session.dispatch({ ...base, phase: 'move', deltaX: 14, deltaY: 0, isMomentum: false, timeStamp: 100 });
+    expect(events).toContain('began');
+    session.dispose();
+  });
 });
 
 
