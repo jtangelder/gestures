@@ -30,7 +30,6 @@ import {
   type IndirectScrollFrame,
   type InputFrame,
   type LogicalDeltas,
-  type MaybeDisposable,
   type Recognizer,
   type RecognizerContext,
   type RecognizerId,
@@ -121,10 +120,8 @@ const CALLBACK_KEYS: readonly CallbackKey[] = [
 let sessionSurfaceSeq = 0;
 const MAX_DEFERRED_EVENTS = 256;
 
-const DisposableBase = (function DisposableBase() {}) as unknown as new () => MaybeDisposable;
-
 /** Pure headless gesture session with topological arbitration, timers, and re-entrant dispose(). */
-export class GestureSession extends DisposableBase {
+export class GestureSession {
   readonly surfaceId: SurfaceId;
 
   // Configuration & runtime services
@@ -181,7 +178,6 @@ export class GestureSession extends DisposableBase {
   #hasUnlockedSuccessor = false;
 
   constructor(options: GestureSessionOptions) {
-    super();
     this.#applyCallbacks(options);
     this.#ownsClock = !options.clock;
     this.#clock = options.clock ?? createRuntimeClock();
@@ -200,10 +196,6 @@ export class GestureSession extends DisposableBase {
     };
 
     this.#bindPlan(compileGestureTree(options.gestures));
-    const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
-    if (symDispose) {
-      (this as unknown as Record<symbol, () => void>)[symDispose] = () => this.dispose();
-    }
   }
 
   get policy(): SurfacePolicyRequirements {

@@ -26,7 +26,6 @@ import {
   type AxisBounds,
   type AxisKey,
   type FormatPoseOptions,
-  type MaybeDisposable,
   type MotionAbortSignal,
   type MotionBounds,
   type MotionBoundsOption,
@@ -108,7 +107,7 @@ interface MotionInternalBridge {
 
 const MOTION_BRIDGES = /* @__PURE__ */ new WeakMap<MotionController, MotionInternalBridge>();
 
-export interface MotionControllerApi {
+export interface MotionController {
   readonly state: MotionState;
   grab(): void;
   move(delta: MotionDelta): void;
@@ -126,8 +125,6 @@ export interface MotionControllerApi {
   stop(): void;
   dispose(): void;
 }
-
-export type MotionController = MotionControllerApi & MaybeDisposable;
 
 interface AxisAnimRecord {
   readonly isDecay: boolean;
@@ -630,7 +627,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     emitUpdate();
   };
 
-  const controllerBase: MotionControllerApi = {
+  const controller: MotionController = {
     get state() {
       return snapshot();
     },
@@ -723,12 +720,6 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       opts = {};
     },
   };
-
-  const controller = controllerBase as MotionController;
-  const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
-  if (symDispose) {
-    (controller as unknown as Record<symbol, () => void>)[symDispose] = () => controller.dispose();
-  }
 
   bindSignal(opts.signal);
 

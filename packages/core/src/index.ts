@@ -31,7 +31,6 @@ export {
   type InputFrame,
   type KnownDeviceKind,
   type LogicalDeltas,
-  type MaybeDisposable,
   type ModifierMask,
   type ProjectedDelta,
   type ProjectedPoint,

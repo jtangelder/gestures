@@ -738,67 +738,17 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     parent.remove();
   });
 
-  it('supports single/array gesture shorthand, preserves AttachOptions.onFrame, and exposes progressive Symbol.dispose', () => {
+  it('accepts options objects with contextually typed onFrame on attach() and attachSurface()', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const log: string[] = [];
 
-    // Single recognizer shorthand on attach()
-    const hSingle = attach(el, pan((e) => log.push(`single:${Math.round(e.totalX)}`)));
-    expect(el.style.touchAction).toBe('none');
-    el.dispatchEvent(pe('pointerdown', 0, 0, 10));
-    document.dispatchEvent(pe('pointermove', 30, 0, 26));
-    document.dispatchEvent(pe('pointerup', 30, 0, 42));
-    expect(log.some((entry) => entry.startsWith('single:'))).toBe(true);
-    const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
-    if (symDispose) {
-      (hSingle as unknown as Record<symbol, (() => void) | undefined>)[symDispose]?.();
-      expect(hSingle.isDisposed).toBe(true);
-      expect(el.style.touchAction).toBe('');
-    } else {
-      hSingle.dispose();
-    }
-
-    // Array shorthand on attach()
-    log.length = 0;
-    const hArr = attach(el, [
-      pan({ axis: 'x', onChange: () => log.push('arr:pan') }),
-      tap(() => log.push('arr:tap')),
-    ]);
-    expect(el.style.touchAction).toBe('pan-y');
-    el.dispatchEvent(pe('pointerdown', 10, 10, 60));
-    document.dispatchEvent(pe('pointerup', 10, 10, 80));
-    expect(log).toContain('arr:tap');
-    hArr.dispose();
-
-    // Single and array shorthand on attachSurface()
-    log.length = 0;
-    const hSurfSingle = attachSurface(el, tap(() => log.push('surf:single')));
-    el.dispatchEvent(pe('pointerdown', 10, 10, 100));
-    document.dispatchEvent(pe('pointerup', 10, 10, 120));
-    expect(log).toEqual(['surf:single']);
-    if (symDispose) {
-      (hSurfSingle as unknown as Record<symbol, (() => void) | undefined>)[symDispose]?.();
-      expect(hSurfSingle.isDisposed).toBe(true);
-    } else {
-      hSurfSingle.dispose();
-    }
-
-    log.length = 0;
-    const hSurfArr = attachSurface(el, [pan({ axis: 'x' }), tap(() => log.push('surf:arr'))]);
-    el.dispatchEvent(pe('pointerdown', 10, 10, 140));
-    document.dispatchEvent(pe('pointerup', 10, 10, 160));
-    expect(log).toEqual(['surf:arr']);
-    hSurfArr.dispose();
-
-    // Regression: options objects with `onFrame` must NOT be misclassified as Recognizer shorthand
     let framesSeen = 0;
     let surfFramesSeen = 0;
-    log.length = 0;
     const hOpts = attach(el, {
       gestures: tap(() => log.push('opts:tap')),
-      onFrame: () => {
-        framesSeen++;
+      onFrame: (frame) => {
+        if (frame.kind === 'direct') framesSeen++;
       },
     });
     el.dispatchEvent(pe('pointerdown', 10, 10, 180));
@@ -810,8 +760,8 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     log.length = 0;
     const hSurfOpts = attachSurface(el, {
       gestures: tap(() => log.push('surf-opts:tap')),
-      onFrame: () => {
-        surfFramesSeen++;
+      onFrame: (frame) => {
+        if (frame.kind === 'direct') surfFramesSeen++;
       },
     });
     el.dispatchEvent(pe('pointerdown', 10, 10, 220));
@@ -820,68 +770,26 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     expect(log).toEqual(['surf-opts:tap']);
     hSurfOpts.dispose();
 
-    // 3-arg shorthand: gestures + extra options (with contextual typing for onFrame)
-    let threeArgFrames = 0;
-    let threeArgSurfFrames = 0;
-    log.length = 0;
-    const hThree = attach(el, tap(() => log.push('three:tap')), {
-      onFrame: (frame) => {
-        if (frame.kind === 'direct') threeArgFrames++;
-      },
-    });
-    el.dispatchEvent(pe('pointerdown', 10, 10, 260));
-    document.dispatchEvent(pe('pointerup', 10, 10, 280));
-    expect(threeArgFrames).toBeGreaterThanOrEqual(2);
-    expect(log).toEqual(['three:tap']);
-    hThree.dispose();
-
-    log.length = 0;
-    const hThreeSurf = attachSurface(el, tap(() => log.push('three-surf:tap')), {
-      onFrame: (frame) => {
-        if (frame.kind === 'direct') threeArgSurfFrames++;
-      },
-    });
-    el.dispatchEvent(pe('pointerdown', 10, 10, 300));
-    document.dispatchEvent(pe('pointerup', 10, 10, 320));
-    expect(threeArgSurfFrames).toBeGreaterThanOrEqual(2);
-    expect(log).toEqual(['three-surf:tap']);
-    hThreeSurf.dispose();
-
     el.remove();
   });
 
-  it('supports handle.update() single/array/2-arg gesture shorthand and preserves options-only patches', () => {
+  it('updates gestures and options via handle.update({ ... }) patches', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const log: string[] = [];
-    const h = attach(el, pan(() => log.push('init:pan')));
+    const h = attach(el, { gestures: pan(() => log.push('init:pan')) });
 
-    // Single recognizer shorthand
-    h.update(tap(() => log.push('upd:single')));
+    h.update({ gestures: tap(() => log.push('upd:single')) });
     el.dispatchEvent(pe('pointerdown', 10, 10, 10));
     document.dispatchEvent(pe('pointerup', 10, 10, 30));
     expect(log).toEqual(['upd:single']);
 
-    // Array shorthand
     log.length = 0;
-    h.update([pan({ axis: 'x' }), tap(() => log.push('upd:arr'))]);
+    h.update({ gestures: [pan({ axis: 'x' }), tap(() => log.push('upd:arr'))] });
     expect(el.style.touchAction).toBe('pan-y');
     el.dispatchEvent(pe('pointerdown', 10, 10, 50));
     document.dispatchEvent(pe('pointerup', 10, 10, 70));
     expect(log).toEqual(['upd:arr']);
-
-    // 2-arg shorthand with contextual typing for onFrame
-    log.length = 0;
-    let frames = 0;
-    h.update(tap(() => log.push('upd:two')), {
-      onFrame: (frame) => {
-        if (frame.kind === 'direct') frames++;
-      },
-    });
-    el.dispatchEvent(pe('pointerdown', 10, 10, 90));
-    document.dispatchEvent(pe('pointerup', 10, 10, 110));
-    expect(frames).toBeGreaterThanOrEqual(2);
-    expect(log).toEqual(['upd:two']);
 
     // Options-only patches without `gestures` must continue to work normally
     let optFrames = 0;

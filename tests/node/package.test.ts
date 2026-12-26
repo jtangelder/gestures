@@ -297,15 +297,11 @@ session.dispatch(frame('down', [c0], [c0], 0));
 clock.advance(260);
 session.dispatch(frame('move', [c1], [c1], 280));
 session.dispatch(frame('up', [], [c2], 300));
-if (Symbol.dispose) {
-  session[Symbol.dispose]();
-  const motion = physicsMotion.createMotion();
-  motion[Symbol.dispose]();
-} else {
-  session.dispose();
-}
+session.dispose();
+const motion = physicsMotion.createMotion();
+motion.dispose();
 if (!session.isDisposed) {
-  throw new Error('Expected GestureSession to be disposed via Symbol.dispose/dispose()');
+  throw new Error('Expected GestureSession to be disposed via dispose()');
 }
 process.stdout.write(JSON.stringify({ events }));
 `,
@@ -511,8 +507,8 @@ import { analyzeAnomalies, parseDomTrace } from '@gestures/devtools/trace';
 
 export function wireReactTypes(): void {
   void GestureSurface;
-  void useSurface(pan((p) => void p.totalX));
-  void useSurface(pan(() => {}), { enabled: true });
+  void useSurface({ gestures: pan((p) => void p.totalX) });
+  void useSurface({ gestures: pan(() => {}), enabled: true });
   void useMotion({ bounds: { x: [-50, 50] } });
   void useGesture;
   void usePinch;
@@ -553,11 +549,11 @@ export function wireConsumer(el: HTMLElement): () => void {
       bindTransform(el)(s);
     },
   });
-  const shortA = attach(el, pan(() => {}));
-  const shortB = attach(el, tap(() => {}), { signal: ac.signal });
-  const shortC = attachSurface(el, [pan((p) => void p.totalX), tap(() => {})]);
-  shortA.update(pan(() => {}));
-  shortB.update([pan(() => {}), tap(() => {})], { touchActionMode: 'manual' });
+  const shortA = attach(el, { gestures: pan(() => {}) });
+  const shortB = attach(el, { gestures: tap(() => {}), signal: ac.signal });
+  const shortC = attachSurface(el, { gestures: [pan((p) => void p.totalX), tap(() => {})] });
+  shortA.update({ gestures: pan(() => {}) });
+  shortB.update({ gestures: [pan(() => {}), tap(() => {})], touchActionMode: 'manual' });
   shortA.dispose();
   shortB.dispose();
   shortC.dispose();
@@ -697,26 +693,6 @@ export function runPure(): number {
 `,
       );
 
-      // 3. Valid ESNext.Disposable consumer using explicit resource management (`using`)
-      writeFileSync(
-        path.join(consumerDir, 'valid-disposable.ts'),
-        `
-import { GestureSession } from '@gestures/core';
-import { attachSurface } from '@gestures/dom';
-import { createMotion } from '@gestures/physics/motion';
-import { pan, tap } from '@gestures/recognizers';
-
-export function runDisposable(el: HTMLElement): void {
-  using s = new GestureSession({ gestures: [tap()] });
-  using m = createMotion();
-  using h = attachSurface(el, pan(() => {}));
-  void s.isDisposed;
-  void m.state;
-  void h.isDisposed;
-}
-`,
-      );
-
       const runTsc = (tsconfigFile: string) =>
         spawnSync(tscBin, ['--project', tsconfigFile, '--noEmit'], {
           cwd: consumerDir,
@@ -783,26 +759,6 @@ export function runDisposable(el: HTMLElement): void {
       );
       const resPure = runTsc(pureCfg);
       expect(resPure.status, `Pure ES2022 zero-DOM consumer tsc failed:\n${resPure.stdout}\n${resPure.stderr}`).toBe(0);
-
-      // Mode D: ESNext.Disposable consumer verifying `using` declarations on GestureSession, MotionController, and GestureHandle
-      const disposableCfg = path.join(consumerDir, 'tsconfig.disposable.json');
-      writeFileSync(
-        disposableCfg,
-        JSON.stringify({
-          compilerOptions: {
-            target: 'ES2022',
-            module: 'NodeNext',
-            moduleResolution: 'NodeNext',
-            lib: ['ES2022', 'DOM', 'ESNext.Disposable'],
-            strict: true,
-            exactOptionalPropertyTypes: true,
-            skipLibCheck: false,
-          },
-          files: ['valid-disposable.ts'],
-        }),
-      );
-      const resDisposable = runTsc(disposableCfg);
-      expect(resDisposable.status, `ESNext.Disposable consumer tsc failed:\n${resDisposable.stdout}\n${resDisposable.stderr}`).toBe(0);
 
       // Negative type checks (verify published .d.ts catches all 6 invalid consumer patterns in one tsc run)
       const negativeCases: ReadonlyArray<{ name: string; code: string; expectedCode: string }> = [

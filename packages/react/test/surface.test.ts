@@ -544,53 +544,28 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     tree.unmount();
   });
 
-  it('supports single/array/3-arg shorthand on useSurface() while preserving contextual onFrame typing', () => {
+  it('supports options objects on useSurface() with enabled toggling and contextual onFrame typing', () => {
     const log: string[] = [];
     let frames = 0;
-
-    function Single() {
-      const { ref } = useSurface<HTMLDivElement>(pan((e) => log.push(`single:${Math.round(e.totalX)}`)));
-      return createElement('div', { ref, 'data-testid': 'single' });
-    }
-    const t1 = mountReact(createElement(Single));
-    const el1 = t1.container.querySelector('[data-testid="single"]') as HTMLDivElement;
-    el1.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
-    el1.dispatchEvent(makePointer('pointermove', { clientX: 25, clientY: 0, timeStamp: 26 }));
-    el1.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 40 }));
-    expect(log.some((entry) => entry.startsWith('single:'))).toBe(true);
-    t1.unmount();
-
-    log.length = 0;
-    function Arr() {
-      const { ref } = useSurface<HTMLDivElement>([pan({ axis: 'x' }), tap(() => log.push('arr:tap'))]);
-      return createElement('div', { ref, 'data-testid': 'arr' });
-    }
-    const t2 = mountReact(createElement(Arr));
-    const el2 = t2.container.querySelector('[data-testid="arr"]') as HTMLDivElement;
-    el2.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 60 }));
-    el2.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 80 }));
-    expect(log).toEqual(['arr:tap']);
-    t2.unmount();
-
-    log.length = 0;
-    function ThreeArg({ enabled }: { readonly enabled: boolean }) {
-      const { ref } = useSurface<HTMLDivElement>(tap(() => log.push('three:tap')), {
+    function EnabledToggle({ enabled }: { readonly enabled: boolean }) {
+      const { ref } = useSurface<HTMLDivElement>({
+        gestures: tap(() => log.push('opts:toggle')),
         enabled,
         onFrame: (frame) => {
           if (frame.kind === 'direct') frames++;
         },
       });
-      return createElement('div', { ref, 'data-testid': 'three' });
+      return createElement('div', { ref, 'data-testid': 'toggle' });
     }
-    const t3 = mountReact(createElement(ThreeArg, { enabled: true }));
-    const el3 = t3.container.querySelector('[data-testid="three"]') as HTMLDivElement;
+    const t3 = mountReact(createElement(EnabledToggle, { enabled: true }));
+    const el3 = t3.container.querySelector('[data-testid="toggle"]') as HTMLDivElement;
     el3.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 100 }));
     el3.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 120 }));
     expect(frames).toBeGreaterThanOrEqual(2);
-    expect(log).toEqual(['three:tap']);
+    expect(log).toEqual(['opts:toggle']);
 
     log.length = 0;
-    t3.rerender(createElement(ThreeArg, { enabled: false }));
+    t3.rerender(createElement(EnabledToggle, { enabled: false }));
     el3.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 140 }));
     el3.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 160 }));
     expect(log).toEqual([]);
@@ -672,7 +647,8 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
         },
       });
       captured = motion;
-      const { ref } = useSurface<HTMLDivElement>(withPhysics(pan({ axis: 'x', slopPx: 0 }), motion), {
+      const { ref } = useSurface<HTMLDivElement>({
+        gestures: withPhysics(pan({ axis: 'x', slopPx: 0 }), motion),
         target: boxRef,
       });
       return createElement('div', { ref: (node: HTMLDivElement | null) => { boxRef.current = node; ref(node); }, 'data-testid': 'mover' });

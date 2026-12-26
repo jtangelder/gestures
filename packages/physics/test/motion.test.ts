@@ -2200,15 +2200,12 @@ describe('withPhysics() composition integration', () => {
     expect(ownedUpdates.length).toBe(countBeforeAbort);
     sOwned.dispose();
 
-    // Progressive Symbol.dispose stops running animations and disposes controller
-    const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
-    expect(typeof symDispose).toBe('symbol');
-    if (!symDispose) throw new Error('expected Symbol.dispose in Node 22+');
+    // dispose() stops running animations and ignores subsequent moves
     const dispTicker = createTestTicker(0);
     const dispMotion = createMotion({ ticker: dispTicker });
     dispMotion.animateTo({ x: 80 });
     expect(dispTicker.pendingCount).toBe(1);
-    (dispMotion as unknown as Record<symbol, () => void>)[symDispose]?.();
+    dispMotion.dispose();
     expect(dispMotion.state.phase).toBe('idle');
     expect(dispTicker.pendingCount).toBe(0);
     dispMotion.move({ deltaX: 20 });
