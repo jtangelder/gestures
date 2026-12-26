@@ -1,5 +1,5 @@
 import { solveFocalTranslation } from './camera.js';
-import { projectAndroidSpline, projectDecay } from './decay.js';
+import { projectDecay } from './decay.js';
 import {
   applyBound,
   AXES,
@@ -9,7 +9,6 @@ import {
   computeBoundaryImpact,
   createDefaultTicker,
   DECAY_STOP_VEL,
-  formatPose,
   invertBound,
   isOut,
   MAX_FLING_VEL,
@@ -25,7 +24,6 @@ import {
   WALL_IMPACT_DAMPING,
   type AxisBounds,
   type AxisKey,
-  type FormatPoseOptions,
   type MotionAbortSignal,
   type MotionBounds,
   type MotionBoundsOption,
@@ -46,9 +44,7 @@ import { finiteOr } from './shared.js';
 import { compileSpring } from './spring.js';
 
 export {
-  formatPose,
   type AxisBounds,
-  type FormatPoseOptions,
   type MotionAbortSignal,
   type MotionBounds,
   type MotionBoundsOption,
@@ -72,7 +68,7 @@ export interface MotionOptions {
   readonly bounds?: MotionBoundsOption;
   /** Overscroll damping past bounds: `true` (80 px), custom positive dimension for x/y, `false` (hard clamp), or per-axis overrides. Default: `true`. */
   readonly rubberBand?: RubberBandConfig;
-  /** Release momentum: `true` / `'ios'` (0.998), `'fast'` (0.99), `'android'` (OverScroller spline), `{ rate }`, or `false`. Default: `'ios'`. */
+  /** Release momentum: `true` / `'ios'` (0.998), `'fast'` (0.99), `{ rate }`, or `false`. Default: `'ios'`. */
   readonly decay?: MotionDecayOption;
   /** Spring curve for rebounds, snaps, and `animateTo()`: `'snappy'` | `'smooth'` | `'bouncy'` | `{ durationMs, bounce, precision?, velocityPrecision? }`. Default: `'snappy'`. */
   readonly spring?: MotionSpringOption;
@@ -349,8 +345,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     const current = pos[axis];
     const isSpatial = axis === 'x' || axis === 'y';
     const rate = isSpatial ? resolveDecay(opts.decay) : 0;
-    const spline = rate < 0 ? projectAndroidSpline(v) : undefined;
-    const project = () => (rate > 0 ? projectDecay(current, v, rate) : spline ? current + spline.distance : current);
+    const project = () => (rate > 0 ? projectDecay(current, v, rate) : current);
 
     // 1. Overscrolled past a bound: rebound directly via Spring (never coast further outside)
     if (isOut(current, bounds)) {
@@ -368,13 +363,9 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       return target;
     }
 
-    // 3. Free coasting with iOS exponential decay or Android OverScroller spline (x / y only)
+    // 3. Free coasting with iOS exponential decay (x / y only)
     const minLaunchVel = skipLaunchThreshold ? DECAY_STOP_VEL : MIN_DECAY_LAUNCH_VEL;
-    if (
-      !rate ||
-      Math.abs(v) < minLaunchVel ||
-      (spline && (spline.durationMs <= 0 || Math.abs(spline.distance) < 0.1))
-    ) {
+    if (!rate || Math.abs(v) < minLaunchVel) {
       vel[axis] = 0;
       anims[axis] = null;
       return current;
@@ -387,7 +378,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       return rest;
     }
 
-    const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate, spline) : null;
+    const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate) : null;
     const bounce = opts.bounceOnBoundary !== false;
     if (impact && impact.timeMs === 0 && !bounce) {
       setAxisRest(axis, impact.bound);
@@ -410,7 +401,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
           setAxisRest(axis, impact.bound);
           return false;
         }
-        const frame = sampleCoastFrame(current, v, elapsedMs, rate, spline);
+        const frame = sampleCoastFrame(current, v, elapsedMs, rate);
         if (frame.done) {
           setAxisRest(axis, frame.value);
           return false;

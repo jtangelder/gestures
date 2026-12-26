@@ -6,7 +6,6 @@ import {
   IOS_DECEL_NORMAL,
   OneEuroFilter,
   OneEuroFilter2D,
-  projectAndroidSpline,
   projectDecay,
   rubberBand,
   rubberBandInverse,
@@ -17,7 +16,7 @@ import {
   SPRING_SNAPPY,
 } from '../src/index.js';
 
-describe('Decay, Android Spline, Rubber-Band & Focal Camera', () => {
+describe('Decay, Rubber-Band & Focal Camera', () => {
   it('projects iOS exponential decay and computes exact boundary collision in ms', () => {
     const landing = projectDecay(0, 1000, IOS_DECEL_NORMAL);
     expect(landing).toBeCloseTo(499.5, 0);
@@ -41,16 +40,6 @@ describe('Decay, Android Spline, Rubber-Band & Focal Camera', () => {
     const infSample = sampleDecay(0, 1000, Infinity, IOS_DECEL_NORMAL);
     expect(infSample.value).toBeCloseTo(landing, 6);
     expect(infSample.velocity).toBe(0);
-  });
-
-  it('computes Android OverScroller super-linear power-law spline defaulting to CSS 96 ppi', () => {
-    const slow = projectAndroidSpline(1000);
-    const fast = projectAndroidSpline(2000);
-    // Distance scales as |v|^1.7363 (~3.33x for 2x velocity)
-    expect(fast.distance / slow.distance).toBeCloseTo(Math.pow(2, 1.7363), 1);
-    expect(fast.durationMs).toBeGreaterThan(slow.durationMs);
-    // Default CSS 96 ppi produces longer web fling than mobile 160 ppi
-    expect(slow.distance).toBeGreaterThan(projectAndroidSpline(1000, 0.015, 160).distance);
   });
 
   it('rubberBandInverse inverts rubberBand within 1e-9 and clamps safely at |y| >= d', () => {
@@ -154,9 +143,6 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(decayHitBoundary(10, 50, 10)).toEqual({ hit: true, timeMs: 0, velocity: 50 });
     expect(decayHitBoundary(10, 0, 20)).toEqual({ hit: false });
     expect(decayHitBoundary(10, -50, 20)).toEqual({ hit: false });
-    expect(projectAndroidSpline(0)).toEqual({ distance: 0, durationMs: 0 });
-    expect(projectAndroidSpline(1000, -0.01, 160)).toEqual({ distance: 0, durationMs: 0 });
-    expect(projectAndroidSpline(1000, 0.015, 0)).toEqual({ distance: 0, durationMs: 0 });
 
     expect(rubberBand(0, 100)).toBe(0);
     expect(rubberBand(50, 0)).toBe(0);

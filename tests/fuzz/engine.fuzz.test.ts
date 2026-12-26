@@ -14,7 +14,6 @@ import {
   applyFocalTransform,
   decayHitBoundary,
   OneEuroFilter2D,
-  projectAndroidSpline,
   projectDecay,
   rubberBand,
   rubberBandInverse,
@@ -253,14 +252,12 @@ describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physic
           expect(clampedCam.x).toBeCloseTo(offset * 0.1, 6);
           expect(clampedCam.y).toBeCloseTo(dim * 0.1, 6);
 
-          // 4. Decay & Android spline finiteness across realistic fling velocities
+          // 4. Decay finiteness across realistic fling velocities
           expect(Number.isFinite(projectDecay(dim, offset))).toBe(true);
           const hit = decayHitBoundary(0, offset, dim);
           if (hit.hit) {
             expect(Number.isFinite(hit.timeMs) && Number.isFinite(hit.velocity)).toBe(true);
           }
-          const spl = projectAndroidSpline(offset);
-          expect(Number.isFinite(spl.distance) && Number.isFinite(spl.durationMs)).toBe(true);
 
           // 5. OneEuroFilter2D duplicate timestamp & monotonic follow-up stability
           const f = new OneEuroFilter2D();

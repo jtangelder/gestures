@@ -10,10 +10,9 @@ import {
 } from '@gestures/core';
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { edge, hold, pan, pinch, quickScale, rotate, tap, transform, withPalmGuard } from '@gestures/recognizers';
-import { projectAndroidSpline, SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
+import { SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
 import {
   createMotion,
-  formatPose,
   withPhysics,
   type MotionState,
   type MotionTicker,
@@ -214,7 +213,7 @@ describe('createMotion()', () => {
     expect(clamped.state.x).toBeCloseTo(140, 1);
   });
 
-  it('supports gentle in-bounds decay, custom decay rate, Android spline decay, and decay: false', () => {
+  it('supports gentle in-bounds decay, custom decay rate, and decay: false', () => {
     // Stops inside bounds without hitting wall
     const t1 = createTestTicker();
     const gentle = createMotion({ bounds: { x: [-500, 500] }, decay: { rate: 0.995 }, ticker: t1 });
@@ -223,15 +222,6 @@ describe('createMotion()', () => {
     expect(gentle.state.x).toBeGreaterThan(20);
     expect(gentle.state.x).toBeLessThan(500);
     expect(gentle.state.phase).toBe('idle');
-
-    // Android OverScroller spline projection
-    const t2 = createTestTicker();
-    const android = createMotion({ bounds: { x: [-400, 400] }, decay: 'android', ticker: t2 });
-    android.fling({ vx: 1200 });
-    t2.drain();
-    expect(android.state.x).toBeGreaterThan(50);
-    expect(android.state.x).toBeLessThanOrEqual(400);
-    expect(android.state.phase).toBe('idle');
 
     // decay: false stops immediately when inside bounds with no snap
     const t3 = createTestTicker();
@@ -711,7 +701,7 @@ describe('withPhysics() composition integration', () => {
     expect(t2.pendingCount).toBe(0);
     expect(rmIos.state.x).toBeGreaterThan(20);
 
-    rmIos.updateOptions({ decay: 'android', spring: 'smooth' });
+    rmIos.updateOptions({ decay: 'fast', spring: 'smooth' });
     rmIos.jumpTo({ x: 0 });
     rmIos.fling({ vx: 900 });
     expect(t2.pendingCount).toBe(0);
@@ -1096,51 +1086,8 @@ describe('withPhysics() composition integration', () => {
     motion.dispose();
   });
 
-  it('runs true monotone Android spline decay with boundary bounce/clamp, non-oscillating wall rebound, and Euclidean diagonal clamping', () => {
-    // 1. Free Android fling reports phase === 'decaying', decelerates monotonically without overshoot, and lasts ~durationMs
-    const tAndroid = createTestTicker(0);
-    const androidSamples: MotionState[] = [];
-    const expected = projectAndroidSpline(2000);
-    const android = createMotion({
-      bounds: { x: [-5000, 5000] },
-      decay: 'android',
-      ticker: tAndroid,
-      onUpdate: (s) => androidSamples.push(s),
-    });
-    android.fling({ vx: 2000 });
-    expect(android.state.phase).toBe('decaying');
-    const frames = tAndroid.drain(200, 16);
-    expect(frames * 16).toBeGreaterThanOrEqual(expected.durationMs - 16);
-    expect(frames * 16).toBeLessThanOrEqual(expected.durationMs + 32);
-    expect(android.state.x).toBeCloseTo(expected.distance, 1);
-    for (let i = 1; i < androidSamples.length; i++) {
-      const prev = androidSamples[i - 1] as MotionState;
-      const curr = androidSamples[i] as MotionState;
-      expect(curr.x).toBeGreaterThanOrEqual(prev.x - 1e-6);
-      expect(curr.vx).toBeLessThanOrEqual(prev.vx + 1e-6);
-      expect(curr.x).toBeLessThanOrEqual(expected.distance + 1e-6);
-    }
-    android.dispose();
-
-    // Android bounceOnBoundary: false stops cleanly at wall; bounceOnBoundary: true overshoots then settles monotonically
-    const tClamp = createTestTicker(0);
-    let maxClampX = 0;
-    const androidClamp = createMotion({
-      bounds: { x: [-150, 150] },
-      decay: 'android',
-      bounceOnBoundary: false,
-      ticker: tClamp,
-      onUpdate: (s) => {
-        if (s.x > maxClampX) maxClampX = s.x;
-      },
-    });
-    androidClamp.fling({ vx: 2400 });
-    tClamp.drain(200, 16);
-    expect(maxClampX).toBeLessThanOrEqual(150.001);
-    expect(androidClamp.state.x).toBeCloseTo(150, 1);
-    androidClamp.dispose();
-
-    // 2. Wall impact advances immediately past hitAt on impact tick and never oscillates back inside the bound
+  it('runs non-oscillating wall rebound and Euclidean diagonal clamping', () => {
+    // Wall impact advances immediately past hitAt on impact tick and never oscillates back inside the bound
     const tWall = createTestTicker(0);
     const wallStates: MotionState[] = [];
     const wallMotion = createMotion({
@@ -1622,19 +1569,18 @@ describe('withPhysics() composition integration', () => {
     expect(mInit.state.overscrollY).toBe(50);
     mInit.dispose();
 
-    // 3. Negative custom decay rate must not trigger Android spline
+    // 3. Negative custom decay rate is clamped to a tiny positive decel (stops almost immediately)
     const t3 = createTestTicker(0);
     const mNeg = createMotion({ decay: { rate: -0.5 }, ticker: t3 });
-    const tAndroid = createTestTicker(0);
-    const mAndroid = createMotion({ decay: 'android', ticker: tAndroid });
+    const tIos = createTestTicker(0);
+    const mIos = createMotion({ decay: 'ios', ticker: tIos });
     mNeg.fling({ vx: 1200 });
-    mAndroid.fling({ vx: 1200 });
+    mIos.fling({ vx: 1200 });
     t3.drain();
-    tAndroid.drain();
-    // Negative rate is clamped to tiny positive iOS decel (stops almost immediately), not Android's long spline
-    expect(mNeg.state.x).toBeLessThan(mAndroid.state.x * 0.5);
+    tIos.drain();
+    expect(mNeg.state.x).toBeLessThan(mIos.state.x * 0.5);
     mNeg.dispose();
-    mAndroid.dispose();
+    mIos.dispose();
 
     // 4. Shrinking bounds during active fling rebounds cleanly inside new bounds
     const t4 = createTestTicker(0);
@@ -2138,23 +2084,7 @@ describe('withPhysics() composition integration', () => {
     }
   });
 
-  it('formats poses with identity omission, supports AbortSignal teardown, and exposes progressive Symbol.dispose', () => {
-    // formatPose omits identity scale & rotation, supports custom precisions and partial/non-finite poses
-    expect(formatPose({ x: 0, y: 0, scale: 1, rotationRad: 0 })).toBe('translate3d(0.0px, 0.0px, 0)');
-    expect(formatPose({ x: 12.34, y: -4.56, scale: 1.5, rotationRad: Math.PI / 4 })).toBe(
-      'translate3d(12.3px, -4.6px, 0) scale(1.500) rotate(45.0deg)',
-    );
-    expect(
-      formatPose(
-        { x: 1.234, y: Number.NaN, scale: 2.3456, rotationRad: Math.PI / 2 },
-        { translatePrecision: 2, scalePrecision: 2, rotatePrecision: 0 },
-      ),
-    ).toBe('translate3d(1.23px, 0.00px, 0) scale(2.35) rotate(90deg)');
-    expect(formatPose({ rotationRad: (0.02 * Math.PI) / 180 })).toBe('translate3d(0.0px, 0.0px, 0)');
-    expect(formatPose({ rotationRad: (0.02 * Math.PI) / 180 }, { rotatePrecision: 2 })).toBe(
-      'translate3d(0.0px, 0.0px, 0) rotate(0.02deg)',
-    );
-
+  it('supports AbortSignal teardown and dispose()', () => {
     // Pre-aborted signal returns immediately disposed controller
     const preAc = new AbortController();
     preAc.abort();

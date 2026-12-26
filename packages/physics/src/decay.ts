@@ -10,14 +10,6 @@ export type DecayBoundaryHit =
   | { readonly hit: true; readonly timeMs: number; readonly velocity: number }
   | { readonly hit: false };
 
-export interface AndroidSplineResult {
-  readonly distance: number;
-  readonly durationMs: number;
-}
-
-const DECEL_RATE = Math.log(0.78) / Math.log(0.9);
-const INFLEXION = 0.35;
-
 const rateK = (d: number): number => -1000 * Math.log(Math.min(0.9999, Math.max(1e-6, d)));
 
 /** Analytical landing position for continuous iOS exponential decay (velocity in px/s). */
@@ -53,20 +45,4 @@ export function decayHitBoundary(
     if (rem > 0) return { hit: true, timeMs: (-Math.log(rem) / k) * 1000, velocity: velocity * rem };
   }
   return { hit: false };
-}
-
-/** AOSP OverScroller super-linear power-law fling spline (distance ~ |v|^1.7363); defaults to CSS 96 ppi. */
-export function projectAndroidSpline(
-  velocity: number,
-  friction = 0.015,
-  ppi = 96,
-): AndroidSplineResult {
-  if (velocity === 0 || friction <= 0 || ppi <= 0) return { distance: 0, durationMs: 0 };
-  const fPhys = Math.max(1e-6, friction * ppi * (9.80665 * 39.37 * 0.84));
-  const l = Math.log((INFLEXION * Math.abs(velocity)) / fPhys);
-  const dm1 = DECEL_RATE - 1;
-  return {
-    distance: Math.sign(velocity) * fPhys * Math.exp((DECEL_RATE / dm1) * l),
-    durationMs: 1000 * Math.exp(l / dm1),
-  };
 }

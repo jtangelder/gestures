@@ -1,4 +1,4 @@
-import { decayHitBoundary, IOS_DECEL_FAST, IOS_DECEL_NORMAL, sampleDecay, type projectAndroidSpline } from './decay.js';
+import { decayHitBoundary, IOS_DECEL_FAST, IOS_DECEL_NORMAL, sampleDecay } from './decay.js';
 import { rubberBand, rubberBandInverse } from './rubber-band.js';
 import { finiteOr } from './shared.js';
 import { SPRING_BOUNCY, SPRING_SMOOTH, SPRING_SNAPPY, type SpringPreset } from './spring.js';
@@ -60,7 +60,6 @@ export type MotionDecayOption =
   | boolean
   | 'ios'
   | 'fast'
-  | 'android'
   | { readonly rate: number };
 
 export interface MotionSpringConfig extends SpringPreset {
@@ -89,12 +88,6 @@ export interface MotionAbortSignal {
   removeEventListener(type: 'abort', listener: () => void): void;
 }
 
-export interface FormatPoseOptions {
-  readonly translatePrecision?: number;
-  readonly scalePrecision?: number;
-  readonly rotatePrecision?: number;
-}
-
 export interface BoundaryImpact {
   readonly bound: number;
   readonly timeMs: number;
@@ -120,13 +113,9 @@ export const MAX_FLING_VEL = 3600;
 export const MIN_DECAY_LAUNCH_VEL = 60;
 export const DECAY_STOP_VEL = 12;
 export const MIN_SCALE_FLOOR = 0.05;
-const ANDROID_SPLINE_INFLECTION = 0.35;
-const ANDROID_SPLINE_EXP = 1 / ANDROID_SPLINE_INFLECTION;
-const ANDROID_DECAY_SENTINEL = -1;
 export const OVERSCROLL_RELEASE_DAMPING = 0.35;
 export const WALL_IMPACT_DAMPING = 0.45;
 export const AXES: readonly AxisKey[] = ['scale', 'rotationRad', 'x', 'y'];
-const RAD_TO_DEG = 180 / Math.PI;
 // Cap inverted overscroll so grabbing a deep wall-bounce or shrunk-bound pose never hits the rubberBandInverse singularity
 const MAX_INVERT_RATIO = 0.9;
 
@@ -174,10 +163,9 @@ export function resolveSpring(opt?: MotionSpringOption): MotionSpringConfig {
   return !opt || opt === 'snappy' ? SPRING_SNAPPY : opt === 'smooth' ? SPRING_SMOOTH : opt === 'bouncy' ? SPRING_BOUNCY : opt;
 }
 
-/** Returns 0 for disabled, ANDROID_DECAY_SENTINEL (-1) for Android spline, or >0 iOS decel rate. */
+/** Returns 0 for disabled or >0 exponential decel rate. */
 export function resolveDecay(opt?: MotionDecayOption): number {
   if (opt === false) return 0;
-  if (opt === 'android') return ANDROID_DECAY_SENTINEL;
   return opt === 'fast'
     ? IOS_DECEL_FAST
     : typeof opt === 'object' && opt !== null
@@ -266,71 +254,27 @@ export function resolveSnap(snap: SnapAxis, projected: number, current: number, 
   return best;
 }
 
-/** Analytical boundary collision time & impact velocity for both Android spline and iOS exponential decay. */
+/** Analytical boundary collision time & impact velocity for exponential decay. */
 export function computeBoundaryImpact(
   current: number,
   v: number,
   bounds: AxisBounds,
   rate: number,
-  spline?: ReturnType<typeof projectAndroidSpline>,
 ): BoundaryImpact | null {
   const bound = v >= 0 ? bounds[1] : bounds[0];
-  if (spline) {
-    const delta = bound - current;
-    if (delta === 0) return { bound, timeMs: 0, velocity: v };
-    if (delta * spline.distance > 0 && Math.abs(delta) < Math.abs(spline.distance)) {
-      const remainingRatio = 1 - delta / spline.distance;
-      return {
-        bound,
-        timeMs: spline.durationMs * (1 - remainingRatio ** ANDROID_SPLINE_INFLECTION),
-        velocity: v * remainingRatio ** (1 - ANDROID_SPLINE_INFLECTION),
-      };
-    }
-    return null;
-  }
   const hit = decayHitBoundary(current, v, bound, rate);
   return hit.hit ? { bound, timeMs: hit.timeMs, velocity: hit.velocity } : null;
 }
 
-/** Evaluates a single coasting frame for Android OverScroller spline or iOS exponential decay. */
+/** Evaluates a single coasting frame for exponential decay. */
 export function sampleCoastFrame(
   current: number,
   v: number,
   elapsedMs: number,
   rate: number,
-  spline?: ReturnType<typeof projectAndroidSpline>,
 ): CoastFrame {
-  if (spline) {
-    if (elapsedMs >= spline.durationMs) {
-      return { value: current + spline.distance, velocity: 0, done: true };
-    }
-    // Monotone power-law OverScroller curve matching initial velocity v (since distance * (1/0.35) / T ≈ v)
-    const remainingTimeRatio = 1 - elapsedMs / spline.durationMs;
-    return {
-      value: current + spline.distance * (1 - remainingTimeRatio ** ANDROID_SPLINE_EXP),
-      velocity: v * remainingTimeRatio ** (ANDROID_SPLINE_EXP - 1),
-      done: false,
-    };
-  }
   const sample = sampleDecay(current, v, elapsedMs, rate);
   return Math.abs(sample.velocity) < DECAY_STOP_VEL
     ? { value: sample.value, velocity: 0, done: true }
     : { value: sample.value, velocity: sample.velocity, done: false };
-}
-
-/** Formats a pose into a GPU-composited CSS `transform` string, omitting identity `scale` and `rotate` terms. */
-export function formatPose(pose: Partial<MotionPose>, options: FormatPoseOptions = {}): string {
-  const x = finiteOr(pose.x, 0);
-  const y = finiteOr(pose.y, 0);
-  const scale = finiteOr(pose.scale, 1);
-  const rotDeg = finiteOr(pose.rotationRad, 0) * RAD_TO_DEG;
-  const tp = options.translatePrecision ?? 1;
-  const sp = options.scalePrecision ?? 3;
-  const rp = options.rotatePrecision ?? 1;
-  const scaleEps = 0.5 * 10 ** -sp;
-  const rotEps = 0.5 * 10 ** -rp;
-  let out = `translate3d(${x.toFixed(tp)}px, ${y.toFixed(tp)}px, 0)`;
-  if (Math.abs(scale - 1) >= scaleEps) out += ` scale(${scale.toFixed(sp)})`;
-  if (Math.abs(rotDeg) >= rotEps) out += ` rotate(${rotDeg.toFixed(rp)}deg)`;
-  return out;
 }

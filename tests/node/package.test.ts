@@ -212,7 +212,6 @@ const checks = [
   ['physics.Spring', typeof physics.Spring === 'function'],
   ['physics.OneEuroFilter2D', typeof physics.OneEuroFilter2D === 'function'],
   ['physics/motion.createMotion', typeof physicsMotion.createMotion === 'function'],
-  ['physics/motion.formatPose', typeof physicsMotion.formatPose === 'function'],
   ['physics/motion.withPhysics', typeof physicsMotion.withPhysics === 'function'],
   ['recognizers.pan', typeof recognizers.pan === 'function'],
   ['recognizers.hold', typeof recognizers.hold === 'function'],
@@ -439,7 +438,6 @@ import {
 } from '@gestures/physics';
 import {
   createMotion,
-  formatPose,
   withPhysics,
   type MotionState,
 } from '@gestures/physics/motion';
@@ -543,7 +541,6 @@ export function wireConsumer(el: HTMLElement): () => void {
     snap: { x: [-120, 0, 120] },
     signal: ac.signal,
     onUpdate: (s: MotionState) => {
-      void formatPose(s);
       void formatTransform(s);
       applyTransform(el, s);
       bindTransform(el)(s);
@@ -664,13 +661,12 @@ import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
 import { OneEuroFilter2D, projectDecay } from '@gestures/physics';
-import { createMotion, formatPose, withPhysics } from '@gestures/physics/motion';
+import { createMotion, withPhysics } from '@gestures/physics/motion';
 import { edge, hold, pan, pinch, tap } from '@gestures/recognizers';
 
 export function runPure(): number {
   const clock = createManualClock(0);
   const motion = createMotion({ bounds: { x: [-120, 120] }, decay: 'ios' });
-  void formatPose(motion.state);
   const seq = mapGestureTree(sequence(hold({ delayMs: 250 }), pan((p) => void p.totalX)), (r) => r);
   void isCombinatorNode(seq);
   const s = new GestureSession({

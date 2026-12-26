@@ -2,10 +2,8 @@ export {
   decayHitBoundary,
   IOS_DECEL_FAST,
   IOS_DECEL_NORMAL,
-  projectAndroidSpline,
   projectDecay,
   sampleDecay,
-  type AndroidSplineResult,
   type DecayBoundaryHit,
   type DecaySample,
 } from './decay.js';
