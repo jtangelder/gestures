@@ -88,9 +88,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.move(cx + 20, cy, { steps: 2 });
     await page.mouse.move(cx - 140, cy, { steps: 2 });
     await page.mouse.up();
-    await page.waitForTimeout(100);
-    const afterSwipe = await getDemoState<{ photoIdx: number }>(page);
-    expect(afterSwipe.photoIdx).toBe(1);
+    await expect.poll(async () => (await getDemoState<{ photoIdx: number }>(page)).photoIdx).toBe(1);
 
     // Single tap toggles the caption overlay and controls bar
     await page.mouse.click(cx, cy);

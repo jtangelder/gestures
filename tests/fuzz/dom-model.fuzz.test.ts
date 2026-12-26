@@ -432,6 +432,8 @@ class DestroyAndRemountCmd implements fc.Command<DomFuzzModel, DomFuzzReal> {
 }
 
 describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)', () => {
+  const origVisibilityStateDesc = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(1000);
@@ -439,7 +441,8 @@ describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)
 
   afterEach(() => {
     vi.useRealTimers();
-    delete (document as unknown as Record<string, unknown>)['visibilityState'];
+    if (origVisibilityStateDesc) Object.defineProperty(document, 'visibilityState', origVisibilityStateDesc);
+    else delete (document as unknown as Record<string, unknown>)['visibilityState'];
     document.body.replaceChildren();
     document.documentElement.style.removeProperty('user-select');
     document.documentElement.style.removeProperty('-webkit-user-select');
