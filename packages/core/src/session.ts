@@ -181,6 +181,10 @@ export class GestureSession {
     return this.#mergedPolicy;
   }
 
+  get metrics(): SurfaceMetrics {
+    return this.#metrics;
+  }
+
   get isDisposed(): boolean {
     return this.#isStopped();
   }

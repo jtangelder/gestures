@@ -3211,5 +3211,22 @@ describe('Algebra & GestureSession', () => {
     expect(seen.filter((e) => e.id === 'tap-like').map((e) => e.trusted)).toEqual([false, true]);
     session.dispose();
   });
+
+  it('exposes initial and updated surface metrics via the readonly metrics getter', () => {
+    const session = new GestureSession({
+      gestures: makeStubRecognizer('idle-stub'),
+      metrics: { width: 320, height: 240, direction: 'ltr' },
+    });
+
+    expect(session.metrics.width).toBe(320);
+    expect(session.metrics.height).toBe(240);
+    expect(session.metrics.direction).toBe('ltr');
+
+    session.updateMetrics({ width: 640, direction: 'rtl' });
+    expect(session.metrics.width).toBe(640);
+    expect(session.metrics.height).toBe(240);
+    expect(session.metrics.direction).toBe('rtl');
+    session.dispose();
+  });
 });
 
