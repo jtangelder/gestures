@@ -1901,8 +1901,13 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             const cMove = mkContact(1, 25, 10, 5);
             session.dispatch(mkFrame('move', 5, [cMove]));
             if (addPen) {
-              const penHover = mkContact(2, 50, 50, 8, { deviceKind: 'pen', buttons: 0 });
-              session.dispatch(mkFrame('hover', 8, [cMove], [penHover]));
+              // Advance past touchDeferralMs so pan is live before pen hover arrives
+              clock.advance(deferMs + 1);
+              const cLive = mkContact(1, 30, 10, deferMs + 1);
+              session.dispatch(mkFrame('move', deferMs + 1, [cLive]));
+              expect(session.isActive).toBe(true);
+              const penHover = mkContact(2, 50, 50, deferMs + 3, { deviceKind: 'pen', buttons: 0 });
+              session.dispatch(mkFrame('hover', deferMs + 3, [cLive], [penHover]));
             } else {
               const cPalm = mkContact(1, 30, 10, 8, { width: palmWidth, height: palmWidth });
               session.dispatch(mkFrame('move', 8, [cPalm]));

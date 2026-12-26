@@ -184,6 +184,8 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
 
       // Vertical drag triggers vertical pan without shifting RTL scrollLeft
       await runCdpTrace(cdp, page, '#rtl', dragActions([160, 35], [160, 150], 'touch', 40), { settleMs: 40 });
+      const afterVert = await waitScrollSettled(page, '#rtl');
+      expect(Math.abs(afterVert.scrollLeft - after.scrollLeft)).toBeLessThanOrEqual(1);
       const log = await page.evaluate(() => (window as unknown as { __log: string[] }).__log);
       expect(log).toContain('pan:began');
       expect(log).toContain('pan:ended');

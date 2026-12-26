@@ -21,6 +21,7 @@ import {
   Spring,
 } from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap, transform } from '@gestures/recognizers';
+import { fuzzOptions } from './config.js';
 import { GestureOracle } from './oracle.js';
 
 describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physics Invariants)', () => {
@@ -194,7 +195,7 @@ describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physic
         session.dispose();
         expect(session.isDisposed).toBe(true);
       }),
-      { numRuns: 5000 },
+      fuzzOptions(5000),
     );
   });
 
@@ -270,7 +271,7 @@ describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physic
           expect(Number.isFinite(p1.x) && Number.isFinite(p3.x)).toBe(true);
         },
       ),
-      { numRuns: 5000 },
+      fuzzOptions(5000, { seedOffset: 1 }),
     );
   });
 });

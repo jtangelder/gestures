@@ -117,7 +117,7 @@ resetBtn.onclick = () => motion.animateTo({ x: 0, y: 0, scale: 1 });
 ## Architecture Highlights
 
 - **Pure ES2022 core:** `@gestures/core`, `@gestures/physics`, and `@gestures/recognizers` compile under `lib: ["ES2022"], types: []` with zero runtime dependencies.
-- **No `stopPropagation()`:** Cross-tree arbitration runs through `coordinatorPlugin()` (backed by a per-`ownerDocument` `DocumentCoordinator`), supporting voluntary `yieldBoundary()` handoffs, 1F→2F subtree escalation, and low-level capture barriers (`registerBarrier()`).
+- **No `stopPropagation()`:** Cross-tree arbitration runs through `coordinatorPlugin()` (backed by an internal per-`ownerDocument` `DocumentCoordinator`), supporting voluntary `yieldBoundary()` handoffs, 1F→2F subtree escalation, and internal low-level capture barriers (`registerBarrier()` in `packages/dom/src/coordinator.ts`).
 - **Compositor-friendly & no hot-path reflows:** Global listeners arm only while contacts `> 0`, deferred post-slop `setPointerCapture()` preserves child `<button>` clicks and `popover="auto"` light-dismiss, and horizontal `pan` defaults to `touch-action: pan-y` (with opt-in `preservePinchZoom: true` for WCAG 1.4.4).
 - **Browser & device edge cases:** Handles desktop post-drag click suppression, Shift+Wheel, high-Hz coalesced samples, VoiceOver/TalkBack virtual click deduplication, text selection & touch-handle arbitration, virtual keyboard viewport stabilization, Apple Pencil USB-C / resting-palm deferral / `navigator.ink`, cross-realm `adopt()` / `moveBefore()`, and letterboxed `<video>` `contentRectProjector()`.
 

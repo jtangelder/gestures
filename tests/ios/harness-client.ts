@@ -437,17 +437,19 @@ async function pollLoop(): Promise<void> {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: env.id, ok: true, value }),
         });
-        if (reloading) {
-          window.location.replace(`/?reload=${Date.now()}`);
-          return;
-        }
       } catch (err) {
         const msg = err instanceof Error ? err.stack || err.message : String(err);
         await fetch('/reply', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ id: env.id, ok: false, error: msg }),
+        }).catch(() => {
+          // Best-effort error reply before exiting on reload
         });
+      }
+      if (reloading) {
+        window.location.replace(`/?reload=${Date.now()}`);
+        return;
       }
     } catch {
       await sleep(100);

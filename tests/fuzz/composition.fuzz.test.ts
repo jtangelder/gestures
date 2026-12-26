@@ -428,22 +428,19 @@ function createScriptedRecognizer(idStr: string, script: LeafScript): Recognizer
   };
 }
 
-function arbLeafScript(opts?: {
-  readonly forceMode?: 'continuous' | 'discrete';
-  readonly forceMinContacts?: 1 | 2;
-  readonly allowTimers?: boolean;
-}): fc.Arbitrary<LeafScript> {
+function arbLeafScript(): fc.Arbitrary<LeafScript> {
   return fc
     .record({
-      mode: opts?.forceMode ? fc.constant(opts.forceMode) : fc.constantFrom<'continuous' | 'discrete'>('continuous', 'discrete'),
-      minContacts: opts?.forceMinContacts ? fc.constant(opts.forceMinContacts) : fc.constantFrom<1 | 2>(1, 1, 2),
+      mode: fc.constantFrom<'continuous' | 'discrete'>('continuous', 'discrete'),
+      minContacts: fc.constantFrom<1 | 2>(1, 1, 2),
       outcome: fc.constantFrom<'win_move' | 'win_up' | 'fail_move' | 'fail_up' | 'timer_win' | 'timer_fail'>(
         'win_move',
         'win_move',
         'win_up',
         'fail_move',
         'fail_up',
-        ...(opts?.allowTimers === false ? [] : (['timer_win', 'timer_fail'] as const)),
+        'timer_win',
+        'timer_fail',
       ),
       stepTrigger: fc.integer({ min: 1, max: 4 }),
       stepDx: fc.array(fc.integer({ min: -18, max: 18 }).filter((n) => n !== 0), { minLength: 4, maxLength: 6 }),

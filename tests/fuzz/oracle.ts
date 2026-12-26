@@ -30,17 +30,19 @@ interface DeltaAccum {
 
 const RAD_TO_DEG = 180 / Math.PI;
 
+function cloneValue(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(cloneValue);
+  if (v && typeof v === 'object') {
+    const copy: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) copy[k] = cloneValue(val);
+    return copy;
+  }
+  return v;
+}
+
 function cloneFlatSnapshot(payload: unknown): Record<string, unknown> {
   if (!payload || typeof payload !== 'object') return { __primitive: payload };
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(payload as Record<string, unknown>)) {
-    if (v && typeof v === 'object') {
-      out[k] = { ...(v as Record<string, unknown>) };
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
+  return cloneValue(payload) as Record<string, unknown>;
 }
 
 function shallowDeepEqual(a: unknown, b: unknown): boolean {
@@ -172,6 +174,9 @@ export class GestureOracle {
       }
       if (typeof p['scale'] === 'number' && p['scale'] <= 0) {
         this.violations.push(`${label}: non-positive scale=${p['scale']}`);
+      }
+      if (typeof p['deltaScale'] === 'number' && p['deltaScale'] <= 0) {
+        this.violations.push(`${label}: non-positive deltaScale=${p['deltaScale']}`);
       }
       if (typeof p['durationMs'] === 'number' && p['durationMs'] < 0) {
         this.violations.push(`${label}: negative durationMs=${p['durationMs']}`);

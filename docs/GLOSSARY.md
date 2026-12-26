@@ -79,7 +79,7 @@ The **Coordinator**'s per-**Contact Epoch** ownership model in which a **Surface
 _Avoid_: Monotonic lock, exclusive grab
 
 **Capture Barrier**:
-A low-level claim barrier exposed via `DocumentCoordinator.registerBarrier()` / `releaseBarrier()` that returns `'waiting-barrier'` for competing claims on the same epoch. Currently `coordinatorPlugin()` cancels blocked surfaces rather than queueing them, and capture barriers are not wired automatically by default.
+A low-level claim barrier exposed internally via `DocumentCoordinator.registerBarrier()` / `releaseBarrier()` (`packages/dom/src/coordinator.ts`, not exported from `@gestures/dom`) that returns `'waiting-barrier'` for competing claims on the same epoch. Currently `coordinatorPlugin()` cancels blocked surfaces rather than queueing them, and capture barriers are not wired automatically by default.
 _Avoid_: Intercept flag, `stopPropagation`
 
 **Boundary Handoff**:

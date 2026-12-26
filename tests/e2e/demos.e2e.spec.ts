@@ -68,6 +68,17 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.mouse.dblclick(cx, cy);
     await expect.poll(async () => (await getDemoState<{ scale: number }>(page)).scale).toBeLessThan(1.02);
 
+    // Ctrl+Wheel zoom scales the photo up, then zoom back out before swipe test
+    await page.mouse.move(cx, cy);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -120);
+    await page.mouse.wheel(0, -120);
+    await expect.poll(async () => (await getDemoState<{ scale: number }>(page)).scale).toBeGreaterThan(1.1);
+    await page.mouse.wheel(0, 120);
+    await page.mouse.wheel(0, 120);
+    await page.keyboard.up('Control');
+    await expect.poll(async () => (await getDemoState<{ scale: number }>(page)).scale).toBeLessThan(1.02);
+
     // Fast left swipe advances photo
     await page.mouse.move(cx + 140, cy);
     await page.mouse.down();
@@ -471,7 +482,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
         expect(afterTouchOrbit.tx).toBe(0);
         expect(afterTouchOrbit.roll).toBe(0);
 
-        // 2-finger drag + spread -> pans and zooms
+        // 2-finger drag + spread + twist -> pans, zooms, and rolls
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchStart',
           touchPoints: [
@@ -483,15 +494,29 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
           await cdp.send('Input.dispatchTouchEvent', {
             type: 'touchMove',
             touchPoints: [
-              { x: midX - 40 + i * 6 - i * 4, y: midY + i * 4, id: 1 },
-              { x: midX + 40 + i * 6 + i * 4, y: midY + i * 4, id: 2 },
+              { x: midX - 40 + i * 6 - i * 4, y: midY + i * 4 - i * 6, id: 1 },
+              { x: midX + 40 + i * 6 + i * 4, y: midY + i * 4 + i * 6, id: 2 },
             ],
           });
         }
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        const afterTwoFinger = await getDemoState<{ tx: number; zoom: number }>(page);
+        const afterTwoFinger = await getDemoState<{ tx: number; zoom: number; roll: number }>(page);
         expect(afterTwoFinger.tx).toBeGreaterThan(15);
         expect(afterTwoFinger.zoom).toBeGreaterThan(1.2);
+        expect(Math.abs(afterTwoFinger.roll)).toBeGreaterThan(10);
+
+        // Double-tap empty stage resets view (CDP touch avoids post-touch mouse mute; child cube-face tap claims hits directly on the cube)
+        const tapX = Math.round(cx);
+        const tapY = Math.round(cy);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tapX, y: tapY, id: 1 }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await page.waitForTimeout(80);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: tapX, y: tapY, id: 1 }] });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        const afterReset = await getDemoState<{ yaw: number; tx: number; zoom: number; roll: number }>(page);
+        expect(afterReset.tx).toBe(0);
+        expect(afterReset.zoom).toBe(1);
+        expect(afterReset.roll).toBe(0);
       } finally {
         await cdp.detach().catch(() => {});
       }
@@ -643,6 +668,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     // Fader 0 dragged UP -> > 0.5; Fader 1 dragged DOWN -> < 0.5
     expect(s.faders[0]).toBeGreaterThan(0.65);
     expect(s.faders[1]).toBeLessThan(0.35);
+    expect(s.anomalies).toEqual([]);
 
     // Narrow mobile viewport: mixer-grid overflows horizontally and can scroll across all 6 channels
     await page.setViewportSize({ width: 412, height: 1400 });

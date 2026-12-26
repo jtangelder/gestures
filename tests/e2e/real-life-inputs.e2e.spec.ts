@@ -317,11 +317,12 @@ test('interactive <input> text selection and child <button> touch tap vs drag in
   }
 });
 
-test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclusive(triple, double, single) + pan handles double-click->drag & triple-click', { tag: '@cdp' }, async ({
+test('pinch interrupts quickScale cleanly, standalone quickScale restores touch-action, and 3-way exclusive(triple, double, single) + pan handles double-click->drag & triple-click', { tag: '@cdp' }, async ({
   page,
 }) => {
   await page.setContent(`
     <div id="map" style="width:360px;height:200px;margin:16px;background:#dbeafe;"></div>
+    <div id="qs" style="width:360px;height:120px;margin:16px;background:#dcfce7;"></div>
     <div id="doc" style="width:360px;height:180px;margin:16px;background:#fef3c7;"></div>
   `);
   await page.addScriptTag({ content: bundleJs });
@@ -329,6 +330,7 @@ test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclus
   await page.evaluate(() => {
     const g = (window as unknown as { __G: Record<string, Record<string, (...a: unknown[]) => unknown>> }).__G;
     const map = document.getElementById('map') as HTMLElement;
+    const qs = document.getElementById('qs') as HTMLElement;
     const doc = document.getElementById('doc') as HTMLElement;
     const out = { mapLog: [] as string[], docLog: [] as string[] };
     (window as unknown as { __OUT: typeof out }).__OUT = out;
@@ -342,6 +344,10 @@ test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclus
           onEnd: () => out.mapLog.push('pinch:end'),
         }),
       ],
+    });
+
+    g['dom']?.['attachSurface']?.(qs, {
+      gestures: [g['recognizers']?.['quickScale']?.({ maxIntervalMs: 250 })],
     });
 
     g['dom']?.['attachSurface']?.(doc, {
@@ -367,6 +373,11 @@ test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclus
   const mx = Math.round(mapBox.x + mapBox.width / 2);
   const my = Math.round(mapBox.y + mapBox.height / 2);
 
+  const qsBox = await page.locator('#qs').boundingBox();
+  if (!qsBox) throw new Error('missing qs box');
+  const qx = Math.round(qsBox.x + qsBox.width / 2);
+  const qy = Math.round(qsBox.y + qsBox.height / 2);
+
   const cdp = await page.context().newCDPSession(page);
   try {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, x: mx, y: my }] });
@@ -387,12 +398,24 @@ test('quickScale interrupted by 2F pinch restores touch-action, and 3-way exclus
       ],
     });
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    // 1b. Standalone quickScale toggles touch-action: manipulation -> none (armed) -> manipulation (expired)
+    expect(await page.evaluate(() => getComputedStyle(document.getElementById('qs') as HTMLElement).touchAction)).toBe('manipulation');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 4, x: qx, y: qy }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    expect(await page.evaluate(() => getComputedStyle(document.getElementById('qs') as HTMLElement).touchAction)).toBe('none');
+    await expect
+      .poll(() => page.evaluate(() => getComputedStyle(document.getElementById('qs') as HTMLElement).touchAction))
+      .toBe('manipulation');
   } finally {
     await cdp.detach().catch(() => {});
   }
 
   const mapLog = await page.evaluate(() => (window as unknown as { __OUT: { mapLog: string[] } }).__OUT.mapLog);
   expect(mapLog).toEqual(['pinch:start', 'pinch:end']);
+  // #map also mounts pinch(), which permanently claims pinch-zoom (touch-action: none)
+  const mapTouchAction = await page.evaluate(() => getComputedStyle(document.getElementById('map') as HTMLElement).touchAction);
+  expect(mapTouchAction).toBe('none');
 
   // 2. Real mouse double-click -> immediate drag on #doc -> ONLY double + pan (zero single)
   const docBox = await page.locator('#doc').boundingBox();

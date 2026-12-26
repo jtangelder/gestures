@@ -81,7 +81,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
       await expect(page.locator('#heroCardTitle')).toHaveText('Swipe right');
 
       // Interactive Canvas mode: Quick Scale (tap, then tap-down + angled vertical drag) scales card
-      tSec = Date.now() / 1000 + 0.6;
+      tSec = Math.max(tSec + 0.6, Date.now() / 1000);
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
         timestamp: tSec,
@@ -117,7 +117,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
       // Switch showcase to Hold -> Drag Sequence and verify sequence pan + flick swipe
       await page.locator('#modeSequenceBtn').click();
       await expect(page.locator('#modeSequenceBtn')).toHaveAttribute('aria-pressed', 'true');
-      tSec = Date.now() / 1000;
+      tSec = Math.max(tSec + 0.05, Date.now() / 1000);
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
         timestamp: tSec,
@@ -125,7 +125,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
       });
       await sleep(360);
       await expect(page.locator('#heroCard')).toHaveAttribute('data-hold', 'lifted');
-      tSec = Date.now() / 1000;
+      tSec = Math.max(tSec + 0.36, Date.now() / 1000);
       for (let i = 1; i <= 3; i++) {
         tSec += 0.014;
         await cdp.send('Input.dispatchTouchEvent', {
@@ -258,6 +258,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await page.locator('#modeFlingBtn').click();
   const afterFlingTab = await readLayout();
   expect(Math.abs(afterFlingTab.howTop - baseline.howTop)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(afterFlingTab.hudHeight - baseline.hudHeight)).toBeLessThanOrEqual(0.5);
 
   const trackBefore = await page.evaluate(
     () => (document.getElementById('flingTrack')?.getBoundingClientRect().top ?? 0) + window.scrollY,

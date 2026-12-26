@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exclusive, race, simultaneous } from '@gestures/core';
 import { attach, pointerSensor, standardPlugins, type GestureHandle } from '@gestures/dom';
 import { hold, pan, pinch, rotate, swipe, tap } from '@gestures/recognizers';
-import { resolveFuzzRuns } from './config.js';
+import { fuzzOptions } from './config.js';
 import { GestureOracle } from './oracle.js';
 
 /** opaque pointerId pool (negative, zero, small, int32 max, uint32 max). */
@@ -432,8 +432,6 @@ class DestroyAndRemountCmd implements fc.Command<DomFuzzModel, DomFuzzReal> {
 }
 
 describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)', () => {
-  const origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
-
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(1000);
@@ -441,18 +439,13 @@ describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)
 
   afterEach(() => {
     vi.useRealTimers();
-    if (origVisDesc) {
-      Object.defineProperty(document, 'visibilityState', origVisDesc);
-    } else {
-      delete (document as unknown as Record<string, unknown>)['visibilityState'];
-    }
+    delete (document as unknown as Record<string, unknown>)['visibilityState'];
     document.body.replaceChildren();
     document.documentElement.style.removeProperty('user-select');
     document.documentElement.style.removeProperty('-webkit-user-select');
   });
 
   it('satisfies INV-1..INV-7 across 12,000+ adversarial DOM pointer, blur, visibility, zeroed-cancel, and destroy/remount transitions', () => {
-    const runs = resolveFuzzRuns(520);
     let totalTransitions = 0;
 
     const arbPointerId = fc.constantFrom(...OPAQUE_POINTER_IDS);
@@ -639,7 +632,7 @@ describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)
           el.remove();
         }
       }),
-      { numRuns: runs },
+      fuzzOptions(520),
     );
 
     // Non-vacuous volume check: default runs drive >= 12,000 stateful DOM transitions

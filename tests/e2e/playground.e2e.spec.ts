@@ -107,30 +107,39 @@ test('playground loads with zero errors, switches presets, shows detected gestur
       await expect(page.locator('#eventLogCode')).toContainText('Swipe:right');
 
       // Slow pan with pause before lift ends as Pan without firing Swipe
+      tSec = Math.max(tSec + 0.2, Date.now() / 1000);
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
+        timestamp: tSec,
         touchPoints: [{ id: 1, x: cxCard, y: cyCard }],
       });
+      tSec += 0.016;
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
+        timestamp: tSec,
         touchPoints: [{ id: 1, x: cxCard + 60, y: cyCard }],
       });
       await page.waitForTimeout(100);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      tSec += 0.1;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
       await expect(page.locator('#hudGestureName')).toContainText('Pan');
       await expect(page.locator('#hudStatePill')).toHaveText('ended');
 
       // 2-finger pinch starting on center card
       await page.locator('.preset-chip[data-preset="zoom-only"]').click();
+      tSec = Math.max(tSec + 0.1, Date.now() / 1000);
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
+        timestamp: tSec,
         touchPoints: [
           { id: 1, x: cxCard - 30, y: cyCard },
           { id: 2, x: cxCard + 30, y: cyCard },
         ],
       });
+      tSec += 0.016;
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchMove',
+        timestamp: tSec,
         touchPoints: [
           { id: 1, x: cxCard - 90, y: cyCard },
           { id: 2, x: cxCard + 90, y: cyCard },
@@ -139,7 +148,8 @@ test('playground loads with zero errors, switches presets, shows detected gestur
       await expect(page.locator('#hudGestureName')).toHaveText('Pinch');
       await expect(page.locator('#pointerOverlay circle').first()).toBeVisible();
       await expect(page.locator('#payloadCode')).toContainText('"scale"');
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      tSec += 0.016;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', timestamp: tSec, touchPoints: [] });
 
       // 6. Unified 2D Transform preset: centered pinch/rotate keep position pinned, off-center pinch pins focal point, zero TypeErrors
       await page.locator('.preset-chip[data-preset="canvas-transform"]').click();
@@ -154,7 +164,7 @@ test('playground loads with zero errors, switches presets, shows detected gestur
       const cardCy = Math.round((transformCardBox?.y ?? 0) + (transformCardBox?.height ?? 100) * 0.5);
 
       // 6a. 2-finger 2x pinch right at card center -> scale ~2.00x with ~0px position drift
-      tSec = Date.now() / 1000 + 1;
+      tSec = Math.max(tSec + 0.5, Date.now() / 1000 + 1);
       await cdp.send('Input.dispatchTouchEvent', {
         type: 'touchStart',
         timestamp: tSec,

@@ -150,6 +150,11 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
         // Best-effort release if simulator session closed
       });
     }
+    if (harness) {
+      const errors = [...harness.browserErrors];
+      harness.browserErrors.length = 0;
+      expect(errors).toEqual([]);
+    }
   });
 
   afterAll(async () => {
@@ -389,9 +394,8 @@ describe('Real iOS Mobile Safari / Remote WebDriver E2E & Fuzz', () => {
       { numRuns: FUZZ_RUNS, endOnFailure: true },
     );
     // Non-vacuous guard: positive iOS Safari intents must actually recognize gestures
-    if (positiveRuns > 0) {
-      expect(positiveRecognitions, `Expected recognitions among ${positiveRuns} positive iOS runs`).toBeGreaterThan(0);
-    }
+    expect(positiveRuns, 'Expected at least one positive iOS fuzz run').toBeGreaterThan(0);
+    expect(positiveRecognitions, `Expected recognitions among ${positiveRuns} positive iOS runs`).toBeGreaterThan(0);
 
     const chaosStage = await harness.call('setupStage', {
       label: 'fuzz-chaos-ios',

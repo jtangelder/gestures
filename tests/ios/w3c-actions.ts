@@ -359,18 +359,19 @@ export function compileToW3cSegments(
       if (!fingerDown.get(act.id)) continue;
       const prevPos = fingerLastPos.get(act.id) ?? { x: 0, y: 0 };
       let endPos = prevPos;
+      let upTimeMs = segTimeMs;
       if (act.x !== undefined && act.y !== undefined) {
         const pt = toNative(act.x, act.y);
         if (pt.x !== prevPos.x || pt.y !== prevPos.y) {
-          if (events.some((e) => e.id === act.id && e.timeMs === segTimeMs && (e.kind === 'move' || e.kind === 'down'))) {
-            segTimeMs += minMoveMs;
+          if (events.some((e) => e.id === act.id && e.timeMs === upTimeMs && (e.kind === 'move' || e.kind === 'down'))) {
+            upTimeMs += minMoveMs;
           }
-          events.push({ id: act.id, timeMs: segTimeMs, kind: 'move', x: pt.x, y: pt.y });
+          events.push({ id: act.id, timeMs: upTimeMs, kind: 'move', x: pt.x, y: pt.y });
           endPos = pt;
           fingerLastPos.set(act.id, pt);
         }
       }
-      events.push({ id: act.id, timeMs: segTimeMs, kind: 'up', x: endPos.x, y: endPos.y });
+      events.push({ id: act.id, timeMs: upTimeMs, kind: 'up', x: endPos.x, y: endPos.y });
       fingerDown.set(act.id, false);
       activeCount--;
       if (activeCount <= 0) {

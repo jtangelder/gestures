@@ -69,6 +69,8 @@ export interface ExecuteCdpOptions {
   readonly releaseOnError?: boolean;
 }
 
+const LAST_VIRTUAL_TS = new WeakMap<CDPSession, number>();
+
 /** Executes compiled `CdpBatchStep[]` on a reused Chromium `CDPSession`. */
 export async function executeCdpSteps(
   cdp: CDPSession,
@@ -76,7 +78,8 @@ export async function executeCdpSteps(
   opts?: ExecuteCdpOptions,
 ): Promise<void> {
   const useVTime = Boolean(opts?.useVirtualTimestamps);
-  let vTimeSec = opts?.initialTimestampSec ?? Date.now() / 1000;
+  const prevVTime = LAST_VIRTUAL_TS.get(cdp) ?? 0;
+  let vTimeSec = opts?.initialTimestampSec ?? Math.max(Date.now() / 1000, useVTime ? prevVTime + 0.001 : 0);
   const releaseOnError = opts?.releaseOnError ?? true;
   let touchActive = false;
   let activeMouse: { x: number; y: number; button: 'none' | 'left' | 'right' | 'middle' } | null = null;
@@ -211,6 +214,7 @@ export async function executeCdpSteps(
     failed = true;
     throw err;
   } finally {
+    if (useVTime) LAST_VIRTUAL_TS.set(cdp, Math.max(LAST_VIRTUAL_TS.get(cdp) ?? 0, vTimeSec));
     if (failed && releaseOnError) {
       if (touchActive) {
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }).catch(() => {
