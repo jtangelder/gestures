@@ -17,9 +17,14 @@ export interface DomTraceEntry {
   readonly buttons?: number;
   readonly tiltX?: number;
   readonly tiltY?: number;
+  readonly twist?: number;
+  readonly tangentialPressure?: number;
   readonly persistentDeviceId?: number;
   readonly coalescedCount?: number;
   readonly ctrlKey?: boolean;
+  readonly shiftKey?: boolean;
+  readonly altKey?: boolean;
+  readonly metaKey?: boolean;
   readonly deltaX?: number;
   readonly deltaY?: number;
   readonly deltaMode?: number;
@@ -56,8 +61,16 @@ const CAPTURE_EVENTS = [
   'gestureend',
 ] as const;
 
-const TARGET_BUBBLE_EVENTS = ['dragstart', 'selectstart'] as const;
-const RECONCILE_CAPTURE_EVENTS = ['wheel', 'gesturestart', 'gesturechange', 'gestureend'] as const;
+const TARGET_BUBBLE_EVENTS = ['dragstart', 'selectstart', 'contextmenu'] as const;
+const RECONCILE_CAPTURE_EVENTS = [
+  'pointerdown',
+  'pointermove',
+  'pointerup',
+  'wheel',
+  'gesturestart',
+  'gesturechange',
+  'gestureend',
+] as const;
 
 function resolveOwnerDocument(target: EventTarget): Document | null {
   if ('nodeType' in target) {
@@ -94,6 +107,10 @@ export class DomTraceRecorder {
     return this.#ac !== null;
   }
 
+  get size(): number {
+    return this.#size;
+  }
+
   get droppedCount(): number {
     return this.#droppedCount;
   }
@@ -108,7 +125,7 @@ export class DomTraceRecorder {
 
     // Strictly passive: zero observer effect on compositor or gesture arbitration
     const captureOpts: AddEventListenerOptions = { passive: true, capture: true, signal: ac.signal };
-    // Bubble phase for dragstart/selectstart so defaultPrevented accurately reflects surface policy suppression
+    // Bubble phase for dragstart/selectstart/contextmenu so defaultPrevented accurately reflects surface policy suppression
     const bubbleOpts: AddEventListenerOptions = { passive: true, capture: false, signal: ac.signal };
     const pendingBubbleEntries = new WeakMap<Event, MutableDomTraceEntry>();
 
@@ -135,6 +152,10 @@ export class DomTraceRecorder {
       if (typeof pe.buttons === 'number') entry.buttons = pe.buttons;
       if (typeof pe.tiltX === 'number' && pe.tiltX !== 0) entry.tiltX = pe.tiltX;
       if (typeof pe.tiltY === 'number' && pe.tiltY !== 0) entry.tiltY = pe.tiltY;
+      if (typeof pe.twist === 'number' && pe.twist !== 0) entry.twist = pe.twist;
+      if (typeof pe.tangentialPressure === 'number' && pe.tangentialPressure !== 0) {
+        entry.tangentialPressure = pe.tangentialPressure;
+      }
       if (typeof pe.persistentDeviceId === 'number' && pe.persistentDeviceId > 0) {
         entry.persistentDeviceId = pe.persistentDeviceId;
       }
@@ -142,6 +163,9 @@ export class DomTraceRecorder {
         entry.coalescedCount = pe.getCoalescedEvents().length;
       }
       if (typeof we.ctrlKey === 'boolean') entry.ctrlKey = we.ctrlKey;
+      if (we.shiftKey) entry.shiftKey = true;
+      if (we.altKey) entry.altKey = true;
+      if (we.metaKey) entry.metaKey = true;
       if (raw.type === 'wheel') {
         // Read deltaMode before deltaX/deltaY so Firefox lazy WheelEvent deltaMode state is never mutated early
         if (typeof we.deltaMode === 'number') entry.deltaMode = we.deltaMode;
@@ -153,7 +177,14 @@ export class DomTraceRecorder {
         if (typeof ge.scale === 'number') entry.scale = ge.scale;
         if (typeof ge.rotation === 'number') entry.rotation = ge.rotation;
         pendingBubbleEntries.set(raw, entry);
-      } else if (raw.type === 'dragstart' || raw.type === 'selectstart') {
+      } else if (
+        raw.type === 'pointerdown' ||
+        raw.type === 'pointermove' ||
+        raw.type === 'pointerup' ||
+        raw.type === 'dragstart' ||
+        raw.type === 'selectstart' ||
+        raw.type === 'contextmenu'
+      ) {
         pendingBubbleEntries.set(raw, entry);
       }
       this.#record(entry);

@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.pure.json",
+  "compilerOptions": {
+    "noEmit": true
+  },
+  "files": [
+    "src/trace.ts",
+    "src/trace-log.ts"
+  ],
+  "references": [
+    {
+      "path": "../core"
+    }
+  ]
+}

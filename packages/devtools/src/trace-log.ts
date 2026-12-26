@@ -44,6 +44,19 @@ const VALID_DIRECT_PHASES = new Set(['hover', 'down', 'move', 'chord', 'up', 'ca
 const VALID_INDIRECT_MODALITIES = new Set(['scroll', 'pinch', 'rotate']);
 const VALID_INDIRECT_PHASES = new Set(['start', 'move', 'end', 'cancel']);
 const VALID_SEMANTIC_ACTIONS = new Set(['tap', 'nudge', 'zoom', 'rotate', 'cancel']);
+const VALID_CANCEL_REASONS = new Set([
+  'platform-cancel',
+  'lost-capture',
+  'drag-start',
+  'window-blur',
+  'environment-change',
+  'arbitration-denied',
+  'escalated',
+  'yielded',
+  'reconfigured',
+  'disposed',
+  'ime-composition',
+]);
 const BLOCKED_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isFiniteNum(v: unknown): v is number {
@@ -64,9 +77,17 @@ function isValidDirectContact(value: unknown): boolean {
     isFiniteNum(c['width']) &&
     isFiniteNum(c['height']) &&
     isFiniteNum(c['pressure']) &&
+    typeof c['hasPressure'] === 'boolean' &&
+    isFiniteNum(c['altitudeAngle']) &&
+    isFiniteNum(c['azimuthAngle']) &&
+    isFiniteNum(c['tiltX']) &&
+    isFiniteNum(c['tiltY']) &&
+    isFiniteNum(c['twist']) &&
+    isFiniteNum(c['tangentialPressure']) &&
     isFiniteNum(c['button']) &&
     isFiniteNum(c['buttons']) &&
     typeof c['isEraser'] === 'boolean' &&
+    (c['persistentDeviceId'] === undefined || isFiniteNum(c['persistentDeviceId'])) &&
     isFiniteNum(c['timeStamp']) &&
     typeof c['isTrusted'] === 'boolean'
   );
@@ -113,6 +134,12 @@ function validateInputFrame(value: unknown): string | null {
     if (!isFiniteNum(f['modifiers'])) {
       return 'direct frame requires finite numeric modifiers';
     }
+    if (
+      f['cancelReason'] !== undefined &&
+      (typeof f['cancelReason'] !== 'string' || !VALID_CANCEL_REASONS.has(f['cancelReason']))
+    ) {
+      return `unsupported direct frame cancelReason "${safeDescribe(f['cancelReason'])}"`;
+    }
   } else if (kind === 'indirect') {
     const modality = f['modality'];
     if (typeof modality !== 'string' || !VALID_INDIRECT_MODALITIES.has(modality)) {
@@ -141,9 +168,10 @@ function validateInputFrame(value: unknown): string | null {
         !isFiniteNum(f['deltaScale']) ||
         !isFiniteNum(f['x']) ||
         !isFiniteNum(f['y']) ||
-        typeof f['isDiscrete'] !== 'boolean')
+        typeof f['isDiscrete'] !== 'boolean' ||
+        (f['deltaRotationRad'] !== undefined && !isFiniteNum(f['deltaRotationRad'])))
     ) {
-      return 'indirect pinch frame requires finite scale, deltaScale, x, y and boolean isDiscrete';
+      return 'indirect pinch frame requires finite scale, deltaScale, x, y, optional deltaRotationRad, and boolean isDiscrete';
     }
     if (
       modality === 'rotate' &&
@@ -164,6 +192,15 @@ function validateInputFrame(value: unknown): string | null {
     }
     if (action === 'rotate' && !isFiniteNum(f['deltaRotationRad'])) {
       return 'semantic rotate frame requires finite deltaRotationRad';
+    }
+    if (
+      (f['x'] !== undefined && !isFiniteNum(f['x'])) ||
+      (f['y'] !== undefined && !isFiniteNum(f['y']))
+    ) {
+      return 'semantic frame optional x and y must be finite numbers';
+    }
+    if (f['boundary'] !== undefined && f['boundary'] !== 'min' && f['boundary'] !== 'max') {
+      return `unsupported semantic frame boundary "${safeDescribe(f['boundary'])}"`;
     }
   }
   return null;

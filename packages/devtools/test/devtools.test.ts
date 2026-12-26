@@ -409,6 +409,13 @@ describe('@gestures/devtools', () => {
       width: 10,
       height: 10,
       pressure: 0.5,
+      hasPressure: false,
+      altitudeAngle: Math.PI / 2,
+      azimuthAngle: 0,
+      tiltX: 0,
+      tiltY: 0,
+      twist: 0,
+      tangentialPressure: 0,
       button: 0,
       buttons: 1,
       isEraser: false,
@@ -440,12 +447,120 @@ describe('@gestures/devtools', () => {
       { ...baseContact, width: 'wide' },
       { ...baseContact, height: null },
       { ...baseContact, pressure: 'high' },
+      { ...baseContact, hasPressure: 'no' },
+      { ...baseContact, altitudeAngle: undefined },
+      { ...baseContact, azimuthAngle: null },
+      { ...baseContact, tiltX: '0' },
+      { ...baseContact, tiltY: undefined },
+      { ...baseContact, twist: 'bad' },
+      { ...baseContact, tangentialPressure: null },
+      { ...baseContact, persistentDeviceId: 'dev-1' },
       { ...baseContact, button: undefined },
       { ...baseContact, buttons: '1' },
     ];
     for (const bad of badCases) {
       expect(() => parseTrace(makeLine(bad), { mode: 'strict' })).toThrow(TraceParseError);
     }
+
+    // Optional frame-level fields validated when present
+    const badCancelReason = JSON.stringify({
+      v: TRACE_SCHEMA_VERSION,
+      frame: {
+        kind: 'direct',
+        phase: 'cancel',
+        cancelReason: 'bogus-reason',
+        timeStamp: 100,
+        changed: [baseContact],
+        active: [],
+        coalesced: [],
+        predicted: [],
+        isTrusted: true,
+        modifiers: 0,
+      },
+    });
+    expect(() => parseTrace(badCancelReason, { mode: 'strict' })).toThrow(TraceParseError);
+
+    const badPinchRot = JSON.stringify({
+      v: TRACE_SCHEMA_VERSION,
+      frame: {
+        kind: 'indirect',
+        modality: 'pinch',
+        phase: 'move',
+        scale: 1.2,
+        deltaScale: 1.1,
+        deltaRotationRad: 'nope',
+        x: 10,
+        y: 20,
+        isDiscrete: false,
+        modifiers: 0,
+        timeStamp: 100,
+        isTrusted: true,
+      },
+    });
+    expect(() => parseTrace(badPinchRot, { mode: 'strict' })).toThrow(TraceParseError);
+
+    const badSemanticBoundary = JSON.stringify({
+      v: TRACE_SCHEMA_VERSION,
+      frame: { kind: 'semantic', action: 'nudge', deltaX: 1, deltaY: 0, boundary: 'mid', timeStamp: 10, isTrusted: true },
+    });
+    expect(() => parseTrace(badSemanticBoundary, { mode: 'strict' })).toThrow(TraceParseError);
+
+    const badSemanticCoords = JSON.stringify({
+      v: TRACE_SCHEMA_VERSION,
+      frame: { kind: 'semantic', action: 'tap', x: 'bad', y: 10, timeStamp: 10, isTrusted: true },
+    });
+    expect(() => parseTrace(badSemanticCoords, { mode: 'strict' })).toThrow(TraceParseError);
+  });
+
+  it('DomTraceRecorder exposes size getter, reconciles pointer/contextmenu defaultPrevented, and records stylus/modifiers', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const rec = new DomTraceRecorder();
+    expect(rec.size).toBe(0);
+    rec.start(el);
+    const prevent = (ev: Event) => ev.preventDefault();
+    el.addEventListener('pointerdown', prevent);
+    el.addEventListener('pointermove', prevent);
+    el.addEventListener('pointerup', prevent);
+    el.addEventListener('contextmenu', prevent);
+    try {
+      const pd = Object.assign(new Event('pointerdown', { bubbles: true, cancelable: true }), {
+        pointerId: 1,
+        pointerType: 'pen',
+        twist: 45,
+        tangentialPressure: 0.25,
+        shiftKey: true,
+        altKey: true,
+        metaKey: true,
+      });
+      el.dispatchEvent(pd);
+      el.dispatchEvent(new Event('pointermove', { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new Event('pointerup', { bubbles: true, cancelable: true }));
+      el.dispatchEvent(new Event('contextmenu', { bubbles: true, cancelable: true }));
+
+      expect(rec.size).toBe(4);
+      const entries = rec.entries();
+      const down = entries[0];
+      expect(down?.defaultPrevented).toBe(true);
+      expect(down?.twist).toBe(45);
+      expect(down?.tangentialPressure).toBe(0.25);
+      expect(down?.shiftKey).toBe(true);
+      expect(down?.altKey).toBe(true);
+      expect(down?.metaKey).toBe(true);
+      expect(entries[1]?.defaultPrevented).toBe(true);
+      expect(entries[2]?.defaultPrevented).toBe(true);
+      expect(entries[3]?.type).toBe('contextmenu');
+      expect(entries[3]?.defaultPrevented).toBe(true);
+    } finally {
+      rec.stop();
+      el.removeEventListener('pointerdown', prevent);
+      el.removeEventListener('pointermove', prevent);
+      el.removeEventListener('pointerup', prevent);
+      el.removeEventListener('contextmenu', prevent);
+      el.remove();
+    }
+    rec.clear();
+    expect(rec.size).toBe(0);
   });
 
   it('handles JSON objects with non-callable toString without throwing raw TypeError', () => {
