@@ -1,6 +1,7 @@
 import { build } from 'esbuild';
 import { copyFileSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import ts from 'typescript';
 
 const PACKAGES = [
   'packages/core',
@@ -41,6 +42,42 @@ function pruneStaleDist(dir, distRoot, expectedFiles) {
   return remaining;
 }
 
+function rewriteRelativeSpecifiers(src, fileName) {
+  const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.ES2022, false, ts.ScriptKind.JS);
+  const edits = [];
+  const check = (node) => {
+    if (!node || !ts.isStringLiteralLike(node)) return;
+    const text = node.text;
+    if ((text.startsWith('./') || text.startsWith('../')) && text.endsWith('.js')) {
+      const end = node.getEnd();
+      // Replace the trailing `js` inside the closing quote with `mjs`
+      edits.push([end - 3, end - 1]);
+    }
+  };
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      check(node.moduleSpecifier);
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      node.arguments.length === 1
+    ) {
+      check(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  if (edits.length === 0) return src;
+  let out = src;
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const [start, end] = edits[i];
+    out = `${out.slice(0, start)}mjs${out.slice(end)}`;
+  }
+  return out;
+}
+
 let totalModules = 0;
 const rootLicense = resolve('LICENSE');
 
@@ -71,13 +108,10 @@ for (const pkg of PACKAGES) {
     sourcemap: true,
   });
 
-  // Rewrite relative TypeScript `.js` specifiers to emitted `.mjs` files on import/export lines
+  // Rewrite relative TypeScript `.js` specifiers to emitted `.mjs` files via AST
   for (const mjsFile of collectFiles(distDir, '.mjs')) {
     const src = readFileSync(mjsFile, 'utf8');
-    const rewritten = src.replace(
-      /(\b(?:from|import)\s*\(?\s*['"])(\.\.?\/[^'"]+?)\.js(['"])/g,
-      '$1$2.mjs$3',
-    );
+    const rewritten = rewriteRelativeSpecifiers(src, mjsFile);
     if (rewritten !== src) writeFileSync(mjsFile, rewritten, 'utf8');
   }
 

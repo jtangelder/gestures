@@ -45,8 +45,9 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
+const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
 try {
-  execFileSync('pnpm', ['audit', '--audit-level=high'], { stdio: 'inherit' });
+  execFileSync(pnpmBin, ['audit', '--audit-level=high'], { stdio: 'inherit', shell: process.platform === 'win32' });
 } catch {
   console.error('Dependency vulnerability audit failed (high or critical advisories present, or audit unreachable).');
   process.exit(1);

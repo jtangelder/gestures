@@ -46,13 +46,20 @@ for (const dir of WORKSPACE_DIRS) {
   const manifestPath = resolve(dir, 'package.json');
   const pkg = JSON.parse(readFileSync(manifestPath, 'utf8'));
 
-  if (!pkg.name?.startsWith('@gestures/')) {
-    errors.push(`${dir}: expected @gestures/* package name, got "${pkg.name}"`);
+  const expectedName = `@gestures/${dir.split('/').pop()}`;
+  if (pkg.name !== expectedName) {
+    errors.push(`${dir}: expected package name "${expectedName}", got "${pkg.name}"`);
   }
   if (!pkg.version || !SEMVER_RE.test(pkg.version)) {
     errors.push(`${dir}: invalid semver version "${pkg.version}"`);
   } else {
     versions.add(pkg.version);
+  }
+  if (pkg.type !== 'module') {
+    errors.push(`${dir}: expected type "module", got "${pkg.type}"`);
+  }
+  if (pkg.sideEffects !== false) {
+    errors.push(`${dir}: expected sideEffects false`);
   }
   if (!pkg.description || typeof pkg.description !== 'string') {
     errors.push(`${dir}: missing description`);
@@ -66,8 +73,20 @@ for (const dir of WORKSPACE_DIRS) {
   if (pkg.publishConfig?.access !== 'public') {
     errors.push(`${dir}: publishConfig.access must be "public"`);
   }
-  if (pkg.repository?.url !== REPO_URL || pkg.repository?.directory !== dir) {
-    errors.push(`${dir}: repository must match { url: "${REPO_URL}", directory: "${dir}" } for npm provenance`);
+  if (
+    pkg.repository?.type !== 'git' ||
+    pkg.repository?.url !== REPO_URL ||
+    pkg.repository?.directory !== dir
+  ) {
+    errors.push(
+      `${dir}: repository must match { type: "git", url: "${REPO_URL}", directory: "${dir}" } for npm provenance`,
+    );
+  }
+  const filesList = Array.isArray(pkg.files) ? pkg.files : [];
+  for (const requiredFile of ['dist', 'LICENSE', 'README.md']) {
+    if (!filesList.includes(requiredFile)) {
+      errors.push(`${dir}: files array must include "${requiredFile}"`);
+    }
   }
   if (!existsSync(resolve(dir, 'LICENSE'))) {
     errors.push(`${dir}: missing LICENSE (run pnpm run build)`);
@@ -76,8 +95,16 @@ for (const dir of WORKSPACE_DIRS) {
     errors.push(`${dir}: missing README.md`);
   }
   const exportsMap = pkg.exports ?? {};
-  if (!exportsMap['.']) {
+  const rootExport = exportsMap['.'];
+  if (!rootExport) {
     errors.push(`${dir}: missing root "." export entry`);
+  } else if (typeof rootExport === 'object') {
+    if (pkg.main !== rootExport.import) {
+      errors.push(`${dir}: main ("${pkg.main}") must match exports["."].import ("${rootExport.import}")`);
+    }
+    if (pkg.types !== rootExport.types) {
+      errors.push(`${dir}: types ("${pkg.types}") must match exports["."].types ("${rootExport.types}")`);
+    }
   }
   for (const [subpath, target] of Object.entries(exportsMap)) {
     if (!target || typeof target !== 'object') {
@@ -87,8 +114,12 @@ for (const dir of WORKSPACE_DIRS) {
     const keys = Object.keys(target);
     const typesIdx = keys.indexOf('types');
     const importIdx = keys.indexOf('import');
+    const defaultIdx = keys.indexOf('default');
     if (typesIdx !== -1 && importIdx !== -1 && typesIdx > importIdx) {
       errors.push(`${dir}: export "${subpath}" must list "types" before "import"`);
+    }
+    if (defaultIdx !== -1 && defaultIdx !== keys.length - 1) {
+      errors.push(`${dir}: export "${subpath}" must list "default" last`);
     }
     if (!target.import || !existsSync(resolve(dir, target.import))) {
       errors.push(`${dir}: export "${subpath}" missing import artifact "${target.import}" (run pnpm run build)`);
@@ -122,7 +153,8 @@ if (!DIST_TAG_RE.test(distTag) || SEMVER_LIKE_TAG_RE.test(distTag)) {
 }
 
 const changelogPath = resolve('CHANGELOG.md');
-if (!existsSync(changelogPath) || !readFileSync(changelogPath, 'utf8').includes(`## [${version}]`)) {
+const versionHeadingRe = new RegExp(`^## \\[${version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\]`, 'm');
+if (!existsSync(changelogPath) || !versionHeadingRe.test(readFileSync(changelogPath, 'utf8'))) {
   errors.push(`CHANGELOG.md is missing a "## [${version}]" entry`);
 }
 

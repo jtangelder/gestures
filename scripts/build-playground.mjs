@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 
@@ -41,5 +41,7 @@ const standalone = html
   .replace('<!-- PLAYGROUND_SCRIPT -->', () => `<script>\n${bundleJs}\n</script>`);
 
 const outFile = resolve(outDir, 'index.html');
-writeFileSync(outFile, standalone, 'utf8');
+const tmpFile = `${outFile}.${process.pid}.tmp`;
+writeFileSync(tmpFile, standalone, 'utf8');
+renameSync(tmpFile, outFile);
 console.log(`Built standalone playground: ${outFile} (${(Buffer.byteLength(standalone) / 1024).toFixed(1)} KB)`);

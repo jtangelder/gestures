@@ -2,10 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import { performance } from 'node:perf_hooks';
-import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
-import { build } from 'esbuild';
 import { Window } from 'happy-dom';
-import { alias as SIZE_ALIAS, BUDGETS as SIZE_BUDGETS } from './check-size.mjs';
+import { BUDGETS as SIZE_BUDGETS, measureBudget } from './check-size.mjs';
 import {
   asContactEpoch,
   exclusive,
@@ -701,27 +699,9 @@ function collectBenchmarks() {
 // SECTION C: Brotli Bundle Sizes
 async function collectBundleSizes() {
   if (SKIP_SIZE) return [];
-  const root = process.cwd();
   const out = [];
   for (const s of SIZE_BUDGETS) {
-    const ext = s.external ?? [];
-    const filteredAlias = Object.fromEntries(
-      Object.entries(SIZE_ALIAS).filter(([k]) => !ext.some((e) => k === e || k.startsWith(`${e}/`))),
-    );
-    const res = await build({
-      stdin: { contents: s.stdin, resolveDir: root, loader: 'ts' },
-      bundle: true,
-      minify: true,
-      format: 'esm',
-      target: 'es2022',
-      write: false,
-      treeShaking: true,
-      alias: filteredAlias,
-      external: ext,
-    });
-    const brotliBytes = brotliCompressSync(res.outputFiles[0].contents, {
-      params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 },
-    }).byteLength;
+    const brotliBytes = await measureBudget(s);
     out.push({
       name: s.name,
       brotliBytes,

@@ -95,6 +95,9 @@ describe('Published Package Contract, SSR Safety, Tree-Shaking & External .d.ts'
 
       // Validate every declared export subpath (including @gestures/core/{testing,geometry,velocity})
       for (const [subpath, target] of Object.entries(manifest.exports)) {
+        const keys = Object.keys(target);
+        expect(keys.indexOf('types'), `${pkg.name} (${subpath}) types before import`).toBeLessThan(keys.indexOf('import'));
+        expect(keys.indexOf('default'), `${pkg.name} (${subpath}) default last`).toBe(keys.length - 1);
         expect(target.default, `${pkg.name} (${subpath}) default export`).toBe(target.import);
         const mjsPath = path.join(pkgDir, target.import);
         const mapPath = `${mjsPath}.map`;
@@ -804,10 +807,11 @@ export function runPure(): number {
         expect(manifest.repository?.url, `${pkg.name} repository.url`).toBe('git+https://github.com/jtangelder/gestures.git');
         expect(manifest.repository?.directory, `${pkg.name} repository.directory`).toBe(pkg.dir);
 
+        const pnpmBin = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
         const out = execFileSync(
-          'pnpm',
+          pnpmBin,
           ['pack', '--pack-destination', packDir, '--json'],
-          { cwd: pkgDir, encoding: 'utf8' },
+          { cwd: pkgDir, encoding: 'utf8', shell: process.platform === 'win32' },
         );
         const packed = JSON.parse(out) as { filename: string; files: ReadonlyArray<{ path: string }> };
         const filePaths = packed.files.map((f) => f.path);
@@ -852,9 +856,22 @@ export function runPure(): number {
   it('supports Node 22 native require(esm) for CJS consumers via default export condition', async () => {
     await withExternalConsumer((consumerDir) => {
       const probePath = path.join(consumerDir, 'probe.cjs');
-      writeFileSync(probePath, "const core = require('@gestures/core'); console.log(typeof core.GestureSession);\n");
+      writeFileSync(
+        probePath,
+        [
+          "const checks = [",
+          "  typeof require('@gestures/core').GestureSession,",
+          "  typeof require('@gestures/physics').Spring,",
+          "  typeof require('@gestures/recognizers').pan,",
+          "  typeof require('@gestures/dom').attachSurface,",
+          "  typeof require('@gestures/react').useSurface,",
+          "  typeof require('@gestures/devtools').DomTraceRecorder,",
+          "];",
+          "console.log(JSON.stringify(checks));",
+        ].join('\n'),
+      );
       const out = execFileSync(process.execPath, [probePath], { cwd: consumerDir, encoding: 'utf8' });
-      expect(out.trim()).toBe('function');
+      expect(JSON.parse(out)).toEqual(['function', 'function', 'function', 'function', 'function', 'function']);
     });
   });
 
@@ -933,10 +950,37 @@ export function runPure(): number {
       'export const f = (a: Array<{ b?: number }>) => delete a[0]?.b;',
       'export const f = (o: Record<number, { b?: number } | undefined>) => delete o[0, 1]?.b;',
       'export const f = (foo: (a: number, b: number) => { b?: number } | undefined) => delete foo(1, 2)?.b;',
+      'export const f = (a: { x?: number } | undefined, b: { x?: number } | undefined) => delete (a || b)?.x;',
+      'export const f = (a: number) => delete ({ a } as { a?: number })?.a;',
+      'export const f = (a: { x?: number } | undefined) => delete ([a])[0]?.x;',
+      'export const f = () => delete ("foo" as unknown as { bar?: number })?.bar;',
     ];
     for (const sample of delBracketCases) {
       const violations = await checkCodeCompatibility(sample, 'neg-del.ts', 'ts');
       expect(violations.some((v) => v.includes('delete optional-chaining')), sample).toBe(true);
+    }
+    const astLexCases = [
+      'export async function f(xs: AsyncIterable<unknown>, s: string, o: object) { for await (const _x of xs) /\x27/.test(s); return Object.hasOwn(o, "k"); }',
+      'export const f = (o: object) => { label: { if (o) break label; } /\x27/.test("a"); return Object.hasOwn(o, "x"); };',
+      'export const f = (o: object) => Number(function(){}) / 2 + Number(Object.hasOwn(o, "k")) / 2;',
+      'export const f = (o: object) => Number(class{}) / 2 + Number(Object.hasOwn(o, "k")) / 2;',
+    ];
+    for (const sample of astLexCases) {
+      const violations = await checkCodeCompatibility(sample, 'neg-ast.ts', 'ts');
+      expect(violations.some((v) => v.includes('Object.hasOwn')), sample).toBe(true);
+    }
+    const newApiCases: ReadonlyArray<readonly [string, string]> = [
+      ['export const f = (s: AbortSignal) => s.throwIfAborted();', 'throwIfAborted'],
+      ['export const f = () => Array.fromAsync([]);', 'Array.fromAsync'],
+      ['export const f = (a: number[]) => (a as unknown as { with: (i: number, v: number) => number[] }).with(0, 1);', 'with()'],
+      ['export const f = (s: string) => (s as unknown as { isWellFormed: () => boolean }).isWellFormed();', 'isWellFormed'],
+      ['export const f = (s: string) => (s as unknown as { toWellFormed: () => string }).toWellFormed();', 'toWellFormed'],
+      ['export const f = () => (URL as unknown as { parse: (u: string) => URL | null }).parse("https://example.com");', 'URL.parse'],
+      ['export const f = () => (URL as unknown as { canParse: (u: string) => boolean }).canParse("https://example.com");', 'canParse'],
+    ];
+    for (const [sample, expected] of newApiCases) {
+      const violations = await checkCodeCompatibility(sample, 'neg-api.ts', 'ts');
+      expect(violations.some((v) => v.includes(expected)), sample).toBe(true);
     }
   });
 });

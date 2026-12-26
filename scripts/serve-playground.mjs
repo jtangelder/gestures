@@ -29,7 +29,7 @@ const scheduleRebuild = () => {
 for (const dir of ['playground', 'packages']) {
   try {
     watch(resolve(root, dir), { recursive: true }, (_event, filename) => {
-      if (!filename || /(?:^|[\\/])dist(?:[\\/]|$)/.test(filename)) return;
+      if (!filename || /(?:^|[\\/])dist(?:[\\/]|$)/.test(filename) || filename.endsWith('.tsbuildinfo')) return;
       scheduleRebuild();
     });
   } catch {

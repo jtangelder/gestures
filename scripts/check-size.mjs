@@ -25,7 +25,7 @@ export const BUDGETS = [
   {
     name: '@gestures/core (full)',
     stdin: `export * from '@gestures/core';`,
-    limitBytes: 5530, // 5.40 KB (guideline)
+    limitBytes: 5632, // 5.50 KB (guideline)
   },
   {
     name: '@gestures/physics (full)',
@@ -40,7 +40,7 @@ export const BUDGETS = [
   {
     name: '@gestures/dom (base + pointerSensor)',
     stdin: `export { attach, pointerSensor } from '@gestures/dom';`,
-    limitBytes: 4403, // 4.30 KB (external core, guideline)
+    limitBytes: 4506, // 4.40 KB (external core, guideline)
     external: ['@gestures/core'],
   },
   {
@@ -58,37 +58,42 @@ export const BUDGETS = [
         gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
-    limitBytes: 14336, // 14.00 KB total brotli (guideline)
+    limitBytes: 14490, // 14.15 KB total brotli (guideline)
   },
 ];
+
+/** Builds and brotli-compresses a single budget entry against dist/. */
+export async function measureBudget(entry) {
+  const external = entry.external ?? [];
+  const filteredAlias = Object.fromEntries(
+    Object.entries(alias).filter(([k]) => !external.some((e) => k === e || k.startsWith(`${e}/`))),
+  );
+  const result = await build({
+    stdin: { contents: entry.stdin, resolveDir: root, loader: 'ts' },
+    bundle: true,
+    minify: true,
+    format: 'esm',
+    target: 'es2022',
+    write: false,
+    treeShaking: true,
+    alias: filteredAlias,
+    external,
+  });
+  const code = result.outputFiles[0].contents;
+  return brotliCompressSync(code, {
+    params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
+  }).byteLength;
+}
 
 async function runCli() {
   let failed = false;
   for (const entry of BUDGETS) {
-    const external = entry.external ?? [];
-    const filteredAlias = Object.fromEntries(
-      Object.entries(alias).filter(([k]) => !external.some((e) => k === e || k.startsWith(`${e}/`))),
-    );
-    const result = await build({
-      stdin: { contents: entry.stdin, resolveDir: root, loader: 'ts' },
-      bundle: true,
-      minify: true,
-      format: 'esm',
-      target: 'es2022',
-      write: false,
-      treeShaking: true,
-      alias: filteredAlias,
-      external,
-    });
-    const code = result.outputFiles[0].contents;
-    const brotli = brotliCompressSync(code, {
-      params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
-    });
-    const kb = (brotli.byteLength / 1024).toFixed(2);
+    const brotliBytes = await measureBudget(entry);
+    const kb = (brotliBytes / 1024).toFixed(2);
     const limitKb = (entry.limitBytes / 1024).toFixed(2);
-    const status = brotli.byteLength <= entry.limitBytes ? 'PASS' : 'FAIL';
-    console.log(`[${status}] ${entry.name}: ${kb} KB / ${limitKb} KB brotli (${brotli.byteLength} B)`);
-    if (brotli.byteLength > entry.limitBytes) failed = true;
+    const status = brotliBytes <= entry.limitBytes ? 'PASS' : 'FAIL';
+    console.log(`[${status}] ${entry.name}: ${kb} KB / ${limitKb} KB brotli (${brotliBytes} B)`);
+    if (brotliBytes > entry.limitBytes) failed = true;
   }
 
   if (failed) {

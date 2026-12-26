@@ -2,7 +2,15 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const ROOTS = ['packages', 'tests', 'site', 'playground', 'scripts'];
+const ROOT_FILES = [
+  'eslint.config.js',
+  'vitest.config.ts',
+  'vitest.ios.config.ts',
+  'playwright.config.ts',
+  '.dependency-cruiser.cjs',
+];
 const SELF_PATH = join('scripts', 'floor-guard.mjs');
+const CODE_EXT_RE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const FORBIDDEN_PATTERNS = [
   { name: 'ts-ignore', regex: /@ts-ignore\b/ },
   { name: 'ts-expect-error', regex: /@ts-expect-error\b/ },
@@ -10,7 +18,10 @@ const FORBIDDEN_PATTERNS = [
   { name: 'eslint-disable', regex: /eslint-disable/ },
   { name: 'coverage-ignore', regex: /(?:v8|c8|istanbul)\s+ignore/ },
   { name: 'not-implemented-stub', regex: /throw\s+new\s+Error\s*\(\s*['"`]Not implemented/i },
-  { name: 'skipped-or-focused-test', regex: /\b(?:it|test|describe)\.(?:skip|only|todo|fixme)\s*\(/ },
+  {
+    name: 'skipped-or-focused-test',
+    regex: /\b(?:it|test|describe)(?:\.\w+)*\.(?:skip|only|todo|fixme|skipIf|runIf)(?:\.\w+)*\s*\(/,
+  },
 ];
 
 const MULTILINE_FORBIDDEN_PATTERNS = [
@@ -39,10 +50,7 @@ function walk(dir, out = []) {
     const full = join(dir, name);
     const st = statSync(full);
     if (st.isDirectory()) walk(full, out);
-    else if (
-      (full.endsWith('.ts') || full.endsWith('.tsx') || full.endsWith('.mjs') || full.endsWith('.js')) &&
-      relative(process.cwd(), full) !== SELF_PATH
-    ) {
+    else if (CODE_EXT_RE.test(full) && relative(process.cwd(), full) !== SELF_PATH) {
       out.push(full);
     }
   }
@@ -57,9 +65,18 @@ function lineNumberAt(content, index) {
   return line;
 }
 
+const filesToScan = [];
+for (const root of ROOTS) filesToScan.push(...walk(root));
+for (const file of ROOT_FILES) {
+  try {
+    if (statSync(file).isFile()) filesToScan.push(file);
+  } catch {
+    // Optional root config may not exist
+  }
+}
+
 const findings = [];
-for (const root of ROOTS) {
-  for (const file of walk(root)) {
+for (const file of filesToScan) {
     const content = readFileSync(file, 'utf8');
     const relFile = relative(process.cwd(), file);
     const lines = content.split('\n');
@@ -85,7 +102,6 @@ for (const root of ROOTS) {
       }
     }
   }
-}
 
 if (findings.length > 0) {
   console.error('Floor guard violations found:\n' + findings.join('\n'));

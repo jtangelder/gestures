@@ -81,6 +81,13 @@ module.exports = {
         pathNot: '(?:^|/)node_modules/(?:react|@types/react)(?:/|$)',
       },
     },
+    {
+      name: 'not-to-unresolvable',
+      severity: 'error',
+      comment: 'Every imported module specifier must resolve cleanly.',
+      from: {},
+      to: { couldNotResolve: true },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
