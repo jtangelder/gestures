@@ -3564,4 +3564,44 @@ describe('Algebra & GestureSession', () => {
     expect(events).toEqual(['st:ended', 'outer:began']);
     session.dispose();
   });
+
+  it('supports progressive Symbol.dispose to cancel live gestures, clear timers, and dispose session', () => {
+    const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
+    expect(typeof symDispose).toBe('symbol');
+    if (!symDispose) throw new Error('expected Symbol.dispose in Node 22+');
+
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let timerFired = false;
+    const rec = makeStubRecognizer('live', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(200);
+          return { state: 'began', payload: 'go' };
+        }
+        return { state: 'unchanged' };
+      },
+      onTimer: () => {
+        timerFired = true;
+        return { state: 'ended', payload: 'late' };
+      },
+    });
+    const session = new GestureSession({
+      clock,
+      gestures: rec,
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}:${ev.state === 'cancelled' ? ev.payload.reason : ''}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    expect(session.isActive).toBe(true);
+    expect(session.isDisposed).toBe(false);
+
+    (session as unknown as Record<symbol, () => void>)[symDispose]?.();
+    expect(session.isDisposed).toBe(true);
+    expect(session.isActive).toBe(false);
+    expect(events).toEqual(['live:began:', 'live:cancelled:disposed']);
+
+    clock.advance(500);
+    expect(timerFired).toBe(false);
+  });
 });

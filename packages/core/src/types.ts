@@ -456,3 +456,8 @@ export interface CoordinateProjector {
     currClientY: number,
   ): ProjectedDelta;
 }
+
+/** Evaluates to `{ readonly [Symbol.dispose]: () => void }` when `ESNext.Disposable` is in `lib`, or empty under pure ES2022. */
+export type MaybeDisposable = SymbolConstructor extends { readonly dispose: infer S extends symbol }
+  ? { readonly [K in S]: () => void }
+  : Record<never, never>;

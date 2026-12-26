@@ -109,3 +109,24 @@ export function isSameTopologyPlan(current: CompiledGesturePlan, nextPlan: Compi
     })
   );
 }
+
+export function pendingComponentSlots(
+  sequenceComponents: readonly (readonly number[])[],
+  pendingUnlockSlots: ReadonlySet<number>,
+): Set<number> | null {
+  if (pendingUnlockSlots.size === 0) return null;
+  const keep = new Set<number>();
+  for (const comp of sequenceComponents) {
+    if (comp.some((k) => pendingUnlockSlots.has(k))) {
+      for (const k of comp) keep.add(k);
+    }
+  }
+  return keep.size > 0 ? keep : null;
+}
+
+export function hasUnlockedSequenceSuccessor(
+  sequencePredecessors: readonly ReadonlySet<number>[],
+  unlocked: readonly boolean[],
+): boolean {
+  return sequencePredecessors.some((p, i) => p.size > 0 && Boolean(unlocked[i]));
+}

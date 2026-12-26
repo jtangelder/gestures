@@ -6,6 +6,7 @@ import {
   hasBlockerState,
   hasEnded,
   hasSequenceAncestor,
+  hasUnlockedSequenceSuccessor,
   isCompetingSlots,
   isDone,
   isLive,
@@ -15,6 +16,7 @@ import {
   isSameTopologyPlan,
   isTerminal,
   isWinning,
+  pendingComponentSlots,
   type QueuedEvent,
 } from './session-arbitration.js';
 import {
@@ -193,6 +195,10 @@ export class GestureSession {
     };
 
     this.#bindPlan(compileGestureTree(options.gestures));
+    const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
+    if (symDispose) {
+      (this as unknown as Record<symbol, () => void>)[symDispose] = () => this.dispose();
+    }
   }
 
   get policy(): SurfacePolicyRequirements {
@@ -408,7 +414,7 @@ export class GestureSession {
         });
         if (isSemantic && this.#activeContacts.length === 0) {
           if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
-            this.#resetNonIdleSlots();
+            this.#resetSlots('non-idle');
           }
         } else if ((isEndPhase || this.#frameEnded || frame.kind === 'custom') && this.#activeContacts.length === 0) {
           this.#maybeResetIdle();
@@ -512,7 +518,7 @@ export class GestureSession {
           this.#callbacks = {};
           if (this.#ownsClock) this.#clock.dispose();
         } else {
-          this.#resetAllSlots(false, suppressPolicyNotify);
+          this.#resetSlots('none', suppressPolicyNotify);
         }
       }
     }
@@ -532,7 +538,7 @@ export class GestureSession {
       if (lockedPred) this.#syncPolicy(true);
     }
     if (this.#activeTimers.size === 0 && !this.#hasLive()) {
-      this.#resetAllSlots(true);
+      this.#resetSlots('all');
     } else if (this.#hasSequence && this.#hasUnlockedSuccessor) {
       this.#relockIdleSequences();
     }
@@ -721,71 +727,35 @@ export class GestureSession {
     };
   }
 
-  #pendingComponentSlots(): Set<number> | null {
-    if (this.#pendingUnlockSlots.size === 0) return null;
-    const keep = new Set<number>();
-    for (const comp of this.#sequenceComponents) {
-      if (comp.some((k) => this.#pendingUnlockSlots.has(k))) {
-        for (const k of comp) keep.add(k);
-      }
-    }
-    return keep.size > 0 ? keep : null;
-  }
-
-  #resetNonIdleSlots(): void {
-    const keepUnlocked = this.#pendingComponentSlots();
-    let relocked = false;
-    for (let slot = 0; slot < this.#leaves.length; slot++) {
-      if (this.#states[slot] !== 'idle') {
-        (this.#leaves[slot] as Recognizer<unknown>).reset();
-        this.#states[slot] = 'idle';
-      }
-      this.#untrusted[slot] = false;
-      this.#deferredQueues[slot] = undefined;
-      this.#pendingCaptures[slot] = undefined;
-      if (!keepUnlocked?.has(slot)) {
-        const expected = (this.#sequencePredecessors[slot] as ReadonlySet<number>).size === 0;
-        if (this.#unlocked[slot] !== expected) {
-          this.#unlocked[slot] = expected;
-          relocked = true;
-        }
-      }
-    }
-    if (relocked) {
-      this.#hasUnlockedSuccessor = this.#sequencePredecessors.some(
-        (p, i) => p.size > 0 && Boolean(this.#unlocked[i]),
-      );
-      this.#syncPolicy(true);
-    } else if (!keepUnlocked && this.#hasUnlockedSuccessor) {
-      this.#hasUnlockedSuccessor = false;
-      this.#syncPolicy(true);
-    }
-  }
-
-  #resetAllSlots(resetRecognizers?: boolean, suppressPolicyNotify?: boolean): void {
+  #resetSlots(mode: 'all' | 'non-idle' | 'none', suppressPolicyNotify?: boolean): void {
     const len = this.#leaves.length;
-    if (this.#states.length === len) {
-      this.#states.fill('idle');
-    } else {
-      this.#states = new Array<RecognizerState>(len).fill('idle');
+    const resize = <T>(arr: T[], fillValue: T): T[] =>
+      arr.length === len ? arr.fill(fillValue) : new Array<T>(len).fill(fillValue);
+
+    const prevStates = mode === 'non-idle' ? this.#states : null;
+    if (mode !== 'non-idle') {
+      this.#states = resize(this.#states, 'idle');
     }
-    if (resetRecognizers) {
-      for (let slot = 0; slot < len; slot++) {
-        (this.#leaves[slot] as Recognizer<unknown>).reset();
-      }
-    }
-    if (this.#untrusted.length === len) {
-      this.#untrusted.fill(false);
-    } else {
-      this.#untrusted = new Array<boolean>(len).fill(false);
-    }
-    const keepUnlocked = resetRecognizers ? this.#pendingComponentSlots() : null;
-    if (!resetRecognizers) {
+    this.#untrusted = resize(this.#untrusted, false);
+    this.#deferredQueues = resize(this.#deferredQueues, undefined);
+    this.#pendingCaptures = resize(this.#pendingCaptures, undefined);
+
+    if (mode === 'none') {
       this.#pendingUnlockSlots.clear();
     }
+    const keepUnlocked = mode === 'none' ? null : pendingComponentSlots(this.#sequenceComponents, this.#pendingUnlockSlots);
+
     if (this.#unlocked.length !== len) this.#unlocked = new Array<boolean>(len);
     let relocked = false;
     for (let slot = 0; slot < len; slot++) {
+      if (prevStates) {
+        if (prevStates[slot] !== 'idle') {
+          (this.#leaves[slot] as Recognizer<unknown>).reset();
+          prevStates[slot] = 'idle';
+        }
+      } else if (mode === 'all') {
+        (this.#leaves[slot] as Recognizer<unknown>).reset();
+      }
       if (keepUnlocked?.has(slot)) continue;
       const expected = (this.#sequencePredecessors[slot] as ReadonlySet<number>).size === 0;
       if (this.#unlocked[slot] !== expected) {
@@ -793,22 +763,12 @@ export class GestureSession {
         relocked = true;
       }
     }
+
     const hadUnlocked = this.#hasUnlockedSuccessor;
     this.#hasUnlockedSuccessor =
-      keepUnlocked !== null &&
-      this.#sequencePredecessors.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+      keepUnlocked !== null && hasUnlockedSequenceSuccessor(this.#sequencePredecessors, this.#unlocked);
     if (!suppressPolicyNotify && (relocked || (hadUnlocked && !this.#hasUnlockedSuccessor))) {
       this.#syncPolicy(true);
-    }
-    if (this.#deferredQueues.length === len) {
-      this.#deferredQueues.fill(undefined);
-    } else {
-      this.#deferredQueues = new Array<QueuedEvent[] | undefined>(len);
-    }
-    if (this.#pendingCaptures.length === len) {
-      this.#pendingCaptures.fill(undefined);
-    } else {
-      this.#pendingCaptures = new Array<ContactEpoch[] | undefined>(len);
     }
   }
 
@@ -840,7 +800,7 @@ export class GestureSession {
       changed = true;
     }
     if (changed) {
-      this.#hasUnlockedSuccessor = preds.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+      this.#hasUnlockedSuccessor = hasUnlockedSequenceSuccessor(preds, this.#unlocked);
       this.#syncPolicy(true);
     }
   }
@@ -896,7 +856,7 @@ export class GestureSession {
       this.#leaves = plan.leaves;
       this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
       this.#hasUnlockedSuccessor = false;
-      this.#resetAllSlots(false, true);
+      this.#resetSlots('none', true);
       if (prevLeaves.length > 0) {
         const nextSet = new Set(plan.leaves);
         for (const oldLeaf of prevLeaves) {
