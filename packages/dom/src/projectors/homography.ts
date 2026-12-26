@@ -106,7 +106,7 @@ function applyIndividualRotate(mat: DOMMatrix, rawRotate: string): void {
   }
 }
 
-function offsetFromRoot(el: HTMLElement): readonly [number, number] {
+function offsetToDocument(el: HTMLElement): readonly [number, number] {
   let x = 0;
   let y = 0;
   let cur: HTMLElement | null = el;
@@ -114,10 +114,18 @@ function offsetFromRoot(el: HTMLElement): readonly [number, number] {
     x += cur.offsetLeft || 0;
     y += cur.offsetTop || 0;
     const op = cur.offsetParent as HTMLElement | null;
-    if (!op) break;
-    x += op.clientLeft || 0;
-    y += op.clientTop || 0;
-    cur = op;
+    if (op) {
+      x += op.clientLeft || 0;
+      y += op.clientTop || 0;
+      cur = op;
+      continue;
+    }
+    const root = cur.getRootNode();
+    if (!('host' in root)) break;
+    const host = (root as ShadowRoot).host as HTMLElement;
+    x += host.clientLeft || 0;
+    y += host.clientTop || 0;
+    cur = host;
   }
   return [x, y];
 }
@@ -138,46 +146,10 @@ function layoutOffsetWithin(
     x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
     y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
   } else {
-    let cur: HTMLElement | null = ch;
-    let foundAnc = false;
-    while (cur && cur !== anc) {
-      x += cur.offsetLeft || 0;
-      y += cur.offsetTop || 0;
-      const op = cur.offsetParent as HTMLElement | null;
-      if (!op) break;
-      x += op.clientLeft || 0;
-      y += op.clientTop || 0;
-      if (op === anc) {
-        foundAnc = true;
-        break;
-      }
-      cur = op;
-    }
-    if (!foundAnc) {
-      const chRoot = ch.getRootNode();
-      const ancRoot = anc.getRootNode();
-      const [ax, ay] = offsetFromRoot(anc);
-      if (chRoot === ancRoot) {
-        x -= ax;
-        y -= ay;
-      } else if ('host' in ancRoot) {
-        // anc is inside a ShadowRoot and ch is slotted from the light DOM.
-        const host = (ancRoot as ShadowRoot).host as HTMLElement;
-        const [hx, hy] = host.getRootNode() === chRoot ? offsetFromRoot(host) : [0, 0];
-        x -= hx + (host.clientLeft || 0) + ax;
-        y -= hy + (host.clientTop || 0) + ay;
-      } else if ('host' in chRoot) {
-        // ch is inside a ShadowRoot and anc is its shadow host or an outer light-DOM ancestor.
-        const host = (chRoot as ShadowRoot).host as HTMLElement;
-        x += host.clientLeft || 0;
-        y += host.clientTop || 0;
-        if (host !== anc && host.getRootNode() === ancRoot) {
-          const [hx, hy] = offsetFromRoot(host);
-          x += hx - ax;
-          y += hy - ay;
-        }
-      }
-    }
+    const [cx, cy] = offsetToDocument(ch);
+    const [ax, ay] = offsetToDocument(anc);
+    x = cx - ax;
+    y = cy - ay;
   }
   if (childPos !== 'fixed') {
     // Skip intermediate static scrollers that do not scroll an out-of-flow (position: absolute) descendant.

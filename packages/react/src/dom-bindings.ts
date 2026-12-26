@@ -105,6 +105,7 @@ function retainDocTouchListeners(doc: Document, signal: AbortSignal): void {
     };
     doc.addEventListener('pointerdown', record, { capture: true, passive: true, signal: abort.signal });
     doc.addEventListener('pointerup', record, { capture: true, passive: true, signal: abort.signal });
+    doc.addEventListener('pointercancel', record, { capture: true, passive: true, signal: abort.signal });
     docTouchTrackers.set(doc, entry);
   }
   entry.count++;

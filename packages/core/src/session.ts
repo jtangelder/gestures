@@ -1122,14 +1122,25 @@ export class GestureSession {
 
   #flushHistoricalAndCanCommit(slot: number, queue: QueuedEvent[], generation: number, setEpoch?: boolean): boolean {
     this.#flushDeferred(true);
-    if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isTerminal(this.#states[slot])) return false;
+    if (
+      this.#generation !== generation ||
+      !this.#isSlotEnabled(slot) ||
+      isDone(this.#states[slot]) ||
+      isLive(this.#states[slot])
+    ) {
+      return false;
+    }
     if (this.#hasBlocker(slot, isWinning)) {
       this.#cancelSlot(slot, 'arbitration-denied');
       return false;
     }
-    if (!isLive(this.#states[slot]) && this.#hasBlocker(slot, isPossible)) {
+    if (this.#hasBlocker(slot, isPossible)) {
       this.#deferredQueues[slot] = queue;
       if (setEpoch) this.#deferredEpoch[slot] = this.#strokeEpoch;
+      if (hasEnded(queue)) {
+        this.#clearTimers(slot);
+        this.#pendingCaptures[slot] = undefined;
+      }
       this.#states[slot] = 'possible';
       return false;
     }

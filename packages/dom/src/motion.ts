@@ -193,7 +193,7 @@ export function regrabAnimation(anim: Animation): number {
   return dur > 0 ? Math.min(1, Math.max(0, ct / dur)) : 0;
 }
 
-/** Progressive `scrollend` listener with per-target `visualViewport` check (webkit.org/b/300493) and debounced fallback. */
+/** Progressive `scrollend` listener with per-target `visualViewport` check (some browsers expose `window.onscrollend` without `VisualViewport.prototype.onscrollend`) and debounced fallback. */
 export function onScrollEnd(
   target: EventTarget,
   callback: (event?: Event) => void,
