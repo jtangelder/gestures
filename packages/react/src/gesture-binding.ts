@@ -1,4 +1,4 @@
-import type { GestureNode } from '@gestures/core';
+import type { CancelReason, GestureNode } from '@gestures/core';
 import { attachSurface, simultaneous, type GestureHandle, type StandardSensorsOptions } from '@gestures/dom';
 import {
   edge,
@@ -11,6 +11,8 @@ import {
   tap,
   transform,
   type PanOptions,
+  type PanPayload,
+  type PinchPayload,
 } from '@gestures/recognizers';
 import {
   surfaceConfigEqual,
@@ -44,8 +46,43 @@ import {
   emitWheelCancel,
   type EmitterContext,
 } from './stream-emitters.js';
-import type { UseGestureConfig } from './gesture-state.js';
-import type { PanPayload, PinchPayload } from '@gestures/recognizers';
+import type { UseGestureConfig, UseGestureHandlers } from './gesture-state.js';
+
+function pickDefined<T extends object, K extends keyof T>(
+  src: T | undefined,
+  keys: readonly K[],
+): Partial<Pick<T, K>> {
+  const out: Partial<Pick<T, K>> = {};
+  if (!src) return out;
+  for (const key of keys) {
+    if (src[key] !== undefined) out[key] = src[key];
+  }
+  return out;
+}
+
+const PAN_FORWARD_KEYS = [
+  'enabled',
+  'axis',
+  'pointers',
+  'maxPointers',
+  'buttons',
+  'allowCtrlPrimary',
+  'acceptMomentum',
+  'acceptDelta',
+  'acceptSemantic',
+] as const;
+
+const PINCH_FORWARD_KEYS = [
+  'enabled',
+  'scaleSlop',
+  'minSpanPx',
+  'slopPx',
+  'acceptIndirect',
+  'acceptSemantic',
+] as const;
+
+const WHEEL_FORWARD_KEYS = ['enabled', 'acceptMomentum', 'idleMs'] as const;
+const MOVE_FORWARD_KEYS = ['enabled', 'idleMs'] as const;
 
 /** Per-element live gesture binding encapsulating attachSurface() + hover/scroll listeners and offset/memo state. */
 export class ElementGestureBinding {
@@ -149,9 +186,7 @@ export class ElementGestureBinding {
         this.#handle = attachSurface(this.element, {
           gestures: gestureTree,
           sensorOptions,
-          ...(config.pluginOptions !== undefined ? { pluginOptions: config.pluginOptions } : {}),
-          ...(config.projector !== undefined ? { projector: config.projector } : {}),
-          ...(config.touchActionMode !== undefined ? { touchActionMode: config.touchActionMode } : {}),
+          ...pickDefined(config, ['pluginOptions', 'projector', 'touchActionMode']),
         });
       }
       this.#lastSurfaceMask = nextMask;
@@ -187,26 +222,34 @@ export class ElementGestureBinding {
     }
   }
 
+  #passthroughHandlers<TPayload>(
+    onStartKey: keyof UseGestureHandlers,
+    onChangeKey: keyof UseGestureHandlers,
+    onEndKey: keyof UseGestureHandlers,
+    onCancelKey: keyof UseGestureHandlers,
+  ) {
+    const h = () => this.#snapshot.handlers;
+    return {
+      onStart: (p: TPayload) => (h()[onStartKey] as ((payload: TPayload) => void) | undefined)?.(p),
+      onChange: (p: TPayload) => (h()[onChangeKey] as ((payload: TPayload) => void) | undefined)?.(p),
+      onEnd: (p: TPayload) => (h()[onEndKey] as ((payload: TPayload) => void) | undefined)?.(p),
+      onCancel: (p: { readonly reason: CancelReason }) =>
+        (h()[onCancelKey] as ((payload: { readonly reason: CancelReason }) => void) | undefined)?.(p),
+    };
+  }
+
   #buildTrackedGestures(): GestureNode[] {
     const { handlers, config } = this.#snapshot;
     const nodes: GestureNode[] = [];
 
     if (handlers.onDrag || handlers.onDragStart || handlers.onDragEnd) {
-      const dragCfg = config.drag ?? {};
-      const slopPx = dragCfg.slopPx ?? dragCfg.threshold;
+      const dragCfg = config.drag;
+      const slopPx = dragCfg?.slopPx ?? dragCfg?.threshold;
       const panOpts: PanOptions = {
         id: 'react-drag',
-        ...(dragCfg.enabled !== undefined ? { enabled: dragCfg.enabled } : {}),
-        ...(dragCfg.axis !== undefined ? { axis: dragCfg.axis } : {}),
+        ...pickDefined(dragCfg, PAN_FORWARD_KEYS),
         ...(slopPx !== undefined ? { slopPx } : {}),
-        ...(dragCfg.pointers !== undefined ? { pointers: dragCfg.pointers } : {}),
-        ...(dragCfg.maxPointers !== undefined ? { maxPointers: dragCfg.maxPointers } : {}),
-        ...(dragCfg.buttons !== undefined ? { buttons: dragCfg.buttons } : {}),
-        ...(dragCfg.allowCtrlPrimary !== undefined ? { allowCtrlPrimary: dragCfg.allowCtrlPrimary } : {}),
-        acceptWheel: dragCfg.acceptWheel ?? false,
-        ...(dragCfg.acceptMomentum !== undefined ? { acceptMomentum: dragCfg.acceptMomentum } : {}),
-        ...(dragCfg.acceptDelta !== undefined ? { acceptDelta: dragCfg.acceptDelta } : {}),
-        ...(dragCfg.acceptSemantic !== undefined ? { acceptSemantic: dragCfg.acceptSemantic } : {}),
+        acceptWheel: dragCfg?.acceptWheel ?? false,
         onStart: (p) => emitDrag(this.#emitterCtx, this.#drag, p, 'start'),
         onChange: (p) => emitDrag(this.#emitterCtx, this.#drag, p, 'change'),
         onEnd: (p) => emitDrag(this.#emitterCtx, this.#drag, p, 'end'),
@@ -216,16 +259,10 @@ export class ElementGestureBinding {
     }
 
     if (handlers.onPinch || handlers.onPinchStart || handlers.onPinchEnd) {
-      const pinchCfg = config.pinch ?? {};
       nodes.push(
         pinch({
           id: 'react-pinch',
-          ...(pinchCfg.enabled !== undefined ? { enabled: pinchCfg.enabled } : {}),
-          ...(pinchCfg.scaleSlop !== undefined ? { scaleSlop: pinchCfg.scaleSlop } : {}),
-          ...(pinchCfg.minSpanPx !== undefined ? { minSpanPx: pinchCfg.minSpanPx } : {}),
-          ...(pinchCfg.slopPx !== undefined ? { slopPx: pinchCfg.slopPx } : {}),
-          ...(pinchCfg.acceptIndirect !== undefined ? { acceptIndirect: pinchCfg.acceptIndirect } : {}),
-          ...(pinchCfg.acceptSemantic !== undefined ? { acceptSemantic: pinchCfg.acceptSemantic } : {}),
+          ...pickDefined(config.pinch, PINCH_FORWARD_KEYS),
           onStart: (p) => emitPinch(this.#emitterCtx, this.#pinch, p, 'start'),
           onChange: (p) => emitPinch(this.#emitterCtx, this.#pinch, p, 'change'),
           onEnd: (p) => emitPinch(this.#emitterCtx, this.#pinch, p, 'end'),
@@ -235,12 +272,9 @@ export class ElementGestureBinding {
     }
 
     if (handlers.onWheel || handlers.onWheelStart || handlers.onWheelEnd) {
-      const wheelCfg = config.wheel ?? {};
       nodes.push(
         createWheelRecognizer({
-          ...(wheelCfg.enabled !== undefined ? { enabled: wheelCfg.enabled } : {}),
-          ...(wheelCfg.acceptMomentum !== undefined ? { acceptMomentum: wheelCfg.acceptMomentum } : {}),
-          ...(wheelCfg.idleMs !== undefined ? { idleMs: wheelCfg.idleMs } : {}),
+          ...pickDefined(config.wheel, WHEEL_FORWARD_KEYS),
           onStart: (p) => emitWheel(this.#emitterCtx, this.#wheel, p, 'start'),
           onChange: (p) => emitWheel(this.#emitterCtx, this.#wheel, p, 'change'),
           onEnd: (p) => emitWheel(this.#emitterCtx, this.#wheel, p, 'end'),
@@ -250,11 +284,9 @@ export class ElementGestureBinding {
     }
 
     if (handlers.onMove || handlers.onMoveStart || handlers.onMoveEnd) {
-      const moveCfg = config.move ?? {};
       nodes.push(
         createMoveRecognizer({
-          ...(moveCfg.enabled !== undefined ? { enabled: moveCfg.enabled } : {}),
-          ...(moveCfg.idleMs !== undefined ? { idleMs: moveCfg.idleMs } : {}),
+          ...pickDefined(config.move, MOVE_FORWARD_KEYS),
           onStart: (p) => emitMove(this.#emitterCtx, this.#move, p, 'start'),
           onChange: (p) => emitMove(this.#emitterCtx, this.#move, p, 'change'),
           onEnd: (p) => emitMove(this.#emitterCtx, this.#move, p, 'end'),
@@ -271,87 +303,30 @@ export class ElementGestureBinding {
     const nodes: GestureNode[] = [];
 
     if (handlers.onRotate || handlers.onRotateStart || handlers.onRotateEnd || handlers.onRotateCancel) {
-      nodes.push(
-        rotate({
-          ...config.rotate,
-          id: 'react-rotate',
-          onStart: (p) => this.#snapshot.handlers.onRotateStart?.(p),
-          onChange: (p) => this.#snapshot.handlers.onRotate?.(p),
-          onEnd: (p) => this.#snapshot.handlers.onRotateEnd?.(p),
-          onCancel: (p) => this.#snapshot.handlers.onRotateCancel?.(p),
-        }),
-      );
+      nodes.push(rotate({ ...config.rotate, id: 'react-rotate', ...this.#passthroughHandlers('onRotateStart', 'onRotate', 'onRotateEnd', 'onRotateCancel') }));
     }
-
     if (handlers.onTap) {
-      nodes.push(
-        tap({
-          ...config.tap,
-          id: 'react-tap',
-          onRecognize: (p) => this.#snapshot.handlers.onTap?.(p),
-        }),
-      );
+      nodes.push(tap({ ...config.tap, id: 'react-tap', onRecognize: (p) => this.#snapshot.handlers.onTap?.(p) }));
     }
-
     if (handlers.onHold || handlers.onHoldStart || handlers.onHoldEnd || handlers.onHoldCancel) {
-      nodes.push(
-        hold({
-          ...config.hold,
-          id: 'react-hold',
-          onStart: (p) => this.#snapshot.handlers.onHoldStart?.(p),
-          onChange: (p) => this.#snapshot.handlers.onHold?.(p),
-          onEnd: (p) => this.#snapshot.handlers.onHoldEnd?.(p),
-          onCancel: (p) => this.#snapshot.handlers.onHoldCancel?.(p),
-        }),
-      );
+      nodes.push(hold({ ...config.hold, id: 'react-hold', ...this.#passthroughHandlers('onHoldStart', 'onHold', 'onHoldEnd', 'onHoldCancel') }));
     }
-
     if (handlers.onSwipe) {
-      nodes.push(
-        swipe({
-          ...config.swipe,
-          id: 'react-swipe',
-          onRecognize: (p) => this.#snapshot.handlers.onSwipe?.(p),
-        }),
-      );
+      nodes.push(swipe({ ...config.swipe, id: 'react-swipe', onRecognize: (p) => this.#snapshot.handlers.onSwipe?.(p) }));
     }
-
     if (handlers.onTransform || handlers.onTransformStart || handlers.onTransformEnd || handlers.onTransformCancel) {
-      nodes.push(
-        transform({
-          ...config.transform,
-          id: 'react-transform',
-          onStart: (p) => this.#snapshot.handlers.onTransformStart?.(p),
-          onChange: (p) => this.#snapshot.handlers.onTransform?.(p),
-          onEnd: (p) => this.#snapshot.handlers.onTransformEnd?.(p),
-          onCancel: (p) => this.#snapshot.handlers.onTransformCancel?.(p),
-        }),
-      );
+      nodes.push(transform({ ...config.transform, id: 'react-transform', ...this.#passthroughHandlers('onTransformStart', 'onTransform', 'onTransformEnd', 'onTransformCancel') }));
     }
-
     if (handlers.onQuickScale || handlers.onQuickScaleStart || handlers.onQuickScaleEnd || handlers.onQuickScaleCancel) {
-      nodes.push(
-        quickScale({
-          ...config.quickScale,
-          id: 'react-quick-scale',
-          onStart: (p) => this.#snapshot.handlers.onQuickScaleStart?.(p),
-          onChange: (p) => this.#snapshot.handlers.onQuickScale?.(p),
-          onEnd: (p) => this.#snapshot.handlers.onQuickScaleEnd?.(p),
-          onCancel: (p) => this.#snapshot.handlers.onQuickScaleCancel?.(p),
-        }),
-      );
+      nodes.push(quickScale({ ...config.quickScale, id: 'react-quick-scale', ...this.#passthroughHandlers('onQuickScaleStart', 'onQuickScale', 'onQuickScaleEnd', 'onQuickScaleCancel') }));
     }
-
     if (handlers.onEdge || handlers.onEdgeStart || handlers.onEdgeEnd || handlers.onEdgeCancel) {
       nodes.push(
         edge({
           ...config.edge,
           edge: config.edge?.edge ?? 'left',
           id: 'react-edge',
-          onStart: (p) => this.#snapshot.handlers.onEdgeStart?.(p),
-          onChange: (p) => this.#snapshot.handlers.onEdge?.(p),
-          onEnd: (p) => this.#snapshot.handlers.onEdgeEnd?.(p),
-          onCancel: (p) => this.#snapshot.handlers.onEdgeCancel?.(p),
+          ...this.#passthroughHandlers('onEdgeStart', 'onEdge', 'onEdgeEnd', 'onEdgeCancel'),
         }),
       );
     }

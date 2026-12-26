@@ -1,4 +1,11 @@
-import type { DeviceKind } from '@gestures/core';
+import {
+  MOD_ALT,
+  MOD_CTRL,
+  MOD_META,
+  MOD_SHIFT,
+  type DeviceKind,
+  type ModifierMask,
+} from '@gestures/core';
 import { onScrollEnd } from '@gestures/dom/helpers';
 import { sign, type HoverState, type ScrollState, type Vector2 } from './gesture-state.js';
 import { DEFAULT_IDLE_MS } from './react-recognizers.js';
@@ -11,10 +18,7 @@ export interface HoverTracker {
   lastTime: number;
   lastXy: Vector2;
   lastDeviceKind: DeviceKind;
-  lastShift: boolean;
-  lastAlt: boolean;
-  lastCtrl: boolean;
-  lastMeta: boolean;
+  lastModifiers: ModifierMask;
   memo: unknown;
 }
 
@@ -38,10 +42,7 @@ export function createHoverTracker(): HoverTracker {
     lastTime: 0,
     lastXy: [0, 0],
     lastDeviceKind: 'mouse',
-    lastShift: false,
-    lastAlt: false,
-    lastCtrl: false,
-    lastMeta: false,
+    lastModifiers: 0,
     memo: undefined,
   };
 }
@@ -122,31 +123,30 @@ function retainDocTouchListeners(doc: Document, signal: AbortSignal): void {
   );
 }
 
+const readHoverModifiers = (ev: PointerEvent): ModifierMask =>
+  (ev.shiftKey ? MOD_SHIFT : 0) |
+  (ev.ctrlKey ? MOD_CTRL : 0) |
+  (ev.altKey ? MOD_ALT : 0) |
+  (ev.metaKey ? MOD_META : 0);
+
 export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): void {
   tracker.abort = new AbortController();
   const signal = tracker.abort.signal;
   const doc = ctx.element.ownerDocument;
   if (doc) retainDocTouchListeners(doc, signal);
 
-  const cancelHover = () => {
-    if (!tracker.active) return;
-    tracker.active = false;
+  const emitHover = (entering: boolean, canceled: boolean, timeStamp: number) => {
     const state: HoverState = {
-      active: false,
-      first: false,
-      last: true,
-      canceled: true,
-      cancel: cancelHover,
-      target: ctx.element,
-      timeStamp: tracker.lastTime,
-      elapsedTime: Math.max(0, tracker.lastTime - tracker.startTime),
-      args: ctx.getArgs(),
-      memo: tracker.memo,
-      shiftKey: tracker.lastShift,
-      altKey: tracker.lastAlt,
-      ctrlKey: tracker.lastCtrl,
-      metaKey: tracker.lastMeta,
-      hovering: false,
+      ...buildCommonState(
+        ctx,
+        timeStamp,
+        entering ? timeStamp : tracker.startTime,
+        tracker.lastModifiers,
+        tracker.memo,
+        { active: entering, first: entering, last: !entering, canceled },
+        cancelHover,
+      ),
+      hovering: entering,
       xy: tracker.lastXy,
       deviceKind: tracker.lastDeviceKind,
     };
@@ -154,10 +154,15 @@ export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): v
     if (ret !== undefined) tracker.memo = ret;
   };
 
+  const cancelHover = () => {
+    if (!tracker.active) return;
+    tracker.active = false;
+    emitHover(false, true, tracker.lastTime);
+  };
+
   const handlePointer = (entering: boolean) => (raw: Event) => {
     const ev = raw as PointerEvent;
-    const snapshot = ctx.getSnapshot();
-    const mouseOnly = snapshot.config.hover?.mouseOnly !== false;
+    const mouseOnly = ctx.getSnapshot().config.hover?.mouseOnly !== false;
     const deviceKind = (ev.pointerType || 'unknown') as DeviceKind;
     if (deviceKind === 'touch') {
       if (doc) recordDocTouch(doc, ev.timeStamp);
@@ -172,36 +177,12 @@ export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): v
     tracker.lastTime = ev.timeStamp;
     tracker.lastXy = [ev.clientX, ev.clientY];
     tracker.lastDeviceKind = deviceKind;
-    tracker.lastShift = Boolean(ev.shiftKey);
-    tracker.lastAlt = Boolean(ev.altKey);
-    tracker.lastCtrl = Boolean(ev.ctrlKey);
-    tracker.lastMeta = Boolean(ev.metaKey);
+    tracker.lastModifiers = readHoverModifiers(ev);
     if (entering) {
       tracker.startTime = ev.timeStamp;
       tracker.memo = undefined;
     }
-
-    const state: HoverState = {
-      active: entering,
-      first: entering,
-      last: !entering,
-      canceled: false,
-      cancel: cancelHover,
-      target: ctx.element,
-      timeStamp: ev.timeStamp,
-      elapsedTime: entering ? 0 : Math.max(0, ev.timeStamp - tracker.startTime),
-      args: ctx.getArgs(),
-      memo: tracker.memo,
-      shiftKey: tracker.lastShift,
-      altKey: tracker.lastAlt,
-      ctrlKey: tracker.lastCtrl,
-      metaKey: tracker.lastMeta,
-      hovering: entering,
-      xy: tracker.lastXy,
-      deviceKind,
-    };
-    const ret = snapshot.handlers.onHover?.(state);
-    if (ret !== undefined) tracker.memo = ret;
+    emitHover(entering, false, ev.timeStamp);
   };
 
   ctx.element.addEventListener('pointerenter', handlePointer(true), { passive: true, signal });
@@ -225,12 +206,7 @@ export function bindScrollListener(ctx: EmitterContext, tracker: ScrollTracker):
         tracker.startTime,
         0,
         tracker.memo,
-        {
-          active: false,
-          first: false,
-          last: true,
-          canceled,
-        },
+        { active: false, first: false, last: true, canceled },
         cancelScroll,
       ),
       xy: [sx, sy],
@@ -269,8 +245,6 @@ export function bindScrollListener(ctx: EmitterContext, tracker: ScrollTracker):
       const dx = isFirst ? 0 : sx - tracker.lastPos[0];
       const dy = isFirst ? 0 : sy - tracker.lastPos[1];
       const dt = isFirst ? 16 : Math.max(1, now - tracker.lastTime);
-      const vx = isFirst ? 0 : (dx / dt) * 1000;
-      const vy = isFirst ? 0 : (dy / dt) * 1000;
       tracker.lastPos = [sx, sy];
       tracker.lastTime = now;
 
@@ -281,12 +255,7 @@ export function bindScrollListener(ctx: EmitterContext, tracker: ScrollTracker):
           tracker.startTime,
           0,
           tracker.memo,
-          {
-            active: true,
-            first: isFirst,
-            last: false,
-            canceled: false,
-          },
+          { active: true, first: isFirst, last: false, canceled: false },
           cancelScroll,
         ),
         xy: [sx, sy],
@@ -294,7 +263,7 @@ export function bindScrollListener(ctx: EmitterContext, tracker: ScrollTracker):
         movement: [sx - tracker.startPos[0], sy - tracker.startPos[1]],
         offset: [sx, sy],
         direction: [sign(dx), sign(dy)],
-        velocity: [vx, vy],
+        velocity: isFirst ? [0, 0] : [(dx / dt) * 1000, (dy / dt) * 1000],
         scrolling: true,
       };
 
