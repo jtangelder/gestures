@@ -74,7 +74,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; }
 .demo-nav a:hover { text-decoration: underline; }
 .skip-link { position: fixed; inset-block-start: -100px; inset-inline-start: 0.75rem; z-index: 100; padding: 0.5rem 0.85rem; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); border: 2px solid var(--accent); font-size: 0.9rem; font-weight: 600; text-decoration: none; }
-.skip-link:focus-visible { inset-block-start: 0.75rem; outline-color: #ffffff; }
+.skip-link:focus-visible { inset-block-start: 0.75rem; outline: 2px solid #141517; outline-offset: 2px; box-shadow: 0 0 0 2px #ffffff; }
 .demo-hero { margin-top: clamp(1.4rem, 4vw, 2.2rem); }
 .demo-hero h1 { margin: 0 0 0.5rem; font-size: clamp(1.6rem, 4.6vw, 2.3rem); font-weight: 700; line-height: 1.12; letter-spacing: -0.028em; color: var(--splash-ink); }
 .demo-sub { margin: 0 0 1.15rem; max-width: 54ch; font-size: clamp(0.98rem, 2.4vw, 1.08rem); line-height: 1.55; color: var(--splash-muted); }
@@ -1551,14 +1551,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     #flushHistoricalAndCanCommit(slot, queue, generation, setEpoch) {
       this.#flushDeferred(true);
-      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isTerminal(this.#states[slot])) return false;
+      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isDone(this.#states[slot]) || isLive(this.#states[slot])) {
+        return false;
+      }
       if (this.#hasBlocker(slot, isWinning)) {
         this.#cancelSlot(slot, "arbitration-denied");
         return false;
       }
-      if (!isLive(this.#states[slot]) && this.#hasBlocker(slot, isPossible)) {
+      if (this.#hasBlocker(slot, isPossible)) {
         this.#deferredQueues[slot] = queue;
         if (setEpoch) this.#deferredEpoch[slot] = this.#strokeEpoch;
+        if (hasEnded(queue)) {
+          this.#clearTimers(slot);
+          this.#pendingCaptures[slot] = void 0;
+        }
         this.#states[slot] = "possible";
         return false;
       }
@@ -6028,7 +6034,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       mat.rotateAxisAngleSelf(ax, ay, az, parseAngleDeg(tokens[3]));
     }
   }
-  function offsetFromRoot(el2) {
+  function offsetToDocument(el2) {
     let x = 0;
     let y = 0;
     let cur = el2;
@@ -6036,10 +6042,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
       x += cur.offsetLeft || 0;
       y += cur.offsetTop || 0;
       const op = cur.offsetParent;
-      if (!op) break;
-      x += op.clientLeft || 0;
-      y += op.clientTop || 0;
-      cur = op;
+      if (op) {
+        x += op.clientLeft || 0;
+        y += op.clientTop || 0;
+        cur = op;
+        continue;
+      }
+      const root = cur.getRootNode();
+      if (!("host" in root)) break;
+      const host = root.host;
+      x += host.clientLeft || 0;
+      y += host.clientTop || 0;
+      cur = host;
     }
     return [x, y];
   }
@@ -6055,44 +6069,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
       x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
       y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
     } else {
-      let cur = ch;
-      let foundAnc = false;
-      while (cur && cur !== anc) {
-        x += cur.offsetLeft || 0;
-        y += cur.offsetTop || 0;
-        const op = cur.offsetParent;
-        if (!op) break;
-        x += op.clientLeft || 0;
-        y += op.clientTop || 0;
-        if (op === anc) {
-          foundAnc = true;
-          break;
-        }
-        cur = op;
-      }
-      if (!foundAnc) {
-        const chRoot = ch.getRootNode();
-        const ancRoot = anc.getRootNode();
-        const [ax, ay] = offsetFromRoot(anc);
-        if (chRoot === ancRoot) {
-          x -= ax;
-          y -= ay;
-        } else if ("host" in ancRoot) {
-          const host = ancRoot.host;
-          const [hx, hy] = host.getRootNode() === chRoot ? offsetFromRoot(host) : [0, 0];
-          x -= hx + (host.clientLeft || 0) + ax;
-          y -= hy + (host.clientTop || 0) + ay;
-        } else if ("host" in chRoot) {
-          const host = chRoot.host;
-          x += host.clientLeft || 0;
-          y += host.clientTop || 0;
-          if (host !== anc && host.getRootNode() === ancRoot) {
-            const [hx, hy] = offsetFromRoot(host);
-            x += hx - ax;
-            y += hy - ay;
-          }
-        }
-      }
+      const [cx, cy] = offsetToDocument(ch);
+      const [ax, ay] = offsetToDocument(anc);
+      x = cx - ax;
+      y = cy - ay;
     }
     if (childPos !== "fixed") {
       let passedContaining = childPos !== "absolute";

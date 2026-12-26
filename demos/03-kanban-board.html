@@ -74,7 +74,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; }
 .demo-nav a:hover { text-decoration: underline; }
 .skip-link { position: fixed; inset-block-start: -100px; inset-inline-start: 0.75rem; z-index: 100; padding: 0.5rem 0.85rem; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); border: 2px solid var(--accent); font-size: 0.9rem; font-weight: 600; text-decoration: none; }
-.skip-link:focus-visible { inset-block-start: 0.75rem; outline-color: #ffffff; }
+.skip-link:focus-visible { inset-block-start: 0.75rem; outline: 2px solid #141517; outline-offset: 2px; box-shadow: 0 0 0 2px #ffffff; }
 .demo-hero { margin-top: clamp(1.4rem, 4vw, 2.2rem); }
 .demo-hero h1 { margin: 0 0 0.5rem; font-size: clamp(1.6rem, 4.6vw, 2.3rem); font-weight: 700; line-height: 1.12; letter-spacing: -0.028em; color: var(--splash-ink); }
 .demo-sub { margin: 0 0 1.15rem; max-width: 54ch; font-size: clamp(0.98rem, 2.4vw, 1.08rem); line-height: 1.55; color: var(--splash-muted); }
@@ -1348,14 +1348,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     #flushHistoricalAndCanCommit(slot, queue, generation, setEpoch) {
       this.#flushDeferred(true);
-      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isTerminal(this.#states[slot])) return false;
+      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isDone(this.#states[slot]) || isLive(this.#states[slot])) {
+        return false;
+      }
       if (this.#hasBlocker(slot, isWinning)) {
         this.#cancelSlot(slot, "arbitration-denied");
         return false;
       }
-      if (!isLive(this.#states[slot]) && this.#hasBlocker(slot, isPossible)) {
+      if (this.#hasBlocker(slot, isPossible)) {
         this.#deferredQueues[slot] = queue;
         if (setEpoch) this.#deferredEpoch[slot] = this.#strokeEpoch;
+        if (hasEnded(queue)) {
+          this.#clearTimers(slot);
+          this.#pendingCaptures[slot] = void 0;
+        }
         this.#states[slot] = "possible";
         return false;
       }
@@ -7939,12 +7945,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
     );
     const makeCard = (id, title, colIdx) => {
       const colNames = cols.map((c) => c.getAttribute("aria-label") ?? c.dataset["col"] ?? "");
+      const handleEl = el("span", { className: "kanban-handle", role: "button", tabindex: 0 }, "\u22EE\u22EE Drag");
+      const input = el("input", { type: "text", value: title, id: `input-${id}` });
       const syncInputLabel = (colIndex) => {
         const colLabel = colNames[colIndex] ?? `Column ${colIndex + 1}`;
-        input.setAttribute("aria-label", `Edit ${title} (${colLabel})`);
+        const label = input.value.trim() || title;
+        input.setAttribute("aria-label", `Edit ${label} (${colLabel})`);
+        handleEl.setAttribute("aria-label", `Move ${label} (use Left or Right arrow keys)`);
       };
-      const handleEl = el("span", { className: "kanban-handle", role: "button", tabindex: 0, "aria-label": `Move ${title} (use Left or Right arrow keys)` }, "\u22EE\u22EE Drag");
-      const input = el("input", { type: "text", value: title, id: `input-${id}` });
+      input.addEventListener("input", () => {
+        const currentCol = Number(card.parentElement?.getAttribute("data-col") ?? String(colIdx));
+        syncInputLabel(currentCol);
+      });
       syncInputLabel(colIdx);
       const card = el("article", { className: "kanban-card", id }, handleEl, input);
       cols[colIdx]?.append(card);
