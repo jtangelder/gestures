@@ -326,8 +326,14 @@ export function compileToW3cSegments(
       if (fingerDown.get(act.id)) continue;
       const isNewFinger = !fingerDown.has(act.id);
       const isInitialChord = isNewFinger && events.every((e) => e.kind === 'down');
-      if (!isNewFinger && events.some((e) => e.id === act.id && e.kind === 'up' && e.timeMs === segTimeMs)) {
-        segTimeMs += minMoveMs;
+      if (!isNewFinger) {
+        let maxUpMs = -Infinity;
+        for (const e of events) {
+          if (e.id === act.id && e.kind === 'up' && e.timeMs >= segTimeMs && e.timeMs > maxUpMs) {
+            maxUpMs = e.timeMs;
+          }
+        }
+        if (maxUpMs >= segTimeMs) segTimeMs = maxUpMs + minMoveMs;
       }
       ensureFinger(act.id);
       const pt = toNative(act.x, act.y);

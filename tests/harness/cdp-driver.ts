@@ -214,10 +214,11 @@ export async function executeCdpSteps(
     failed = true;
     throw err;
   } finally {
-    if (useVTime) LAST_VIRTUAL_TS.set(cdp, Math.max(LAST_VIRTUAL_TS.get(cdp) ?? 0, vTimeSec));
+    const cleanupTs = useVTime ? vTimeSec + 0.001 : undefined;
+    const cleanupTsOpt = cleanupTs !== undefined ? { timestamp: cleanupTs } : {};
     if (failed && releaseOnError) {
       if (touchActive) {
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }).catch(() => {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [], ...cleanupTsOpt }).catch(() => {
           // Best-effort CDP touch cleanup when session is already closing
         });
       }
@@ -231,6 +232,7 @@ export async function executeCdpSteps(
             buttons: 0,
             clickCount: 1,
             pointerType: 'mouse',
+            ...cleanupTsOpt,
           })
           .catch(() => {});
       }
@@ -244,9 +246,14 @@ export async function executeCdpSteps(
             buttons: 0,
             clickCount: 1,
             pointerType: 'pen',
+            ...cleanupTsOpt,
           })
           .catch(() => {});
       }
+    }
+    if (useVTime) {
+      const finalTs = failed && releaseOnError && (touchActive || activeMouse || activePen) ? vTimeSec + 0.001 : vTimeSec;
+      LAST_VIRTUAL_TS.set(cdp, Math.max(LAST_VIRTUAL_TS.get(cdp) ?? 0, finalTs));
     }
   }
 }

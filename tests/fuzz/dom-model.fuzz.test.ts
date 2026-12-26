@@ -516,11 +516,30 @@ describe('Stateful DOM Model-Checking Fuzzer (12,000+ transitions, INV-1..INV-7)
           transitions: 0,
           mount() {
             oracle.markMounted();
+            const lastContactPts = new Map<number, readonly [number, number]>();
             this.handle = attach(el, {
               sensors: [pointerSensor()],
               plugins: standardPlugins(),
               gestures: makeGestures(),
               onEmit: oracle.onEmit,
+              onFrame: (frame) => {
+                if (frame.kind !== 'direct') return;
+                for (const c of frame.changed) {
+                  const prev = lastContactPts.get(c.epoch);
+                  if (frame.phase === 'cancel') {
+                    if (prev && Math.hypot(prev[0], prev[1]) > 10 && c.x === 0 && c.y === 0) {
+                      oracle.violations.push(
+                        `INV-4 violation: pointercancel teleported epoch ${c.epoch} to (0, 0) from (${prev[0].toFixed(1)}, ${prev[1].toFixed(1)})`,
+                      );
+                    }
+                    lastContactPts.delete(c.epoch);
+                  } else if (frame.phase === 'up') {
+                    lastContactPts.delete(c.epoch);
+                  } else {
+                    lastContactPts.set(c.epoch, [c.x, c.y]);
+                  }
+                }
+              },
             });
           },
           dispose() {

@@ -278,19 +278,6 @@ export class GestureOracle {
       if (!p || typeof p['reason'] !== 'string') {
         this.violations.push(`${label}: cancel payload missing string reason`);
       }
-      // INV-4: Browser-zeroed pointercancel (0, 0) must never teleport active coordinates to origin
-      const prevPt = this.#lastActiveCoords.get(ev.recognizerId);
-      if (
-        p &&
-        prevPt &&
-        Math.hypot(prevPt.x, prevPt.y) > 10 &&
-        p['x'] === 0 &&
-        p['y'] === 0
-      ) {
-        this.violations.push(
-          `INV-4 violation: ${label} teleported to (0, 0) from (${prevPt.x.toFixed(1)}, ${prevPt.y.toFixed(1)})`,
-        );
-      }
       this.#lastActiveCoords.delete(ev.recognizerId);
       this.#deltaAccum.delete(ev.recognizerId);
     }

@@ -337,6 +337,7 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
     await page.locator('#tsd-toolbar-links a').first().click();
     await expect(page.locator('h1')).toContainText('Gestures for every input.');
   } finally {
+    server.closeAllConnections?.();
     await new Promise<void>((r) => server.close(() => r()));
   }
 

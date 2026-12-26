@@ -1265,7 +1265,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
               if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeLessThan(1e-6);
               else expect(Math.abs(payload.totalX)).toBeLessThan(1e-6);
             } else if (orthoDist > Math.max(breakoutPx, primaryDist) + 10) {
-              // Past both breakoutDistancePx and the 45° sticky-rail cone, orthogonal motion must break free smoothly
+              // Past both breakoutDistancePx and the 55° sticky-rail cone, orthogonal motion must break free smoothly
               if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeGreaterThan(5);
               else expect(Math.abs(payload.totalX)).toBeGreaterThan(5);
             }

@@ -433,6 +433,24 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     const stFirstUp = stF1.findIndex((a) => a.type === 'pointerUp');
     const stSecondDown = stF1.findIndex((a, idx) => idx > stFirstUp && a.type === 'pointerDown');
     expect(stSecondDown).toBeGreaterThan(stFirstUp);
+
+    // 4. Same-tick move -> drifting up -> re-down on finger 1 while finger 2 stays down emits move -> up -> down in order
+    const driftReuse = compileToW3cSegments(rect, tf, [
+      { kind: 'down', id: 1, x: 10, y: 10, pointerType: 'touch' },
+      { kind: 'down', id: 2, x: 50, y: 10, pointerType: 'touch' },
+      { kind: 'wait', ms: 40 },
+      { kind: 'move', id: 1, x: 18, y: 10, pointerType: 'touch' },
+      { kind: 'up', id: 1, x: 24, y: 10, pointerType: 'touch' },
+      { kind: 'down', id: 1, x: 30, y: 10, pointerType: 'touch' },
+      { kind: 'wait', ms: 20 },
+      { kind: 'up', id: 1, pointerType: 'touch' },
+      { kind: 'up', id: 2, pointerType: 'touch' },
+    ]);
+    const drF1 = driftReuse[0]?.sequences[0]?.actions ?? [];
+    const drFirstUp = drF1.findIndex((a) => a.type === 'pointerUp');
+    const drSecondDown = drF1.findIndex((a, idx) => idx > drFirstUp && a.type === 'pointerDown');
+    expect(drF1.slice(0, drFirstUp).filter((a) => a.type === 'pointerDown')).toHaveLength(1);
+    expect(drSecondDown).toBeGreaterThan(drFirstUp);
   });
 
   it('scopes compileToCdpSteps cancel action to matching pointer id when provided', () => {

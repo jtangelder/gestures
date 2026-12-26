@@ -111,7 +111,10 @@ const HARNESS_STAGE_SCRIPT = `
         if (acc) {
           if (typeof p.deltaX === 'number') acc.dx += p.deltaX;
           if (typeof p.deltaY === 'number') acc.dy += p.deltaY;
-          if (typeof p.deltaScale === 'number' && p.deltaScale > 0) acc.scale *= p.deltaScale;
+          if (typeof p.deltaScale === 'number') {
+            if (p.deltaScale <= 0) violations.push(label + ': non-positive deltaScale ' + p.deltaScale);
+            else acc.scale *= p.deltaScale;
+          }
           if (typeof p.deltaRotationRad === 'number') acc.rot += p.deltaRotationRad;
           checkDeltaAccum(baseKind, label, p, acc);
         }
@@ -124,7 +127,10 @@ const HARNESS_STAGE_SCRIPT = `
           if (acc) {
             if (typeof p.deltaX === 'number') acc.dx += p.deltaX;
             if (typeof p.deltaY === 'number') acc.dy += p.deltaY;
-            if (typeof p.deltaScale === 'number' && p.deltaScale > 0) acc.scale *= p.deltaScale;
+            if (typeof p.deltaScale === 'number') {
+              if (p.deltaScale <= 0) violations.push(label + ': non-positive deltaScale ' + p.deltaScale);
+              else acc.scale *= p.deltaScale;
+            }
             if (typeof p.deltaRotationRad === 'number') acc.rot += p.deltaRotationRad;
             checkDeltaAccum(baseKind, label, p, acc);
           }
@@ -142,6 +148,9 @@ const HARNESS_STAGE_SCRIPT = `
   }
 
   function checkDeltaAccum(baseKind, label, p, acc) {
+    if (typeof p.scale === 'number' && p.scale <= 0) {
+      violations.push(label + ': non-positive scale ' + p.scale);
+    }
     if (baseKind === 'pan' || baseKind === 'edge') {
       if (Math.abs(acc.dx - Number(p.totalX)) > 1e-2 || Math.abs(acc.dy - Number(p.totalY)) > 1e-2) {
         violations.push('delta-continuity (' + label + '): sum(delta)=(' + acc.dx.toFixed(3) + ',' + acc.dy.toFixed(3) + ') != total=(' + p.totalX + ',' + p.totalY + ')');

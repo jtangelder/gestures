@@ -45,7 +45,10 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
   });
 
   test.afterAll(async () => {
-    if (server) await new Promise<void>((ok) => server.close(() => ok()));
+    if (server) {
+      server.closeAllConnections?.();
+      await new Promise<void>((ok) => server.close(() => ok()));
+    }
   });
 
   test('01 Photo Lightbox: double-tap focal zoom, wheel zoom, and swipe navigate', async ({ page }) => {

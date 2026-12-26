@@ -228,7 +228,7 @@ describe('Golden JSONL trace deterministic replay & snapshot diffing (tests/trac
     replayTrace(frames, session, clock);
     clock.advance(200);
 
-    // INV-4 enforced inside GestureOracle on cancel + clean quiescence
+    // GestureOracle checks cancel payload reason + clean quiescence (sensor-layer zeroed-cancel coordinate preservation is checked in dom-model.fuzz.test.ts)
     oracle.assertAll({ checkQuiescence: true, session });
     expect(oracle.ofKind('pan', 'began')).toHaveLength(1);
     expect(oracle.ofKind('pan', 'cancelled')).toHaveLength(1);
