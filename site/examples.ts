@@ -116,11 +116,12 @@ attach(cardEl, {
     id: 'react',
     label: 'React',
     install: 'pnpm add @gestures/react @gestures/dom @gestures/recognizers',
-    code: `import { useDrag, useSurface } from '@gestures/react';
+    code: `import { GestureSurface, useMotion, useSurface } from '@gestures/react';
 import { simultaneous } from '@gestures/dom';
+import { withPhysics } from '@gestures/physics/motion';
 import { pan, pinch } from '@gestures/recognizers';
 
-// Direct @gestures wrapper — updates in place without tearing down live drags
+// Hook wrapper — updates in place without tearing down live drags
 export function Canvas({ onPan, onZoom }: { onPan: (dx: number, dy: number) => void; onZoom: (s: number, fx: number, fy: number) => void }) {
   const { ref } = useSurface<HTMLDivElement>({
     gestures: simultaneous(
@@ -131,10 +132,10 @@ export function Canvas({ onPan, onZoom }: { onPan: (dx: number, dy: number) => v
   return <div ref={ref} tabIndex={0} className="canvas" />;
 }
 
-// Or @use-gesture-style hooks (useDrag, usePinch, useWheel, useMove, useHover, useScroll, useGesture)
+// Declarative component + persistent MotionController
 export function DraggableCard() {
-  const bind = useDrag(({ offset: [x, y] }) => console.log(x, y));
-  return <div {...bind()} className="card" />;
+  const motion = useMotion({ bounds: { x: [-120, 120] } });
+  return <GestureSurface className="card" gestures={withPhysics(pan({ axis: 'x' }), motion)} />;
 }`,
   },
   {

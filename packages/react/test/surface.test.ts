@@ -270,9 +270,8 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     tree.unmount();
   });
 
-  it('preserves polymorphic <GestureSurface as="canvas"> props, custom surfacePolicyPlugin({ touchActionMode }), and dynamic pluginOptions.surfacePolicy updates in useGesture', async () => {
+  it('preserves polymorphic <GestureSurface as="canvas"> props, custom surfacePolicyPlugin({ touchActionMode }), and React 19 handleRef cleanup', async () => {
     const { surfacePolicyPlugin } = await import('@gestures/dom');
-    const { useGesture } = await import('@gestures/react');
 
     // 1. Polymorphic <GestureSurface as="canvas" width={300} height={150}> + React 18 RefObject handleRef
     const canvasRef = createRef<HTMLCanvasElement>();
@@ -313,29 +312,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(divRef.current?.style.getPropertyValue('touch-action')).toBe('');
     tree2.unmount();
 
-    // 3. useGesture propagates dynamic pluginOptions.surfacePolicy.touchActionMode changes
-    const gRef = createRef<HTMLDivElement>();
-    function DynamicPolicyHost({ mode }: { readonly mode: 'manual' | 'pan-y' }) {
-      const bind = useGesture(
-        { onDrag: () => {} },
-        { pluginOptions: { surfacePolicy: { touchActionMode: mode } } },
-      );
-      const props = bind();
-      return createElement('div', {
-        ...props,
-        ref: (el: HTMLDivElement | null) => {
-          (gRef as { current: HTMLDivElement | null }).current = el;
-          props.ref(el);
-        },
-      });
-    }
-    const tree3 = mountReact(createElement(DynamicPolicyHost, { mode: 'manual' }));
-    expect(gRef.current?.style.getPropertyValue('touch-action')).toBe('');
-    tree3.rerender(createElement(DynamicPolicyHost, { mode: 'pan-y' }));
-    expect(gRef.current?.style.getPropertyValue('touch-action')).toBe('pan-y');
-    tree3.unmount();
-
-    // 4. React 19 handleRef cleanup callback fires on `as` tag swap and unmount
+    // 3. React 19 handleRef cleanup callback fires on `as` tag swap and unmount
     const cleanups: GestureHandle[] = [];
     const attached: GestureHandle[] = [];
     function SwapHost({ tag }: { readonly tag: 'div' | 'section' }) {
@@ -359,44 +336,6 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(cleanups).toEqual([attached[0]]);
     tree4.unmount();
     expect(cleanups).toEqual([attached[0], attached[1]]);
-
-    // 5. Dynamic onMove add/remove updates lazy hoverSensor in place without tearing down surface or leaking pointermove
-    const moveHostRef = createRef<HTMLDivElement>();
-    const moveLog: number[] = [];
-    function DynamicMoveHost({ withMove }: { readonly withMove: boolean }) {
-      const bind = useGesture({
-        onDrag: () => {},
-        ...(withMove ? { onMove: (s) => moveLog.push(s.xy[0]) } : {}),
-      });
-      const props = bind();
-      return createElement('div', {
-        ...props,
-        ref: (el: HTMLDivElement | null) => {
-          (moveHostRef as { current: HTMLDivElement | null }).current = el;
-          props.ref(el);
-        },
-      });
-    }
-    const tree5 = mountReact(createElement(DynamicMoveHost, { withMove: false }));
-    const el5 = moveHostRef.current as HTMLDivElement;
-    const addSpy = vi.spyOn(el5, 'addEventListener');
-    tree5.rerender(createElement(DynamicMoveHost, { withMove: true }));
-    // Only lazy hoverSensor binds pointermove; no pointerdown re-registration from full surface teardown
-    expect(addSpy.mock.calls.some(([t]) => t === 'pointermove')).toBe(true);
-    expect(addSpy.mock.calls.some(([t]) => t === 'pointerdown')).toBe(false);
-    const hv = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 42, clientY: 10, bubbles: true });
-    Object.defineProperty(hv, 'timeStamp', { value: 400_000 });
-    el5.dispatchEvent(hv);
-    expect(moveLog).toContain(42);
-    // Removing onMove unbinds lazy hoverSensor cleanly
-    moveLog.length = 0;
-    tree5.rerender(createElement(DynamicMoveHost, { withMove: false }));
-    const hv2 = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 99, clientY: 10, bubbles: true });
-    Object.defineProperty(hv2, 'timeStamp', { value: 400_050 });
-    el5.dispatchEvent(hv2);
-    expect(moveLog).toEqual([]);
-    addSpy.mockRestore();
-    tree5.unmount();
   });
 
   it('renders cleanly via react-dom/server renderToString (SSR) and mounts cleanly under <StrictMode>', async () => {

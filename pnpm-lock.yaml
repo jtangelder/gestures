@@ -254,9 +254,6 @@ importers:
       '@gestures/physics':
         specifier: workspace:*
         version: link:../physics
-      '@gestures/recognizers':
-        specifier: workspace:*
-        version: link:../recognizers
       react:
         specifier: '>=18.0.0'
         version: 19.3.1

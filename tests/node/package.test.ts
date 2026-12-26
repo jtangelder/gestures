@@ -246,13 +246,6 @@ const checks = [
   ['react.useSurface', typeof reactAdapter.useSurface === 'function'],
   ['react.useMotion', typeof reactAdapter.useMotion === 'function'],
   ['react.GestureSurface', typeof reactAdapter.GestureSurface === 'object'],
-  ['react.useGesture', typeof reactAdapter.useGesture === 'function'],
-  ['react.useDrag', typeof reactAdapter.useDrag === 'function'],
-  ['react.usePinch', typeof reactAdapter.usePinch === 'function'],
-  ['react.useWheel', typeof reactAdapter.useWheel === 'function'],
-  ['react.useMove', typeof reactAdapter.useMove === 'function'],
-  ['react.useHover', typeof reactAdapter.useHover === 'function'],
-  ['react.useScroll', typeof reactAdapter.useScroll === 'function'],
   ['devtools.serializeTrace', typeof devtools.serializeTrace === 'function'],
   ['devtools.DomTraceRecorder', typeof devtools.DomTraceRecorder === 'function'],
   ['devtools.auditSurface', typeof devtools.auditSurface === 'function'],
@@ -477,16 +470,8 @@ import {
 } from '@gestures/dom/helpers';
 import {
   GestureSurface,
-  useDrag,
-  useGesture,
-  useHover,
   useMotion,
-  useMove,
-  usePinch,
-  useScroll,
   useSurface,
-  useWheel,
-  type DragState,
 } from '@gestures/react';
 import {
   DomTraceRecorder,
@@ -502,14 +487,6 @@ export function wireReactTypes(): void {
   void useSurface({ gestures: pan((p) => void p.totalX) });
   void useSurface({ gestures: pan(() => {}), enabled: true });
   void useMotion({ bounds: { x: [-50, 50] } });
-  void useGesture;
-  void usePinch;
-  void useWheel;
-  void useMove;
-  void useHover;
-  void useScroll;
-  const bind = useDrag((s: DragState) => void s.offset[0], { axis: 'x', bounds: { left: -100, right: 100 } });
-  void bind('item');
 }
 
 export function wireConsumer(el: HTMLElement): () => void {
