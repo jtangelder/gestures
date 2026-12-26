@@ -3484,17 +3484,22 @@ describe('Algebra & GestureSession', () => {
     const events: string[] = [];
     let asyncCtx: RecognizerContext | undefined;
     const keeper = makeStubRecognizer('keeper', {
-      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'hold' } : { state: 'unchanged' }),
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'hold' };
+        if (f.kind === 'semantic' && f.action === 'tap') return { state: 'ended', payload: 'done' };
+        return { state: 'unchanged' };
+      },
     });
     const singleTap = makeStubRecognizer('st', {
-      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 'tap' } : { state: 'possible' }),
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        return f.phase === 'up' ? { state: 'ended', payload: 'tap' } : { state: 'possible' };
+      },
     });
     const asyncRec = makeStubRecognizer('async', {
       onFrame: (f, ctx) => {
-        if (f.kind === 'direct' && f.phase === 'up') {
-          asyncCtx = ctx;
-          return { state: 'failed' };
-        }
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'down') asyncCtx = ctx;
         return { state: 'possible' };
       },
     });
@@ -3506,9 +3511,15 @@ describe('Algebra & GestureSession', () => {
     session.dispatch(makeDownFrame(0));
     session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
     expect(events).toEqual(['keeper:began', 'st:ended']);
+    expect(asyncCtx).toBeDefined();
+    if (!asyncCtx) throw new Error('expected asyncCtx');
     // singleTap is still 'ended' (keeper keeps session non-idle), so async emit must be suppressed
-    asyncCtx?.emit('late', true);
+    asyncCtx.emit('late', true);
     expect(events).toEqual(['keeper:began', 'st:ended']);
+    // Ending keeper returns the session to idle, clearing singleTap's 'ended' blocker
+    session.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 20, isTrusted: true });
+    asyncCtx.emit('after-idle', true);
+    expect(events).toEqual(['keeper:began', 'st:ended', 'keeper:ended', 'async:ended']);
     session.dispose();
   });
 

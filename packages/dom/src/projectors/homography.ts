@@ -132,23 +132,48 @@ function offsetToDocument(el: HTMLElement): readonly [number, number] {
   return [x, y];
 }
 
+const FIXED_CB_CONTAIN_RE = /\b(?:layout|paint|strict|content)\b/;
+const FIXED_CB_WILL_CHANGE_RE = /\b(?:transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/;
+
+function establishesFixedContainingBlock(cs: TransformStyleDeclaration, hasTransform: boolean): boolean {
+  if (hasTransform || (cs.perspective && cs.perspective !== 'none') || cs.transformStyle === 'preserve-3d') {
+    return true;
+  }
+  if (cs.filter && cs.filter !== 'none') return true;
+  const ext = cs as CSSStyleDeclaration & { backdropFilter?: string; contain?: string };
+  if (ext.backdropFilter && ext.backdropFilter !== 'none') return true;
+  if (ext.contain && FIXED_CB_CONTAIN_RE.test(ext.contain)) return true;
+  if (cs.willChange && FIXED_CB_WILL_CHANGE_RE.test(cs.willChange)) return true;
+  return false;
+}
+
 function layoutOffsetWithin(
   child: Element,
   ancestor: Element,
   childPos?: string,
+  fixedCb?: Element | null,
 ): readonly [number, number] {
   const ch = child as HTMLElement;
   const anc = ancestor as HTMLElement;
   let x = 0;
   let y = 0;
-  if (ch.offsetParent === anc || (childPos === 'fixed' && !ch.offsetParent)) {
+  const effectiveOp = (ch.offsetParent ?? (childPos === 'fixed' ? fixedCb : null)) as HTMLElement | null;
+  if (effectiveOp === anc) {
     x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
     y = (ch.offsetTop || 0) + (anc.clientTop || 0);
-  } else if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
+  } else if (effectiveOp && effectiveOp === anc.offsetParent) {
     x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
     y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
   } else {
-    const [cx, cy] = offsetToDocument(ch);
+    let cx: number;
+    let cy: number;
+    if (!ch.offsetParent && effectiveOp) {
+      const [fx, fy] = offsetToDocument(effectiveOp);
+      cx = fx + (effectiveOp.clientLeft || 0) + (ch.offsetLeft || 0);
+      cy = fy + (effectiveOp.clientTop || 0) + (ch.offsetTop || 0);
+    } else {
+      [cx, cy] = offsetToDocument(ch);
+    }
     const [ax, ay] = offsetToDocument(anc);
     x = cx - ax;
     y = cy - ay;
@@ -231,6 +256,7 @@ function applyAncestorPerspective(
   node: Element,
   nextChild: Element | undefined,
   nextChildPos: string | undefined,
+  fixedCb: Element | null,
   nodeW: number,
   nodeH: number,
 ): DOMMatrix {
@@ -249,7 +275,7 @@ function applyAncestorPerspective(
     }
   }
   if (nextChild && (out.m14 !== 0 || out.m24 !== 0 || out.m34 !== 0)) {
-    const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos);
+    const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos, fixedCb);
     if (lx !== 0 || ly !== 0) out = out.multiply(new DOMMat().translate(lx, ly, 0));
   }
   return out;
@@ -329,6 +355,7 @@ function readElementMatrix(el: Element, rectZoomDivisor: number): readonly numbe
   }
 
   let acc = new DOMMat();
+  let fixedCb: Element | null = null;
   for (let i = chain.length - 1; i >= 0; i--) {
     const entry = chain[i];
     if (!entry) continue;
@@ -338,8 +365,9 @@ function readElementMatrix(el: Element, rectZoomDivisor: number): readonly numbe
     const local = composeNodeTransform(DOMMat, cs, nodeW, nodeH);
     if (local) acc = acc.multiply(local);
     if (i > 0) {
+      if (establishesFixedContainingBlock(cs, local !== null)) fixedCb = node;
       const next = chain[i - 1];
-      acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, nodeW, nodeH);
+      acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, fixedCb, nodeW, nodeH);
     }
   }
 

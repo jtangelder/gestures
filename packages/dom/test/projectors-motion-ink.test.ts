@@ -1022,7 +1022,10 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
 
       // Calls offsetToDocument(anchor) directly: must ignore string HTMLAnchorElement.host without throwing or adding NaN
       const anchorProj = planarHomographyProjector(anchorChild);
-      expect(anchorProj.projectPoint(40, 50)).not.toBeNull();
+      const anchorPt = anchorProj.projectPoint(40, 50);
+      expect(anchorPt).not.toBeNull();
+      expect(anchorPt?.x).toBeCloseTo(0, 5);
+      expect(anchorPt?.y).toBeCloseTo(0, 5);
 
       // Must place fixedChild at padding-box (25, 35) relative to parent's perspective origin
       const fixedProj = planarHomographyProjector(fixedChild);
@@ -1034,6 +1037,146 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     } finally {
       spy?.mockRestore();
       parent.remove();
+    }
+  });
+
+  it('planarHomographyProjector tracks fixed containing block across non-CB intermediates when offsetParent is null', () => {
+    const defineBox = (
+      el: HTMLElement,
+      width: number,
+      height: number,
+      left: number,
+      top: number,
+      clientLeft: number,
+      clientTop: number,
+      offsetParent: HTMLElement | null,
+    ) => {
+      Object.defineProperty(el, 'offsetWidth', { value: width, configurable: true });
+      Object.defineProperty(el, 'offsetHeight', { value: height, configurable: true });
+      Object.defineProperty(el, 'offsetLeft', { value: left, configurable: true });
+      Object.defineProperty(el, 'offsetTop', { value: top, configurable: true });
+      Object.defineProperty(el, 'clientLeft', { value: clientLeft, configurable: true });
+      Object.defineProperty(el, 'clientTop', { value: clientTop, configurable: true });
+      Object.defineProperty(el, 'offsetParent', { value: offsetParent, configurable: true });
+    };
+
+    const g1 = document.createElement('div');
+    const s1 = document.createElement('div');
+    const f1 = document.createElement('div');
+    s1.appendChild(f1);
+    g1.appendChild(s1);
+
+    const g2 = document.createElement('div');
+    const p2 = document.createElement('div');
+    const s2 = document.createElement('div');
+    const f2 = document.createElement('div');
+    s2.appendChild(f2);
+    p2.appendChild(s2);
+    g2.appendChild(p2);
+
+    const pMat = new DOMMatrix();
+    pMat.m34 = -1 / 500;
+    const rot = new DOMMatrix().rotateAxisAngle(0, 1, 0, 30);
+    // Un-centered local transform; composeNodeTransform wraps it with transformOrigin '200px 200px'
+    const gLocal = pMat.multiply(rot);
+    const gTransform = `matrix3d(${gLocal.toFloat64Array().join(',')})`;
+    const trueMat = new DOMMatrix()
+      .translate(200, 200, 0)
+      .multiply(gLocal)
+      .translate(-200, -200, 0)
+      .translate(25, 35, 0);
+    const projectTrue = (u: number, v: number) => {
+      const w = trueMat.m14 * u + trueMat.m24 * v + trueMat.m44;
+      return {
+        x: (trueMat.m11 * u + trueMat.m21 * v + trueMat.m41) / w,
+        y: (trueMat.m12 * u + trueMat.m22 * v + trueMat.m42) / w,
+      };
+    };
+    const corners = [projectTrue(0, 0), projectTrue(100, 0), projectTrue(0, 100), projectTrue(100, 100)];
+    const minX = Math.min(...corners.map((c) => c.x));
+    const maxX = Math.max(...corners.map((c) => c.x));
+    const minY = Math.min(...corners.map((c) => c.y));
+    const maxY = Math.max(...corners.map((c) => c.y));
+    const fixedRect = {
+      left: minX,
+      top: minY,
+      right: maxX,
+      bottom: maxY,
+      width: maxX - minX,
+      height: maxY - minY,
+      x: minX,
+      y: minY,
+      toJSON() {},
+    } as DOMRect;
+    f1.getBoundingClientRect = () => fixedRect;
+    f2.getBoundingClientRect = () => fixedRect;
+
+    const origGCS = window.getComputedStyle.bind(window);
+    let spy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      document.body.appendChild(g1);
+      document.body.appendChild(g2);
+
+      // Case 1: effectiveOp (g1) === s1.offsetParent
+      defineBox(g1, 400, 400, 50, 40, 5, 5, document.body);
+      defineBox(s1, 200, 200, 100, 60, 10, 8, g1);
+      defineBox(f1, 100, 100, 20, 30, 0, 0, null);
+
+      // Case 2: !f2.offsetParent && effectiveOp (g2) where g2 !== s2 && g2 !== s2.offsetParent (p2)
+      defineBox(g2, 400, 400, 50, 40, 5, 5, document.body);
+      defineBox(p2, 260, 260, 40, 20, 4, 3, g2);
+      defineBox(s2, 200, 200, 60, 40, 10, 8, p2);
+      defineBox(f2, 100, 100, 20, 30, 0, 0, null);
+
+      const gStyle = {
+        position: 'relative',
+        transform: gTransform,
+        translate: 'none',
+        rotate: 'none',
+        scale: 'none',
+        transformOrigin: '200px 200px',
+        transformStyle: 'flat',
+        perspective: 'none',
+        perspectiveOrigin: '50% 50%',
+      } as unknown as CSSStyleDeclaration;
+      const flatStyle = (position: string) =>
+        ({
+          position,
+          transform: 'none',
+          translate: 'none',
+          rotate: 'none',
+          scale: 'none',
+          transformOrigin: '0px 0px',
+          transformStyle: 'flat',
+          perspective: 'none',
+          perspectiveOrigin: '50% 50%',
+        }) as unknown as CSSStyleDeclaration;
+
+      spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((node) => {
+        if (node === g1 || node === g2) return gStyle;
+        if (node === p2) return flatStyle('relative');
+        if (node === s1 || node === s2) return flatStyle('static');
+        if (node === f1 || node === f2) return flatStyle('fixed');
+        return origGCS(node);
+      });
+
+      const screenBR = projectTrue(100, 100);
+
+      const proj1 = planarHomographyProjector(f1);
+      const local1 = proj1.projectPoint(screenBR.x, screenBR.y);
+      expect(local1).not.toBeNull();
+      expect(local1?.x).toBeCloseTo(100, 1);
+      expect(local1?.y).toBeCloseTo(100, 1);
+
+      const proj2 = planarHomographyProjector(f2);
+      const local2 = proj2.projectPoint(screenBR.x, screenBR.y);
+      expect(local2).not.toBeNull();
+      expect(local2?.x).toBeCloseTo(100, 1);
+      expect(local2?.y).toBeCloseTo(100, 1);
+    } finally {
+      spy?.mockRestore();
+      g1.remove();
+      g2.remove();
     }
   });
 });
