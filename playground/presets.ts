@@ -171,7 +171,7 @@ export const PRESETS: readonly PresetDef[] = [
     id: 'map-simultaneous',
     label: '2D Map (Simultaneous Pan+Swipe+Pinch+Rotate)',
     shortLabel: '2D Map',
-    description: 'simultaneous(pan, swipe, pinch, rotate) + 2-finger tap with rAF move coalescing.',
+    description: 'simultaneous(pan, swipe, pinch, rotate) + 2-finger tap.',
     patch: {
       panSimultaneousMulti: true,
       enableTwoFingerTap: true,

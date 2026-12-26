@@ -26,13 +26,15 @@ stop();
 const jsonl = recorder.exportJsonl({ surface: 'canvas' });
 ```
 
+> **Two distinct JSONL formats:** `DomTraceRecorder.exportJsonl()` outputs raw DOM event records (`DomTraceEntry`) for inspection. `parseTrace()` and `replayTrace()` consume canonical `InputFrame` JSONL produced by `serializeTrace()`.
+
 ## 2. Capture & replay canonical `InputFrame` traces in Vitest
 
 Pass `onFrame` to `attachSurface()` (or `attach()`) to record the normalized frames entering your gesture tree, then serialize them with `serializeTrace()` (which strips `nativeEvent` automatically):
 
 ```ts
 import type { InputFrame } from '@gestures/core';
-import { attachSurface } from '@gestures/dom';
+import { attachSurface, simultaneous } from '@gestures/dom';
 import { serializeTrace } from '@gestures/devtools/trace';
 import { pan, pinch } from '@gestures/recognizers';
 
@@ -40,14 +42,14 @@ const frames: InputFrame[] = [];
 
 const handle = attachSurface(stageEl, {
   onFrame: (frame) => frames.push(frame),
-  gestures: [pan({ onChange: onPanChange }), pinch({ onChange: onPinchChange })],
+  gestures: simultaneous(pan({ onChange: onPanChange }), pinch({ onChange: onPinchChange })),
 });
 
 // Download or attach to a bug report:
 const jsonl = serializeTrace(frames);
 ```
 
-Now drop that JSONL into a fast, deterministic Vitest unit test using `@gestures/core/testing`:
+Now drop that JSONL into a fast, deterministic Vitest unit test using `@gestures/core` and `@gestures/core/testing` (install `@gestures/core` as a dev dependency if you don't already import it directly):
 
 ```ts
 import { GestureSession, simultaneous } from '@gestures/core';

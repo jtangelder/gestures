@@ -11,7 +11,7 @@ A bounded interactive target (typically a DOM element, or an abstract coordinate
 _Avoid_: Target element, widget, container, manager
 
 **Sensor**:
-A pluggable input adapter that translates a physical or platform event source (Pointer Events, trackpad Wheel, Safari GestureEvent, Force Touch, Pointer Lock, assistive Click/Keyboard, WebXR, TUIO) into canonical **Input Frames**.
+A pluggable input adapter that translates a physical or platform event source (Pointer Events, trackpad Wheel, Safari GestureEvent, assistive Click/Keyboard, WebXR, TUIO) into canonical **Input Frames**.
 _Avoid_: Input handler, listener, driver
 
 **Contact**:
@@ -23,7 +23,7 @@ A strictly monotonic integer minted when a **Contact** begins, preventing stale 
 _Avoid_: Session ID, touch index
 
 **Input Frame**:
-An immutable, timestamped, normalized unit of input emitted by a **Sensor** — discriminated into **Direct Contact**, **Indirect Manipulation** (narrowed by physical modality: scroll/wheel, pinch, rotate, force, delta), **Semantic Action**, or **Custom**.
+An immutable, timestamped, normalized unit of input emitted by a **Sensor** — discriminated into **Direct Contact**, **Indirect Manipulation** (narrowed by physical modality: scroll/wheel, pinch, rotate), or **Semantic Action**.
 _Avoid_: Raw event, gesture event, input packet
 
 **Direct Contact**:
@@ -31,7 +31,7 @@ An **Input Frame** carrying one or more absolute-positioned **Contacts** (touchs
 _Avoid_: Touch event, pointer event
 
 **Indirect Manipulation**:
-An **Input Frame** carrying relative or OS-synthesized manipulation deltas without raw finger positions (trackpad two-finger scroll/pinch/rotate, mouse wheel, Force Touch stage, Pointer Lock delta).
+An **Input Frame** carrying relative or OS-synthesized manipulation deltas without raw finger positions (trackpad two-finger scroll/pinch/rotate, mouse wheel).
 _Avoid_: Wheel hack
 
 **Semantic Action**:
@@ -45,11 +45,11 @@ A pluggable spatial transform (`viewportProjector`, `elementProjector`) that map
 _Avoid_: Coordinate helper, transformer
 
 **Logical Axes**:
-An orthogonal directional mapping derived from a **Surface**'s horizontal `direction` (`ltr` or `rtl`), projecting physical deltas into **Direct Handle** (`inlineHandle`, `blockHandle`) and **Content Advance** (`inlineAdvance`, `blockAdvance`) logical deltas while preserving physical coordinates for rotation and spatial media.
+The surface horizontal layout `direction` (`ltr` or `rtl`) tracked in session metrics for directional gestures and layout alignment while preserving physical coordinates for rotation and spatial media.
 _Avoid_: RTL flag, `isRTL`
 
 **Slop**:
-The device-specific minimum spatial, angular, or multiplicative displacement (`slopPx`, `tapSlopPx`, `scaleSlop`, `arcSlopPx`, `minAngleDeg`) a **Contact** must exceed before leaving its initial rest zone, subtracted smoothly on activation so the **Surface** never jumps. (Spatial zone widths like `edgeWidthPx` use explicit geometric names rather than `threshold`.)
+The device-specific minimum spatial, angular, or multiplicative displacement (`slopPx`, `tapSlopPx`, `scaleSlop`, `arcSlopPx`, `minAngleDeg`) a **Contact** must exceed before leaving its initial rest zone, subtracted smoothly on activation so the **Surface** never jumps.
 _Avoid_: Threshold, deadzone, tolerance
 
 **Anchor Rebase**:
@@ -97,5 +97,5 @@ The minimal, ref-counted CSS and DOM behavior contract (`touch-action`, `user-se
 _Avoid_: CSS reset, inline style patch
 
 **Trace Log**:
-A passive, zero-observer-effect, PII-free JSONL recording of canonical **Input Frames** and engine anomaly flags used for deterministic replay and regression testing.
+A passive, zero-observer-effect, PII-free JSONL recording of canonical **Input Frames** used for deterministic replay and regression testing.
 _Avoid_: Telemetry, analytics log

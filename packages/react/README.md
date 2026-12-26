@@ -5,12 +5,12 @@ React 18/19 adapter for [`@gestures`](https://jorik.dev/gestures/), exposing thr
 - **`useSurface()`** — hook wrapper around `attachSurface()` with in-place gesture updates across re-renders (never tears down live drags or DOM listeners).
 - **`<GestureSurface>`** — polymorphic declarative component rendering any DOM element tag (`as="div"`, `"section"`, `"canvas"`, etc.).
 - **`useMotion()`** — creates and keeps a stable `MotionController` across re-renders for `withPhysics()`.
-- Re-exports the DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`) from `@gestures/dom`.
+- Re-exports the DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), `withPhysics()`, and coordinate projectors (`elementProjector`, `viewportProjector`).
 
 ## Install
 
 ```bash
-pnpm add @gestures/react @gestures/dom @gestures/recognizers @gestures/physics
+pnpm add @gestures/react @gestures/recognizers
 ```
 
 ## Hook (`useSurface`)
@@ -47,8 +47,7 @@ export function Canvas({ onPan, onZoom }: CanvasProps) {
 
 ```tsx
 import { useRef } from 'react';
-import { GestureSurface, useMotion } from '@gestures/react';
-import { withPhysics } from '@gestures/physics';
+import { GestureSurface, useMotion, withPhysics } from '@gestures/react';
 import { pan } from '@gestures/recognizers';
 
 export function SwipeCard() {

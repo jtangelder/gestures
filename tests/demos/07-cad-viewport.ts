@@ -4,12 +4,12 @@
  * Key API concepts:
  * - `buttons`: three `pan` recognizers split by mouse button (L = orbit, M = truck, R = roll).
  * - `simultaneous(...)` so each button's pan (and trackpad `pinch`) runs independently.
- * - Opt-in **Sensors**: `hoverSensor()` (hover frames).
- * - **Surface Policy** options via `standardPlugins({ surfacePolicy })` to tame middle/right/side buttons.
+ * - Opt-in **Sensors**: `sensorOptions: { hover: true }` (eager hover frames).
+ * - **Surface Policy** options via `pluginOptions: { surfacePolicy }` to tame middle/right/side buttons.
  * - `acceptWheel`: routing **Indirect Manipulation** frames to the orbit pan only.
  * - `elementProjector` for hit-testing the transformed cube face in its local plane.
  */
-import { attachSurface, elementProjector, hoverSensor, simultaneous, standardPlugins, standardSensors } from '@gestures/dom';
+import { attachSurface, elementProjector, simultaneous } from '@gestures/dom';
 import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
@@ -54,23 +54,24 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   // `suppressRightDragContextMenu` (below) only cancels the menu that follows a right-button *drag*.
   // A plain right-click still reaches this listener un-prevented, so app context menus keep working.
-  stage.addEventListener('contextmenu', (ev) => {
+  const onContextMenu = (ev: MouseEvent) => {
     if (!ev.defaultPrevented) {
       ctxMenuCount++;
       ev.preventDefault();
       log(`contextmenu preserved #${ctxMenuCount}`);
       render();
     }
-  });
+  };
+  stage.addEventListener('contextmenu', onContextMenu);
 
   // --- Gestures ---
   const handle = attachSurface(stage, {
-    // attachSurface already includes standardSensors(); same-ID entries merge, enabling eager hover frames.
-    sensors: [...standardSensors(), hoverSensor()],
-    // Overrides the default surface-policy plugin so non-primary buttons don't trigger browser UI.
-    plugins: standardPlugins({
+    // Enable eager hover frames on top of the default standardSensors() bundle.
+    sensorOptions: { hover: true },
+    // Override the default surface-policy plugin options so non-primary buttons don't trigger browser UI.
+    pluginOptions: {
       surfacePolicy: { suppressMiddleClickAutoscroll: true, suppressRightDragContextMenu: true, suppressSideButtonNavigation: true },
-    }),
+    },
     // `simultaneous`: desktop button pans and touch multi-finger controls coexist without interfering.
     gestures: simultaneous(
       pan({
@@ -172,6 +173,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   render();
 
   return () => {
+    stage.removeEventListener('contextmenu', onContextMenu);
     cubeHandle.dispose();
     handle.dispose();
   };

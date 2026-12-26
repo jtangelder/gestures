@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <meta
       name="description"
-      content="A zero-dependency TypeScript gesture library built on a 5.2 KB core for touch, trackpads, mice, pens, and keyboard — works in the browser or without a DOM."
+      content="A zero-dependency TypeScript gesture library built on a 5.4 KB core for touch, trackpads, mice, pens, and keyboard — works in the browser or without a DOM."
     />
     <title>@gestures — Gestures for every input</title>
     <!-- SITE_STYLES -->
@@ -20,6 +20,7 @@
         <nav aria-label="Primary" class="header-nav">
           <a href="./api/index.html">API</a>
           <a href="./playground.html">Playground</a>
+          <a href="./demos/index.html">Demos</a>
           <a
             href="https://github.com/jtangelder/gestures"
             target="_blank"
@@ -38,7 +39,7 @@
             <h1>Gestures for every input.</h1>
             <p class="lead">
               Touch, trackpads, mice, pens, and keyboard without broken Safari pinch, hijacked mobile
-              scrolling, or stolen button clicks — built on a 5.2&nbsp;KB zero-dependency TypeScript core.
+              scrolling, or stolen button clicks — built on a 5.4&nbsp;KB zero-dependency TypeScript core.
             </p>
 
             <div class="intro-actions">
@@ -132,7 +133,7 @@
               <div class="showcase-foot">
                 <span id="heroModeDesc" class="mode-desc">
                   <code>simultaneous(pan, swipe, pinch, rotate)</code> + <code>exclusive(dblTap, tap)</code> +
-                  <code>quickScale</code>
+                  <code>quickScale</code> + <code>hold</code>
                 </span>
 
                 <details id="stageControlsDisclosure" class="controls-disclosure">
@@ -206,7 +207,7 @@
         <div class="col">
           <h2>How it works</h2>
           <p>
-            Touch, mouse, active pen, trackpad wheel, Safari trackpad gestures, Pointer Lock, and
+            Touch, mouse, active pen, trackpad wheel, Safari trackpad gestures, and
             keyboard all feed into one pure state machine. Pick the recognizers you need, compose
             how they resolve conflicts, optionally wrap them with <code>withPhysics()</code>, and
             attach them to any element — in plain JS or any framework.
@@ -272,6 +273,10 @@
           </dl>
 
           <h3 class="subhead">Composing gestures</h3>
+          <p>
+            Passing a top-level array <code>gestures: [a, b]</code> implicitly wraps entries in
+            <code>race(a, b)</code>; use <code>simultaneous(a, b)</code> when they should run together.
+          </p>
           <dl class="ref-list">
             <div class="ref-row">
               <dt><code>simultaneous()</code></dt>
@@ -339,8 +344,8 @@
             <article class="essay-point">
               <h3>Optional motion physics, framework-agnostic</h3>
               <p>
-                <code>@gestures/core</code> is 5.2&nbsp;KB brotli, <code>@gestures/dom</code>
-                (base + pointer sensor) is 4.3&nbsp;KB, and optional
+                <code>@gestures/core</code> is 5.4&nbsp;KB brotli, <code>@gestures/dom</code>
+                (base + pointer sensor) is 4.4&nbsp;KB, and optional
                 <code>@gestures/physics</code> adds spring, decay, and rubber-band math plus
                 <code>withPhysics()</code> snap points and motion controllers. No external runtime
                 dependencies and works the same in plain JS, React, Vue, Svelte, or Web Components.

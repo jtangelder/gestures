@@ -115,11 +115,9 @@ attach(cardEl, {
   {
     id: 'react',
     label: 'React',
-    install: 'pnpm add @gestures/react @gestures/dom @gestures/recognizers @gestures/physics',
+    install: 'pnpm add @gestures/react @gestures/recognizers',
     code: `import { useRef } from 'react';
-import { GestureSurface, useMotion, useSurface } from '@gestures/react';
-import { simultaneous } from '@gestures/dom';
-import { withPhysics } from '@gestures/physics';
+import { GestureSurface, simultaneous, useMotion, useSurface, withPhysics } from '@gestures/react';
 import { pan, pinch } from '@gestures/recognizers';
 
 // Hook wrapper — updates in place without tearing down live drags

@@ -2,8 +2,8 @@
  * 05 · Bottom Sheet & Edge Navigation Drawer
  *
  * Demonstrates two independent Surfaces in an app shell:
- * - `pan({ axis: 'x', slopPx: 8 })` with `elementProjector` gating drags that start within 40 px of the
- *   leading edge (left in LTR, right in RTL) after `session.updateMetrics({ direction })`.
+ * - `pan({ axis: 'x', slopPx: 8 })` with `elementProjector` opening the drawer from within 40 px of the
+ *   leading edge (left in LTR, right in RTL) and swiping it closed when open.
  * - A 3-detent bottom sheet: `withPhysics(pan({ axis: 'y' }), motion)` with `bounds` + `snap` detents
  *   + `'ios'` decay, so a fling lands on the nearest detent.
  * - `canConsume` for scroll-to-sheet handoff with the sheet's inner scrollable list.
@@ -97,44 +97,38 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   // --- Gestures: edge drawer ---
 
-  // Edge drawer swipe starts within 40 px of the leading edge (left in LTR, right in RTL)
-  let edgeActive = false;
-  let downX = 0;
+  // Edge drawer swipe opens from within 40 px of the leading edge (left in LTR, right in RTL), or swipes closed when open
+  let drawerDrag = false;
+  let startDrawerX = DRAWER_CLOSED_X;
   const stageHandle = attachSurface(stage, {
     projector: elementProjector(stage),
-    onFrame: (f) => {
-      if (f.kind === 'direct' && f.phase === 'down' && f.active.length === 1 && f.active[0]) {
-        downX = f.active[0].x;
-      }
-    },
     gestures: pan({
       axis: 'x',
       slopPx: 8,
       onStart: (p) => {
-        edgeActive = rtl ? stage.clientWidth - downX <= 40 : downX <= 40;
-        if (!edgeActive) return;
-        const inward = rtl ? -p.totalX : p.totalX;
-        drawerX = clamp(DRAWER_CLOSED_X + inward, DRAWER_CLOSED_X, 0);
-        updateDrawer();
+        const w = stageHandle.session.metrics.width;
+        const fromEdge = rtl ? w - p.startX <= 40 : p.startX <= 40;
+        drawerDrag = drawerOpen || fromEdge;
+        startDrawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
       },
       // p.totalX is cumulative physical travel since activation; flip it in RTL so "inward" is positive.
       onChange: (p) => {
-        if (!edgeActive) return;
+        if (!drawerDrag) return;
         const inward = rtl ? -p.totalX : p.totalX;
-        drawerX = clamp(DRAWER_CLOSED_X + inward, DRAWER_CLOSED_X, 0);
+        drawerX = clamp(startDrawerX + inward, DRAWER_CLOSED_X, 0);
         updateDrawer();
       },
       // Open if released past halfway.
       onEnd: () => {
-        if (!edgeActive) return;
-        edgeActive = false;
+        if (!drawerDrag) return;
+        drawerDrag = false;
         drawerOpen = drawerX > DRAWER_CLOSED_X / 2;
         drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
         log(`drawer -> ${drawerOpen ? 'open' : 'closed'}`);
         updateDrawer();
       },
       onCancel: ({ reason }) => {
-        edgeActive = false;
+        drawerDrag = false;
         if (reason === 'disposed') return;
         drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
         updateDrawer();
@@ -180,7 +174,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     rtl = !rtl;
     stage.dir = rtl ? 'rtl' : 'ltr';
     rtlBtn.setAttribute('aria-pressed', String(rtl));
-    // Tell the session the direction changed so 'inline-start' (Logical Axes) re-resolves to the other side.
+    // Keep session layout direction in sync with stage.dir.
     stageHandle.session.updateMetrics({ direction: rtl ? 'rtl' : 'ltr' });
     updateDrawer();
   });

@@ -518,11 +518,6 @@ summary:focus-visible {
   font-weight: 600;
 }
 
-.meta-chip[data-warn='true'] {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
 .switch-label,
 .check-label {
   display: inline-flex;
@@ -919,27 +914,6 @@ summary:focus-visible {
   font-variant-numeric: tabular-nums;
   color: var(--text);
   word-break: break-word;
-}
-
-.audit-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.audit-item {
-  font-size: 0.78rem;
-  padding: 0.4rem 0.6rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--warn);
-  color: var(--warn);
-  background: var(--bg-tint);
-}
-
-.audit-ok {
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--ok);
 }
 
 /* Footer — mirrors site .site-footer */

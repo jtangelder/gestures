@@ -5,10 +5,10 @@
 ## Install
 
 ```bash
-pnpm add @gestures/react @gestures/dom @gestures/recognizers
+pnpm add @gestures/react @gestures/recognizers
 ```
 
-Add `@gestures/physics` if you want rubber-band bounds, fling decay, snap detents, and springs via `useMotion()` / `withPhysics()`.
+`@gestures/react` depends on `@gestures/dom` and `@gestures/physics` and re-exports the combinators, `withPhysics()`, and coordinate projectors.
 
 ## Concept mapping
 
@@ -17,7 +17,7 @@ Add `@gestures/physics` if you want rubber-band bounds, fling decay, snap detent
 | `useDrag(fn, config)` | `useSurface({ gestures: pan({ ... }) })` or `<GestureSurface gestures={pan({ ... })} />` |
 | `usePinch(fn, config)` | `pinch({ ... })` inside `useSurface` / `<GestureSurface>` |
 | `useWheel(fn, config)` | `pan({ acceptWheel: true })` (backed by `trackpadSensor()`) |
-| `useMove(fn)` / `useHover(fn)` | `hoverSensor()` + `onFrame` observing `frame.kind === 'direct' && frame.phase === 'hover'` |
+| `useMove(fn)` / `useHover(fn)` | `sensorOptions: { hover: true }` + `onFrame` observing `frame.kind === 'direct' && frame.phase === 'hover'` |
 | `useGesture({ onDrag, onPinch, ... })` | `simultaneous(...)` / `exclusive(...)` / `sequence(...)` / `race(...)` |
 | `bounds` / `rubberband` / springs | `useMotion({ bounds, snap, decay, spring })` + `withPhysics(node, motion)` |
 | `threshold` | `slopPx` (default per-device slop: `4 px` mouse, `6 px` pen, `10 px` touch) |
@@ -30,8 +30,7 @@ Both `useSurface()` and `<GestureSurface>` update gestures and callbacks **in pl
 
 ```tsx
 import { useRef } from 'react';
-import { GestureSurface, simultaneous, useMotion, useSurface } from '@gestures/react';
-import { withPhysics } from '@gestures/physics';
+import { GestureSurface, simultaneous, useMotion, useSurface, withPhysics } from '@gestures/react';
 import { pan, pinch } from '@gestures/recognizers';
 
 export function PhysicsTrack() {

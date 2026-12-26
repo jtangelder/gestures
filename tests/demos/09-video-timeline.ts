@@ -170,6 +170,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       withPhysics(
         pan({
           axis: 'x',
+          maxPointers: 1,
           // Small Slop so scrubbing responds almost immediately on a thin track.
           slopPx: 2,
           onStart: () => {

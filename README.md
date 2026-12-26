@@ -1,6 +1,6 @@
 # `@gestures`
 
-A zero-dependency TypeScript gesture library for touch, trackpads, styluses, mice, Pointer Lock, and keyboard/screen-reader input. The core state machine is pure ES2022 with no DOM dependency, and cross-surface arbitration runs through a document coordinator without calling `stopPropagation()`.
+A zero-dependency TypeScript gesture library for touch, trackpads, styluses, mice, and keyboard/screen-reader input. The core state machine is pure ES2022 with no DOM dependency, and cross-surface arbitration runs through a document coordinator without calling `stopPropagation()`.
 
 ## Guides, Deep Dives & Demos
 
@@ -16,7 +16,7 @@ A zero-dependency TypeScript gesture library for touch, trackpads, styluses, mic
 | [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (no DOM) | `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform`, `quickScale`, and `PalmGuard` / `withPalmGuard` |
 | [`@gestures/physics`](packages/physics) | Pure ES2022 (no DOM) | Analytical iOS exponential decay, hyperbolic rubber-band clamping, focal camera math, `(durationMs, bounce)` `Spring`, plus `createMotion` and `withPhysics` |
 | [`@gestures/dom`](packages/dom) | Browser DOM | `attach()`, `attachSurface()`, `elementProjector`, `viewportProjector`, `coordinatorPlugin()`, `surfacePolicyPlugin()` (`touch-action`), sensors, and opt-in plugins |
-| [`@gestures/react`](packages/react) | React ≥ 18 | `useSurface()`, `<GestureSurface>`, `useMotion()`, and re-exported combinators (`simultaneous`, `exclusive`, `sequence`, `race`) |
+| [`@gestures/react`](packages/react) | React ≥ 18 | `useSurface()`, `<GestureSurface>`, `useMotion()`, and re-exported combinators + `withPhysics` |
 | [`@gestures/devtools`](packages/devtools) | Browser / Node | `DomTraceRecorder` and pure-Node `/trace` JSONL serialization and replay |
 
 ## Quick Start
@@ -55,6 +55,8 @@ handle.update({ gestures: nextGestures });
 // Programmatic WCAG 2.2 semantic control (timeStamp & isTrusted default automatically):
 handle.trigger({ action: 'zoom', scaleFactor: 1.25 });
 ```
+
+Passing a top-level array `gestures: [a, b]` implicitly wraps entries in `race(a, b)` (the first recognizer to commit cancels siblings); wrap them in `simultaneous(...)` when they should run together.
 
 ### Sequencing Gestures (`sequence`)
 

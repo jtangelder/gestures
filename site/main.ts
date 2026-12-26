@@ -9,8 +9,15 @@ import {
   type GestureHandle,
   type SemanticActionInput,
 } from '@gestures/dom';
-import { IOS_DECEL_NORMAL, projectDecay, Spring } from '@gestures/physics';
-import { createMotion, withPhysics, type MotionController, type MotionState } from '@gestures/physics';
+import {
+  createMotion,
+  IOS_DECEL_NORMAL,
+  projectDecay,
+  Spring,
+  withPhysics,
+  type MotionController,
+  type MotionState,
+} from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
 import { createPoliteAnnouncer, renderPointerOverlay } from '../playground/overlay.js';
 import { mountCodeTabs } from './examples.js';
@@ -46,13 +53,15 @@ const MODE_COPY: Record<DemoMode, ModeCopy> = {
     hint: 'Touch, trackpad, mouse, or pen',
     idleHud: 'Drag, flick, pinch, rotate, double-tap, or scroll',
     stageLabel:
-      'Interactive gesture canvas. Drag, swipe, pinch, rotate, double-tap, scroll on a trackpad, or use arrow, plus, minus, and bracket keys.',
+      'Interactive gesture canvas. Drag, swipe, pinch, rotate, hold, double-tap, scroll on a trackpad, or use arrow, plus, minus, and bracket keys.',
     desc: [
       ['code', 'simultaneous(pan, swipe, pinch, rotate)'],
       ' + ',
       ['code', 'exclusive(dblTap, tap)'],
       ' + ',
       ['code', 'quickScale'],
+      ' + ',
+      ['code', 'hold'],
     ],
   },
   sequence: {

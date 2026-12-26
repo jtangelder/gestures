@@ -10,7 +10,7 @@
  * - `exclusive(doubleTap, singleTap)` priority so a double-tap doesn't also fire a single tap.
  * - `elementProjector` + `transform({ origin, getState })` for a `transform-origin: 0 0` camera.
  */
-import { attachSurface, elementProjector, exclusive, simultaneous, standardPlugins, type GestureHandle } from '@gestures/dom';
+import { attachSurface, elementProjector, exclusive, simultaneous, type GestureHandle } from '@gestures/dom';
 import { pan, rotate, tap, transform } from '@gestures/recognizers';
 import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
@@ -199,9 +199,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     };
 
     const nodeHandle = attachSurface(nodeEl, {
-      // Already the attachSurface default; listed to make explicit that the coordinator plugin
-      // registers this child with the per-document Coordinator, enabling 1F -> 2F escalation to the canvas.
-      plugins: standardPlugins(),
       gestures: buildNodeGestures(),
     });
     handles.push(nodeHandle);

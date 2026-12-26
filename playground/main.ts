@@ -7,7 +7,7 @@ import type {
   RecognizerState,
   Sensor,
 } from '@gestures/core';
-import { DomTraceRecorder, serializeTrace } from '@gestures/devtools';
+import { serializeTrace } from '@gestures/devtools';
 import {
   a11ySensor,
   attach,
@@ -50,7 +50,7 @@ import { BASE_CONFIG, configForPreset, PRESETS, readEnvRows, type PlaygroundConf
 interface LogItem {
   readonly seq: number;
   readonly relMs: number;
-  readonly category: 'lifecycle' | 'move' | 'frame' | 'anomaly';
+  readonly category: 'lifecycle' | 'move' | 'frame';
   readonly name: string;
   readonly summary: string;
 }
@@ -137,8 +137,6 @@ function boot(): void {
     { passive: true, signal: pageAc.signal },
   );
   const getSize = () => ({ width: stageWidth, height: stageHeight });
-  const recorder = new DomTraceRecorder();
-  recorder.start(stage);
 
   let config: PlaygroundConfig = configForPreset('all');
   let handle: GestureHandle | null = null;
@@ -259,8 +257,11 @@ function boot(): void {
   };
 
   const syncTraceCount = () => {
-    const count = recorder.entries().length;
-    traceBadge.textContent = `${count} ${count === 1 ? 'trace entry' : 'trace entries'}`;
+    const count = recordedFrames.length;
+    traceBadge.textContent = `${count} ${count === 1 ? 'trace frame' : 'trace frames'}`;
+  };
+  const syncAppliedTouchAction = () => {
+    appliedTouchAction.textContent = stage.style.getPropertyValue('touch-action') || '(unset)';
   };
 
   const renderEnv = () => {
@@ -631,7 +632,7 @@ function boot(): void {
     if (cfg.enablePalmGuard && nodes.length > 0) {
       const first = nodes[0] as GestureNode;
       const second = nodes[1];
-      const combined = second ? simultaneous(first, second, ...nodes.slice(2)) : first;
+      const combined = second ? race(first, second, ...nodes.slice(2)) : first;
       return [withPalmGuard(combined)];
     }
     return nodes;
@@ -687,15 +688,16 @@ function boot(): void {
         }
         if (
           (frame.kind === 'direct' && (frame.phase === 'up' || frame.phase === 'cancel') && activeContacts.length === 0) ||
-          (frame.kind === 'indirect' && frame.phase === 'end')
+          (frame.kind === 'indirect' && frame.phase === 'end') ||
+          frame.kind === 'semantic'
         ) {
           syncTraceCount();
+          syncAppliedTouchAction();
         }
       },
     });
 
-    const applied = stage.style.getPropertyValue('touch-action') || '(unset)';
-    appliedTouchAction.textContent = applied;
+    syncAppliedTouchAction();
     activeEngineMeta.textContent = `sensors: ${sensors.map((s) => s.id).join(', ')}`;
     activePresetTag.textContent = config.preset;
 
@@ -808,7 +810,6 @@ function boot(): void {
       telDelta.textContent = '0, 0 px';
       telVelocity.textContent = '0 px/s';
       telScaleRot.textContent = '1.00× · 0.0°';
-      recorder.clear();
       syncTraceCount();
       renderLogs();
       mountEngine();
@@ -891,7 +892,6 @@ function boot(): void {
       }
       logs.length = 0;
       recordedFrames.length = 0;
-      recorder.clear();
       syncTraceCount();
       renderLogs();
     },
@@ -952,7 +952,6 @@ function boot(): void {
       for (const timer of copyTimers) clearTimeout(timer);
       copyTimers.clear();
       stageCtrl.stopSpring();
-      recorder.stop();
       handle?.dispose();
       unsubMotion();
       pageAc.abort();

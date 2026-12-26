@@ -149,8 +149,8 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
 
   const panActive = cfg.enablePan || (cfg.enableHold && cfg.sequenceHoldToPan);
 
-  // 1. Sensors & Engine Policy
-  const sensorsSection = makeSection('sensors', 'Sensors, Scheduling & Policy', openSections.get('sensors') ?? true, [
+  // 1. Sensors & Policy
+  const sensorsSection = makeSection('sensors', 'Sensors & Policy', openSections.get('sensors') ?? true, [
     makeGroup(
       'Pointer Types',
       makeRow(

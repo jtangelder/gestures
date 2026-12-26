@@ -6,7 +6,7 @@
  *   concurrently with no cross-talk (sibling Surfaces don't compete for ownership).
  * - `payload.modifiers & MOD_SHIFT` for fine-control dragging.
  * - `simultaneous(pan, doubleTap)` for drag + double-tap-to-reset on the same control.
- * - `@gestures/devtools`: a passive `DomTraceRecorder` (**Trace Log**) and `auditSurface()` warnings.
+ * - `@gestures/devtools`: a passive `DomTraceRecorder` (**Trace Log**).
  */
 import { MOD_SHIFT } from '@gestures/core';
 import { DomTraceRecorder } from '@gestures/devtools';
@@ -36,10 +36,6 @@ export function mount(root: HTMLElement): DemoCleanup {
     diag.textContent = `Trace · entries=${traceEntries} · faders=[${faders.map((v) => Math.round(v * 100)).join(', ')}]`;
     setStatus(`Active mixer · entries=${traceEntries}`);
     report({ faders: [...faders], pans: [...pans], traceEntries });
-  };
-
-  const runDiagnostics = () => {
-    sync();
   };
 
   channels.forEach((name, idx) => {
@@ -117,9 +113,9 @@ export function mount(root: HTMLElement): DemoCleanup {
               paintFader();
               sync();
             },
-            onEnd: runDiagnostics,
+            onEnd: sync,
             onCancel: ({ reason }) => {
-              if (reason !== 'disposed') runDiagnostics();
+              if (reason !== 'disposed') sync();
             },
           }),
           tap({
@@ -128,7 +124,7 @@ export function mount(root: HTMLElement): DemoCleanup {
               faders[idx] = 0.5;
               paintFader();
               log(`reset ${name} fader -> 50%`);
-              runDiagnostics();
+              sync();
             },
           }),
         ),
@@ -153,9 +149,9 @@ export function mount(root: HTMLElement): DemoCleanup {
               paintDial();
               sync();
             },
-            onEnd: runDiagnostics,
+            onEnd: sync,
             onCancel: ({ reason }) => {
-              if (reason !== 'disposed') runDiagnostics();
+              if (reason !== 'disposed') sync();
             },
           }),
           tap({
@@ -163,7 +159,7 @@ export function mount(root: HTMLElement): DemoCleanup {
             onRecognize: () => {
               pans[idx] = 0;
               paintDial();
-              runDiagnostics();
+              sync();
             },
           }),
         ),
@@ -171,7 +167,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     );
   });
 
-  runDiagnostics();
+  sync();
 
   return () => {
     recorder.stop();

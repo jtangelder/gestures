@@ -73,7 +73,7 @@ export const DEMOS = [
       { name: 'Swipe in from the left edge', how: 'pull out the navigation drawer; it follows the reading direction' },
       { name: 'Drag the sheet up or down', how: 'it settles at the nearest of three heights, and a flick carries it further' },
       { name: 'Scroll the list inside the sheet', how: 'scrolls the list first; the sheet only moves once the list reaches its top' },
-      { name: 'Esc or the system Back gesture', how: 'closes the drawer or sheet' },
+      { name: 'Esc', how: 'closes the drawer or sheet' },
       { name: 'Toggle RTL button', how: 'flips the layout to right-to-left; the drawer then comes from the right' },
     ],
   },
@@ -102,7 +102,6 @@ export const DEMOS = [
       { name: 'Two-finger twist or right-drag', how: 'roll the camera; a plain right-click still opens the context menu' },
       { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom in and out' },
       { name: 'Double-tap or Reset View button', how: 'return to the starting camera' },
-      { name: 'Pointer Lock Fly button', how: 'capture the mouse for unlimited movement; press Esc to release' },
     ],
   },
   {
@@ -138,7 +137,7 @@ export const DEMOS = [
     id: '10-audio-mixer',
     title: '10 · Multi-Touch Audio Mixer & Dial Console',
     subtitle: 'Many controls, many fingers, no cross-talk.',
-    about: 'A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout.',
+    about: 'A mixing console with six faders and six dials that you can play with several fingers at once, plus a live trace readout.',
     gestures: [
       { name: 'Drag a fader up or down', how: "change that channel's level (shown as a percentage in its column)" },
       { name: 'Use several fingers', how: 'move different faders at the same time without interfering' },
@@ -146,7 +145,6 @@ export const DEMOS = [
       { name: 'Hold Shift while dragging', how: 'fine control for precise adjustments' },
       { name: 'Drag a dial up or down', how: "adjust the channel's pan (shown as “pan N”)" },
       { name: 'Double-tap a fader or dial', how: 'reset it to the default' },
-      { name: 'Force-click a dial (Safari on Mac)', how: 'recentre the pan' },
     ],
   },
 ];
@@ -198,7 +196,9 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
     <div class="demo-wide demo-topbar">
       <a class="demo-brand" href="${esc(siteHome || 'index.html')}">@gestures</a>
       <nav class="demo-nav" aria-label="Primary">
+        ${siteHome ? `<a href="${esc(siteHome)}">Home</a>` : ''}
         <a class="demo-back" href="index.html">All demos</a>
+        ${siteHome ? '<a href="../api/index.html">API</a><a href="../playground.html">Playground</a>' : ''}
         <a href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
       </nav>
     </div>
@@ -250,7 +250,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
     <div class="demo-wide demo-topbar">
       <a class="demo-brand" href="${esc(siteHome || 'index.html')}">@gestures</a>
       <nav class="demo-nav" aria-label="Primary">
-        ${siteHome ? `<a href="${esc(siteHome)}">Home</a>` : ''}
+        ${siteHome ? `<a href="${esc(siteHome)}">Home</a><a href="../api/index.html">API</a><a href="../playground.html">Playground</a>` : ''}
         <a href="${REPO}" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
       </nav>
     </div>
