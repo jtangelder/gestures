@@ -383,7 +383,9 @@ function boot(): void {
           settleIfNotPersisting(p.vx, p.vy);
         },
         onCancel: ({ reason }) => {
-          showDetected('Pan', 'cancelled', 'direct', { reason });
+          if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+            showDetected('Pan', 'cancelled', 'direct', { reason });
+          }
           pushLog('lifecycle', 'Pan:cancel', `reason=${reason}`);
           settleIfNotPersisting();
         },
@@ -493,6 +495,7 @@ function boot(): void {
             settleIfNotPersisting();
           },
           onCancel: ({ reason }) => {
+            pushLog('lifecycle', 'Pinch:cancel', `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
               showDetected('Pinch', 'cancelled', 'direct', { reason });
@@ -522,6 +525,7 @@ function boot(): void {
             settleIfNotPersisting();
           },
           onCancel: ({ reason }) => {
+            pushLog('lifecycle', 'Rotate:cancel', `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
               showDetected('Rotate', 'cancelled', 'direct', { reason });
@@ -552,6 +556,7 @@ function boot(): void {
             settleIfNotPersisting();
           },
           onCancel: ({ reason }) => {
+            pushLog('lifecycle', 'QuickScale:cancel', `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
               showDetected('QuickScale', 'cancelled', 'direct', { reason });
@@ -562,16 +567,20 @@ function boot(): void {
     }
 
     if (cfg.enableEdge) {
+      let edgeOriginTx = 0;
+      let edgeOriginTy = 0;
       nodes.push(
         edge({
           id: 'edge',
           edge: cfg.edgeSide,
           edgeWidthPx: 36,
           onStart: (p: EdgePayload) => {
+            edgeOriginTx = stageCtrl.current.tx;
+            edgeOriginTy = stageCtrl.current.ty;
             pushLog('lifecycle', `Edge:${p.edge}:start`, `x=${round(p.x)} y=${round(p.y)}`);
           },
           onChange: (p: EdgePayload) => {
-            stageCtrl.apply({ tx: p.totalX, ty: p.totalY });
+            stageCtrl.apply({ tx: edgeOriginTx + p.totalX, ty: edgeOriginTy + p.totalY });
             showDetected(`Edge (${p.edge})`, 'changed', 'direct', p, {
               delta: `progress=${Math.round(p.progress * 100)}%`,
             });
@@ -583,6 +592,7 @@ function boot(): void {
             settleIfNotPersisting(p.vx, p.vy);
           },
           onCancel: ({ reason }) => {
+            pushLog('lifecycle', `Edge:${cfg.edgeSide}:cancel`, `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
               showDetected(`Edge (${cfg.edgeSide})`, 'cancelled', 'direct', { reason });
@@ -660,8 +670,12 @@ function boot(): void {
           pushLog('lifecycle', 'Transform:end', `s=${p.scale.toFixed(2)}×`);
           settleIfNotPersisting();
         },
-        onCancel: () => {
+        onCancel: ({ reason }) => {
+          pushLog('lifecycle', 'Transform:cancel', `reason=${reason}`);
           settleIfNotPersisting();
+          if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+            showDetected('Transform (2D Camera)', 'cancelled', 'direct', { reason });
+          }
         },
       });
       if (swipeRec && !swipePlaced) {
@@ -922,11 +936,7 @@ function boot(): void {
             action,
             transform: stageCtrl.current,
           });
-          return;
         }
-        const label = btn.getAttribute('aria-label') ?? (action || 'Transform');
-        const cur = stageCtrl.current;
-        announcePolite(`${label}: (${Math.round(cur.tx)}, ${Math.round(cur.ty)}) px, ${cur.scale.toFixed(2)}x, ${Math.round(cur.rotDeg)} degrees`);
       },
       { signal: pageAc.signal },
     );

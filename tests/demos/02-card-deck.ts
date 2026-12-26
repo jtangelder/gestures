@@ -36,7 +36,18 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let activeMotion: MotionController | null = null;
   let bgAnim: Animation | null = null;
 
+  const prefersReducedMotion = () =>
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+  const nopeBtn = el('button', { id: 'btn-nope' }, 'Nope');
+  const likeBtn = el('button', { id: 'btn-like' }, 'Like');
+  const undoBtn = el('button', { id: 'btn-undo' }, 'Undo');
+
   const syncState = () => {
+    const empty = topIdx >= ITEMS.length;
+    nopeBtn.disabled = empty;
+    likeBtn.disabled = empty;
+    undoBtn.disabled = topIdx <= 0;
     setStatus(`Card ${Math.min(topIdx + 1, ITEMS.length)}/${ITEMS.length} · decisions=${decisions.length}`);
     report({ topIdx, decisions: [...decisions] });
   };
@@ -53,6 +64,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // Each new top card gets a fresh Surface + motion; the previous ones are disposed so no stale
   // recognizer or spring keeps running on a removed element.
   const mountTopCard = () => {
+    const hadStageFocus = stage.contains(document.activeElement);
     activeHandle?.dispose();
     activeMotion?.dispose();
     bgAnim?.cancel();
@@ -64,7 +76,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     const currentLabel = ITEMS[topIdx];
     const nextLabel = ITEMS[topIdx + 1];
     if (!currentLabel) {
-      stage.append(el('div', { id: 'deck-empty' }, 'All cards reviewed!'));
+      const emptyEl = el('div', { id: 'deck-empty', tabindex: -1 }, 'All cards reviewed!');
+      stage.append(emptyEl);
+      if (hadStageFocus) emptyEl.focus();
       syncState();
       return;
     }
@@ -74,7 +88,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       const bgStamp = el('div', { className: 'deck-stamp', 'aria-hidden': 'true' }, 'LIKE');
       const bgCard = el('div', { className: 'deck-card', id: 'deck-bg-card' }, bgStamp, el('strong', {}, nextLabel));
       stage.append(bgCard);
-      if (typeof bgCard.animate === 'function') {
+      if (!prefersReducedMotion() && typeof bgCard.animate === 'function') {
         // Paused reveal animation that is scrubbed by drag progress instead of played on a timer.
         bgAnim = bgCard.animate(
           [
@@ -87,9 +101,10 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       }
     }
 
-    const stamp = el('div', { className: 'deck-stamp' }, 'LIKE');
+    const stamp = el('div', { className: 'deck-stamp', 'aria-hidden': 'true' }, 'LIKE');
     const card = el('div', { className: 'deck-card', id: 'deck-top-card', tabindex: 0, 'aria-label': currentLabel }, stamp, el('strong', {}, currentLabel));
     stage.append(card);
+    if (hadStageFocus) card.focus();
 
     // --- Motion (physics) ---
     let committed = false;
@@ -181,9 +196,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   };
 
   // --- Controls (non-gesture parity) ---
-  const nopeBtn = el('button', { id: 'btn-nope' }, 'Nope');
-  const likeBtn = el('button', { id: 'btn-like' }, 'Like');
-  const undoBtn = el('button', { id: 'btn-undo' }, 'Undo');
   nopeBtn.addEventListener('click', () => commitDecision('nope'));
   likeBtn.addEventListener('click', () => commitDecision('like'));
   undoBtn.addEventListener('click', () => {

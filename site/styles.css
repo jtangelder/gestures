@@ -40,6 +40,7 @@
   --ok-dark: #4ade80;
   --warn-light: #b45309;
   --warn-dark: #fbbf24;
+  --hold-ring: rgba(180, 83, 9, 0.2);
 
   --splash: var(--splash-light);
   --bg: var(--bg-light);
@@ -87,6 +88,7 @@
     --accent: var(--accent-dark);
     --ok: var(--ok-dark);
     --warn: var(--warn-dark);
+    --hold-ring: rgba(251, 191, 36, 0.28);
   }
 }
 
@@ -570,7 +572,7 @@ a {
 
 .stage-card[data-hold='pressing'] {
   border-color: var(--warn);
-  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.2);
+  box-shadow: 0 0 0 3px var(--hold-ring);
 }
 
 .stage-card[data-hold='lifted'] {
@@ -601,9 +603,9 @@ a {
   color: var(--muted);
 }
 
-/* Mode 3: Spring fling track — identical block-size to .stage for zero tab-switch jump */
+/* Mode 3: Spring fling track — identical min-block-size to .stage for zero tab-switch jump while allowing 200% zoom */
 .fling-pane {
-  block-size: var(--stage-h);
+  min-block-size: var(--stage-h);
   background: var(--stage);
   padding: 1rem;
   display: flex;
@@ -812,6 +814,15 @@ a {
 
 .controls-disclosure summary::-webkit-details-marker {
   display: none;
+}
+
+.controls-disclosure summary::after {
+  content: ' ▾';
+  font-size: 0.72em;
+}
+
+.controls-disclosure[open] summary::after {
+  content: ' ▴';
 }
 
 .controls-disclosure summary:hover {

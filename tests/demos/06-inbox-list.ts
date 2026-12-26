@@ -21,12 +21,12 @@ export function mount(root: HTMLElement): DemoCleanup {
   const frame = el('div', { className: 'inbox-frame', id: 'inbox-frame' });
   const spinner = el('div', { className: 'ptr-spinner', id: 'inbox-ptr', 'aria-hidden': 'true' });
   const wrap = el('div', { className: 'inbox-wrap', id: 'inbox-wrap' });
-  const list = el('div', { className: 'inbox-list', id: 'inbox-list' });
+  const list = el('div', { className: 'inbox-list', id: 'inbox-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Messages' });
   wrap.append(list);
   frame.append(spinner, wrap);
   root.append(frame);
 
-  const rowEntries = new Map<number, { readonly handle: GestureHandle; readonly motion: MotionController }>();
+  const rowEntries = new Map<number, { readonly handle: GestureHandle; readonly motion: MotionController; readonly setOpen: (open: boolean) => void }>();
   let openRowIdx: number | null = null;
   let selectMode = false;
   const selected = new Set<number>();
@@ -102,8 +102,9 @@ export function mount(root: HTMLElement): DemoCleanup {
     refreshing = true;
     refreshes++;
     log(`pull-to-refresh #${refreshes}`);
-    list.style.transition = 'transform 0.25s ease-out';
-    spinner.style.transition = 'transform 0.25s ease-out, opacity 0.25s';
+    const reduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    list.style.transition = reduced ? '' : 'transform 0.25s ease-out';
+    spinner.style.transition = reduced ? '' : 'transform 0.25s ease-out, opacity 0.25s';
     setPull(PTR_HOLD);
     spinner.dataset['loading'] = 'true';
     sync();
@@ -253,10 +254,27 @@ export function mount(root: HTMLElement): DemoCleanup {
   function addRow(i: number, title: string, time: string, prepend = false) {
     // --- DOM setup: row ---
     const rowWrap = el('div', { className: 'inbox-row-wrap', id: `row-wrap-${i}` });
-    const deleteBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-delete', id: `row-delete-${i}` }, 'Delete');
-    const archiveBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-archive', id: `row-archive-${i}` }, 'Archive');
+    const deleteBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-delete', id: `row-delete-${i}`, tabindex: -1 }, 'Delete');
+    const archiveBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-archive', id: `row-archive-${i}`, tabindex: -1 }, 'Archive');
     const actions = el('div', { className: 'inbox-actions' }, deleteBtn, archiveBtn);
-    const row = el('div', { className: 'inbox-row', id: `row-${i}`, tabindex: 0 }, el('span', {}, title), el('small', {}, time));
+    const row = el('div', { className: 'inbox-row', id: `row-${i}`, role: 'option', 'aria-selected': 'false', tabindex: 0 }, el('span', {}, title), el('small', {}, time));
+    const setOpen = (open: boolean) => {
+      if (open) rowWrap.dataset['open'] = 'true';
+      else delete rowWrap.dataset['open'];
+      deleteBtn.tabIndex = open ? 0 : -1;
+      archiveBtn.tabIndex = open ? 0 : -1;
+    };
+    const setSelected = (isSelected: boolean) => {
+      if (isSelected) {
+        selected.add(i);
+        row.dataset['selected'] = 'true';
+        row.setAttribute('aria-selected', 'true');
+      } else {
+        selected.delete(i);
+        delete row.dataset['selected'];
+        row.setAttribute('aria-selected', 'false');
+      }
+    };
     rowWrap.append(actions, row);
     if (prepend) list.prepend(rowWrap);
     else list.append(rowWrap);
@@ -267,7 +285,8 @@ export function mount(root: HTMLElement): DemoCleanup {
       if (removed) return;
       removed = true;
       (action === 'archive' ? archived : deleted).add(i);
-      selected.delete(i);
+      setSelected(false);
+      setOpen(false);
       if (openRowIdx === i) openRowIdx = null;
       rowWrap.remove();
       rowEntries.delete(i);
@@ -290,6 +309,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       rubberBand: 45,
       onUpdate: (s) => {
         row.style.transform = `translate3d(${s.x.toFixed(1)}px, 0, 0)`;
+        if (Math.abs(s.x) > 10) setOpen(true);
       },
       // Commit side effects only once the spring has settled on a detent.
       onSettle: (s) => {
@@ -298,11 +318,15 @@ export function mount(root: HTMLElement): DemoCleanup {
         } else if (s.x >= 150) {
           removeRow('delete');
         } else if (Math.abs(s.x) > 10) {
+          setOpen(true);
           openRowIdx = i;
           sync();
-        } else if (openRowIdx === i) {
-          openRowIdx = null;
-          sync();
+        } else {
+          setOpen(false);
+          if (openRowIdx === i) {
+            openRowIdx = null;
+            sync();
+          }
         }
       },
     });
@@ -322,7 +346,9 @@ export function mount(root: HTMLElement): DemoCleanup {
             // Imperative sibling close: only one row may be open at a time.
             onStart: () => {
               if (openRowIdx !== null && openRowIdx !== i) {
-                rowEntries.get(openRowIdx)?.motion.animateTo({ x: 0 });
+                const prevEntry = rowEntries.get(openRowIdx);
+                prevEntry?.setOpen(false);
+                prevEntry?.motion.animateTo({ x: 0 });
                 openRowIdx = null;
               }
             },
@@ -336,8 +362,7 @@ export function mount(root: HTMLElement): DemoCleanup {
             delayMs: 180,
             onStart: () => {
               selectMode = true;
-              selected.add(i);
-              row.dataset['selected'] = 'true';
+              setSelected(true);
               log(`hold -> selectMode on row #${i}`);
               sync();
             },
@@ -346,13 +371,7 @@ export function mount(root: HTMLElement): DemoCleanup {
             // Same tap gesture, two meanings: toggle selection in selectMode, otherwise open.
             onRecognize: () => {
               if (selectMode) {
-                if (selected.has(i)) {
-                  selected.delete(i);
-                  delete row.dataset['selected'];
-                } else {
-                  selected.add(i);
-                  row.dataset['selected'] = 'true';
-                }
+                setSelected(!selected.has(i));
               } else {
                 log(`open row #${i}`);
               }
@@ -362,7 +381,7 @@ export function mount(root: HTMLElement): DemoCleanup {
         ),
       ),
     });
-    rowEntries.set(i, { handle: rowHandle, motion: rowMotion });
+    rowEntries.set(i, { handle: rowHandle, motion: rowMotion, setOpen });
   }
 
   for (let n = 0; n < 30; n++) addRow(nextId++, `Message #${n + 1} — Quarterly gesture review`, '10:42');

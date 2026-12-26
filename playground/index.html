@@ -13,9 +13,7 @@
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand">
-          <h1><a href="./" class="brand-link"><span class="brand-name">@gestures</span></a></h1>
-          <span class="brand-sep" aria-hidden="true">/</span>
-          <span class="brand-page">Playground</span>
+          <h1><a href="./" class="brand-link"><span class="brand-name">@gestures</span></a> <span class="brand-sep" aria-hidden="true">/</span> <span class="brand-page">Playground</span></h1>
         </div>
         <div class="toolbar-controls">
           <label class="sr-only" for="presetSelect">Setup preset</label>
@@ -163,7 +161,7 @@
                 <button id="copyPayloadBtn" type="button" class="btn btn-secondary">Copy JSON</button>
               </div>
             </header>
-            <pre id="payloadInspector" class="code-viewer" tabindex="0"><code id="payloadCode">{
+            <pre id="payloadInspector" class="code-viewer" tabindex="0" aria-label="Last event payload JSON"><code id="payloadCode">{
   "hint": "Interact on the stage (or press Arrow / + / - / [ / ] keys) to inspect canonical event data."
 }</code></pre>
           </article>
@@ -183,7 +181,7 @@
                 <button id="clearLogBtn" type="button" class="btn btn-secondary">Clear</button>
               </div>
             </header>
-            <pre id="eventLog" class="code-viewer log-viewer" tabindex="0"><code id="eventLogCode">Waiting for gestures… Touch, drag, swipe, pinch, rotate, hold, or use trackpad/keyboard above.</code></pre>
+            <pre id="eventLog" class="code-viewer log-viewer" tabindex="0" aria-label="Event log"><code id="eventLogCode">Waiting for gestures… Touch, drag, swipe, pinch, rotate, hold, or use trackpad/keyboard above.</code></pre>
           </article>
         </section>
 

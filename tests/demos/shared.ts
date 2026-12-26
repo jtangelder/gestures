@@ -64,7 +64,14 @@ export function autoMount(mountFn: (stage: HTMLElement, controls: HTMLElement) =
     (window as unknown as { __demoState?: Record<string, unknown> }).__demoState = {};
     stage.replaceChildren();
     controls.replaceChildren();
-    mountFn(stage, controls);
+    const cleanup = mountFn(stage, controls);
+    window.addEventListener(
+      'pagehide',
+      (ev) => {
+        if (!ev.persisted) cleanup();
+      },
+      { once: true },
+    );
   };
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot, { once: true });

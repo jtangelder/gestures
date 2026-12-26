@@ -96,8 +96,14 @@ export function mount(root: HTMLElement): DemoCleanup {
   // --- Gestures: draggable cards (nested inside the board Surface) ---
 
   const makeCard = (id: string, title: string, colIdx: number) => {
-    const handleEl = el('span', { className: 'kanban-handle' }, '⋮⋮ Drag');
-    const input = el('input', { type: 'text', value: title, 'aria-label': `Edit ${title}`, id: `input-${id}` });
+    const colNames = cols.map((c) => c.getAttribute('aria-label') ?? c.dataset['col'] ?? '');
+    const syncInputLabel = (colIndex: number) => {
+      const colLabel = colNames[colIndex] ?? `Column ${colIndex + 1}`;
+      input.setAttribute('aria-label', `Edit ${title} (${colLabel})`);
+    };
+    const handleEl = el('span', { className: 'kanban-handle', role: 'button', tabindex: 0, 'aria-label': `Move ${title} (use Left or Right arrow keys)` }, '⋮⋮ Drag');
+    const input = el('input', { type: 'text', value: title, id: `input-${id}` });
+    syncInputLabel(colIdx);
     const card = el('article', { className: 'kanban-card', id }, handleEl, input);
     cols[colIdx]?.append(card);
 
@@ -113,6 +119,27 @@ export function mount(root: HTMLElement): DemoCleanup {
         card.parentElement?.removeAttribute('data-has-drag');
       }
     };
+    const moveCard = (targetCol: number) => {
+      const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? '0');
+      const clamped = clamp(targetCol, 0, cols.length - 1);
+      if (clamped === currentCol) return;
+      cols[clamped]?.appendChild(card);
+      syncInputLabel(clamped);
+      // The element moved in the DOM: adopt() cancels in-flight state, invalidates cached projector
+      // geometry and rebinds sensors/plugins at the new position.
+      h.adopt();
+      moves++;
+      log(`moved ${id} -> col ${clamped}`);
+      updateState();
+    };
+    handleEl.addEventListener('keydown', (e) => {
+      const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? '0');
+      if (e.key === 'ArrowRight') moveCard(currentCol + 1);
+      else if (e.key === 'ArrowLeft') moveCard(currentCol - 1);
+      else return;
+      e.preventDefault();
+      handleEl.focus();
+    });
     const h = attachSurface(card, {
       // While idle, sequence() keeps native scrolling unlocked; once the drag is live an element-scoped
       // touchmove guard stops the page from scrolling under the card.
@@ -156,18 +183,10 @@ export function mount(root: HTMLElement): DemoCleanup {
             setDragging(false);
             const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? '0');
             const colDelta = Math.round(dx / COLUMN_WIDTH_PX);
-            const targetCol = clamp(currentCol + colDelta, 0, cols.length - 1);
             dx = 0;
             dy = 0;
             card.style.transform = '';
-            if (targetCol !== currentCol) {
-              cols[targetCol]?.appendChild(card);
-              // The element moved in the DOM: adopt() cancels in-flight state, invalidates cached projector
-              // geometry and rebinds sensors/plugins at the new position.
-              h.adopt();
-              moves++;
-              log(`moved ${id} -> col ${targetCol}`);
-            }
+            moveCard(currentCol + colDelta);
             updateState();
           },
           // e.g. preempted by the Coordinator or pointercancel: snap back without moving the card.

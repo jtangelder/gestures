@@ -84,22 +84,23 @@ export function mount(root: HTMLElement): DemoCleanup {
         'aria-valuemax': '50',
         'aria-valuenow': '0',
       },
-      '50',
+      '0',
     );
     const panLabel = el('small', { className: 'dial-pan', id: `dial-pan-${idx}` }, 'pan 0');
-    const col = el('div', { className: 'fader-col' }, el('strong', {}, name), panLabel, dial, track);
+    const levelLabel = el('small', { className: 'fader-level', id: `fader-level-${idx}` }, '50%');
+    const col = el('div', { className: 'fader-col' }, el('strong', {}, name), panLabel, dial, levelLabel, track);
     grid.append(col);
 
     const paintFader = () => {
       const pct = Math.round((faders[idx] ?? 0.5) * 100);
       thumb.style.top = `${((1 - (faders[idx] ?? 0.5)) * 100).toFixed(1)}%`;
       track.setAttribute('aria-valuenow', String(pct));
-      // The knob above the fader shows the fader level (%); the dial's pan value lives in the label.
-      dial.textContent = `${pct}`;
+      levelLabel.textContent = `${pct}%`;
     };
     const paintDial = () => {
       const panVal = Math.round(pans[idx] ?? 0);
       panLabel.textContent = `pan ${panVal}`;
+      dial.textContent = `${panVal}`;
       dial.setAttribute('aria-valuenow', String(panVal));
     };
     paintFader();

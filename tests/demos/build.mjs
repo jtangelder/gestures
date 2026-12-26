@@ -187,10 +187,12 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
 <title>${esc(demo.title)}</title>
 <style>${css}</style>
 </head>
 <body>
+<a class="skip-link" href="#demo-main">Skip to demo</a>
 <div id="demo-root">
   <header class="demo-splash">
     <div class="demo-wide demo-topbar">
@@ -206,7 +208,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
       <a class="demo-source" id="demo-source" href="${SOURCE_BASE}/${demo.id}.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
-  <main class="demo-wide demo-main">
+  <main class="demo-wide demo-main" id="demo-main">
     <section class="demo-intro" id="demo-intro" aria-label="About this demo">
       <p class="demo-about">${esc(demo.about)}</p>
       <h2>Gestures to try</h2>
@@ -222,7 +224,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
     </section>
     <details class="demo-logbox">
       <summary>Event log</summary>
-      <pre class="demo-log" id="demo-log"></pre>
+      <pre class="demo-log" id="demo-log" tabindex="0" aria-label="Event log"></pre>
     </details>
   </main>
 </div>
@@ -237,10 +239,12 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
 <title>Gestures Demos</title>
 <style>${css}</style>
 </head>
 <body>
+<a class="skip-link" href="#demo-main">Skip to demos</a>
 <div id="demo-root">
   <header class="demo-splash">
     <div class="demo-wide demo-topbar">
@@ -256,7 +260,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
       <a class="demo-source" href="${SOURCE_BASE}" target="_blank" rel="noopener noreferrer">All source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
-  <main class="demo-wide demo-main">
+  <main class="demo-wide demo-main" id="demo-main">
     <ul class="demo-index-list">${DEMOS.map(
       (d) =>
         `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html"><strong>${esc(d.title)}</strong><span class="demo-index-blurb">${esc(d.about)}</span></a><a class="demo-index-source" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li>`,

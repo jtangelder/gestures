@@ -24,7 +24,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup ---
 
   const stage = el('div', { className: 'shell-stage', id: 'shell-stage' });
-  const drawer = el('aside', { className: 'shell-drawer', id: 'shell-drawer' }, el('strong', {}, 'Navigation'), el('p', {}, 'Press Escape to dismiss'));
+  const drawer = el('aside', { className: 'shell-drawer', id: 'shell-drawer', 'aria-hidden': 'true' }, el('strong', {}, 'Navigation'), el('p', {}, 'Press Escape to dismiss'));
   const sheet = el('section', { className: 'shell-sheet', id: 'shell-sheet', tabindex: 0, 'aria-label': 'Bottom sheet' });
   const grip = el('div', { className: 'shell-sheet-grip' });
   const list = el('div', { className: 'shell-sheet-list', id: 'shell-sheet-list' });
@@ -67,9 +67,12 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     }
   };
 
+  let drawerToggleBtn: HTMLButtonElement | null = null;
   const updateDrawer = () => {
     const sign = rtl ? -1 : 1;
     drawer.style.transform = `translate3d(${(drawerX * sign).toFixed(1)}px, 0, 0)`;
+    drawer.setAttribute('aria-hidden', String(!drawerOpen));
+    drawerToggleBtn?.setAttribute('aria-pressed', String(drawerOpen));
     syncDismiss();
     report({ drawerOpen, rtl, sheetY: sheetMotion.state.y, sheetPhase: sheetMotion.state.phase });
     setStatus(`drawer=${drawerOpen ? 'open' : 'closed'} · sheetY=${Math.round(sheetMotion.state.y)} · dir=${rtl ? 'rtl' : 'ltr'}`);
@@ -145,7 +148,14 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   // --- Controls ---
   const rtlBtn = el('button', { id: 'btn-rtl', 'aria-pressed': 'false' }, 'Toggle RTL');
+  drawerToggleBtn = el('button', { id: 'btn-drawer', 'aria-pressed': 'false' }, 'Drawer');
   const openSheetBtn = el('button', { id: 'btn-open-sheet' }, 'Half Sheet');
+  drawerToggleBtn.addEventListener('click', () => {
+    drawerOpen = !drawerOpen;
+    drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
+    log(`button -> ${drawerOpen ? 'opened' : 'closed'} drawer`);
+    updateDrawer();
+  });
   rtlBtn.addEventListener('click', () => {
     rtl = !rtl;
     stage.dir = rtl ? 'rtl' : 'ltr';
@@ -155,7 +165,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     updateDrawer();
   });
   openSheetBtn.addEventListener('click', () => sheetMotion.animateTo({ y: 140 }));
-  controls.append(rtlBtn, openSheetBtn);
+  controls.append(drawerToggleBtn, rtlBtn, openSheetBtn);
 
   sheet.style.transform = `translate3d(0, ${sheetMotion.state.y}px, 0)`;
   updateDrawer();

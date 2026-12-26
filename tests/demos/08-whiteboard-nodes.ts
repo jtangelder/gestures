@@ -85,10 +85,34 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   for (const note of notes) {
     // --- DOM setup: note ---
     const body = el('div', { className: 'wb-node-text', contenteditable: 'false', id: `${note.id}-text` }, note.text);
-    const nodeEl = el('div', { className: 'wb-node', id: note.id, 'data-editing': 'false' }, el('strong', {}, note.id), body);
+    const nodeEl = el('div', { className: 'wb-node', id: note.id, tabindex: 0, 'data-editing': 'false' }, el('strong', {}, note.id), body);
     const paintNote = () => {
       nodeEl.style.transform = `translate3d(${note.x.toFixed(1)}px, ${note.y.toFixed(1)}px, 0) rotate(${note.rot.toFixed(1)}deg)`;
     };
+    nodeEl.addEventListener('keydown', (e) => {
+      if (note.editing) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setEditing(false);
+          nodeEl.focus();
+        }
+        return;
+      }
+      if (e.key === 'Enter' && e.target === nodeEl) {
+        e.preventDefault();
+        setEditing(true);
+        return;
+      }
+      const step = e.shiftKey ? 40 : 10;
+      if (e.key === 'ArrowLeft') note.x -= step;
+      else if (e.key === 'ArrowRight') note.x += step;
+      else if (e.key === 'ArrowUp') note.y -= step;
+      else if (e.key === 'ArrowDown') note.y += step;
+      else return;
+      e.preventDefault();
+      paintNote();
+      sync();
+    });
     paintNote();
     world.append(nodeEl);
 

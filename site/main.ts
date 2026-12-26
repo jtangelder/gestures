@@ -597,8 +597,9 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
                   prepareFlingMarker(flingMotion.state.x, e.vx);
                 }
               },
-              onCancel: () => {
-                flingSpringLabel = 'Cancelled';
+              onCancel: ({ reason }) => {
+                if (reason === 'disposed' || reason === 'arbitration-denied' || reason === 'escalated') return;
+                setHud('Drag cancelled', 'cancelled', 'idle');
               },
             }),
             flingMotion,
@@ -693,10 +694,10 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
                 ? `${Math.round(pose.rotDeg)}°`
                 : `(${Math.round(pose.x)}, ${Math.round(pose.y)})`;
           setHud(`${label} ${summary}`, 'changed', 'recognized', false);
+          announcePolite(
+            `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
+          );
         }
-        announcePolite(
-          `${label}: (${Math.round(pose.x)}, ${Math.round(pose.y)}), ${pose.scale.toFixed(2)}x, ${Math.round(pose.rotDeg)} degrees`,
-        );
       },
       btnOpts,
     );

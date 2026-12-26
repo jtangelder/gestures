@@ -418,6 +418,7 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     const pre = document.createElement('pre');
     pre.className = 'code-pre';
     pre.tabIndex = 0;
+    pre.setAttribute('aria-label', `${example.label} code example`);
     const codeEl = document.createElement('code');
     renderHighlightedCode(codeEl, example.code);
     pre.append(codeEl);
