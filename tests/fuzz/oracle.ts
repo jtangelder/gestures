@@ -187,7 +187,12 @@ export class GestureOracle {
           this.violations.push(`${label}: leaked non-tap fields`);
         }
       } else if (baseKind === 'pan') {
-        if (typeof p['deltaX'] !== 'number' || typeof p['deltaY'] !== 'number') {
+        if (
+          typeof p['deltaX'] !== 'number' ||
+          typeof p['deltaY'] !== 'number' ||
+          typeof p['totalX'] !== 'number' ||
+          typeof p['totalY'] !== 'number'
+        ) {
           this.violations.push(`${label}: missing pan deltas`);
         }
         if ('scale' in p || 'rotationRad' in p || 'taps' in p) {
@@ -253,7 +258,7 @@ export class GestureOracle {
           this.violations.push(`${label}: leaked non-transform fields`);
         }
       } else if (baseKind === 'quick-scale') {
-        if (typeof p['scale'] !== 'number' || typeof p['deltaY'] !== 'number') {
+        if (typeof p['scale'] !== 'number' || typeof p['deltaY'] !== 'number' || typeof p['totalY'] !== 'number') {
           this.violations.push(`${label}: missing quick-scale fields`);
         }
         if ('rotationRad' in p || 'taps' in p) {
@@ -371,35 +376,35 @@ export class GestureOracle {
     if (kind === 'pan' || kind === 'edge') {
       const tx = p['totalX'] as number;
       const ty = p['totalY'] as number;
-      if (Math.abs(acc.sumDx - tx) > tol || Math.abs(acc.sumDy - ty) > tol) {
+      if (!(Math.abs(acc.sumDx - tx) <= tol) || !(Math.abs(acc.sumDy - ty) <= tol)) {
         this.violations.push(
-          `INV-8 violation (${label}): sum(delta)=(${acc.sumDx.toFixed(4)}, ${acc.sumDy.toFixed(4)}) != total=(${tx.toFixed(4)}, ${ty.toFixed(4)})`,
+          `INV-8 violation (${label}): sum(delta)=(${acc.sumDx.toFixed(4)}, ${acc.sumDy.toFixed(4)}) != total=(${String(tx)}, ${String(ty)})`,
         );
       }
     } else if (kind === 'pinch') {
       const s = p['scale'] as number;
       const expS = acc.startScale * acc.prodScale;
-      if (Math.abs(expS - s) > tol * Math.max(1, s)) {
+      if (!(Math.abs(expS - s) <= tol * Math.max(1, s))) {
         this.violations.push(
-          `INV-8 violation (${label}): prod(deltaScale)=${expS.toFixed(5)} != scale=${s.toFixed(5)}`,
+          `INV-8 violation (${label}): prod(deltaScale)=${expS.toFixed(5)} != scale=${String(s)}`,
         );
       }
     } else if (kind === 'rotate') {
       const r = p['rotationRad'] as number;
       const expR = acc.startRot + acc.sumDRot;
-      if (Math.abs(expR - r) > tol * Math.max(1, Math.abs(r))) {
+      if (!(Math.abs(expR - r) <= tol * Math.max(1, Math.abs(r)))) {
         this.violations.push(
-          `INV-8 violation (${label}): sum(deltaRotationRad)=${expR.toFixed(5)} != rotationRad=${r.toFixed(5)}`,
+          `INV-8 violation (${label}): sum(deltaRotationRad)=${expR.toFixed(5)} != rotationRad=${String(r)}`,
         );
       }
     } else if (kind === 'quick-scale') {
       const ty = p['totalY'] as number;
       const s = p['scale'] as number;
-      if (Math.abs(acc.sumDy - ty) > tol) {
-        this.violations.push(`INV-8 violation (${label}): sum(deltaY)=${acc.sumDy.toFixed(4)} != totalY=${ty.toFixed(4)}`);
+      if (!(Math.abs(acc.sumDy - ty) <= tol)) {
+        this.violations.push(`INV-8 violation (${label}): sum(deltaY)=${acc.sumDy.toFixed(4)} != totalY=${String(ty)}`);
       }
-      if (Math.abs(acc.prodScale - s) > tol * Math.max(1, s)) {
-        this.violations.push(`INV-8 violation (${label}): prod(deltaScale)=${acc.prodScale.toFixed(5)} != scale=${s.toFixed(5)}`);
+      if (!(Math.abs(acc.prodScale - s) <= tol * Math.max(1, s))) {
+        this.violations.push(`INV-8 violation (${label}): prod(deltaScale)=${acc.prodScale.toFixed(5)} != scale=${String(s)}`);
       }
     } else if (kind === 'transform') {
       const x = p['x'] as number;
@@ -410,16 +415,16 @@ export class GestureOracle {
       const expY = acc.startY + acc.sumDy;
       const expS = acc.startScale * acc.prodScale;
       const expR = acc.startRot + acc.sumDRot;
-      if (Math.abs(expX - x) > tol * Math.max(1, Math.abs(x)) || Math.abs(expY - y) > tol * Math.max(1, Math.abs(y))) {
+      if (!(Math.abs(expX - x) <= tol * Math.max(1, Math.abs(x))) || !(Math.abs(expY - y) <= tol * Math.max(1, Math.abs(y)))) {
         this.violations.push(
-          `INV-8 violation (${label}): x0+sum(delta)=(${expX.toFixed(4)}, ${expY.toFixed(4)}) != (${x.toFixed(4)}, ${y.toFixed(4)})`,
+          `INV-8 violation (${label}): x0+sum(delta)=(${expX.toFixed(4)}, ${expY.toFixed(4)}) != (${String(x)}, ${String(y)})`,
         );
       }
-      if (Math.abs(expS - s) > tol * Math.max(1, s)) {
-        this.violations.push(`INV-8 violation (${label}): s0*prod(deltaScale)=${expS.toFixed(5)} != scale=${s.toFixed(5)}`);
+      if (!(Math.abs(expS - s) <= tol * Math.max(1, s))) {
+        this.violations.push(`INV-8 violation (${label}): s0*prod(deltaScale)=${expS.toFixed(5)} != scale=${String(s)}`);
       }
-      if (Math.abs(expR - r) > tol * Math.max(1, Math.abs(r))) {
-        this.violations.push(`INV-8 violation (${label}): r0+sum(deltaRot)=${expR.toFixed(5)} != rotationRad=${r.toFixed(5)}`);
+      if (!(Math.abs(expR - r) <= tol * Math.max(1, Math.abs(r)))) {
+        this.violations.push(`INV-8 violation (${label}): r0+sum(deltaRot)=${expR.toFixed(5)} != rotationRad=${String(r)}`);
       }
     }
   }

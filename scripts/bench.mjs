@@ -695,7 +695,7 @@ function collectBenchmarks() {
     add(
       bench('devtools: analyzeAnomalies (5000 entries)', () => {
         analyzeAnomalies(bigDomEntries);
-      }, { warmup: 5, iters: 30 }),
+      }, { warmup: 5, iters: 40 }),
     );
   }
 

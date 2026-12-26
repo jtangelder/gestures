@@ -9,7 +9,7 @@
   "scripts": {
     "floor-guard": "node scripts/floor-guard.mjs",
     "typecheck": "tsc -b && tsc --project site/tsconfig.json --noEmit && tsc --project playground/tsconfig.json --noEmit && tsc --project tests/demos/tsconfig.json --noEmit && tsc --project tsconfig.tests.json --noEmit",
-    "lint": "eslint --max-warnings 0 --no-error-on-unmatched-pattern packages tests scripts playground site",
+    "lint": "eslint --max-warnings 0 --no-error-on-unmatched-pattern packages tests scripts playground site eslint.config.js vitest.config.ts vitest.ios.config.ts playwright.config.ts .dependency-cruiser.cjs",
     "depcruise": "depcruise --config .dependency-cruiser.cjs packages",
     "check:compat": "node scripts/check-compat.mjs",
     "check:fast": "pnpm run floor-guard && pnpm run check:compat && pnpm run typecheck && pnpm run lint && pnpm run depcruise",

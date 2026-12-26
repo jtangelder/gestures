@@ -31,6 +31,9 @@
     "tests/e2e/**/*.ts",
     "tests/node/**/*.ts",
     "tests/harness/**/*.ts",
-    "tests/ios/**/*.ts"
+    "tests/ios/**/*.ts",
+    "vitest.config.ts",
+    "vitest.ios.config.ts",
+    "playwright.config.ts"
   ]
 }

@@ -53,7 +53,28 @@ test('playground loads with zero errors, switches presets, shows detected gestur
   await expect(page.locator('#testPopover')).toBeVisible();
   await page.mouse.click(cx, cy);
   await expect(page.locator('#testPopover')).not.toBeVisible();
-  await expect(page.locator('#hudGestureName')).toContainText('Single Tap');
+  const expectedLocalX = cx - (box?.x ?? 0);
+  const expectedLocalY = cy - (box?.y ?? 0);
+  await expect
+    .poll(async () => {
+      const name = (await page.locator('#hudGestureName').textContent()) ?? '';
+      if (!name.includes('Single Tap')) return false;
+      try {
+        const data = JSON.parse((await page.locator('#payloadCode').textContent()) ?? '{}') as {
+          payload?: { x?: number; y?: number };
+        };
+        const px = data.payload?.x;
+        const py = data.payload?.y;
+        return (
+          typeof px === 'number' &&
+          typeof py === 'number' &&
+          Math.hypot(px - expectedLocalX, py - expectedLocalY) < 10
+        );
+      } catch {
+        return false;
+      }
+    })
+    .toBe(true);
 
   // 4. WCAG 2.2 keyboard operation via A11ySensor + single-pointer button controls
   await page.locator('#stage').focus();

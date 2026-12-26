@@ -1550,11 +1550,11 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             expect(seenFrames.filter((p) => p === 'down')).toHaveLength(2);
           } finally {
             handle.dispose();
+            el.remove();
           }
 
           // 9d. Manual touch-action preserved on dispose
           expect(el.style.touchAction).toBe(userTouchAction);
-          el.remove();
         },
       ),
       fuzzOptions(60, { seedOffset: 77 }),
@@ -1723,41 +1723,45 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           const epoch = asContactEpoch(1);
           let nextReentrant = false;
 
-          for (let i = 0; i < 3; i++) {
-            const idx = i;
-            unsubs[idx] = coord.registerSurface(els[idx] as Element, ids[idx] as never, {
-              onDeny: () => {},
-              onPreempt: () => {
-                if (nextReentrant) {
-                  nextReentrant = false;
-                  const victim = (idx + 1) % 3;
-                  disposed[victim] = true;
-                  unsubs[victim]?.();
-                  unsubs[victim] = null;
-                }
-              },
-              onYieldReceive: () => {},
-            });
-          }
-
-          for (const op of ops) {
-            nextReentrant = op.reentrantDispose;
-            const id = ids[op.idx] as never;
-            if (disposed[op.idx]) continue;
-            if (op.op === 'observe') coord.observe(epoch, id);
-            else if (op.op === 'claim1') coord.claim(epoch, id, { minContacts: 1 });
-            else if (op.op === 'claim2') coord.claim(epoch, id, { minContacts: 2 });
-            else if (op.op === 'yield') coord.yieldBoundary(epoch, els[op.idx] as Element, 10, 0);
-            else if (op.op === 'leave') coord.leaveEpoch(epoch, id);
-            else if (op.op === 'dispose') {
-              disposed[op.idx] = true;
-              unsubs[op.idx]?.();
-              unsubs[op.idx] = null;
+          try {
+            for (let i = 0; i < 3; i++) {
+              const idx = i;
+              unsubs[idx] = coord.registerSurface(els[idx] as Element, ids[idx] as never, {
+                onDeny: () => {},
+                onPreempt: () => {
+                  if (nextReentrant) {
+                    nextReentrant = false;
+                    const victim = (idx + 1) % 3;
+                    disposed[victim] = true;
+                    unsubs[victim]?.();
+                    unsubs[victim] = null;
+                  }
+                },
+                onYieldReceive: () => {},
+              });
             }
+
+            for (const op of ops) {
+              nextReentrant = op.reentrantDispose;
+              const id = ids[op.idx] as never;
+              if (disposed[op.idx]) continue;
+              if (op.op === 'observe') coord.observe(epoch, id);
+              else if (op.op === 'claim1') coord.claim(epoch, id, { minContacts: 1 });
+              else if (op.op === 'claim2') coord.claim(epoch, id, { minContacts: 2 });
+              else if (op.op === 'yield') coord.yieldBoundary(epoch, els[op.idx] as Element, 10, 0);
+              else if (op.op === 'leave') coord.leaveEpoch(epoch, id);
+              else if (op.op === 'dispose') {
+                disposed[op.idx] = true;
+                unsubs[op.idx]?.();
+                unsubs[op.idx] = null;
+              }
+            }
+            for (const u of unsubs) u?.();
+            expect(coord.activeEpochCount).toBe(0);
+          } finally {
+            for (const u of unsubs) u?.();
+            root.remove();
           }
-          for (const u of unsubs) u?.();
-          expect(coord.activeEpochCount).toBe(0);
-          root.remove();
         },
       ),
       fuzzOptions(80, { seedOffset: 82 }),
