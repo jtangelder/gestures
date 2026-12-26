@@ -12,7 +12,9 @@ export type OwnershipState =
 export interface SurfaceCallbacks {
   readonly onDeny: (epoch: ContactEpoch) => void;
   readonly onPreempt: (epoch: ContactEpoch) => void;
-  readonly onYieldReceive: (unconsumedDx: number, unconsumedDy: number, timeStamp?: number, isTrusted?: boolean) => void;
+  readonly onYieldReceive:
+    | ((unconsumedDx: number, unconsumedDy: number, timeStamp?: number, isTrusted?: boolean) => boolean)
+    | ((unconsumedDx: number, unconsumedDy: number, timeStamp?: number, isTrusted?: boolean) => void);
 }
 
 interface SurfaceEntry {
@@ -191,16 +193,35 @@ export class DocumentCoordinator {
       if (!ancSet) continue;
 
       for (const anc of ancSet) {
-        const st = rec.states.get(anc.id);
-        if (st !== 'observing' && st !== 'denied' && st !== 'waiting-barrier') continue;
+        const prevAncState = rec.states.get(anc.id);
+        if (prevAncState !== 'observing' && prevAncState !== 'denied' && prevAncState !== 'waiting-barrier') continue;
         if (hasThirdPartyBarrier(rec.barriers, fromEntry.id, anc.id)) continue;
 
+        const prevOwner = rec.owner;
+        const prevMin = rec.ownerMinContacts;
+        const prevFromState = rec.states.get(fromEntry.id);
         rec.states.set(fromEntry.id, 'yielded');
         rec.owner = anc.id;
         // Reset ownerMinContacts to 1 so a yielded ancestor can still be escalated by 2F gestures
         rec.ownerMinContacts = Math.min(rec.ownerMinContacts, 1);
         rec.states.set(anc.id, 'claimed');
-        anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
+        const accepted = anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
+        if (accepted === false) {
+          rec.owner = prevOwner;
+          rec.ownerMinContacts = prevMin;
+          if (prevFromState !== undefined) rec.states.set(fromEntry.id, prevFromState);
+          rec.states.set(anc.id, prevAncState);
+          continue;
+        }
+        // Atomically transfer any secondary epochs owned by fromEntry.id where the accepting ancestor participates
+        this.#epochs.forEach((otherRec, otherEpoch) => {
+          if (otherEpoch === epoch || otherRec.owner !== fromEntry.id) return;
+          if (!otherRec.states.has(anc.id) || hasThirdPartyBarrier(otherRec.barriers, fromEntry.id, anc.id)) return;
+          otherRec.states.set(fromEntry.id, 'yielded');
+          otherRec.owner = anc.id;
+          otherRec.ownerMinContacts = Math.min(otherRec.ownerMinContacts, 1);
+          otherRec.states.set(anc.id, 'claimed');
+        });
         return true;
       }
     }

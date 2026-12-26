@@ -2,32 +2,38 @@ import {
   createElement,
   forwardRef,
   useCallback,
-  useEffect,
   useRef,
   type ComponentPropsWithoutRef,
   type ElementType,
   type ReactElement,
   type ReactNode,
   type Ref,
+  type RefCallback,
 } from 'react';
 import type { GestureHandle } from '@gestures/dom';
-import { useSurfaceCore, type UseSurfaceOptions } from './surface.js';
+import { useIsomorphicLayoutEffect, useSurfaceCore, type UseSurfaceOptions } from './surface.js';
 
 type SurfaceTagMap = HTMLElementTagNameMap & Omit<SVGElementTagNameMap, keyof HTMLElementTagNameMap>;
 export type SurfaceTagName = Extract<keyof SurfaceTagMap, ElementType>;
 
-type SurfaceOnlyProps = Omit<UseSurfaceOptions<Element>, 'target'> & {
+type HandleRefProp<T extends SurfaceTagName> =
+  | RefCallback<GestureHandle<SurfaceTagMap[T]>>
+  | { current: GestureHandle<SurfaceTagMap[T]> | null }
+  | { current: GestureHandle<Element> | null }
+  | null;
+
+type SurfaceOnlyProps<T extends SurfaceTagName = 'div'> = Omit<UseSurfaceOptions<Element>, 'target'> & {
   /** Underlying DOM element tag to render (default: `'div'`). */
-  readonly as?: SurfaceTagName;
+  readonly as?: T;
   /** Optional ref receiving the live `GestureHandle` (or `null` when detached). */
-  readonly handleRef?: Ref<GestureHandle<Element> | null>;
+  readonly handleRef?: HandleRefProp<T>;
   readonly children?: ReactNode;
   readonly [key: `data-${string}`]: unknown;
 };
 
 /** Props for `<GestureSurface>`, combining gesture surface options with standard HTML/SVG element attributes. */
-export type GestureSurfaceProps<T extends SurfaceTagName = 'div'> = SurfaceOnlyProps &
-  Omit<ComponentPropsWithoutRef<T>, keyof SurfaceOnlyProps> & {
+export type GestureSurfaceProps<T extends SurfaceTagName = 'div'> = SurfaceOnlyProps<T> &
+  Omit<ComponentPropsWithoutRef<T>, keyof SurfaceOnlyProps<T>> & {
     readonly as?: T;
   };
 
@@ -71,7 +77,12 @@ function attachSlot<T>(slotRef: { current: RefSlot<T> }, ref: Ref<T>, value: T):
   };
 }
 
-function syncSlot<T>(slotRef: { current: RefSlot<T> }, nextRef: Ref<T> | undefined, nextValue: T | null): void {
+function syncSlot<T>(
+  slotRef: { current: RefSlot<T> },
+  nextRef: Ref<T> | undefined,
+  nextValue: T | null,
+  stabilizeCallback: boolean,
+): void {
   const prev = slotRef.current;
   if (!nextRef) {
     detachSlot(slotRef);
@@ -82,12 +93,11 @@ function syncSlot<T>(slotRef: { current: RefSlot<T> }, nextRef: Ref<T> | undefin
     detachSlot(slotRef);
     if (nextValue !== null) attachSlot(slotRef, nextRef, nextValue);
   } else if (prev.ref !== nextRef) {
-    if (bothFunctions) {
-      slotRef.current = { ...prev, ref: nextRef };
-    } else {
-      detachSlot(slotRef);
-      if (nextValue !== null) attachSlot(slotRef, nextRef, nextValue);
-    }
+    // Keep the previously attached handleRef callback intact so inline arrows don't churn
+    // and unmount always cleans up the exact callback that received the handle.
+    if (stabilizeCallback && bothFunctions) return;
+    detachSlot(slotRef);
+    if (nextValue !== null) attachSlot(slotRef, nextRef, nextValue);
   }
 }
 
@@ -130,26 +140,28 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagNam
       () => detachSlot(syncedHandleRef),
     );
 
+    const normalizedHandleRef = externalHandleRef as Ref<GestureHandle> | undefined;
+
     // Sync external handleRef (supporting React 19 cleanup callbacks) when the live handle or ref changes
-    useEffect(() => {
-      syncSlot(syncedHandleRef, externalHandleRef, handleRef.current);
+    useIsomorphicLayoutEffect(() => {
+      syncSlot(syncedHandleRef, normalizedHandleRef, handleRef.current, true);
     });
 
     // Clear external handleRef on unmount
-    useEffect(() => () => detachSlot(syncedHandleRef), []);
+    useIsomorphicLayoutEffect(() => () => detachSlot(syncedHandleRef), []);
 
     const mountedNodeRef = useRef<Element | null>(null);
     const syncedForwardedRef = useRef<RefSlot<Element>>(emptySlot());
-    const externalHandleRefRef = useRef(externalHandleRef);
-    externalHandleRefRef.current = externalHandleRef;
+    const externalHandleRefRef = useRef(normalizedHandleRef);
+    externalHandleRefRef.current = normalizedHandleRef;
     const forwardedRefRef = useRef(forwardedRef);
     forwardedRefRef.current = forwardedRef;
 
     // Sync swapped or conditionally attached forwardedRef without re-triggering surfaceRef
-    useEffect(() => {
+    useIsomorphicLayoutEffect(() => {
       const node = mountedNodeRef.current;
       if (!node) return;
-      syncSlot(syncedForwardedRef, forwardedRef ?? undefined, node);
+      syncSlot(syncedForwardedRef, forwardedRef ?? undefined, node, false);
     });
 
     const mergedRef = useCallback(
@@ -162,9 +174,8 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagNam
           return;
         }
         surfaceRef(node);
-        syncSlot(syncedHandleRef, externalHandleRefRef.current, handleRef.current);
-        const curForwarded = forwardedRefRef.current;
-        if (curForwarded) attachSlot(syncedForwardedRef, curForwarded, node);
+        syncSlot(syncedHandleRef, externalHandleRefRef.current, handleRef.current, true);
+        syncSlot(syncedForwardedRef, forwardedRefRef.current ?? undefined, node, false);
       },
       [surfaceRef, handleRef],
     );

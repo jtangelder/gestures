@@ -20,7 +20,8 @@ export function reducedMotionPlugin(): AttachPlugin {
     const unsub = observeReducedMotion(ctx.target.ownerDocument.defaultView, (reducedMotion) => {
       ctx.session.updateMetrics({ reducedMotion });
     });
-    ctx.signal.addEventListener('abort', unsub, { once: true });
+    if (ctx.signal.aborted) unsub();
+    else ctx.signal.addEventListener('abort', unsub, { once: true });
   });
 }
 

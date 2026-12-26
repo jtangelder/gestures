@@ -207,7 +207,14 @@ export function viewportMetricsPlugin(): AttachPlugin {
       }
     };
 
+    const readIsVertical = (): boolean => {
+      const wm = win?.getComputedStyle?.(ctx.target)?.writingMode;
+      return Boolean(wm && (wm.startsWith('vertical') || wm.startsWith('sideways')));
+    };
+    let isVertical = readIsVertical();
+
     const refreshDirectionMetric = () => {
+      isVertical = readIsVertical();
       ctx.session.updateMetrics({ direction: readTextDirection(ctx.target) });
     };
 
@@ -274,11 +281,17 @@ export function viewportMetricsPlugin(): AttachPlugin {
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
+      const wasActiveDirect = activeDirect;
       if (frame.kind === 'direct' && frame.phase !== 'hover') {
         activeDirect = frame.active.length > 0;
       }
       const committed = nextDispatch(frame);
-      if (pendingSync && !isStrokeBusy()) schedulePostStrokeSync();
+      if (wasActiveDirect && !activeDirect && !isStrokeBusy()) {
+        pendingSync = true;
+        schedulePostStrokeSync();
+      } else if (pendingSync && !isStrokeBusy()) {
+        schedulePostStrokeSync();
+      }
       return committed;
     };
     const nextUpdate = ctx.update;
@@ -298,8 +311,9 @@ export function viewportMetricsPlugin(): AttachPlugin {
         const rawBorder = entry.borderBoxSize as ResizeObserverSize | readonly ResizeObserverSize[] | undefined;
         const border = Array.isArray(rawBorder) ? rawBorder[0] : rawBorder;
         const rect = entry.contentRect;
-        const width = border ? border.inlineSize : rect?.width;
-        const height = border ? border.blockSize : rect?.height;
+        if (!isStrokeBusy()) isVertical = readIsVertical();
+        const width = border ? (isVertical ? border.blockSize : border.inlineSize) : rect?.width;
+        const height = border ? (isVertical ? border.inlineSize : border.blockSize) : rect?.height;
         if (height !== undefined && height > 0) elState.cachedPageHeight = height;
         if (!isStrokeBusy()) {
           cancelDeferredSync();
@@ -347,6 +361,12 @@ export function viewportMetricsPlugin(): AttachPlugin {
       },
       ctx.signal,
     );
+
+    const onMotionEnd = () => {
+      syncWhenIdle(true);
+    };
+    ctx.target.addEventListener('transitionend', onMotionEnd, { passive: true, signal: ctx.signal });
+    ctx.target.addEventListener('animationend', onMotionEnd, { passive: true, signal: ctx.signal });
 
     // Re-sync cached projector & origin ONLY on cold stroke start when an earlier scroll/resize marked metrics dirty
     // (`pendingSync === true`) before the deferred rAF flush ran; clean pointerdowns incur zero style/layout reads.

@@ -141,6 +141,8 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
+      // Capture before nextEmit so re-entrant handle.trigger() inside onEmit or nonDirect cleanup on 'ended' never clobbers it
+      const isDirect = direct.isDirectEmit(snapshot);
       const prevDenied = Boolean(elState.emitDenied);
       elState.emitDenied = false;
       let denied = false;
@@ -155,7 +157,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       if (
         !denied &&
         inNonTouchStroke &&
-        direct.lastEmitWasDirect &&
+        isDirect &&
         (snapshot.state === 'began' ||
           snapshot.state === 'changed' ||
           (snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')))

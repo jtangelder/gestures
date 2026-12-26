@@ -21,6 +21,8 @@ export function computeTouchAction(
   return req.suppressDoubleTapZoom ? 'manipulation' : '';
 }
 
+const sortTokens = (value: string): string => value.trim().split(/\s+/).sort().join(' ');
+
 /**
  * Shared per-element ref-counted inline `touch-action` registry (including `!important` restoration)
  * so base `attach()` and `attachSurface()`/`surfacePolicyPlugin()` never clobber or leak each other's styles.
@@ -56,7 +58,9 @@ export function syncElementTouchAction(
   const saved = autoTouch[1];
   if (!saved) return false;
   const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
-  const changed = style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio;
+  const curValue = style.getPropertyValue(prop);
+  const sameValue = curValue === nextValue || (nextValue.includes(' ') && sortTokens(curValue) === sortTokens(nextValue));
+  const changed = !sameValue || style.getPropertyPriority(prop) !== nextPrio;
   if (changed) {
     if (nextValue) style.setProperty(prop, nextValue, nextPrio);
     else style.removeProperty(prop);

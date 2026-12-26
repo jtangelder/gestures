@@ -1420,4 +1420,66 @@ describe('AttachPlugins and hoverSensor', () => {
     ac.abort();
     el.remove();
   });
+
+  it('reducedMotionPlugin unsubscribes immediately when ctx.signal aborts synchronously during setup', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const removeSpy = vi.fn();
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: removeSpy,
+    });
+    const ac = new AbortController();
+    ac.abort();
+    // Call plugin directly with an already-aborted signal to verify immediate unsub()
+    const plugin = reducedMotionPlugin();
+    plugin({
+      target: el,
+      session: { updateMetrics: vi.fn() } as never,
+      signal: ac.signal,
+      touchActionMode: 'auto',
+      claimTouchActionOwnership: () => {},
+      dispatch: () => false,
+      emit: () => {},
+      update: () => {},
+    });
+    expect(removeSpy).toHaveBeenCalledTimes(1);
+    window.matchMedia = origMatchMedia;
+    el.remove();
+  });
+
+  it('re-entrant handle.trigger() inside onEmit during a mouse drag preserves post-drag click suppression', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let triggered = false;
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [surfacePolicyPlugin()],
+      gestures: [
+        pan({
+          slopPx: 0,
+          onStart: () => {
+            if (!triggered) {
+              triggered = true;
+              handle.trigger({ kind: 'semantic', action: 'nudge', deltaX: 5, deltaY: 0, timeStamp: 12, isTrusted: false });
+            }
+          },
+        }),
+      ],
+    });
+
+    el.dispatchEvent(pe('pointerdown', 0, 0, 10, { pointerType: 'mouse', button: 0, buttons: 1 }));
+    document.dispatchEvent(pe('pointermove', 20, 0, 16, { pointerType: 'mouse', button: 0, buttons: 1 }));
+    document.dispatchEvent(pe('pointerup', 20, 0, 24, { pointerType: 'mouse', button: 0, buttons: 0 }));
+
+    const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+    el.dispatchEvent(clickEv);
+    expect(triggered).toBe(true);
+    expect(clickEv.defaultPrevented).toBe(true);
+
+    handle.dispose();
+    el.remove();
+  });
 });

@@ -59,6 +59,8 @@ export interface ElementSensorState {
     holders: Map<object, { readonly policy: SurfacePolicyRequirements; readonly mode: 'auto' | 'pan-x' | 'pan-y' }>,
     saved: readonly [value: string, priority: string] | null,
   ];
+  /** Ref-counted active pointer captures per pointerId across sibling handles on this element. */
+  capturedCounts?: Map<number, number>;
   /** Cached element height updated by viewportMetricsPlugin's shared ResizeObserver for trackpad DOM_DELTA_PAGE scaling. */
   cachedPageHeight?: number;
 }

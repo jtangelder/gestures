@@ -1,5 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { createMotion, type MotionController, type MotionOptions } from '@gestures/physics';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function buildOptionsPatch(prev: MotionOptions, next: MotionOptions): Omit<MotionOptions, 'initial'> | null {
   const prevRec = prev as Record<string, unknown>;
@@ -23,20 +25,22 @@ function buildOptionsPatch(prev: MotionOptions, next: MotionOptions): Omit<Motio
 
 /**
  * React hook creating and maintaining a stable `MotionController` across re-renders.
- * Syncs option updates (and clears removed keys, excluding `initial`) inside commit effects
+ * Syncs option updates (and clears removed keys, excluding `initial`) inside layout commit effects
  * without attaching `signal` during render, and detaches `signal`/`onUpdate`/`onSettle` on unmount
  * so the controller stays recoverable across `<StrictMode>` and React 19 `<Activity>` hide/reveal.
  */
 export function useMotion(options: MotionOptions = {}): MotionController {
   const motionRef = useRef<MotionController | null>(null);
-  const { signal: _initialSignal, ...initialOpts } = options;
-  motionRef.current ??= createMotion(initialOpts);
+  const prevOptionsRef = useRef<MotionOptions>(options);
+  if (!motionRef.current) {
+    const { signal: _initialSignal, ...initialOpts } = options;
+    motionRef.current = createMotion(initialOpts);
+    prevOptionsRef.current = initialOpts;
+  }
   const motion = motionRef.current;
 
-  const prevOptionsRef = useRef<MotionOptions>(initialOpts);
-
   // Declared before cleanup effect so StrictMode / Activity reveal re-syncs detached signal & callbacks
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (prevOptionsRef.current !== options) {
       const patch = buildOptionsPatch(prevOptionsRef.current, options);
       prevOptionsRef.current = options;
@@ -44,7 +48,7 @@ export function useMotion(options: MotionOptions = {}): MotionController {
     }
   });
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     return () => {
       motion.stop();
       motion.updateOptions({ signal: undefined, onUpdate: undefined, onSettle: undefined } as unknown as Omit<

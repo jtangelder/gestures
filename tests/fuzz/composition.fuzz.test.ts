@@ -1369,7 +1369,9 @@ describe('Gesture Composition Algebra Fuzzing', () => {
           const unsub = coord.registerSurface(els[s] as Element, surfaceIds[s] as SurfaceId, {
             onDeny: () => {},
             onPreempt: (ep) => preemptedLog.push({ surf: s, epoch: ep as number }),
-            onYieldReceive: (dx, dy) => yieldedLog.push({ surf: s, dx, dy }),
+            onYieldReceive: (dx, dy) => {
+              yieldedLog.push({ surf: s, dx, dy });
+            },
           });
           unsubs.push(unsub);
         }

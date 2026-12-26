@@ -156,12 +156,19 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         startMaskByKey.delete(key);
         const removed = contactsByKey.delete(key);
         if (hadCapture && contact) {
-          try {
-            if (!target.hasPointerCapture || target.hasPointerCapture(contact.pointerId)) {
-              target.releasePointerCapture?.(contact.pointerId);
+          const counts = elState.capturedCounts;
+          const remaining = (counts?.get(contact.pointerId) ?? 1) - 1;
+          if (remaining > 0) {
+            counts?.set(contact.pointerId, remaining);
+          } else {
+            counts?.delete(contact.pointerId);
+            try {
+              if (!target.hasPointerCapture || target.hasPointerCapture(contact.pointerId)) {
+                target.releasePointerCapture?.(contact.pointerId);
+              }
+            } catch {
+              // Non-fatal if target was detached or capture already released by the UA
             }
-          } catch {
-            // Non-fatal if target was detached or capture already released by the UA
           }
         }
         return removed;
@@ -270,6 +277,8 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             try {
               target.setPointerCapture(contact.pointerId);
               capturedKeys.add(key);
+              const counts = (elState.capturedCounts ??= new Map());
+              counts.set(contact.pointerId, (counts.get(contact.pointerId) ?? 0) + 1);
             } catch {
               // Non-fatal if pointer locked, already lifted, or browser declined capture
             }
@@ -380,8 +389,8 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const deviceKind = deviceKindOf(event);
         if ((allowedKinds && !allowedKinds.includes(deviceKind)) || dispatcher.isBlocked(event, target)) return;
 
-        // Cold-boundary projector sync before normalizing contact #1 (zero pointermove reflows)
-        elState.projector?.sync?.();
+        // Cold-boundary projector sync before normalizing contact #1 (zero pointermove / Finger-2 reflows)
+        if (contactsByKey.size === 0) elState.projector?.sync?.();
 
         // Pre-validate trust replacement, 32-contact cap, and null projection before mutating shared elState/DOC_TOUCH_TIMES
         const canReplace = (contact: DirectContact) => event.isTrusted || !contact.isTrusted;

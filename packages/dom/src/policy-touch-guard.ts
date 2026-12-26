@@ -1,4 +1,4 @@
-import { eventOrigin, isEditableElement } from './sensor-state.js';
+import { eventOrigin, flatContains, isEditableElement } from './sensor-state.js';
 
 export interface TouchPointSnap {
   readonly x: number;
@@ -15,6 +15,20 @@ export interface TouchGuardState {
   touchNeedTap2Lock: boolean;
   tap1Down: TouchPointSnap | null;
   lastTapEnd: TouchPointSnap | null;
+}
+
+function getLocalTouchInfo(el: Element, touches: TouchList): { count: number; first: Touch | undefined } {
+  let count = 0;
+  let first: Touch | undefined;
+  for (let i = 0; i < touches.length; i++) {
+    const pt = touches[i];
+    if (!pt) continue;
+    const t = pt.target as Node | null | undefined;
+    if (t && !flatContains(el, t)) continue;
+    if (count === 0) first = pt;
+    count++;
+  }
+  return { count, first };
 }
 
 /**
@@ -47,21 +61,19 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
     'touchstart',
     (raw) => {
       const ev = raw as TouchEvent;
-      if (ev.touches.length === 1 || strokeEditable === null) {
+      const { count, first: pt } = getLocalTouchInfo(el, ev.touches);
+      if (count === 1 || strokeEditable === null) {
         strokeEditable = isEditableElement(eventOrigin(ev));
       }
       if (strokeEditable) return;
-      const touches = ev.touches;
-      if (touches.length >= 2 && stack.touchNeedMultiLock) {
+      if (count >= 2 && stack.touchNeedMultiLock) {
         stack.touchLock = true;
         stack.tap1Down = null;
         stack.lastTapEnd = null;
         if (ev.cancelable) ev.preventDefault();
         return;
       }
-      if (touches.length === 1) {
-        const pt = touches[0];
-        if (!pt) return;
+      if (count === 1 && pt) {
         const prev = stack.lastTapEnd;
         const dtTap2 = prev ? ev.timeStamp - prev.t : -1;
         if (
@@ -90,14 +102,13 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
     (raw) => {
       const ev = raw as TouchEvent;
       if (strokeEditable === null ? isEditableElement(eventOrigin(ev)) : strokeEditable) return;
-      const touches = ev.touches;
-      if (stack.tap1Down && touches.length === 1) {
-        const pt = touches[0];
-        if (pt && Math.hypot(pt.clientX - stack.tap1Down.x, pt.clientY - stack.tap1Down.y) > 12) {
+      const { count, first: pt } = getLocalTouchInfo(el, ev.touches);
+      if (stack.tap1Down && count === 1 && pt) {
+        if (Math.hypot(pt.clientX - stack.tap1Down.x, pt.clientY - stack.tap1Down.y) > 12) {
           stack.tap1Down = null;
         }
       }
-      if (touches.length >= 2 && stack.touchNeedMultiLock) {
+      if (count >= 2 && stack.touchNeedMultiLock) {
         stack.touchLock = true;
       }
       if ((stack.touchLock || stack.anyActive) && ev.cancelable) {
@@ -111,7 +122,7 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
     'touchend',
     (raw) => {
       const ev = raw as TouchEvent;
-      if (ev.touches.length === 0) {
+      if (getLocalTouchInfo(el, ev.touches).count === 0) {
         const dtTap1 = stack.tap1Down ? ev.timeStamp - stack.tap1Down.t : -1;
         if (stack.tap1Down && !stack.anyActive && !stack.touchLock && dtTap1 >= 0 && dtTap1 <= 300) {
           stack.lastTapEnd = { x: stack.tap1Down.x, y: stack.tap1Down.y, t: ev.timeStamp };
@@ -131,7 +142,7 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
     'touchcancel',
     (raw) => {
       const ev = raw as TouchEvent;
-      if (ev.touches.length === 0) {
+      if (getLocalTouchInfo(el, ev.touches).count === 0) {
         stack.tap1Down = null;
         stack.lastTapEnd = null;
         stack.touchLock = false;

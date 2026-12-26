@@ -782,7 +782,13 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     const idChild = 302 as SurfaceId;
     const idPeer = 303 as SurfaceId;
     let parentYields = 0;
-    const uP = coord.registerSurface(parent, idParent, { onDeny() {}, onPreempt() {}, onYieldReceive: () => parentYields++ });
+    const uP = coord.registerSurface(parent, idParent, {
+      onDeny() {},
+      onPreempt() {},
+      onYieldReceive: () => {
+        parentYields++;
+      },
+    });
     const uC = coord.registerSurface(child, idChild, { onDeny() {}, onPreempt() {}, onYieldReceive() {} });
     const uB = coord.registerSurface(peer, idPeer, { onDeny() {}, onPreempt() {}, onYieldReceive() {} });
 

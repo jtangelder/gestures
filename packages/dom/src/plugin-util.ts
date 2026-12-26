@@ -12,8 +12,6 @@ export interface DirectActivityTracker {
   runNonDirect<T>(work: () => T): T;
   /** Returns true when `snapshot` is a direct-contact gesture emission (never hover, wheel, indirect, or semantic). */
   isDirectEmit(snapshot: GestureSnapshot): boolean;
-  /** True if the most recent accepted emission was a direct-contact gesture emission. */
-  readonly lastEmitWasDirect: boolean;
   /** True when at least one accepted direct-contact recognizer is currently active. */
   hasActiveDirect(): boolean;
   /** Max `policy.minContacts` across currently active direct-contact recognizers (at least 1). */
@@ -32,7 +30,6 @@ export function trackDirectActivity(ctx: AttachPluginContext): DirectActivityTra
   if (existing) return existing;
 
   let nonDirectDispatch = false;
-  let lastEmitWasDirect = false;
   const activeDirect = new Set<string>();
   const nonDirect = new Set<string>();
 
@@ -60,7 +57,6 @@ export function trackDirectActivity(ctx: AttachPluginContext): DirectActivityTra
   ctx.emit = (snapshot) => {
     const recId = snapshot.recognizerId as string;
     const direct = isDirectEmit(snapshot);
-    lastEmitWasDirect = direct;
     if (direct) {
       nonDirect.delete(recId);
       if (snapshot.state === 'began' || snapshot.state === 'changed') activeDirect.add(recId);
@@ -95,9 +91,6 @@ export function trackDirectActivity(ctx: AttachPluginContext): DirectActivityTra
       }
     },
     isDirectEmit,
-    get lastEmitWasDirect() {
-      return lastEmitWasDirect;
-    },
     hasActiveDirect() {
       if (!ctx.session.isActive) {
         activeDirect.clear();

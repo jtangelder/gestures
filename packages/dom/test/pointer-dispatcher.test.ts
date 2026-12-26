@@ -247,4 +247,62 @@ describe('DocumentDispatcher & BrowserPointerSensor', () => {
     outer.remove();
     sibling.remove();
   });
+
+  it('ref-counts pointer capture across sibling handles on one element and skips projector.sync on Finger-2 pointerdown', async () => {
+    const { getElementState } = await import('../src/sensor-state.js');
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let syncs = 0;
+    const elState = getElementState(el);
+    elState.projector = {
+      id: 'proj',
+      projectPoint: (x, y) => ({ x, y }),
+      projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
+      invalidate: () => {},
+      sync: () => {
+        syncs++;
+      },
+    };
+    const captured = new Set<number>();
+    const setCap = vi.fn((id: number) => captured.add(id));
+    const relCap = vi.fn((id: number) => captured.delete(id));
+    const hasCap = vi.fn((id: number) => captured.has(id));
+    el.setPointerCapture = setCap;
+    el.releasePointerCapture = relCap;
+    el.hasPointerCapture = hasCap;
+
+    const acA = new AbortController();
+    const acB = new AbortController();
+    let epoch: number | undefined;
+    pointerSensor().connect(el, (f) => {
+      if (f.kind === 'direct' && f.phase === 'down' && epoch === undefined) epoch = f.changed[0]?.epoch;
+    }, acA.signal);
+    pointerSensor().connect(el, () => {}, acB.signal);
+
+    const trustedDown = (pointerId: number, isPrimary: boolean, clientX: number) => {
+      const ev = makePointerEvent('pointerdown', { pointerId, pointerType: 'touch', isPrimary, clientX, clientY: 10, buttons: 1 });
+      Object.defineProperty(ev, 'isTrusted', { value: true });
+      return ev;
+    };
+    // Finger-1 syncs projector; Finger-2 does NOT call projector.sync()
+    el.dispatchEvent(trustedDown(1, true, 10));
+    expect(syncs).toBe(2); // once per handle while each handle has contactsByKey.size === 0
+    syncs = 0;
+    el.dispatchEvent(trustedDown(2, false, 40));
+    expect(syncs).toBe(0);
+
+    // Both handles capture pointerId 1; disposing Handle A must NOT release capture while Handle B holds it
+    elState.captureCallbacks?.forEach((cb) => cb(epoch as never));
+    expect(setCap).toHaveBeenCalledTimes(2);
+    expect(captured.has(1)).toBe(true);
+
+    acA.abort();
+    expect(relCap).not.toHaveBeenCalled();
+    expect(captured.has(1)).toBe(true);
+
+    acB.abort();
+    expect(relCap).toHaveBeenCalledWith(1);
+    expect(captured.has(1)).toBe(false);
+    el.remove();
+  });
 });

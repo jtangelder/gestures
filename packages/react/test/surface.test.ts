@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement, createRef, StrictMode, useLayoutEffect, useRef, useState } from 'react';
+import { createElement, createRef, StrictMode, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   elementProjector as domElementProjector,
@@ -186,6 +186,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     function Host({ tick }: { readonly tick: number }) {
       renderCount++;
       const [handle, setHandle] = useState<GestureHandle | null>(null);
+      const stableRef = useCallback(() => onRefCleanup, []);
       return createElement(
         GestureSurface,
         {
@@ -193,7 +194,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
           'data-tick': String(tick),
           'data-has-handle': String(handle !== null),
           gestures: [tap()],
-          ref: () => onRefCleanup,
+          ref: stableRef,
           handleRef: (next) => {
             handleHistory.push(next);
             setHandle(next);
@@ -707,5 +708,101 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(elementProjector).toBe(domElementProjector);
     expect(viewportProjector).toBe(domViewportProjector);
     expect(withPhysics).toBe(physWithPhysics);
+  });
+
+  it('swaps callback forwardedRef with React 19 cleanup while keeping inline handleRef stabilized', () => {
+    const events: string[] = [];
+    const handleEvents: string[] = [];
+    const refA = (node: HTMLDivElement | null) => {
+      events.push(node ? 'A:mount' : 'A:null');
+      return () => {
+        events.push('A:cleanup');
+      };
+    };
+    const refB = (node: HTMLDivElement | null) => {
+      events.push(node ? 'B:mount' : 'B:null');
+      return () => {
+        events.push('B:cleanup');
+      };
+    };
+    const firstHandleCleanup = () => handleEvents.push('H1:cleanup');
+
+    function Host({ useB, tick }: { readonly useB: boolean; readonly tick: number }) {
+      return createElement(GestureSurface, {
+        'data-tick': String(tick),
+        ref: useB ? refB : refA,
+        handleRef:
+          tick === 1
+            ? (h) => {
+                handleEvents.push(h ? 'H1:mount' : 'H1:null');
+                return firstHandleCleanup;
+              }
+            : (h) => {
+                handleEvents.push(h ? 'H2:mount' : 'H2:null');
+              },
+        gestures: tap(),
+      });
+    }
+
+    const tree = mountReact(createElement(Host, { useB: false, tick: 1 }));
+    expect(events).toEqual(['A:mount']);
+    expect(handleEvents).toEqual(['H1:mount']);
+
+    tree.rerender(createElement(Host, { useB: true, tick: 2 }));
+    expect(events).toEqual(['A:mount', 'A:cleanup', 'B:mount']);
+    expect(handleEvents).toEqual(['H1:mount']);
+
+    tree.unmount();
+    expect(events).toEqual(['A:mount', 'A:cleanup', 'B:mount', 'B:cleanup']);
+    // Unmount cleans up the exact originally attached handleRef callback (H1), never the unattached H2
+    expect(handleEvents).toEqual(['H1:mount', 'H1:cleanup']);
+  });
+
+  it('supports typed handleRef on <GestureSurface as="canvas"> and StrictMode useLayoutEffect sync with useMotion', () => {
+    let canvasHandle: GestureHandle<HTMLCanvasElement> | null = null;
+    const motionRef: { current: MotionController | null } = { current: null };
+    const ac = new AbortController();
+
+    function CanvasHost() {
+      const m = useMotion({ initial: { x: 5 }, signal: ac.signal });
+      motionRef.current = m;
+      const hRef = useRef<GestureHandle<HTMLCanvasElement> | null>(null);
+      useLayoutEffect(() => {
+        canvasHandle = hRef.current;
+      }, []);
+      return createElement(GestureSurface<'canvas'>, {
+        as: 'canvas',
+        handleRef: hRef,
+        gestures: withPhysics(pan(), m),
+      });
+    }
+
+    const tree = mountReact(createElement(StrictMode, null, createElement(CanvasHost)));
+    expect(canvasHandle).not.toBeNull();
+    expect((canvasHandle as unknown as GestureHandle<HTMLCanvasElement>).element.tagName).toBe('CANVAS');
+    expect(motionRef.current?.state.x).toBe(5);
+    tree.unmount();
+    ac.abort();
+  });
+
+  it('detaches cleanly in useSurface when AbortSignal aborts synchronously during attach', () => {
+    const ac = new AbortController();
+    const hRefHolder: { current: React.RefObject<GestureHandle<HTMLDivElement> | null> | null } = { current: null };
+    function AbortingSurface() {
+      const { ref, handleRef } = useSurface<HTMLDivElement>({
+        gestures: tap(),
+        signal: ac.signal,
+        plugins: [
+          () => {
+            ac.abort();
+          },
+        ],
+      });
+      hRefHolder.current = handleRef;
+      return createElement('div', { ref });
+    }
+    const tree = mountReact(createElement(AbortingSurface));
+    expect(hRefHolder.current?.current).toBeNull();
+    tree.unmount();
   });
 });

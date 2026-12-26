@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, type RefCallback, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefCallback, type RefObject } from 'react';
 import {
   attachSurface,
   type AttachSurfaceOptions,
   type GestureHandle,
   type SemanticActionInput,
 } from '@gestures/dom';
+
+export const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /** Target accepted by `useSurface()`: either a React RefObject or a direct DOM Element. */
 export type SurfaceTarget<T extends Element = Element> = RefObject<T | null> | T | null | undefined;
@@ -152,6 +154,10 @@ export function useSurfaceCore<T extends Element = HTMLElement>(
       };
       handleRef.current = attachSurface(el, opts);
       if (opts.signal) {
+        if (opts.signal.aborted) {
+          detach();
+          return;
+        }
         const onAbort = () => detach();
         abortListenerRef.current = onAbort;
         opts.signal.addEventListener('abort', onAbort, { once: true });
@@ -172,13 +178,13 @@ export function useSurfaceCore<T extends Element = HTMLElement>(
   );
 
   // Sync updated gestures, options, enabled state, signal, or external target after every commit without detaching.
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const el = resolveTarget(optionsRef.current.target, nodeRef.current);
     sync(el);
   });
 
   // Always dispose on unmount (including StrictMode simulated unmount) for both callback-ref and external-target modes.
-  useEffect(() => () => detach(), [detach]);
+  useIsomorphicLayoutEffect(() => () => detach(), [detach]);
 
   const trigger = useCallback<UseSurfaceResult<T>['trigger']>((action, sourceEvent) => {
     const handle = handleRef.current;

@@ -439,4 +439,93 @@ describe('SurfacePolicy, viewport metrics, inputGuardsPlugin, and DocumentCoordi
     h.dispose();
     el.remove();
   });
+
+  it('viewportMetricsPlugin swaps borderBoxSize under vertical-rl and syncs deferred post-stroke and transitionend/animationend', () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+
+    const origGcs = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((node: Element) => {
+      const style = origGcs(node);
+      return new Proxy(style, {
+        get(target, prop) {
+          if (prop === 'writingMode') return 'vertical-rl';
+          if (prop === 'direction') return 'ltr';
+          const val = Reflect.get(target, prop);
+          return typeof val === 'function' ? val.bind(target) : val;
+        },
+      });
+    });
+
+    const roBox: { cb: ((entries: ResizeObserverEntry[]) => void) | null } = { cb: null };
+    const origRO = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: ResizeObserverCallback) {
+        roBox.cb = cb as unknown as (entries: ResizeObserverEntry[]) => void;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    const rafQueue: FrameRequestCallback[] = [];
+    const origRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+
+    let syncs = 0;
+    const proj: CoordinateProjector = {
+      id: 'local',
+      projectPoint: (x, y) => ({ x, y }),
+      projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
+      invalidate: () => {},
+      sync: () => {
+        syncs++;
+      },
+    };
+    const handle = attach(el, {
+      sensors: [pointerSensor()],
+      projector: proj,
+      plugins: [viewportMetricsPlugin()],
+      gestures: pan({ slopPx: 0 }),
+    });
+
+    try {
+      // Under vertical-rl, inlineSize is vertical height and blockSize is horizontal width
+      roBox.cb?.([
+        {
+          target: el,
+          borderBoxSize: [{ inlineSize: 300, blockSize: 120 }],
+          contentRect: { width: 120, height: 300 },
+        } as unknown as ResizeObserverEntry,
+      ]);
+      expect(handle.session.metrics.width).toBe(120);
+      expect(handle.session.metrics.height).toBe(300);
+
+      // Direct stroke end schedules deferred post-stroke rAF sync (no synchronous pointerup sync)
+      el.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+      document.dispatchEvent(makePointer('pointermove', { clientX: 10, clientY: 0, timeStamp: 20 }));
+      syncs = 0;
+      document.dispatchEvent(makePointer('pointerup', { clientX: 10, clientY: 0, timeStamp: 30 }));
+      expect(syncs).toBe(0);
+      while (rafQueue.length > 0) rafQueue.shift()?.(32);
+      expect(syncs).toBe(1);
+
+      // transitionend and animationend trigger idle sync
+      syncs = 0;
+      el.dispatchEvent(new Event('transitionend'));
+      el.dispatchEvent(new Event('animationend'));
+      expect(syncs).toBe(2);
+    } finally {
+      handle.dispose();
+      el.remove();
+      globalThis.ResizeObserver = origRO;
+      window.requestAnimationFrame = origRaf;
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
 });

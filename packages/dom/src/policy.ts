@@ -54,6 +54,7 @@ interface PolicyStack extends RootLockHolder, TouchGuardState {
   rightButtonDown: boolean;
   rightDragged: boolean;
   rightDragTimer: ReturnType<typeof setTimeout> | null;
+  rightDragDocAc: AbortController | null;
   touchGuardAc: AbortController | null;
   wantsTouchGuard: boolean;
   anyActive: boolean;
@@ -83,6 +84,18 @@ const POLICY_STACKS = /* @__PURE__ */ new WeakMap<StyleableElement, PolicyStack>
 function isWebKitTouchEngine(win: Window | null | undefined): boolean {
   const cssObj = (win as (Window & { CSS?: typeof CSS }) | null)?.CSS ?? globalThis.CSS;
   return Boolean(cssObj?.supports?.('-webkit-touch-callout', 'none'));
+}
+
+function clearRightDrag(stack: PolicyStack): void {
+  stack.rightDragged = false;
+  if (stack.rightDragTimer !== null) {
+    clearTimeout(stack.rightDragTimer);
+    stack.rightDragTimer = null;
+  }
+  if (stack.rightDragDocAc) {
+    stack.rightDragDocAc.abort();
+    stack.rightDragDocAc = null;
+  }
 }
 
 /** Binds non-scroll policy listeners once per PolicyStack under a single AbortSignal, gated by live stack flags. */
@@ -137,12 +150,19 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
       if (!ev.cancelable || isEditableElement(eventOrigin(ev))) return;
       const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
       if (stack.suppressTouchCtx) {
-        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType
+        // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType.
+        // When pointerType is absent (Safari / older engines), also exclude Gecko's MOZ_SOURCE_UNKNOWN (0) keyboard trigger
+        // and require active touch/pen contact or a release within the 500ms long-press window.
         const lastPtr = elState.lastPointerType;
+        const mozInputSource = (ev as MouseEvent & { readonly mozInputSource?: number }).mozInputSource;
         const isTouchOrPen =
           rawPtr !== undefined
             ? rawPtr === 'touch' || rawPtr === 'pen'
-            : lastPtr === 'touch' || lastPtr === 'pen';
+            : mozInputSource !== 0 &&
+              (lastPtr === 'touch' || lastPtr === 'pen') &&
+              ((elState.activeTouchCount ?? 0) > 0 ||
+                (elState.activePenCount ?? 0) > 0 ||
+                (elState.lastPointerUpTime !== undefined && ev.timeStamp - elState.lastPointerUpTime < 500));
         if (isTouchOrPen) {
           ev.preventDefault();
           return;
@@ -153,11 +173,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
         (stack.rightButtonDown || stack.rightDragged) &&
         (rawPtr === undefined || rawPtr === 'mouse')
       ) {
-        stack.rightDragged = false;
-        if (stack.rightDragTimer !== null) {
-          clearTimeout(stack.rightDragTimer);
-          stack.rightDragTimer = null;
-        }
+        clearRightDrag(stack);
         ev.preventDefault();
       }
     },
@@ -217,10 +233,7 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
     stack.touchActionRafId = null;
     stack.touchActionRafWin = null;
   }
-  if (stack.rightDragTimer !== null) {
-    clearTimeout(stack.rightDragTimer);
-    stack.rightDragTimer = null;
-  }
+  clearRightDrag(stack);
   if (stack.rootLockDoc) {
     setRootSelectionLock(stack.rootLockDoc, stack, false);
     stack.rootLockDoc = null;
@@ -235,6 +248,7 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
 }
 
 interface PolicyFlagsContext {
+  readonly doc: Document | null;
   readonly stack: PolicyStack;
   readonly elState: ElementSensorState;
   readonly merged: SurfacePolicyRequirements;
@@ -365,7 +379,7 @@ function maybeSeedTap2Lock(
 }
 
 function syncPolicyFlags(ctx: PolicyFlagsContext): void {
-  const { stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag } = ctx;
+  const { doc, stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag } = ctx;
   stack.dragMode = dragMode;
   stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
   // 'while-active' preserves idle double-click word selection on readable cards/lists,
@@ -382,17 +396,27 @@ function syncPolicyFlags(ctx: PolicyFlagsContext): void {
     elState.lastPointerType === 'mouse' &&
     (elState.lastMouseButton === 2 || elState.lastMouseButton === undefined);
   if (isRightMouseActive) {
-    if (stack.rightDragTimer !== null) {
-      clearTimeout(stack.rightDragTimer);
-      stack.rightDragTimer = null;
-    }
+    clearRightDrag(stack);
     stack.rightDragged = true;
   } else if (!anyActive && stack.rightDragged && stack.rightDragTimer === null) {
-    // Disarm shortly after pointerup so a later unrelated right-click is never swallowed
-    stack.rightDragTimer = setTimeout(() => {
-      stack.rightDragTimer = null;
-      stack.rightDragged = false;
-    }, 50);
+    // Disarm shortly after pointerup so a later unrelated right-click is never swallowed.
+    // Bind a temporary capture-phase document listener so Windows right-drags releasing outside `el` are still suppressed.
+    if (doc && !stack.rightDragDocAc) {
+      const ac = (stack.rightDragDocAc = new AbortController());
+      doc.addEventListener(
+        'contextmenu',
+        (ev) => {
+          if (!ev.cancelable || isEditableElement(eventOrigin(ev))) return;
+          const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
+          const mozInputSource = (ev as MouseEvent & { readonly mozInputSource?: number }).mozInputSource;
+          if (rawPtr !== undefined ? rawPtr !== 'mouse' : mozInputSource === 0) return;
+          clearRightDrag(stack);
+          ev.preventDefault();
+        },
+        { capture: true, signal: ac.signal },
+      );
+    }
+    stack.rightDragTimer = setTimeout(() => clearRightDrag(stack), 50);
   }
 }
 
@@ -446,7 +470,19 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   const dragMode = merged.suppressNativeDrag ?? 'none';
   applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
 
-  syncPolicyFlags({ stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag });
+  syncPolicyFlags({
+    doc: el.ownerDocument,
+    stack,
+    elState,
+    merged,
+    selMode,
+    dragMode,
+    editable,
+    anyActive,
+    optMiddle,
+    optSide,
+    optRightDrag,
+  });
 }
 
 /** Applies ref-counted SurfacePolicy on HTMLElement, SVGElement, or MathMLElement, restoring exact inline styles & !important on final release. */
@@ -473,6 +509,7 @@ export function applySurfacePolicy(
       rightButtonDown: false,
       rightDragged: false,
       rightDragTimer: null,
+      rightDragDocAc: null,
       touchGuardAc: null,
       wantsTouchGuard: false,
       anyActive: false,

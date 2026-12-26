@@ -26,12 +26,16 @@ describe('Document Coordinator', () => {
     const unregParent = coord.registerSurface(parent, sid(1), {
       onDeny: () => log.push('parent:deny'),
       onPreempt: () => log.push('parent:preempt'),
-      onYieldReceive: (dx, dy) => log.push(`parent:yield:${dx},${dy}`),
+      onYieldReceive: (dx, dy) => {
+        log.push(`parent:yield:${dx},${dy}`);
+      },
     });
     const unregChild = coord.registerSurface(child, sid(2), {
       onDeny: () => log.push('child:deny'),
       onPreempt: () => log.push('child:preempt'),
-      onYieldReceive: () => log.push('child:yield'),
+      onYieldReceive: () => {
+        log.push('child:yield');
+      },
     });
 
     const ep1 = asContactEpoch(1);
@@ -132,11 +136,27 @@ describe('Ref-Counted SurfacePolicy', () => {
     div.dispatchEvent(mouseCtx);
     expect(mouseCtx.defaultPrevented).toBe(false);
 
-    // Touch long-press contextmenu IS suppressed on non-editable surfaces
-    getElementState(div).lastPointerType = 'touch';
+    // Stale lastPointerType='touch' without active contact or recent release must NOT swallow keyboard contextmenu
+    const elState = getElementState(div);
+    elState.lastPointerType = 'touch';
+    elState.activeTouchCount = 0;
+    const staleTouchCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    div.dispatchEvent(staleTouchCtx);
+    expect(staleTouchCtx.defaultPrevented).toBe(false);
+
+    // Gecko keyboard contextmenu (mozInputSource: 0) must NOT be suppressed even with active/recent touch
+    elState.activeTouchCount = 1;
+    const geckoKbCtx = Object.assign(new Event('contextmenu', { bubbles: true, cancelable: true }), {
+      mozInputSource: 0,
+    });
+    div.dispatchEvent(geckoKbCtx);
+    expect(geckoKbCtx.defaultPrevented).toBe(false);
+
+    // Touch long-press contextmenu IS suppressed while a touch contact is active on non-editable surfaces
     const touchCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
     div.dispatchEvent(touchCtx);
     expect(touchCtx.defaultPrevented).toBe(true);
+    elState.activeTouchCount = 0;
 
     divLease.release();
     lease.release();
@@ -323,5 +343,172 @@ describe('Ref-Counted SurfacePolicy', () => {
       document.documentElement.style.removeProperty('user-select');
       document.documentElement.style.removeProperty('-webkit-user-select');
     }
+  });
+
+  it('compares multi-token touch-action values independent of token order to avoid WebKit rAF churn', () => {
+    const origSupports = globalThis.CSS?.supports;
+    const cssObj = (globalThis.CSS ??= {} as typeof CSS);
+    cssObj.supports = ((prop: string, val?: string) => prop === '-webkit-touch-callout' && val === 'none') as typeof CSS.supports;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 101);
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    // Simulate Safari 15-18.1 returning tokens in reversed order ('pinch-zoom pan-y')
+    const realGet = el.style.getPropertyValue.bind(el.style);
+    vi.spyOn(el.style, 'getPropertyValue').mockImplementation((prop: string) =>
+      prop === 'touch-action' && realGet(prop) === 'pan-y pinch-zoom' ? 'pinch-zoom pan-y' : realGet(prop),
+    );
+    const lease = applySurfacePolicy(el, { claimPanX: true, preservePinchZoom: true }, { touchActionMode: 'pan-y' });
+    expect(rafSpy).not.toHaveBeenCalled();
+    lease.update({ claimPanX: true, preservePinchZoom: true }, { touchActionMode: 'pan-y' });
+    expect(rafSpy).not.toHaveBeenCalled();
+    lease.release();
+    el.remove();
+    if (origSupports) cssObj.supports = origSupports;
+  });
+
+  it('yieldBoundary skips non-consuming intermediate ancestor, rolls back if none consume, and transfers secondary epochs', () => {
+    const coord = getDocumentCoordinator(document);
+    const grand = document.createElement('div');
+    const mid = document.createElement('div');
+    const child = document.createElement('div');
+    grand.appendChild(mid);
+    mid.appendChild(child);
+    document.body.appendChild(grand);
+
+    const calls: string[] = [];
+    let grandAccept = false;
+    const unregGrand = coord.registerSurface(grand, sid(10), {
+      onDeny: () => calls.push('grand:deny'),
+      onPreempt: () => calls.push('grand:preempt'),
+      onYieldReceive: (dx, dy) => {
+        calls.push(`grand:yield(${dx},${dy})`);
+        return grandAccept;
+      },
+    });
+    const unregMid = coord.registerSurface(mid, sid(20), {
+      onDeny: () => calls.push('mid:deny'),
+      onPreempt: () => calls.push('mid:preempt'),
+      onYieldReceive: () => {
+        calls.push('mid:yield(reject)');
+        return false;
+      },
+    });
+    const unregChild = coord.registerSurface(child, sid(30), {
+      onDeny: () => calls.push('child:deny'),
+      onPreempt: () => calls.push('child:preempt'),
+      onYieldReceive: () => {
+        calls.push('child:yield');
+      },
+    });
+
+    const e1 = asContactEpoch(501);
+    const e2 = asContactEpoch(502);
+    for (const ep of [e1, e2]) {
+      coord.observe(ep, sid(10));
+      coord.observe(ep, sid(20));
+      coord.observe(ep, sid(30));
+    }
+    expect(coord.claim(e1, sid(30))).toBe('claimed');
+    expect(coord.claim(e2, sid(30))).toBe('claimed');
+
+    // No ancestor consumes -> returns false and child retains ownership
+    calls.length = 0;
+    expect(coord.yieldBoundary(e1, child, 10, 0)).toBe(false);
+    expect(calls).toEqual(['mid:yield(reject)', 'grand:yield(10,0)']);
+
+    // Grandparent consumes -> mid skipped, e1 & secondary e2 both transferred atomically
+    calls.length = 0;
+    grandAccept = true;
+    expect(coord.yieldBoundary(e1, child, 12, 0)).toBe(true);
+    expect(calls).toEqual(['mid:yield(reject)', 'grand:yield(12,0)']);
+    // Confirm grandparent now owns e2 (re-claiming by child returns denied)
+    expect(coord.claim(e2, sid(30))).toBe('denied');
+
+    unregChild();
+    unregMid();
+    unregGrand();
+    grand.remove();
+  });
+
+  it('suppresses document contextmenu within 50ms after right-drag release outside surface, ignoring editable and Gecko keyboard triggers', () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    const outside = document.createElement('div');
+    const input = document.createElement('input');
+    document.body.append(el, outside, input);
+
+    const lease = applySurfacePolicy(el, { claimPanX: true }, { suppressRightDragContextMenu: true });
+    const elState = getElementState(el);
+    elState.lastPointerType = 'mouse';
+    elState.lastMouseButton = 2;
+    lease.setActive(true);
+    lease.setActive(false);
+
+    // Gecko keyboard contextmenu (mozInputSource: 0) is not swallowed
+    const geckoCtx = Object.assign(new Event('contextmenu', { bubbles: true, cancelable: true }), {
+      mozInputSource: 0,
+    });
+    outside.dispatchEvent(geckoCtx);
+    expect(geckoCtx.defaultPrevented).toBe(false);
+
+    // Editable target is not swallowed
+    const inputCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    input.dispatchEvent(inputCtx);
+    expect(inputCtx.defaultPrevented).toBe(false);
+
+    // Right-drag release outside `el` IS suppressed within 50ms
+    const outCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    outside.dispatchEvent(outCtx);
+    expect(outCtx.defaultPrevented).toBe(true);
+
+    // Subsequent unrelated right-click passes after first suppression (and after 50ms expiry)
+    const laterCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    outside.dispatchEvent(laterCtx);
+    expect(laterCtx.defaultPrevented).toBe(false);
+
+    lease.setActive(true);
+    lease.setActive(false);
+    vi.advanceTimersByTime(60);
+    const expiredCtx = new Event('contextmenu', { bubbles: true, cancelable: true });
+    outside.dispatchEvent(expiredCtx);
+    expect(expiredCtx.defaultPrevented).toBe(false);
+
+    lease.release();
+    el.remove();
+    outside.remove();
+    input.remove();
+  });
+
+  it('policy-touch-guard ignores external sibling touches when counting multi-touch and releases', () => {
+    const el = document.createElement('div');
+    const sibling = document.createElement('div');
+    document.body.append(el, sibling);
+    const lease = applySurfacePolicy(el, { claimPinchZoom: true }, { touchActionMode: 'pan-y' });
+    const makeTouch = (type: string, pts: Array<{ x: number; y: number; target: EventTarget }>, timeStamp: number) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true }) as TouchEvent;
+      Object.defineProperty(ev, 'touches', { value: pts.map((p) => ({ clientX: p.x, clientY: p.y, target: p.target })) });
+      Object.defineProperty(ev, 'timeStamp', { value: timeStamp });
+      return ev;
+    };
+
+    // 1 touch on el + 1 touch on outside sibling must NOT trigger 2F scroll lock on el
+    const sMixed = makeTouch('touchstart', [{ x: 10, y: 10, target: el }, { x: 200, y: 200, target: sibling }], 100);
+    el.dispatchEvent(sMixed);
+    expect(sMixed.defaultPrevented).toBe(false);
+
+    // Lifting the local touch clears local state even while sibling finger remains down
+    const eLocal = makeTouch('touchend', [{ x: 200, y: 200, target: sibling }], 160);
+    el.dispatchEvent(eLocal);
+
+    // Tap #2 on el within 300ms still locks scroll properly
+    const sTap2 = makeTouch('touchstart', [{ x: 12, y: 12, target: el }], 240);
+    el.dispatchEvent(sTap2);
+    const mTap2 = makeTouch('touchmove', [{ x: 12, y: 40, target: el }], 260);
+    el.dispatchEvent(mTap2);
+    expect(mTap2.defaultPrevented).toBe(true);
+
+    lease.release();
+    el.remove();
+    sibling.remove();
   });
 });
