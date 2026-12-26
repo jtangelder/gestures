@@ -65,6 +65,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // recognizer or spring keeps running on a removed element.
   const mountTopCard = () => {
     const hadStageFocus = stage.contains(document.activeElement);
+    const hadActionFocus = document.activeElement === likeBtn || document.activeElement === nopeBtn;
     activeHandle?.dispose();
     activeMotion?.dispose();
     bgAnim?.cancel();
@@ -78,7 +79,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     if (!currentLabel) {
       const emptyEl = el('div', { id: 'deck-empty', tabindex: -1 }, 'All cards reviewed!');
       stage.append(emptyEl);
-      if (hadStageFocus) emptyEl.focus();
+      if (hadStageFocus || hadActionFocus) emptyEl.focus();
       syncState();
       return;
     }

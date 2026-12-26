@@ -47,6 +47,7 @@ export const DEMOS = [
       { name: 'Scroll up or down', how: 'scroll a column normally' },
       { name: 'Press and hold a card, then drag', how: 'pick it up and move it to another column; the short hold is what separates dragging from scrolling' },
       { name: 'Edit a card title', how: "type in a card's text field; text selection and the caret still work" },
+      { name: 'Keyboard', how: 'focus a card handle and press ArrowLeft/ArrowRight to move it between columns' },
     ],
   },
   {
@@ -116,6 +117,7 @@ export const DEMOS = [
       { name: 'Drag a note', how: 'move it; adding a second finger takes over and moves the whole board instead' },
       { name: 'Double-tap a note', how: 'edit its text; tap outside or press Esc to finish' },
       { name: 'Tool button', how: 'switch between Select and Hand' },
+      { name: 'Keyboard', how: 'focus a note and press Arrow keys (Shift for 40px) to move it, or Enter to edit' },
     ],
   },
   {

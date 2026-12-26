@@ -85,7 +85,20 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   for (const note of notes) {
     // --- DOM setup: note ---
     const body = el('div', { className: 'wb-node-text', contenteditable: 'false', id: `${note.id}-text` }, note.text);
-    const nodeEl = el('div', { className: 'wb-node', id: note.id, tabindex: 0, 'data-editing': 'false' }, el('strong', {}, note.id), body);
+    const noteLabel = () => `${note.id}: ${note.text}. Press Enter to edit or arrow keys to move.`;
+    const nodeEl = el(
+      'div',
+      {
+        className: 'wb-node',
+        id: note.id,
+        role: 'group',
+        tabindex: 0,
+        'aria-label': noteLabel(),
+        'data-editing': 'false',
+      },
+      el('strong', {}, note.id),
+      body,
+    );
     const paintNote = () => {
       nodeEl.style.transform = `translate3d(${note.x.toFixed(1)}px, ${note.y.toFixed(1)}px, 0) rotate(${note.rot.toFixed(1)}deg)`;
     };
@@ -118,6 +131,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         body.focus();
       } else {
         note.text = body.textContent ?? '';
+        nodeEl.setAttribute('aria-label', noteLabel());
         if (document.activeElement === body) body.blur();
         window.getSelection()?.removeAllRanges();
       }

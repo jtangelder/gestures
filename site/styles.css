@@ -196,6 +196,10 @@ a {
   text-decoration: none;
 }
 
+.skip-link:focus-visible {
+  outline-color: #ffffff;
+}
+
 .skip-link:not(:focus-visible) {
   clip-path: inset(50%);
   inline-size: 1px;
