@@ -682,7 +682,7 @@ describe('withPhysics() composition integration', () => {
     expect(t1.pendingCount).toBe(0);
     expect(m1.state.phase).toBe('dragging');
 
-    // reducedMotion instant settle across overscroll, iOS decay, and Android decay
+    // reducedMotion instant settle across overscroll and decay
     const t2 = createTestTicker(0);
     const rmIos = createMotion({
       bounds: { x: [-100, 100] },

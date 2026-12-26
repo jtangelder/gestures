@@ -266,7 +266,6 @@ export function readEnvRows(): readonly (readonly [string, string])[] {
     (t) => !(typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('touch-action', t)),
   );
   const elProto = typeof Element !== 'undefined' ? Element.prototype : null;
-  const hasZoom = elProto !== null && 'currentCSSZoom' in elProto;
   const hasMoveBefore = elProto !== null && 'moveBefore' in elProto;
   const hasOverflow5 =
     typeof CSS !== 'undefined' &&
@@ -284,7 +283,6 @@ export function readEnvRows(): readonly (readonly [string, string])[] {
     ['Reduced Motion', mq('(prefers-reduced-motion: reduce)') ? 'reduce' : 'no-preference'],
     ['getCoalescedEvents()', typeof PointerEvent !== 'undefined' && 'getCoalescedEvents' in PointerEvent.prototype ? 'Supported' : 'Unsupported'],
     ['WebKit GestureEvent', 'GestureEvent' in window ? 'Present (Safari/WebKit)' : 'Not present'],
-    ['currentCSSZoom', hasZoom ? 'Native' : 'Flat-tree fallback'],
     ['Element.moveBefore()', hasMoveBefore ? 'Supported' : 'Not supported'],
     ['Document PiP', hasDocPiP ? 'Supported' : 'Not supported'],
     ['CSS Overflow 5', hasOverflow5 ? '::scroll-button / ::scroll-marker' : 'Not supported'],

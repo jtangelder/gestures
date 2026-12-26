@@ -151,7 +151,7 @@ export function moveMotionWithFocal(
 }
 
 /**
- * Stateful, zero-DOM physics motion controller combining rubber-band bounds, iOS/Android fling decay,
+ * Stateful, zero-DOM physics motion controller combining rubber-band bounds, exponential fling decay,
  * analytical boundary impact handoffs (`decayHitBoundary`), snap detents, and WWDC23 springs.
  */
 export function createMotion(options: MotionOptions = {}): MotionController {

@@ -357,7 +357,6 @@ export function mount(el) {
       for (const excludedMarker of [
         'quick-scale',
         'webkit-gesture',
-        'force-touch',
         'pointer-lock',
         'PalmGuard',
         'selectionchange',

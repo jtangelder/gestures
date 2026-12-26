@@ -1,4 +1,3 @@
-import type { TextDirection } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { observeDevicePixelRatio } from '../motion.js';
 import { tagPlugin } from '../plugin-util.js';
@@ -182,7 +181,7 @@ function subscribeViewportHub(doc: Document, sub: ViewportSubscriber, signal: Ab
 }
 
 /**
- * Tracks ResizeObserver bounds, visualViewport.scale, writing-mode/direction,
+ * Tracks ResizeObserver bounds, visualViewport.scale, direction,
  * DPR transitions, `<video>` intrinsic resizes, and cold-boundary projector
  * syncing via shared per-Document hubs with zero pointermove, pointerup, wheel, or scroll-tick reflows.
  */
@@ -191,11 +190,6 @@ export function viewportMetricsPlugin(): AttachPlugin {
     const doc = ctx.target.ownerDocument;
     const win = doc.defaultView;
     const elState = getElementState(ctx.target);
-
-    const readDirection = (): TextDirection => {
-      const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(ctx.target) : null;
-      return readTextDirection(ctx.target, cs);
-    };
 
     const usesViewportCoords = () => !elState.projector || elState.projector.id === 'viewport';
     const syncBoundsOrigin = () => {
@@ -214,7 +208,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
     };
 
     const refreshDirectionMetric = () => {
-      ctx.session.updateMetrics({ direction: readDirection() });
+      ctx.session.updateMetrics({ direction: readTextDirection(ctx.target) });
     };
 
     const initRect = typeof ctx.target.getBoundingClientRect === 'function' ? ctx.target.getBoundingClientRect() : null;
@@ -226,12 +220,12 @@ export function viewportMetricsPlugin(): AttachPlugin {
       originX: usesViewportCoords() ? (initRect?.left ?? 0) : 0,
       originY: usesViewportCoords() ? (initRect?.top ?? 0) : 0,
       visualScale: win?.visualViewport?.scale ?? 1,
-      direction: readDirection(),
+      direction: readTextDirection(ctx.target),
     });
 
     // Defer projector invalidation & sync while a gesture or pointer contact is active; scroll ticks only mark dirty (zero layout reads)
     let pendingSync = false;
-    let pendingTypography = false;
+    let pendingDirection = false;
     let activeDirect = false;
     let syncRafId: number | null = null;
     const cancelDeferredSync = () => {
@@ -246,22 +240,22 @@ export function viewportMetricsPlugin(): AttachPlugin {
       (elState.activeTouchCount ?? 0) > 0 ||
       (elState.activePenCount ?? 0) > 0;
 
-    const syncNow = (skipTypography = false) => {
+    const syncNow = (skipDirection = false) => {
       cancelDeferredSync();
-      const refreshTypo = !skipTypography || pendingTypography;
+      const refreshDir = !skipDirection || pendingDirection;
       pendingSync = false;
-      pendingTypography = false;
+      pendingDirection = false;
       elState.projector?.invalidate();
       elState.projector?.sync?.();
-      if (refreshTypo) refreshDirectionMetric();
+      if (refreshDir) refreshDirectionMetric();
       syncBoundsOrigin();
     };
-    const syncWhenIdle = (skipTypography = false) => {
+    const syncWhenIdle = (skipDirection = false) => {
       if (isStrokeBusy()) {
         pendingSync = true;
-        if (!skipTypography) pendingTypography = true;
+        if (!skipDirection) pendingDirection = true;
       } else {
-        syncNow(skipTypography);
+        syncNow(skipDirection);
       }
     };
     const schedulePostStrokeSync = () => {
@@ -273,7 +267,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
       if (win && typeof win.requestAnimationFrame === 'function') {
         syncRafId = win.requestAnimationFrame(() => {
           syncRafId = null;
-          if (!ctx.signal.aborted && pendingSync && !isStrokeBusy()) syncNow(!pendingTypography);
+          if (!ctx.signal.aborted && pendingSync && !isStrokeBusy()) syncNow(!pendingDirection);
         });
       }
     };
@@ -323,7 +317,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
           if (!isStrokeBusy()) elState.projector?.invalidate();
         },
         onScrollEnd() {
-          // Scrolling changes viewport offsets/projector rects, never writingMode/direction (avoid N getComputedStyle calls)
+          // Scrolling changes viewport offsets/projector rects, never direction (avoid N getComputedStyle calls)
           syncWhenIdle(true);
         },
         onViewportChange(visualScale) {
@@ -351,7 +345,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
     ctx.target.addEventListener(
       'pointerdown',
       () => {
-        if (!isStrokeBusy() && pendingSync) syncNow(!pendingTypography);
+        if (!isStrokeBusy() && pendingSync) syncNow(!pendingDirection);
       },
       { capture: true, passive: true, signal: ctx.signal },
     );

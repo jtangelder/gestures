@@ -47,7 +47,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@gestures/core": "workspace:*",
     "@gestures/dom": "workspace:*",
     "@gestures/physics": "workspace:*"
   },

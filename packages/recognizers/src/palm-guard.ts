@@ -329,6 +329,7 @@ function wrapPalmGuardLeaf<TPayload>(
   };
 
   const innerOnTimer = inner.onTimer;
+  const innerShouldInterceptWheel = inner.shouldInterceptWheel;
   const wrapped: Recognizer<TPayload> = {
     ...inner,
     kind: `palm-guard:${inner.kind}`,
@@ -372,10 +373,10 @@ function wrapPalmGuardLeaf<TPayload>(
           },
         }
       : {}),
-    ...(inner.shouldInterceptWheel
+    ...(innerShouldInterceptWheel
       ? {
           shouldInterceptWheel(frame, ctx) {
-            return inner.shouldInterceptWheel ? inner.shouldInterceptWheel(frame, ctx) : 'passthrough';
+            return innerShouldInterceptWheel(frame, ctx);
           },
         }
       : {}),

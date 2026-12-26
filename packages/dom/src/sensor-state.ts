@@ -307,9 +307,9 @@ export function isTextEditableElement(target: EventTarget | null | undefined): b
 }
 
 /** Resolves effective text direction ('ltr' | 'rtl') across flat DOM / Shadow DOM [dir] attributes and computed CSS. */
-export function readTextDirection(el: Element, computedStyle?: CSSStyleDeclaration | null): TextDirection {
+export function readTextDirection(el: Element): TextDirection {
   const win = el.ownerDocument?.defaultView;
-  const computed = (computedStyle !== undefined ? computedStyle : win?.getComputedStyle?.(el))?.direction;
+  const computed = win?.getComputedStyle?.(el)?.direction;
   if (computed === 'rtl') return 'rtl';
   for (let cur: Element | null = el; cur; cur = flatParent(cur)) {
     const styleDir = (cur as Partial<HTMLElement>).style?.direction?.toLowerCase();

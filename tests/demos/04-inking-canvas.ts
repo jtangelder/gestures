@@ -49,6 +49,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let drawing = false;
   let drawingEpoch: number | null = null;
   let lastPt: { x: number; y: number } | null = null;
+  let rawStart: { x: number; y: number } | null = null;
+  let rawEnd: { x: number; y: number } | null = null;
   let activeStroke: InkSegment[] = [];
   const history: InkSegment[][] = [];
   const undone: InkSegment[][] = [];
@@ -182,14 +184,15 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       drawing = false;
       drawingEpoch = null;
       lastPt = null;
+      rawStart = null;
+      rawEnd = null;
       redraw();
       sync();
       return;
     }
     if (activeStroke.length > 0) {
-      const first = activeStroke[0];
-      const last = activeStroke[activeStroke.length - 1];
-      if (activeStroke.length >= 6 && first && last && Math.hypot(last.x1 - first.x0, last.y1 - first.y0) < 30) {
+      // Compare unfiltered endpoints so OneEuroFilter2D lag on fast strokes doesn't miss loop closures
+      if (activeStroke.length >= 6 && rawStart && rawEnd && Math.hypot(rawEnd.x - rawStart.x, rawEnd.y - rawStart.y) * cam.scale < 30) {
         shapeCount++;
         log('closed loop detected');
       }
@@ -201,12 +204,17 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       drawing = false;
       drawingEpoch = null;
       lastPt = null;
+      rawStart = null;
+      rawEnd = null;
       sync();
       return;
     }
     drawing = false;
     drawingEpoch = null;
     lastPt = null;
+    rawStart = null;
+    rawEnd = null;
+    sync();
   };
 
   // --- Gestures ---
@@ -312,12 +320,15 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           activeStroke = [];
           filter.reset();
           lastPt = toCanvasPt(c.x, c.y);
+          rawStart = lastPt;
+          rawEnd = lastPt;
           strokes++;
           sync();
         } else if (drawing && frame.phase === 'move' && ctx2d) {
           // `coalesced` holds every hardware sample since the last frame (high-rate pens report >60 Hz).
           for (const sample of frame.coalesced) {
             const raw = toCanvasPt(sample.x, sample.y);
+            rawEnd = raw;
             const pt = filter.filter({ x: raw.x, y: raw.y, timeStamp: sample.timeStamp });
             if (lastPt) {
               const seg: InkSegment = {

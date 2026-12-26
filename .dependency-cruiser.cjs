@@ -39,9 +39,9 @@ module.exports = {
     {
       name: 'react-allowed-deps',
       severity: 'error',
-      comment: '@gestures/react may depend only on @gestures/{core,dom,physics}.',
+      comment: '@gestures/react may depend only on @gestures/{dom,physics}.',
       from: { path: '^packages/react/src/' },
-      to: { path: '^packages/(?!react/|core/|dom/|physics/)' },
+      to: { path: '^packages/(?!react/|dom/|physics/)' },
     },
     {
       name: 'devtools-allowed-deps',
