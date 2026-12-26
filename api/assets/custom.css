@@ -64,6 +64,7 @@ pre,
 .tsd-page-toolbar .tsd-widget {
   --color-icon-text: #ffffff;
   color: #ffffff;
+  opacity: 1;
 }
 
 /* TypeDoc mounts <dialog id="tsd-search"> inside .tsd-page-toolbar; restore theme text colors so results stay legible */
