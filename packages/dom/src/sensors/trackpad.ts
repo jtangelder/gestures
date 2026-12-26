@@ -276,11 +276,12 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const modifiers = readModifiers(event) | trackedMask;
         const isCtrl = (modifiers & CTRL_BIT) !== 0;
         // Suppress Safari 15+ paired `wheel(ctrlKey: true)` double-zoom during & 200ms after native GestureEvent
+        const dtSafari = event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity);
         if (
           isCtrl &&
           (elState.safariGestureActive ||
             (elState.safariGestureCount ?? 0) > 0 ||
-            event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity) < SAFARI_GESTURE_SUPPRESS_MS)
+            (dtSafari >= 0 && dtSafari < SAFARI_GESTURE_SUPPRESS_MS))
         ) {
           claimedIndirectOwner.set(event, target);
           if (event.cancelable) event.preventDefault();

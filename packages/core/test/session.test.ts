@@ -2696,6 +2696,122 @@ describe('Algebra & GestureSession', () => {
     expect(calls).toEqual(['onEmit:ended']);
     session.dispose();
   });
+
+  it('keeps sequence() successor unlocked when an unrelated sequence component commits on the same up frame', () => {
+    const events: string[] = [];
+    const t1 = makeStubRecognizer('t1', {
+      onFrame: (f) =>
+        f.kind === 'direct' ? (f.phase === 'up' ? { state: 'ended', payload: 't1' } : { state: 'possible' }) : { state: 'idle' },
+    });
+    const p2 = makeStubRecognizer('p2', {
+      onActivate: () => events.push('p2:unlocked'),
+      onFrame: (f) => {
+        if (f.kind === 'direct') {
+          events.push(`p2:${f.phase}`);
+          return { state: 'possible' };
+        }
+        return { state: 'idle' };
+      },
+    });
+    const h3 = makeStubRecognizer('h3', {
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move') return { state: 'began', payload: 'h3' };
+        if (f.phase === 'up') return { state: 'ended', payload: 'h3' };
+        return { state: 'possible' };
+      },
+    });
+    const t4 = makeStubRecognizer('t4', {
+      onFrame: (f) =>
+        f.kind === 'direct' ? (f.phase === 'up' ? { state: 'ended', payload: 't4' } : { state: 'possible' }) : { state: 'idle' },
+    });
+
+    const session = new GestureSession({
+      gestures: simultaneous(sequence(t1, p2), sequence(h3, t4)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    session.dispatch(makeDownFrame(0, 10, 10, 1));
+    session.dispatch({ ...makeDownFrame(16, 20, 10, 1), phase: 'move' });
+    session.dispatch({ ...makeDownFrame(32, 20, 10, 1), phase: 'up', active: [] });
+    session.dispatch(makeDownFrame(48, 10, 10, 2));
+
+    expect(events).toContain('t1:ended');
+    expect(events).toContain('p2:unlocked');
+    expect(events).toContain('t4:ended');
+    expect(events).toContain('p2:down');
+    session.dispose();
+  });
+
+  it('guards #bindPlan against re-entrant updateOptions inside oldLeaf.onDispose', () => {
+    const log: string[] = [];
+    const mk = (name: string, onDispose?: () => void): Recognizer<unknown> => ({
+      ...makeStubRecognizer(name, {
+        onFrame: () => ({ state: 'idle' }),
+      }),
+      onDispose: () => {
+        log.push(`${name}:disposed`);
+        onDispose?.();
+      },
+      onMetricsChange: () => {
+        log.push(`${name}:metrics`);
+      },
+    });
+    const ref: { session?: GestureSession } = {};
+    const leafB = mk('B');
+    const leafE = mk('E');
+    const leafA = mk('A', () => {
+      ref.session?.updateOptions({ gestures: [leafB, leafE] });
+    });
+    const leafC = mk('C');
+    const leafD = mk('D');
+    const session = new GestureSession({ gestures: [leafA, leafB] });
+    ref.session = session;
+    log.length = 0;
+
+    session.updateOptions({ gestures: [leafC, leafD] });
+    expect(log).not.toContain('B:disposed');
+    expect(log.filter((entry) => entry === 'B:metrics')).toHaveLength(1);
+    expect(log.filter((entry) => entry === 'E:metrics')).toHaveLength(1);
+    session.dispose();
+  });
+
+  it('suppresses async ctx.emit() while a higher-priority exclusive() blocker is possible', () => {
+    const events: string[] = [];
+    let emitLate: ((p: string) => void) | null = null;
+    const clock = createManualClock(0);
+    const blocker = makeStubRecognizer('blocker', {
+      onFrame(f, ctx) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const asyncRec = makeStubRecognizer('async-low', {
+      onFrame(f, ctx) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          emitLate = (p) => ctx.emit(p, true);
+          return { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+    });
+    const session = new GestureSession({
+      clock,
+      gestures: exclusive(blocker, asyncRec),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+    session.dispatch(makeDownFrame(0, 10, 10, 1));
+    session.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
+    expect(emitLate).not.toBeNull();
+    (emitLate as unknown as (p: string) => void)('late');
+    expect(events).toEqual([]);
+    session.dispose();
+  });
 });
 
 

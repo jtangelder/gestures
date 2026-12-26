@@ -11,7 +11,8 @@ const WORKSPACE_DIRS = [
 ];
 
 const REPO_URL = 'git+https://github.com/jtangelder/gestures.git';
-const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const SEMVER_RE =
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const DIST_TAG_RE = /^[a-z0-9][a-z0-9._-]*$/i;
 
 const rawArgs = process.argv.slice(2);
@@ -24,12 +25,16 @@ for (let i = 0; i < args.length; i++) {
   const arg = args[i];
   if (arg === '--tag' || arg.startsWith('--tag=')) {
     const val = arg === '--tag' ? args[++i] : arg.slice('--tag='.length);
-    if (!val) errors.push('Missing value for --tag');
-    else gitTag = val;
+    if (!val || (arg === '--tag' && val.startsWith('--'))) {
+      errors.push('Missing value for --tag');
+      if (arg === '--tag' && val?.startsWith('--')) i--;
+    } else gitTag = val;
   } else if (arg === '--dist-tag' || arg.startsWith('--dist-tag=')) {
     const val = arg === '--dist-tag' ? args[++i] : arg.slice('--dist-tag='.length);
-    if (!val) errors.push('Missing value for --dist-tag');
-    else requestedDistTag = val;
+    if (!val || (arg === '--dist-tag' && val.startsWith('--'))) {
+      errors.push('Missing value for --dist-tag');
+      if (arg === '--dist-tag' && val?.startsWith('--')) i--;
+    } else requestedDistTag = val;
   } else {
     errors.push(`Unknown flag "${arg}"`);
   }
@@ -78,6 +83,12 @@ for (const dir of WORKSPACE_DIRS) {
     if (!target || typeof target !== 'object') {
       errors.push(`${dir}: export "${subpath}" must specify { types, import }`);
       continue;
+    }
+    const keys = Object.keys(target);
+    const typesIdx = keys.indexOf('types');
+    const importIdx = keys.indexOf('import');
+    if (typesIdx !== -1 && importIdx !== -1 && typesIdx > importIdx) {
+      errors.push(`${dir}: export "${subpath}" must list "types" before "import"`);
     }
     if (!target.import || !existsSync(resolve(dir, target.import))) {
       errors.push(`${dir}: export "${subpath}" missing import artifact "${target.import}" (run pnpm run build)`);

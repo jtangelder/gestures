@@ -232,20 +232,25 @@ export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}
     let activeShiftY = 0;
     let shiftDirty = false;
     let tracking = false;
+    let sawNativeFrame = false;
 
     const syncShift = () => {
-      elState.viewportShift =
-        tracking && (activeShiftX !== 0 || activeShiftY !== 0) ? { x: activeShiftX, y: activeShiftY } : null;
+      if (tracking && (activeShiftX !== 0 || activeShiftY !== 0)) {
+        (elState.viewportShifts ??= new WeakMap()).set(ctx.session, { x: activeShiftX, y: activeShiftY });
+      } else {
+        elState.viewportShifts?.delete(ctx.session);
+      }
     };
 
     ctx.signal.addEventListener(
       'abort',
       () => {
         tracking = false;
+        sawNativeFrame = false;
         activeShiftX = 0;
         activeShiftY = 0;
         shiftDirty = false;
-        elState.viewportShift = null;
+        elState.viewportShifts?.delete(ctx.session);
       },
       { once: true },
     );
@@ -276,17 +281,21 @@ export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}
       if (frame.kind === 'direct' && frame.phase !== 'hover') {
         if (frame.phase === 'down' && frame.active.length === frame.changed.length) {
           tracking = true;
+          sawNativeFrame = Boolean(frame.nativeEvent);
           baseOffsetX = stabilizer.state.offsetX;
           baseOffsetY = stabilizer.state.offsetY;
           activeShiftX = 0;
           activeShiftY = 0;
           shiftDirty = false;
           syncShift();
+        } else if (frame.nativeEvent) {
+          sawNativeFrame = true;
         }
         let outgoing: DirectContactFrame = frame;
         if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
-          if (frame.nativeEvent) {
-            // pointerSensor already applied elState.viewportShift before projection/clamping
+          if (frame.nativeEvent || (sawNativeFrame && frame.phase === 'cancel')) {
+            // pointerSensor already applied this session's viewportShift before projection/clamping
+            // (and global cancel frames clone those already-shifted/projected coordinates with no nativeEvent).
             if (shiftDirty) outgoing = { ...frame, suppressVelocity: true };
           } else {
             // Synthetic non-DOM direct frames bypass pointerSensor, so shift contacts directly
@@ -302,6 +311,7 @@ export function viewportStabilizerPlugin(options: ViewportStabilizerOptions = {}
         }
         if ((frame.phase === 'up' || frame.phase === 'cancel') && frame.active.length === 0) {
           tracking = false;
+          sawNativeFrame = false;
           activeShiftX = 0;
           activeShiftY = 0;
           shiftDirty = false;

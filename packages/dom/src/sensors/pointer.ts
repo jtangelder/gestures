@@ -69,6 +69,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       let doc = target.ownerDocument;
       let dispatcher = getDocumentDispatcher(doc);
       const elState = getElementState(target);
+      const ownerSession = elState.connectingSession ?? null;
       const allowedKinds = options.allowedDeviceKinds;
       const contactsByKey = new Map<string, DirectContact>();
       const startMaskByKey = new Map<string, number>();
@@ -83,7 +84,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         trustedOverride = event.isTrusted,
         forceEraser?: boolean,
       ): DirectContact | null => {
-        const shift = elState.viewportShift;
+        const shift = ownerSession ? elState.viewportShifts?.get(ownerSession) : undefined;
         const cx = shift ? event.clientX + shift.x : event.clientX;
         const cy = shift ? event.clientY + shift.y : event.clientY;
         // pass clamp=true on move/up so active drags stay clamped inside letterboxed content rects
@@ -265,7 +266,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           }
         });
       };
-      const taggedCaptureCb = Object.assign(captureCb, { owner: elState.connectingSession ?? null });
+      const taggedCaptureCb = Object.assign(captureCb, { owner: ownerSession });
       (elState.captureCallbacks ??= new Set()).add(taggedCaptureCb);
 
       // Key by `${deviceKind}:${pointerId}` (never bare pointerId or dense array): Firefox mouse uses pointerId=0,

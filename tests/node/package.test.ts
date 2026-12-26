@@ -314,17 +314,20 @@ export * from '@gestures/dom';
 export * from '@gestures/recognizers';
 `,
       );
-      const fullBuild = await esbuild({
-        entryPoints: [fullEntry],
+      const buildOpts = (entry: string, minify: boolean) => ({
+        entryPoints: [entry],
         bundle: true,
-        write: false,
-        format: 'esm',
-        target: 'es2022',
-        minify: true,
+        write: false as const,
+        format: 'esm' as const,
+        target: 'es2022' as const,
+        minify,
         treeShaking: true,
         absWorkingDir: consumerDir,
       });
+      const fullBuild = await esbuild(buildOpts(fullEntry, true));
       const fullCode = fullBuild.outputFiles[0]?.text ?? '';
+      const fullUnminBuild = await esbuild(buildOpts(fullEntry, false));
+      const fullUnmin = fullUnminBuild.outputFiles[0]?.text ?? '';
 
       // Case 1: Consumer imports ONLY attach + pan (attach defaults to pointerSensor)
       const panEntry = path.join(consumerDir, 'entry-pan.mjs');
@@ -341,36 +344,29 @@ export function mount(el) {
 `,
       );
 
-      const panBuild = await esbuild({
-        entryPoints: [panEntry],
-        bundle: true,
-        write: false,
-        format: 'esm',
-        target: 'es2022',
-        minify: true,
-        treeShaking: true,
-        absWorkingDir: consumerDir,
-      });
-
+      const panBuild = await esbuild(buildOpts(panEntry, true));
       const panCode = panBuild.outputFiles[0]?.text ?? '';
+      const panUnminBuild = await esbuild(buildOpts(panEntry, false));
+      const panUnmin = panUnminBuild.outputFiles[0]?.text ?? '';
       expect(panCode.length).toBeGreaterThan(200);
       // Tree-shaking eliminates >45% of combined dom + recognizers code
       expect(panCode.length).toBeLessThan(fullCode.length * 0.55);
-      // Unused recognizers & sensors must be dead-code eliminated
+      // Unused recognizers & sensors must be dead-code eliminated (checked against unminified output so minification cannot mask leaks)
       for (const excludedMarker of [
         'quick-scale',
         'webkit-gesture',
         'force-touch',
         'pointer-lock',
-        'planar-homography',
         'PalmGuard',
-        'OneEuroFilter2D',
-        'delegatedInk',
         'selectionchange',
         'visualViewport',
         'contentRect',
+        'MultiTouchGeometry',
+        'a11ySensor',
+        'trackpadSensor',
       ]) {
-        expect(panCode, `unused symbol "${excludedMarker}" leaked into pan-only bundle`).not.toContain(excludedMarker);
+        expect(fullUnmin, `expected baseline marker "${excludedMarker}" in unminified full bundle`).toContain(excludedMarker);
+        expect(panUnmin, `unused symbol "${excludedMarker}" leaked into pan-only bundle`).not.toContain(excludedMarker);
       }
 
       // Case 2: Pure headless consumer importing ONLY GestureSession + tap
@@ -386,22 +382,15 @@ export function makeTapSession(cb) {
 `,
       );
 
-      const tapBuild = await esbuild({
-        entryPoints: [tapEntry],
-        bundle: true,
-        write: false,
-        format: 'esm',
-        target: 'es2022',
-        minify: true,
-        treeShaking: true,
-        absWorkingDir: consumerDir,
-      });
-
+      const tapBuild = await esbuild(buildOpts(tapEntry, true));
       const tapCode = tapBuild.outputFiles[0]?.text ?? '';
+      const tapUnminBuild = await esbuild(buildOpts(tapEntry, false));
+      const tapUnmin = tapUnminBuild.outputFiles[0]?.text ?? '';
       expect(tapCode.length).toBeGreaterThan(200);
       expect(tapCode.length).toBeLessThan(panCode.length * 0.55);
       for (const excludedMarker of ['quick-scale', 'MultiTouchGeometry', 'VelocityEngine', 'PalmGuard']) {
-        expect(tapCode, `unused symbol "${excludedMarker}" leaked into tap-only bundle`).not.toContain(excludedMarker);
+        expect(fullUnmin, `expected baseline marker "${excludedMarker}" in unminified full bundle`).toContain(excludedMarker);
+        expect(tapUnmin, `unused symbol "${excludedMarker}" leaked into tap-only bundle`).not.toContain(excludedMarker);
       }
     });
   });
@@ -418,6 +407,7 @@ import {
   type GestureSnapshot,
   type InputFrame,
 } from '@gestures/core';
+import { isCombinatorNode, mapGestureTree } from '@gestures/core/algebra';
 import {
   MultiTouchGeometry,
   normalizeStylusContact,
@@ -494,6 +484,7 @@ import {
   replayTrace,
   serializeTrace,
 } from '@gestures/devtools';
+import { analyzeAnomalies, parseDomTrace } from '@gestures/devtools/trace';
 
 export function wireReactTypes(): void {
   void GestureSurface;
@@ -604,6 +595,8 @@ export function wireConsumer(el: HTMLElement): () => void {
   const recorder = new DomTraceRecorder({ maxEntries: 128 });
   const stopRec = recorder.start(el, { signal: ac.signal });
   void auditSurface(el);
+  void isCombinatorNode(mapGestureTree(sequence(hold(), pan()), (r) => r));
+  void analyzeAnomalies(parseDomTrace('').entries);
   handle.adopt();
   return () => {
     stopRec();
@@ -876,6 +869,10 @@ export function runPure(): number {
       'export const r = new RegExp(/(a,b)/, "v");',
       'export const r = new RegExp("a", /* flag */ "v");',
       'export const r = new globalThis.RegExp("a", "v");',
+      'export const r = globalThis?.RegExp("a", "v");',
+      'export const r = window?.RegExp("a", "v");',
+      'export const r = self?.RegExp("a", "v");',
+      'export const r = globalThis?.RegExp?.("a", "v");',
     ];
     for (const sample of cases) {
       const violations = await checkCodeCompatibility(sample, 'neg-v.ts', 'ts');
@@ -887,6 +884,17 @@ export function runPure(): number {
       'ts',
     );
     expect(safe).toEqual([]);
+    const safeDeleteCases = [
+      'export const f = (o: { x?: number }, a?: { b?: number }) => delete o.x && a?.b;',
+      'export const f = (o: { x?: number }, a?: { b?: number }) => delete o.x || a?.b;',
+      'export const f = (c: boolean, o: { x?: number }, a?: { b?: number }) => (c ? delete o.x : a?.b);',
+      'export const f = (o: { x?: number }, a?: { b?: number }) => ({ k: delete o.x } && a?.b);',
+      'export const f = (o: { delete?: unknown }, a?: { b?: number }) => o.delete instanceof Function && a?.b;',
+    ];
+    for (const sample of safeDeleteCases) {
+      const violations = await checkCodeCompatibility(sample, 'safe-del.ts', 'ts');
+      expect(violations, sample).toEqual([]);
+    }
     const safeTplTail = await checkCodeCompatibility(
       'export const s = (x: string) => `${x} RegExp("a", "v")`;',
       'safe-tpl-tail.ts',
@@ -911,11 +919,24 @@ export function runPure(): number {
       'ts',
     );
     expect(kwPropDivViolations.some((v) => v.includes('Object.hasOwn'))).toBe(true);
-    const delBracketViolations = await checkCodeCompatibility(
+    const postfixAndBlockRegexCases = [
+      'export const x = (a: number, b: number, c: number, o: object, k: string) => a++ / b + Number(Object.hasOwn(o, k)) / c;',
+      'export const x = (a: number, b: number, c: number, o: object, k: string) => a-- / b + Number(Object.hasOwn(o, k)) / c;',
+      'export const x = (x: boolean, a: () => void, s: string, o: object) => { if (x) { a(); } /\x27/.test(s); return Object.hasOwn(o, "k"); };',
+      'export const x = (x: boolean, s: string, o: object) => { if (x) /\x27/.test(s); return Object.hasOwn(o, "k"); };',
+    ];
+    for (const sample of postfixAndBlockRegexCases) {
+      const violations = await checkCodeCompatibility(sample, 'neg-lex.ts', 'ts');
+      expect(violations.some((v) => v.includes('Object.hasOwn')), sample).toBe(true);
+    }
+    const delBracketCases = [
       'export const f = (a: Array<{ b?: number }>) => delete a[0]?.b;',
-      'neg-del.ts',
-      'ts',
-    );
-    expect(delBracketViolations.some((v) => v.includes('delete optional-chaining'))).toBe(true);
+      'export const f = (o: Record<number, { b?: number } | undefined>) => delete o[0, 1]?.b;',
+      'export const f = (foo: (a: number, b: number) => { b?: number } | undefined) => delete foo(1, 2)?.b;',
+    ];
+    for (const sample of delBracketCases) {
+      const violations = await checkCodeCompatibility(sample, 'neg-del.ts', 'ts');
+      expect(violations.some((v) => v.includes('delete optional-chaining')), sample).toBe(true);
+    }
   });
 });

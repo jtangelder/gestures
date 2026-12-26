@@ -61,10 +61,12 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
         const pt = touches[0];
         if (!pt) return;
         const prev = stack.lastTapEnd;
+        const dtTap2 = prev ? ev.timeStamp - prev.t : -1;
         if (
           stack.touchNeedTap2Lock &&
           prev &&
-          ev.timeStamp - prev.t <= 300 &&
+          dtTap2 >= 0 &&
+          dtTap2 <= 300 &&
           Math.hypot(pt.clientX - prev.x, pt.clientY - prev.y) <= 80
         ) {
           // Arm move-only lock for tap-and-a-half (quickScale) without breaking double-tap clicks/focus
@@ -108,7 +110,8 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
     (raw) => {
       const ev = raw as TouchEvent;
       if (ev.touches.length === 0) {
-        if (stack.tap1Down && !stack.anyActive && !stack.touchLock && ev.timeStamp - stack.tap1Down.t <= 300) {
+        const dtTap1 = stack.tap1Down ? ev.timeStamp - stack.tap1Down.t : -1;
+        if (stack.tap1Down && !stack.anyActive && !stack.touchLock && dtTap1 >= 0 && dtTap1 <= 300) {
           stack.lastTapEnd = { x: stack.tap1Down.x, y: stack.tap1Down.y, t: ev.timeStamp };
         }
         stack.tap1Down = null;

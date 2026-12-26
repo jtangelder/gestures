@@ -1489,7 +1489,10 @@ describe('AttachPlugins and hoverSensor', () => {
       plugins: [viewportStabilizerPlugin()],
       gestures: [pan({ axis: 'both', slopPx: 0 })],
       onFrame(f) {
-        if (f.kind === 'direct' && f.active[0]) seenY.push(f.active[0].y);
+        if (f.kind === 'direct') {
+          const pt = f.active[0] ?? f.changed[0];
+          if (pt) seenY.push(pt.y);
+        }
       },
     });
     try {
@@ -1503,10 +1506,66 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(seenY[0]).toBeCloseTo(400, 2);
       expect(seenY[1]).toBeCloseTo(400, 2);
       expect(seenY[2]).toBeCloseTo(1080, 2);
-      document.dispatchEvent(pe('pointerup', 100, 300, 42, { pointerId: 1, pointerType: 'touch' }));
+      // Global cancel (window blur -> pointerSensor emits cancel with nativeEvent=undefined) must NOT double-shift
+      window.dispatchEvent(new Event('blur'));
+      expect(seenY[3]).toBeCloseTo(1080, 2);
     } finally {
       handle.dispose();
       video.remove();
+      if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
+      else delete (window as unknown as Record<string, unknown>)['visualViewport'];
+    }
+  });
+
+  it('scopes viewportStabilizerPlugin shift per session so sibling handles without it stay unshifted', async () => {
+    const { viewportStabilizerPlugin } = await import('../src/viewport-stabilizer.js');
+    const origVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
+    const listeners = new Map<string, Set<() => void>>();
+    const mockVv = {
+      width: 480,
+      height: 800,
+      scale: 1,
+      offsetTop: 0,
+      offsetLeft: 0,
+      addEventListener(type: string, fn: () => void) {
+        let set = listeners.get(type);
+        if (!set) listeners.set(type, (set = new Set()));
+        set.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        listeners.get(type)?.delete(fn);
+      },
+    };
+    Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const stabY: number[] = [];
+    const plainY: number[] = [];
+    const hStab = attachSurface(el, {
+      plugins: [viewportStabilizerPlugin()],
+      gestures: [pan({ axis: 'both', slopPx: 0 })],
+      onFrame(f) {
+        if (f.kind === 'direct' && f.active[0]) stabY.push(f.active[0].y);
+      },
+    });
+    const hPlain = attachSurface(el, {
+      gestures: [pan({ axis: 'both', slopPx: 0 })],
+      onFrame(f) {
+        if (f.kind === 'direct' && f.active[0]) plainY.push(f.active[0].y);
+      },
+    });
+    try {
+      el.dispatchEvent(pe('pointerdown', 100, 100, 10, { pointerId: 1, pointerType: 'touch' }));
+      mockVv.offsetTop = 80;
+      for (const fn of listeners.get('scroll') ?? []) fn();
+      document.dispatchEvent(pe('pointermove', 100, 180, 26, { pointerId: 1, pointerType: 'touch' }));
+      expect(stabY.at(-1)).toBeCloseTo(100, 2);
+      expect(plainY.at(-1)).toBeCloseTo(180, 2);
+      document.dispatchEvent(pe('pointerup', 100, 180, 42, { pointerId: 1, pointerType: 'touch' }));
+    } finally {
+      hStab.dispose();
+      hPlain.dispose();
+      el.remove();
       if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
       else delete (window as unknown as Record<string, unknown>)['visualViewport'];
     }

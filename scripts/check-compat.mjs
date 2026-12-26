@@ -37,26 +37,31 @@ function hasDeleteOptionalChain(code) {
   const re = /\bdelete\s+/g;
   let match;
   while ((match = re.exec(code)) !== null) {
+    let prev = match.index - 1;
+    while (prev >= 0 && /\s/.test(code[prev])) prev--;
+    if (prev >= 0 && code[prev] === '.') continue;
+
     let i = match.index + match[0].length;
     let bracketDepth = 0;
     let parenDepth = 0;
+    let braceDepth = 0;
     while (i < code.length) {
       const ch = code[i];
-      if (ch === ';' || ch === '\n' || ch === ',' || ch === ')') {
-        if (ch === ')' && parenDepth > 0) {
-          parenDepth--;
-          i++;
-          continue;
-        }
-        break;
-      }
       if (ch === '(') parenDepth++;
       else if (ch === '[') bracketDepth++;
-      else if (ch === ']') {
+      else if (ch === '{') braceDepth++;
+      else if (ch === ')') {
+        if (parenDepth === 0) break;
+        parenDepth--;
+      } else if (ch === ']') {
         if (bracketDepth === 0) break;
         bracketDepth--;
-      } else if (bracketDepth === 0 && parenDepth === 0 && ch === '?' && code[i + 1] === '.') {
-        return true;
+      } else if (ch === '}') {
+        if (braceDepth === 0) break;
+        braceDepth--;
+      } else if (bracketDepth === 0 && parenDepth === 0 && braceDepth === 0) {
+        if (ch === '?' && code[i + 1] === '.') return true;
+        if (';\n,:&|?=+-*/%^<>!~'.includes(ch)) break;
       }
       i++;
     }
@@ -105,10 +110,16 @@ function skipRegexLiteral(code, start) {
 }
 
 /** Returns true when a `/` at `pos` starts a regex literal rather than division. */
-function canStartRegex(prevNonWs, prevIdent) {
-  if (!prevNonWs) return true;
-  if ('=(,:!&|?[{;+*-~%^<>'.includes(prevNonWs)) return true;
+function canStartRegex(prevNonWs, prevIdent, lastCloseAllowsRegex = false) {
+  if (!prevNonWs || lastCloseAllowsRegex || prevNonWs === '=>') return true;
+  if (prevNonWs.length === 1 && '=(,:!&|?[{;+*-~%^<>'.includes(prevNonWs)) return true;
   return /^(?:return|throw|yield|await|case|of|in|typeof|void|delete|new|else|do)$/.test(prevIdent);
+}
+
+/** Returns true when a `{` starts an object literal expression rather than a statement/function block. */
+function isObjectLiteralStart(prevNonWs, prevIdent) {
+  if (prevNonWs.length === 1 && '=(,:!&|?[+*-~%^<>'.includes(prevNonWs)) return true;
+  return /^(?:return|throw|yield|await|case|of|in|typeof|void|delete|new)$/.test(prevIdent);
 }
 
 /** Advances through a template literal text segment starting after `` ` `` or interpolation `}`. */
@@ -176,6 +187,18 @@ function hasUnicodeSetsFlagArg(code, parenStart) {
       p++;
       continue;
     }
+    if ((c === '+' || c === '-') && code[p + 1] === c) {
+      p += 2;
+      prevNonWs = c + c;
+      prevIdent = '';
+      continue;
+    }
+    if (c === '=' && code[p + 1] === '>') {
+      p += 2;
+      prevNonWs = '=>';
+      prevIdent = '';
+      continue;
+    }
     if (c === '/' && canStartRegex(prevNonWs, prevIdent)) {
       const rx = skipRegexLiteral(code, p);
       if (rx) {
@@ -224,8 +247,11 @@ function scanCode(code) {
   let prevNonWs = '';
   let prevIdent = '';
   let prevIdentBeforeDot = '';
+  let lastCloseAllowsRegex = false;
   // Stack tracks brace depth inside active `${...}` template interpolations
   const tplBraces = [];
+  // Stack distinguishes control headers `if (x)` / blocks `{ ... }` from call parens / object literals
+  const delimStack = [];
   const append = (s) => {
     out += s;
   };
@@ -238,6 +264,7 @@ function scanCode(code) {
       prevNonWs = ch;
       prevIdent = '';
       prevIdentBeforeDot = '';
+      lastCloseAllowsRegex = false;
       continue;
     }
     if (ch === '`') {
@@ -247,6 +274,7 @@ function scanCode(code) {
       prevNonWs = res.prevNonWs;
       prevIdent = res.prevIdent;
       prevIdentBeforeDot = '';
+      lastCloseAllowsRegex = false;
       continue;
     }
     if (ch === '}' && tplBraces.length > 0) {
@@ -260,13 +288,41 @@ function scanCode(code) {
         prevNonWs = res.prevNonWs;
         prevIdent = res.prevIdent;
         prevIdentBeforeDot = '';
+        lastCloseAllowsRegex = false;
         continue;
       }
     }
     if (ch === '{' && tplBraces.length > 0) {
       tplBraces[tplBraces.length - 1]++;
     }
-    if (ch === '/' && canStartRegex(prevNonWs, prevIdent)) {
+    if ((ch === '+' || ch === '-') && code[i + 1] === ch) {
+      out += ch + ch;
+      i += 2;
+      prevNonWs = ch + ch;
+      prevIdent = '';
+      prevIdentBeforeDot = '';
+      lastCloseAllowsRegex = false;
+      continue;
+    }
+    if (ch === '?' && code[i + 1] === '.') {
+      out += '?.';
+      i += 2;
+      prevIdentBeforeDot = prevIdent;
+      prevNonWs = '.';
+      prevIdent = '';
+      lastCloseAllowsRegex = false;
+      continue;
+    }
+    if (ch === '=' && code[i + 1] === '>') {
+      out += '=>';
+      i += 2;
+      prevNonWs = '=>';
+      prevIdent = '';
+      prevIdentBeforeDot = '';
+      lastCloseAllowsRegex = false;
+      continue;
+    }
+    if (ch === '/' && canStartRegex(prevNonWs, prevIdent, lastCloseAllowsRegex)) {
       const rx = skipRegexLiteral(code, i);
       if (rx) {
         if (rx.flags.includes('v')) hasUnicodeSetsRegExp = true;
@@ -275,6 +331,7 @@ function scanCode(code) {
         prevNonWs = '/';
         prevIdent = '';
         prevIdentBeforeDot = '';
+        lastCloseAllowsRegex = false;
         continue;
       }
     }
@@ -291,6 +348,10 @@ function scanCode(code) {
       if (!hasUnicodeSetsRegExp && isGlobalRegExp) {
         let k = j;
         while (k < code.length && /\s/.test(code[k])) k++;
+        if (code[k] === '?' && code[k + 1] === '.') {
+          k += 2;
+          while (k < code.length && /\s/.test(code[k])) k++;
+        }
         if (code[k] === '(' && hasUnicodeSetsFlagArg(code, k)) {
           hasUnicodeSetsRegExp = true;
         }
@@ -299,11 +360,26 @@ function scanCode(code) {
       prevIdent = prevNonWs === '.' ? '' : ident;
       prevIdentBeforeDot = '';
       prevNonWs = ident[ident.length - 1];
+      lastCloseAllowsRegex = false;
       i = j;
       continue;
     }
     out += ch;
     if (!/\s/.test(ch)) {
+      if (ch === '(') {
+        delimStack.push({ kind: '(', regexAfter: /^(?:if|while|for|with)$/.test(prevIdent) });
+        lastCloseAllowsRegex = false;
+      } else if (ch === '{') {
+        delimStack.push({ kind: '{', regexAfter: !isObjectLiteralStart(prevNonWs, prevIdent) });
+        lastCloseAllowsRegex = false;
+      } else if (ch === ')' || ch === '}') {
+        const expected = ch === ')' ? '(' : '{';
+        const top = delimStack[delimStack.length - 1];
+        const popped = top && top.kind === expected ? delimStack.pop() : null;
+        lastCloseAllowsRegex = popped ? popped.regexAfter : false;
+      } else {
+        lastCloseAllowsRegex = false;
+      }
       prevIdentBeforeDot = ch === '.' ? prevIdent : '';
       prevNonWs = ch;
       prevIdent = '';

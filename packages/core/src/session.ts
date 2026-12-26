@@ -167,8 +167,8 @@ export class GestureSession {
   #lastTime = 0;
   #clockOffset = 0;
   #lastTrusted = true;
-  /** Preserves an unlocked sequence successor across the idle gap after a discrete predecessor ends (e.g. tap -> pan). */
-  #pendingStepUnlock = false;
+  /** Preserves unlocked sequence successors per component across the idle gap after a discrete predecessor ends. */
+  #pendingUnlockSlots = new Set<number>();
   #hasUnlockedSuccessor = false;
 
   constructor(options: GestureSessionOptions) {
@@ -331,7 +331,7 @@ export class GestureSession {
     const isIndirectStart = !isDirect && phase === 'start';
     if (freshDirect || (isIndirectStart && this.#activeContacts.length === 0)) {
       this.#strokeEpoch++;
-      this.#pendingStepUnlock = false;
+      this.#pendingUnlockSlots.clear();
     }
 
     // Reset finished slots on a fresh stroke or semantic action (even when a simultaneous hover/wheel recognizer
@@ -639,7 +639,7 @@ export class GestureSession {
           !this.#isStopped() &&
           this.#leaves[slot] === boundRecognizer &&
           this.#isSlotEnabled(slot) &&
-          !this.#hasBlocker(slot, isWinning)
+          !this.#hasBlocker(slot, isPendingOrLive)
         ) {
           const generation = this.#generation;
           const outOfBand =
@@ -683,7 +683,19 @@ export class GestureSession {
     };
   }
 
+  #pendingComponentSlots(): Set<number> | null {
+    if (this.#pendingUnlockSlots.size === 0) return null;
+    const keep = new Set<number>();
+    for (const comp of this.#sequenceComponents) {
+      if (comp.some((k) => this.#pendingUnlockSlots.has(k))) {
+        for (const k of comp) keep.add(k);
+      }
+    }
+    return keep.size > 0 ? keep : null;
+  }
+
   #resetNonIdleSlots(): void {
+    const keepUnlocked = this.#pendingComponentSlots();
     let relocked = false;
     for (let slot = 0; slot < this.#leaves.length; slot++) {
       if (this.#states[slot] !== 'idle') {
@@ -693,7 +705,7 @@ export class GestureSession {
       this.#untrusted[slot] = false;
       this.#deferredQueues[slot] = undefined;
       this.#pendingCaptures[slot] = undefined;
-      if (!this.#pendingStepUnlock) {
+      if (!keepUnlocked?.has(slot)) {
         const expected = (this.#sequencePredecessors[slot] as ReadonlySet<number>).size === 0;
         if (this.#unlocked[slot] !== expected) {
           this.#unlocked[slot] = expected;
@@ -701,14 +713,14 @@ export class GestureSession {
         }
       }
     }
-    if (!this.#pendingStepUnlock) {
-      if (this.#hasUnlockedSuccessor) {
-        this.#hasUnlockedSuccessor = false;
-        this.#syncPolicy(true);
-      } else if (relocked) {
-        this.#syncPolicy(true);
-      }
-      this.#pendingStepUnlock = false;
+    if (relocked) {
+      this.#hasUnlockedSuccessor = this.#sequencePredecessors.some(
+        (p, i) => p.size > 0 && Boolean(this.#unlocked[i]),
+      );
+      this.#syncPolicy(true);
+    } else if (!keepUnlocked && this.#hasUnlockedSuccessor) {
+      this.#hasUnlockedSuccessor = false;
+      this.#syncPolicy(true);
     }
   }
 
@@ -729,16 +741,26 @@ export class GestureSession {
     } else {
       this.#untrusted = new Array<boolean>(len).fill(false);
     }
-    if (!resetRecognizers || !this.#pendingStepUnlock) {
-      if (this.#unlocked.length !== len) this.#unlocked = new Array<boolean>(len);
-      for (let slot = 0; slot < len; slot++) {
-        this.#unlocked[slot] = (this.#sequencePredecessors[slot] as ReadonlySet<number>).size === 0;
+    const keepUnlocked = resetRecognizers ? this.#pendingComponentSlots() : null;
+    if (!resetRecognizers) {
+      this.#pendingUnlockSlots.clear();
+    }
+    if (this.#unlocked.length !== len) this.#unlocked = new Array<boolean>(len);
+    let relocked = false;
+    for (let slot = 0; slot < len; slot++) {
+      if (keepUnlocked?.has(slot)) continue;
+      const expected = (this.#sequencePredecessors[slot] as ReadonlySet<number>).size === 0;
+      if (this.#unlocked[slot] !== expected) {
+        this.#unlocked[slot] = expected;
+        relocked = true;
       }
-      if (this.#hasUnlockedSuccessor) {
-        this.#hasUnlockedSuccessor = false;
-        if (!suppressPolicyNotify) this.#syncPolicy(true);
-      }
-      this.#pendingStepUnlock = false;
+    }
+    const hadUnlocked = this.#hasUnlockedSuccessor;
+    this.#hasUnlockedSuccessor =
+      keepUnlocked !== null &&
+      this.#sequencePredecessors.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+    if (!suppressPolicyNotify && (relocked || (hadUnlocked && !this.#hasUnlockedSuccessor))) {
+      this.#syncPolicy(true);
     }
     if (this.#deferredQueues.length === len) {
       this.#deferredQueues.fill(undefined);
@@ -753,11 +775,12 @@ export class GestureSession {
   }
 
   #relockIdleSequences(): void {
-    if (this.#pendingStepUnlock || this.#sequenceComponents.length === 0) return;
+    if (this.#sequenceComponents.length === 0) return;
     const preds = this.#sequencePredecessors;
     const busyTimers = this.#activeTimers.size > 0 ? new Set(this.#activeTimers.values()) : null;
     let changed = false;
     for (const comp of this.#sequenceComponents) {
+      if (comp.some((k) => this.#pendingUnlockSlots.has(k))) continue;
       let hasUnlockedSucc = false;
       let busy = false;
       for (const k of comp) {
@@ -823,6 +846,7 @@ export class GestureSession {
   }
 
   #bindPlan(plan: CompiledGesturePlan, preserveLeaves?: boolean, notifyPolicy?: boolean): void {
+    const generation = preserveLeaves ? this.#generation : ++this.#generation;
     this.#simultaneousWith = plan.simultaneousWith;
     this.#blockedBy = plan.blockedBy;
     this.#sequencePredecessors = plan.sequencePredecessors;
@@ -831,7 +855,6 @@ export class GestureSession {
     this.#hasSequence = plan.sequenceComponents.length > 0;
     if (!preserveLeaves) {
       const prevLeaves = this.#leaves;
-      this.#generation++;
       this.#leaves = plan.leaves;
       this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
       this.#hasUnlockedSuccessor = false;
@@ -839,14 +862,20 @@ export class GestureSession {
       if (prevLeaves.length > 0) {
         const nextSet = new Set(plan.leaves);
         for (const oldLeaf of prevLeaves) {
-          if (!nextSet.has(oldLeaf)) oldLeaf.onDispose?.();
+          if (!nextSet.has(oldLeaf)) {
+            oldLeaf.onDispose?.();
+            if (this.#isStopped() || this.#generation !== generation) return;
+          }
         }
       }
     }
     for (const leaf of this.#leaves) {
       leaf.onMetricsChange?.(this.#metrics);
+      if (this.#isStopped() || this.#generation !== generation) return;
     }
-    this.#syncPolicy(notifyPolicy);
+    if (!this.#isStopped() && this.#generation === generation) {
+      this.#syncPolicy(notifyPolicy);
+    }
   }
 
   // --- Arbitration, deferred queues & commit pipeline ---
@@ -866,7 +895,7 @@ export class GestureSession {
       changed = true;
       this.#hasUnlockedSuccessor = true;
       if (isDiscreteEnd && this.#activeContacts.length === 0) {
-        this.#pendingStepUnlock = true;
+        this.#pendingUnlockSlots.add(successorSlot);
         for (const predSlot of this.#sequencePredecessors[successorSlot] as ReadonlySet<number>) {
           this.#unlocked[predSlot] = false;
         }
@@ -895,9 +924,7 @@ export class GestureSession {
   ): void {
     const generation = this.#generation;
     this.#frameCommitted = true;
-    if ((this.#sequencePredecessors[slot] as ReadonlySet<number>).size > 0) {
-      this.#pendingStepUnlock = false;
-    }
+    this.#pendingUnlockSlots.delete(slot);
     this.#states[slot] = state;
     if (state === 'ended') {
       this.#clearTimers(slot);
