@@ -100,14 +100,21 @@ export function mount(root: HTMLElement): DemoCleanup {
       retractTimer = null;
     }
   };
+  const setPullTransition = (listT: string, spinnerT: string) => {
+    list.style.transition = listT;
+    if (emptyEl) emptyEl.style.transition = listT;
+    spinner.style.transition = spinnerT;
+  };
   const startRefresh = () => {
     clearRetractTimer();
     refreshing = true;
     refreshes++;
     log(`pull-to-refresh #${refreshes}`);
     const reduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-    list.style.transition = reduced ? '' : 'transform 0.25s ease-out';
-    spinner.style.transition = reduced ? '' : 'transform 0.25s ease-out, opacity 0.25s';
+    setPullTransition(
+      reduced ? '' : 'transform 0.25s ease-out',
+      reduced ? '' : 'transform 0.25s ease-out, opacity 0.25s',
+    );
     setPull(PTR_HOLD);
     spinner.dataset['loading'] = 'true';
     sync();
@@ -121,8 +128,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       retractTimer = setTimeout(() => {
         pendingTimers.delete(retractTimer as ReturnType<typeof setTimeout>);
         retractTimer = null;
-        list.style.transition = '';
-        spinner.style.transition = '';
+        setPullTransition('', '');
       }, 300);
       pendingTimers.add(retractTimer);
       sync();
@@ -171,8 +177,7 @@ export function mount(root: HTMLElement): DemoCleanup {
         },
         onStart: () => {
           clearRetractTimer();
-          list.style.transition = '';
-          spinner.style.transition = '';
+          setPullTransition('', '');
         },
         // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
         onEnd: () => {

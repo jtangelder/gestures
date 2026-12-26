@@ -99,15 +99,17 @@ export function mount(root: HTMLElement): DemoCleanup {
     const colNames = cols.map((c) => c.getAttribute('aria-label') ?? c.dataset['col'] ?? '');
     const handleEl = el('span', { className: 'kanban-handle', role: 'button', tabindex: 0 }, '⋮⋮ Drag');
     const input = el('input', { type: 'text', value: title, id: `input-${id}` });
+    const syncHandleLabel = (label: string) => {
+      handleEl.setAttribute('aria-label', `Drag to move ${label} (use Left or Right arrow keys)`);
+    };
     const syncCardLabels = (colIndex: number) => {
       const colLabel = colNames[colIndex] ?? `Column ${colIndex + 1}`;
       const label = input.value.trim() || title;
       input.setAttribute('aria-label', `Edit ${label} (${colLabel})`);
-      handleEl.setAttribute('aria-label', `Move ${label} (use Left or Right arrow keys)`);
+      syncHandleLabel(label);
     };
     input.addEventListener('input', () => {
-      const label = input.value.trim() || title;
-      handleEl.setAttribute('aria-label', `Move ${label} (use Left or Right arrow keys)`);
+      syncHandleLabel(input.value.trim() || title);
     });
     input.addEventListener('blur', () => {
       const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? String(colIdx));
