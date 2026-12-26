@@ -1,92 +1,71 @@
+import { solveFocalTranslation } from './camera.js';
+import { projectAndroidSpline, projectDecay } from './decay.js';
 import {
-  decayHitBoundary,
-  IOS_DECEL_FAST,
-  IOS_DECEL_NORMAL,
-  projectAndroidSpline,
-  projectDecay,
-  sampleDecay,
-} from './decay.js';
-import { rubberBand, rubberBandInverse } from './rubber-band.js';
+  applyBound,
+  AXES,
+  boundOut,
+  clampFloor,
+  clampToBounds,
+  computeBoundaryImpact,
+  createDefaultTicker,
+  DECAY_STOP_VEL,
+  formatPose,
+  invertBound,
+  isOut,
+  MAX_FLING_VEL,
+  MIN_DECAY_LAUNCH_VEL,
+  MIN_SCALE_FLOOR,
+  OVERSCROLL_RELEASE_DAMPING,
+  resolveDecay,
+  resolveRubberDim,
+  resolveSnap,
+  resolveSpring,
+  sameAxisBounds,
+  sampleCoastFrame,
+  WALL_IMPACT_DAMPING,
+  type AxisBounds,
+  type AxisKey,
+  type FormatPoseOptions,
+  type MaybeDisposable,
+  type MotionAbortSignal,
+  type MotionBounds,
+  type MotionBoundsOption,
+  type MotionDecayOption,
+  type MotionDelta,
+  type MotionPhase,
+  type MotionPose,
+  type MotionSnap,
+  type MotionSpringConfig,
+  type MotionSpringOption,
+  type MotionState,
+  type MotionTicker,
+  type MotionVelocity,
+  type RubberBandConfig,
+  type SnapAxis,
+} from './motion-math.js';
 import { finiteOr } from './shared.js';
-import { compileSpring, SPRING_BOUNCY, SPRING_SMOOTH, SPRING_SNAPPY, type SpringPreset } from './spring.js';
+import { compileSpring } from './spring.js';
 
-export interface MotionPose {
-  readonly x: number;
-  readonly y: number;
-  readonly scale: number;
-  readonly rotationRad: number;
-}
-
-export interface MotionDelta {
-  readonly deltaX?: number;
-  readonly deltaY?: number;
-  readonly deltaScale?: number;
-  readonly deltaRotationRad?: number;
-}
-
-export interface MotionVelocity {
-  readonly vx?: number;
-  readonly vy?: number;
-}
-
-export type MotionPhase = 'idle' | 'dragging' | 'decaying' | 'settling';
-
-export interface MotionState extends MotionPose {
-  readonly vx: number;
-  readonly vy: number;
-  readonly overscrollX: number;
-  readonly overscrollY: number;
-  readonly overscrollScale: number;
-  readonly phase: MotionPhase;
-}
-
-export type AxisBounds = readonly [min: number, max: number];
-
-export interface MotionBounds {
-  readonly x?: AxisBounds;
-  readonly y?: AxisBounds;
-  readonly scale?: AxisBounds;
-  readonly rotationRad?: AxisBounds;
-}
-
-export type MotionBoundsOption = MotionBounds | ((state: MotionPose) => MotionBounds);
-
-export type SnapAxis =
-  | readonly number[]
-  | ((projected: number, current: number, velocity: number) => number);
-
-export interface MotionSnap {
-  readonly x?: SnapAxis;
-  readonly y?: SnapAxis;
-  readonly scale?: SnapAxis;
-  readonly rotationRad?: SnapAxis;
-}
-
-export type MotionDecayOption =
-  | boolean
-  | 'ios'
-  | 'fast'
-  | 'android'
-  | { readonly rate: number };
-
-export interface MotionSpringConfig extends SpringPreset {
-  readonly precision?: number;
-  readonly velocityPrecision?: number;
-}
-
-export type MotionSpringOption = 'snappy' | 'smooth' | 'bouncy' | MotionSpringConfig;
-
-export interface MotionTicker {
-  now(): number;
-  requestFrame(callback: (now: number) => void): number;
-  cancelFrame(id: number): void;
-}
-
-/** Overscroll damping past bounds: `true` (80 px), custom positive dimension for x/y, `false` (hard clamp), or per-axis overrides. */
-export type RubberBandConfig =
-  | boolean
-  | number
-  | Partial<Record<'x' | 'y' | 'scale' | 'rotationRad', boolean | number>>;
+export {
+  formatPose,
+  type AxisBounds,
+  type FormatPoseOptions,
+  type MotionAbortSignal,
+  type MotionBounds,
+  type MotionBoundsOption,
+  type MotionDecayOption,
+  type MotionDelta,
+  type MotionPhase,
+  type MotionPose,
+  type MotionSnap,
+  type MotionSpringConfig,
+  type MotionSpringOption,
+  type MotionState,
+  type MotionTicker,
+  type MotionVelocity,
+  type RubberBandConfig,
+  type SnapAxis,
+};
 
 export interface MotionOptions {
   readonly initial?: Partial<MotionPose>;
@@ -104,6 +83,8 @@ export interface MotionOptions {
   readonly snap?: MotionSnap;
   /** Skip bounce/decay animations and jump straight to targets. Auto-synced from `GestureSession` inside `withPhysics()`. */
   readonly reducedMotion?: boolean;
+  /** Optional AbortSignal to stop animations and dispose the controller with shared teardown. */
+  readonly signal?: MotionAbortSignal;
   /** Optional custom frame ticker for deterministic headless Node / worker tests. */
   readonly ticker?: MotionTicker;
   /** Invoked on every drag frame, animation tick, and imperative jump/settle. */
@@ -127,7 +108,7 @@ interface MotionInternalBridge {
 
 const MOTION_BRIDGES = /* @__PURE__ */ new WeakMap<MotionController, MotionInternalBridge>();
 
-export interface MotionController {
+export interface MotionControllerApi {
   readonly state: MotionState;
   grab(): void;
   move(delta: MotionDelta): void;
@@ -146,13 +127,7 @@ export interface MotionController {
   dispose(): void;
 }
 
-interface GlobalTickerHost {
-  requestAnimationFrame?: (cb: (now: number) => void) => number;
-  cancelAnimationFrame?: (id: number) => void;
-  performance?: { now(): number };
-  setTimeout?: (cb: () => void, ms: number) => unknown;
-  clearTimeout?: (id: unknown) => void;
-}
+export type MotionController = MotionControllerApi & MaybeDisposable;
 
 interface AxisAnimRecord {
   readonly isDecay: boolean;
@@ -161,223 +136,6 @@ interface AxisAnimRecord {
   readonly step: (now: number) => boolean;
 }
 type AxisAnim = AxisAnimRecord | null;
-type AxisKey = 'x' | 'y' | 'scale' | 'rotationRad';
-
-const DEFAULT_RUBBER_DIM = 80;
-const MAX_FLING_VEL = 3600;
-const MIN_DECAY_LAUNCH_VEL = 60;
-const DECAY_STOP_VEL = 12;
-const MIN_SCALE_FLOOR = 0.05;
-const ANDROID_SPLINE_INFLECTION = 0.35;
-const ANDROID_SPLINE_EXP = 1 / ANDROID_SPLINE_INFLECTION;
-const ANDROID_DECAY_SENTINEL = -1;
-const OVERSCROLL_RELEASE_DAMPING = 0.35;
-const WALL_IMPACT_DAMPING = 0.45;
-const AXES: readonly AxisKey[] = ['scale', 'rotationRad', 'x', 'y'];
-
-const isOut = (value: number, bounds?: AxisBounds): boolean =>
-  Boolean(bounds && (value < bounds[0] || value > bounds[1]));
-
-const sameAxisBounds = (a?: AxisBounds, b?: AxisBounds): boolean =>
-  a === b || (a !== undefined && b !== undefined && a[0] === b[0] && a[1] === b[1]);
-
-function createDefaultTicker(): MotionTicker {
-  const host = globalThis as unknown as GlobalTickerHost;
-  const { requestAnimationFrame: raf, cancelAnimationFrame: caf, performance: perf } = host;
-  const now = () => perf?.now() ?? Date.now();
-  if (typeof raf === 'function' && typeof caf === 'function') {
-    return { now, requestFrame: raf.bind(host), cancelFrame: caf.bind(host) };
-  }
-  let seq = 1;
-  const timers = new Map<number, unknown>();
-  return {
-    now,
-    requestFrame(cb) {
-      const id = seq++;
-      if (typeof host.setTimeout === 'function') {
-        timers.set(
-          id,
-          host.setTimeout(() => {
-            timers.delete(id);
-            cb(now());
-          }, 16),
-        );
-      }
-      return id;
-    },
-    cancelFrame(id) {
-      const handle = timers.get(id);
-      if (handle !== undefined) {
-        timers.delete(id);
-        host.clearTimeout?.(handle);
-      }
-    },
-  };
-}
-
-function resolveSpring(opt?: MotionSpringOption): MotionSpringConfig {
-  return !opt || opt === 'snappy' ? SPRING_SNAPPY : opt === 'smooth' ? SPRING_SMOOTH : opt === 'bouncy' ? SPRING_BOUNCY : opt;
-}
-
-/** Returns 0 for disabled, ANDROID_DECAY_SENTINEL (-1) for Android spline, or >0 iOS decel rate. */
-function resolveDecay(opt?: MotionDecayOption): number {
-  if (opt === false) return 0;
-  if (opt === 'android') return ANDROID_DECAY_SENTINEL;
-  return opt === 'fast'
-    ? IOS_DECEL_FAST
-    : typeof opt === 'object' && opt !== null
-      ? Math.max(1e-6, finiteOr(opt.rate, IOS_DECEL_NORMAL))
-      : IOS_DECEL_NORMAL;
-}
-
-function resolveRubberDim(opt: RubberBandConfig | undefined, axis: AxisKey, bounds?: AxisBounds): number {
-  const axisOpt = typeof opt === 'object' && opt !== null ? opt[axis] : opt;
-  if (axisOpt === false) return 0;
-  if (typeof axisOpt === 'number') {
-    if (typeof opt === 'number' && Number.isFinite(axisOpt) && axisOpt > 0 && (axis === 'scale' || axis === 'rotationRad')) {
-      // Bare numeric rubberBand dimensions are CSS px for x/y; keep axis-appropriate defaults for scale/rotation
-    } else {
-      return Number.isFinite(axisOpt) && axisOpt > 0 ? axisOpt : 0;
-    }
-  }
-  if (axis === 'scale' && bounds) {
-    const span = bounds[1] - bounds[0];
-    return Number.isFinite(span) ? Math.max(0.25, span * 0.4) : 1;
-  }
-  if (axis === 'rotationRad') return Math.PI / 3;
-  return DEFAULT_RUBBER_DIM;
-}
-
-function clampToBounds(value: number, bounds?: AxisBounds): number {
-  if (!bounds) return value;
-  return value < bounds[0] ? bounds[0] : value > bounds[1] ? bounds[1] : value;
-}
-
-const clampFloor = (value: number, minFloor?: number): number =>
-  minFloor !== undefined && value < minFloor ? minFloor : value;
-
-let boundVal = 0;
-let boundOver = 0;
-
-function applyBound(raw: number, bounds: AxisBounds | undefined, rubberDim: number, minFloor?: number): void {
-  if (!bounds) {
-    boundVal = clampFloor(raw, minFloor);
-    boundOver = 0;
-    return;
-  }
-  const [min, max] = bounds;
-  if (raw > max) {
-    boundOver = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
-    boundVal = max + boundOver;
-    return;
-  }
-  if (raw < min) {
-    const over = rubberDim > 0 ? rubberBand(raw - min, rubberDim) : 0;
-    boundVal = clampFloor(min + over, minFloor);
-    boundOver = boundVal - min;
-    return;
-  }
-  boundVal = raw;
-  boundOver = 0;
-}
-
-// Cap inverted overscroll so grabbing a deep wall-bounce or shrunk-bound pose never hits the rubberBandInverse singularity
-const MAX_INVERT_RATIO = 0.9;
-
-function invertBound(
-  value: number,
-  bounds: AxisBounds | undefined,
-  rubberDim: number,
-  minFloor?: number,
-): number {
-  if (!bounds || rubberDim <= 0) return value;
-  const [min, max] = bounds;
-  const maxOver = rubberDim * MAX_INVERT_RATIO;
-  let raw = value;
-  if (value > max) raw = max + rubberBandInverse(Math.min(value - max, maxOver), rubberDim);
-  else if (value < min) raw = min + rubberBandInverse(Math.max(value - min, -maxOver), rubberDim);
-  return clampFloor(raw, minFloor);
-}
-
-function resolveSnap(snap: SnapAxis, projected: number, current: number, velocity: number): number {
-  if (typeof snap === 'function') return snap(projected, current, velocity);
-  if (snap.length === 0) return projected;
-  let best = snap[0] as number;
-  let bestDist = Math.abs(best - projected);
-  for (let i = 1; i < snap.length; i++) {
-    const candidate = snap[i] as number;
-    const d = Math.abs(candidate - projected);
-    if (d < bestDist) {
-      best = candidate;
-      bestDist = d;
-    }
-  }
-  return best;
-}
-
-interface BoundaryImpact {
-  readonly bound: number;
-  readonly timeMs: number;
-  readonly velocity: number;
-}
-
-interface CoastFrame {
-  readonly value: number;
-  readonly velocity: number;
-  readonly done: boolean;
-}
-
-/** Analytical boundary collision time & impact velocity for both Android spline and iOS exponential decay. */
-function computeBoundaryImpact(
-  current: number,
-  v: number,
-  bounds: AxisBounds,
-  rate: number,
-  spline?: ReturnType<typeof projectAndroidSpline>,
-): BoundaryImpact | null {
-  const bound = v >= 0 ? bounds[1] : bounds[0];
-  if (spline) {
-    const delta = bound - current;
-    if (delta === 0) return { bound, timeMs: 0, velocity: v };
-    if (delta * spline.distance > 0 && Math.abs(delta) < Math.abs(spline.distance)) {
-      const remainingRatio = 1 - delta / spline.distance;
-      return {
-        bound,
-        timeMs: spline.durationMs * (1 - remainingRatio ** ANDROID_SPLINE_INFLECTION),
-        velocity: v * remainingRatio ** (1 - ANDROID_SPLINE_INFLECTION),
-      };
-    }
-    return null;
-  }
-  const hit = decayHitBoundary(current, v, bound, rate);
-  return hit.hit ? { bound, timeMs: hit.timeMs, velocity: hit.velocity } : null;
-}
-
-/** Evaluates a single coasting frame for Android OverScroller spline or iOS exponential decay. */
-function sampleCoastFrame(
-  current: number,
-  v: number,
-  elapsedMs: number,
-  rate: number,
-  spline?: ReturnType<typeof projectAndroidSpline>,
-): CoastFrame {
-  if (spline) {
-    if (elapsedMs >= spline.durationMs) {
-      return { value: current + spline.distance, velocity: 0, done: true };
-    }
-    // Monotone power-law OverScroller curve matching initial velocity v (since distance * (1/0.35) / T ≈ v)
-    const remainingTimeRatio = 1 - elapsedMs / spline.durationMs;
-    return {
-      value: current + spline.distance * (1 - remainingTimeRatio ** ANDROID_SPLINE_EXP),
-      velocity: v * remainingTimeRatio ** (ANDROID_SPLINE_EXP - 1),
-      done: false,
-    };
-  }
-  const sample = sampleDecay(current, v, elapsedMs, rate);
-  return Math.abs(sample.velocity) < DECAY_STOP_VEL
-    ? { value: sample.value, velocity: 0, done: true }
-    : { value: sample.value, velocity: sample.velocity, done: false };
-}
 
 export function isMotionController(v: unknown): v is MotionController {
   return typeof v === 'object' && v !== null && MOTION_BRIDGES.has(v as MotionController);
@@ -424,6 +182,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   let phase: MotionPhase = 'idle';
   let frameId: number | null = null;
   let disposed = false;
+  let activeSignal: MotionAbortSignal | undefined;
 
   const snapshot = (): MotionState => ({
     x: pos.x,
@@ -676,7 +435,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   };
 
   const clampTarget = (axis: AxisKey, value: number, resolvedBounds?: MotionBounds) =>
-    clampToBounds(axis === 'scale' ? Math.max(MIN_SCALE_FLOOR, value) : value, resolvedBounds?.[axis]);
+    clampToBounds(axis === 'scale' ? clampFloor(value, MIN_SCALE_FLOOR) : value, resolvedBounds?.[axis]);
 
   const resolveAxisTarget = (axis: AxisKey, target: Partial<MotionPose>, b?: MotionBounds): number | undefined => {
     const next = target[axis];
@@ -750,6 +509,22 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     }
   };
 
+  const onAbort = () => {
+    controller.dispose();
+  };
+
+  const bindSignal = (signal?: MotionAbortSignal) => {
+    if (activeSignal === signal) return;
+    activeSignal?.removeEventListener('abort', onAbort);
+    activeSignal = signal;
+    if (!signal) return;
+    if (signal.aborted) {
+      controller.dispose();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  };
+
   const applyOptionsUpdate = (next: MotionOptions, replace: boolean) => {
     if (disposed) return;
     if (next.ticker && next.ticker !== ticker) {
@@ -764,6 +539,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       if (frameId !== null) frameId = ticker.requestFrame(tick);
     }
     opts = replace ? { ...next } : { ...opts, ...next };
+    if (replace || 'signal' in next) {
+      bindSignal(next.signal);
+      if (disposed) return;
+    }
     if ((replace || 'bounds' in next) && phase !== 'dragging') {
       const b = resolveBounds();
       syncOverscroll(b);
@@ -775,10 +554,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     const bounds = resolved?.[axis];
     const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
     applyBound(raw[axis], bounds, dim, axisFloor(axis));
-    pos[axis] = boundVal;
+    pos[axis] = boundOut.value;
     // Under hard clamping (rubberBand: false), keep raw pinned to the bound so reversing moves immediately
-    if (dim <= 0) raw[axis] = boundVal;
-    if (axis !== 'rotationRad') over[axis] = boundOver;
+    if (dim <= 0) raw[axis] = boundOut.value;
+    if (axis !== 'rotationRad') over[axis] = boundOut.over;
   };
 
   const applyMove = (delta: MotionDelta, focal?: MotionFocalAnchor): void => {
@@ -827,12 +606,16 @@ export function createMotion(options: MotionOptions = {}): MotionController {
         const invSin = Math.sin(dRot);
         const pDx = (ux * invCos + uy * invSin) / ds;
         const pDy = (-ux * invSin + uy * invCos) / ds;
-        const vx = prevPosX - camPrevX + pDx;
-        const vy = prevPosY - camPrevY + pDy;
-        const actCos = Math.cos(actualDRot);
-        const actSin = Math.sin(actualDRot);
-        const nextX = focal.anchorX + (vx * actCos - vy * actSin) * actualRatio;
-        const nextY = focal.anchorY + (vx * actSin + vy * actCos) * actualRatio;
+        const [nextX, nextY] = solveFocalTranslation(
+          prevPosX,
+          prevPosY,
+          camPrevX - pDx,
+          camPrevY - pDy,
+          focal.anchorX,
+          focal.anchorY,
+          actualRatio,
+          actualDRot,
+        );
         if (Number.isFinite(nextX) && Number.isFinite(nextY)) {
           effDx = nextX - prevPosX;
           effDy = nextY - prevPosY;
@@ -847,7 +630,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     emitUpdate();
   };
 
-  const controller: MotionController = {
+  const controllerBase: MotionControllerApi = {
     get state() {
       return snapshot();
     },
@@ -932,11 +715,22 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       phase = 'idle';
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
+      activeSignal?.removeEventListener('abort', onAbort);
+      activeSignal = undefined;
       controller.stop();
       opts = {};
     },
   };
+
+  const controller = controllerBase as MotionController;
+  const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
+  if (symDispose) {
+    (controller as unknown as Record<symbol, () => void>)[symDispose] = () => controller.dispose();
+  }
+
+  bindSignal(opts.signal);
 
   MOTION_BRIDGES.set(controller, {
     setAutoReducedMotion: (value: boolean) => {

@@ -1,6 +1,9 @@
 export {
   createMotion,
+  formatPose,
   type AxisBounds,
+  type FormatPoseOptions,
+  type MotionAbortSignal,
   type MotionBounds,
   type MotionBoundsOption,
   type MotionController,

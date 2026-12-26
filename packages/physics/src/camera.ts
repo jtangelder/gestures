@@ -23,6 +23,24 @@ export interface FocalBounds {
   readonly maxScale?: number;
 }
 
+/** Rotates and scales `(baseX, baseY)` about `(prevFocalX, prevFocalY)` and maps the pivot to `(focalX, focalY)`. */
+export function solveFocalTranslation(
+  baseX: number,
+  baseY: number,
+  prevFocalX: number,
+  prevFocalY: number,
+  focalX: number,
+  focalY: number,
+  ratio: number,
+  deltaRotationRad: number,
+): readonly [x: number, y: number] {
+  const c = Math.cos(deltaRotationRad);
+  const s = Math.sin(deltaRotationRad);
+  const vx = baseX - prevFocalX;
+  const vy = baseY - prevFocalY;
+  return [focalX + (vx * c - vy * s) * ratio, focalY + (vx * s + vy * c) * ratio];
+}
+
 /**
  * Pre-clamps scale BEFORE solving focal-pinned translation to eliminate zoom-limit drift.
  * Assumes CSS `transform-origin: 0 0` with `translate(x, y) scale(scale) rotate(rotationRad)`.
@@ -43,15 +61,15 @@ export function applyFocalTransform(
       ? delta.deltaScale
       : 1;
   const scale = Math.min(maxS, Math.max(minS, sScale * dScale));
-  const ratio = scale / sScale;
-  const c = Math.cos(dr);
-  const s = Math.sin(dr);
-  const vx = state.x - (delta.prevFocalX ?? fx);
-  const vy = state.y - (delta.prevFocalY ?? fy);
-  return {
-    x: fx + (vx * c - vy * s) * ratio,
-    y: fy + (vx * s + vy * c) * ratio,
-    scale,
-    rotationRad: state.rotationRad + dr,
-  };
+  const [x, y] = solveFocalTranslation(
+    state.x,
+    state.y,
+    delta.prevFocalX ?? fx,
+    delta.prevFocalY ?? fy,
+    fx,
+    fy,
+    scale / sScale,
+    dr,
+  );
+  return { x, y, scale, rotationRad: state.rotationRad + dr };
 }

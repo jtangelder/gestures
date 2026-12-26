@@ -13,6 +13,7 @@ import { edge, hold, pan, pinch, quickScale, rotate, tap, transform, withPalmGua
 import { projectAndroidSpline, SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
 import {
   createMotion,
+  formatPose,
   withPhysics,
   type MotionState,
   type MotionTicker,
@@ -2074,7 +2075,8 @@ describe('withPhysics() composition integration', () => {
       bounds: { scale: [1, 2], x: [-1000, 1000], y: [-1000, 1000] },
       rubberBand: { scale: false, x: true, y: true },
     });
-    expect(Object.getOwnPropertySymbols(motion)).toEqual([]);
+    const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
+    expect(Object.getOwnPropertySymbols(motion).filter((s) => s !== symDispose)).toEqual([]);
 
     const s = new GestureSession({
       metrics: { width: 400, height: 300, originX: 0, originY: 0 },
@@ -2135,6 +2137,77 @@ describe('withPhysics() composition integration', () => {
       mZero.dispose();
     }
   });
+
+  it('formats poses with identity omission, supports AbortSignal teardown, and exposes progressive Symbol.dispose', () => {
+    // formatPose omits identity scale & rotation, supports custom precisions and partial/non-finite poses
+    expect(formatPose({ x: 0, y: 0, scale: 1, rotationRad: 0 })).toBe('translate3d(0.0px, 0.0px, 0)');
+    expect(formatPose({ x: 12.34, y: -4.56, scale: 1.5, rotationRad: Math.PI / 4 })).toBe(
+      'translate3d(12.3px, -4.6px, 0) scale(1.500) rotate(45.0deg)',
+    );
+    expect(
+      formatPose(
+        { x: 1.234, y: Number.NaN, scale: 2.3456, rotationRad: Math.PI / 2 },
+        { translatePrecision: 2, scalePrecision: 2, rotatePrecision: 0 },
+      ),
+    ).toBe('translate3d(1.23px, 0.00px, 0) scale(2.35) rotate(90deg)');
+
+    // Pre-aborted signal returns immediately disposed controller
+    const preAc = new AbortController();
+    preAc.abort();
+    const preTicker = createTestTicker(0);
+    const preMotion = createMotion({ signal: preAc.signal, ticker: preTicker });
+    preMotion.animateTo({ x: 100 });
+    expect(preMotion.state.x).toBe(0);
+    expect(preTicker.pendingCount).toBe(0);
+
+    // Live signal abort stops running spring and ignores subsequent moves; updateOptions swaps signal cleanly
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const ticker = createTestTicker(0);
+    const motion = createMotion({ signal: ac1.signal, ticker });
+    motion.updateOptions({ signal: ac2.signal });
+    motion.animateTo({ x: 100 });
+    expect(ticker.pendingCount).toBe(1);
+    ac1.abort();
+    expect(motion.state.phase).toBe('settling');
+    ac2.abort();
+    expect(motion.state.phase).toBe('idle');
+    expect(ticker.pendingCount).toBe(0);
+    motion.move({ deltaX: 50 });
+    expect(motion.state.x).toBe(0);
+
+    // withPhysics owned motion respects signal abort
+    const acOwned = new AbortController();
+    const ownedTicker = createTestTicker(0);
+    const ownedUpdates: MotionState[] = [];
+    const sOwned = new GestureSession({
+      gestures: withPhysics(pan({ slopPx: 0 }), {
+        signal: acOwned.signal,
+        ticker: ownedTicker,
+        onUpdate: (st) => ownedUpdates.push(st),
+      }),
+    });
+    sOwned.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+    sOwned.dispatch(directFrame('move', 16, [makeContact(1, 40, 0, 16)]));
+    expect(ownedUpdates.length).toBeGreaterThan(0);
+    const countBeforeAbort = ownedUpdates.length;
+    acOwned.abort();
+    sOwned.dispatch(directFrame('move', 32, [makeContact(1, 80, 0, 32)]));
+    expect(ownedUpdates.length).toBe(countBeforeAbort);
+    sOwned.dispose();
+
+    // Progressive Symbol.dispose stops running animations and disposes controller
+    const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
+    expect(typeof symDispose).toBe('symbol');
+    if (!symDispose) throw new Error('expected Symbol.dispose in Node 22+');
+    const dispTicker = createTestTicker(0);
+    const dispMotion = createMotion({ ticker: dispTicker });
+    dispMotion.animateTo({ x: 80 });
+    expect(dispTicker.pendingCount).toBe(1);
+    (dispMotion as unknown as Record<symbol, () => void>)[symDispose]?.();
+    expect(dispMotion.state.phase).toBe('idle');
+    expect(dispTicker.pendingCount).toBe(0);
+    dispMotion.move({ deltaX: 20 });
+    expect(dispMotion.state.x).toBe(0);
+  });
 });
-
-
