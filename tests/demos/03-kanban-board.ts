@@ -99,17 +99,21 @@ export function mount(root: HTMLElement): DemoCleanup {
     const colNames = cols.map((c) => c.getAttribute('aria-label') ?? c.dataset['col'] ?? '');
     const handleEl = el('span', { className: 'kanban-handle', role: 'button', tabindex: 0 }, '⋮⋮ Drag');
     const input = el('input', { type: 'text', value: title, id: `input-${id}` });
-    const syncInputLabel = (colIndex: number) => {
+    const syncCardLabels = (colIndex: number) => {
       const colLabel = colNames[colIndex] ?? `Column ${colIndex + 1}`;
       const label = input.value.trim() || title;
       input.setAttribute('aria-label', `Edit ${label} (${colLabel})`);
       handleEl.setAttribute('aria-label', `Move ${label} (use Left or Right arrow keys)`);
     };
     input.addEventListener('input', () => {
-      const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? String(colIdx));
-      syncInputLabel(currentCol);
+      const label = input.value.trim() || title;
+      handleEl.setAttribute('aria-label', `Move ${label} (use Left or Right arrow keys)`);
     });
-    syncInputLabel(colIdx);
+    input.addEventListener('blur', () => {
+      const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? String(colIdx));
+      syncCardLabels(currentCol);
+    });
+    syncCardLabels(colIdx);
     const card = el('article', { className: 'kanban-card', id }, handleEl, input);
     cols[colIdx]?.append(card);
 
@@ -130,7 +134,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       const clamped = clamp(targetCol, 0, cols.length - 1);
       if (clamped === currentCol) return;
       cols[clamped]?.appendChild(card);
-      syncInputLabel(clamped);
+      syncCardLabels(clamped);
       // The element moved in the DOM: adopt() cancels in-flight state, invalidates cached projector
       // geometry and rebinds sensors/plugins at the new position.
       h.adopt();

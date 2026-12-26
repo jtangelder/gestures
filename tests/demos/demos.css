@@ -144,6 +144,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .inbox-frame { position: relative; height: 380px; overflow: hidden; background: var(--surface-subtle); }
 .inbox-wrap { height: 100%; overflow-y: auto; position: relative; overscroll-behavior-y: contain; }
 .inbox-list { will-change: transform; background: var(--surface); }
+#inbox-empty { position: relative; z-index: 1; background: var(--surface); padding: 24px 14px; text-align: center; color: var(--muted); will-change: transform; }
 .ptr-spinner { position: absolute; top: 0; left: 50%; margin-left: -18px; width: 36px; height: 36px; opacity: 0; pointer-events: none; z-index: 0; }
 .ptr-spinner::after { content: ''; display: block; width: 100%; height: 100%; border-radius: 50%; background: conic-gradient(var(--accent) var(--ptr-progress, 0deg), var(--border) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
 .ptr-spinner[data-armed="true"]::after { background: var(--accent); }
@@ -155,7 +156,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .inbox-row-wrap[data-open="true"] .inbox-actions { visibility: visible; }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
 .inbox-action:focus-visible { outline-color: #ffffff; outline-offset: -3px; }
-.lightbox-viewport:focus-visible, .cad-stage:focus-visible, .wb-viewport:focus-visible, .video-screen:focus-visible, .shell-sheet:focus-visible, .inbox-row:focus-visible { outline-offset: -2px; }
+.lightbox-viewport:focus-visible, .cad-stage:focus-visible, .wb-viewport:focus-visible, .video-screen:focus-visible, .shell-sheet:focus-visible, .inbox-row:focus-visible, #inbox-empty:focus-visible { outline-offset: -2px; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .lightbox-viewport, .video-screen, .cad-stage, .timeline-bar, .mixer-grid { --accent: #ff6b63; --accent-soft: rgba(255, 107, 99, 0.16); }

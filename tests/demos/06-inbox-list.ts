@@ -67,7 +67,9 @@ export function mount(root: HTMLElement): DemoCleanup {
   // Visual language (as in Twitter/iOS): the list follows the finger with rubber-band resistance, a ring
   // fills as you approach the threshold, then snaps to a spinner and holds while "loading".
   const setPull = (y: number) => {
-    list.style.transform = `translate3d(0, ${y.toFixed(1)}px, 0)`;
+    const t = `translate3d(0, ${y.toFixed(1)}px, 0)`;
+    list.style.transform = t;
+    if (emptyEl) emptyEl.style.transform = t;
     const progress = Math.min(1, y / PTR_THRESHOLD);
     // Indicator sits centred in the revealed gap; grows and fades in with progress.
     spinner.style.opacity = progress.toFixed(2);
@@ -258,6 +260,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   wrap.addEventListener('scroll', syncMode, { passive: true });
 
   function addRow(i: number, title: string, time: string, prepend = false) {
+    const hadEmptyFocus = emptyEl !== null && document.activeElement === emptyEl;
     emptyEl?.remove();
     emptyEl = null;
     // --- DOM setup: row ---
@@ -290,6 +293,7 @@ export function mount(root: HTMLElement): DemoCleanup {
     rowWrap.append(actions, row);
     if (prepend) list.prepend(rowWrap);
     else list.append(rowWrap);
+    if (hadEmptyFocus) row.focus();
     updateMaxScroll();
 
     let removed = false;
@@ -308,7 +312,8 @@ export function mount(root: HTMLElement): DemoCleanup {
       rowMotion.dispose();
       updateMaxScroll();
       if (rowEntries.size === 0) {
-        emptyEl = el('div', { id: 'inbox-empty', role: 'status', tabindex: -1, style: 'padding: 24px 14px; text-align: center; color: var(--muted);' }, 'Inbox empty');
+        emptyEl = el('div', { id: 'inbox-empty', role: 'status', tabindex: -1 }, 'Inbox empty');
+        if (list.style.transform) emptyEl.style.transform = list.style.transform;
         wrap.append(emptyEl);
         if (hadFocus) emptyEl.focus();
       } else if (hadFocus) {
