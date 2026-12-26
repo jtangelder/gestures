@@ -1179,4 +1179,192 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
       g2.remove();
     }
   });
+
+  it('planarHomographyProjector handles will-change tokens, webkitBackdropFilter, contentVisibility, and scrolled fixed CBs', () => {
+    const defineBox = (
+      el: HTMLElement,
+      width: number,
+      height: number,
+      left: number,
+      top: number,
+      clientLeft: number,
+      clientTop: number,
+      offsetParent: HTMLElement | null,
+      scrollLeft = 0,
+      scrollTop = 0,
+    ) => {
+      Object.defineProperty(el, 'offsetWidth', { value: width, configurable: true });
+      Object.defineProperty(el, 'offsetHeight', { value: height, configurable: true });
+      Object.defineProperty(el, 'offsetLeft', { value: left, configurable: true });
+      Object.defineProperty(el, 'offsetTop', { value: top, configurable: true });
+      Object.defineProperty(el, 'clientLeft', { value: clientLeft, configurable: true });
+      Object.defineProperty(el, 'clientTop', { value: clientTop, configurable: true });
+      Object.defineProperty(el, 'offsetParent', { value: offsetParent, configurable: true });
+      Object.defineProperty(el, 'scrollLeft', { value: scrollLeft, configurable: true });
+      Object.defineProperty(el, 'scrollTop', { value: scrollTop, configurable: true });
+    };
+
+    const pMat = new DOMMatrix();
+    pMat.m34 = -1 / 500;
+    const rot = new DOMMatrix().rotateAxisAngle(0, 1, 0, 30);
+    const gLocal = pMat.multiply(rot);
+    const gTransform = `matrix3d(${gLocal.toFloat64Array().join(',')})`;
+    const gOrigin = new DOMMatrix().translate(200, 200, 0).multiply(gLocal).translate(-200, -200, 0);
+
+    const makeCase = (tx: number, ty: number) => {
+      const m = gOrigin.multiply(new DOMMatrix().translate(tx, ty, 0));
+      const project = (u: number, v: number) => {
+        const w = m.m14 * u + m.m24 * v + m.m44;
+        return {
+          x: (m.m11 * u + m.m21 * v + m.m41) / w,
+          y: (m.m12 * u + m.m22 * v + m.m42) / w,
+        };
+      };
+      const corners = [project(0, 0), project(100, 0), project(0, 100), project(100, 100)];
+      const minX = Math.min(...corners.map((c) => c.x));
+      const maxX = Math.max(...corners.map((c) => c.x));
+      const minY = Math.min(...corners.map((c) => c.y));
+      const maxY = Math.max(...corners.map((c) => c.y));
+      const rect = {
+        left: minX,
+        top: minY,
+        right: maxX,
+        bottom: maxY,
+        width: maxX - minX,
+        height: maxY - minY,
+        x: minX,
+        y: minY,
+        toJSON() {},
+      } as DOMRect;
+      return { rect, br: project(100, 100) };
+    };
+
+    // (25, 35): G padding-box (clientLeft=5, clientTop=5) + fixed (20, 30)
+    const caseG = makeCase(25, 35);
+    // (135, 103): G client (5,5) + M offset (100,60) + M client (10,8) + fixed (20,30)
+    const caseM = makeCase(135, 103);
+    // (25, 0): F_wrap (25, 35) + C offset (10, 15) - F_wrap scroll (10, 50)
+    const caseC = makeCase(25, 0);
+
+    const roots: HTMLElement[] = [];
+    const makeRoot = (scrollLeft = 0, scrollTop = 0) => {
+      const g = document.createElement('div');
+      defineBox(g, 400, 400, 50, 40, 5, 5, document.body, scrollLeft, scrollTop);
+      roots.push(g);
+      return g;
+    };
+
+    // Case 1: will-change: transform-origin, perspective-origin must NOT establish a fixed CB
+    const g1 = makeRoot();
+    const m1 = document.createElement('div');
+    const f1 = document.createElement('div');
+    m1.appendChild(f1);
+    g1.appendChild(m1);
+    defineBox(m1, 200, 200, 100, 60, 10, 8, g1);
+    defineBox(f1, 100, 100, 20, 30, 0, 0, null);
+    f1.getBoundingClientRect = () => caseG.rect;
+
+    // Case 2: Safari 15-17 webkitBackdropFilter MUST establish a fixed CB
+    const g2 = makeRoot();
+    const m2 = document.createElement('div');
+    const f2 = document.createElement('div');
+    m2.appendChild(f2);
+    g2.appendChild(m2);
+    defineBox(m2, 200, 200, 100, 60, 10, 8, g2);
+    defineBox(f2, 100, 100, 20, 30, 0, 0, null);
+    f2.getBoundingClientRect = () => caseM.rect;
+
+    // Case 3: content-visibility: auto with contain: none MUST establish a fixed CB
+    const g3 = makeRoot();
+    const m3 = document.createElement('div');
+    const f3 = document.createElement('div');
+    m3.appendChild(f3);
+    g3.appendChild(m3);
+    defineBox(m3, 200, 200, 100, 60, 10, 8, g3);
+    defineBox(f3, 100, 100, 20, 30, 0, 0, null);
+    f3.getBoundingClientRect = () => caseM.rect;
+
+    // Case 4: Scrolled fixed CB (G) and intermediates (P, S) must NOT leak scroll into fixed F4
+    const g4 = makeRoot(20, 100);
+    const p4 = document.createElement('div');
+    const s4 = document.createElement('div');
+    const f4 = document.createElement('div');
+    s4.appendChild(f4);
+    p4.appendChild(s4);
+    g4.appendChild(p4);
+    defineBox(p4, 260, 260, 40, 20, 4, 3, g4, 0, 40);
+    defineBox(s4, 200, 200, 60, 40, 10, 8, p4, 0, 30);
+    defineBox(f4, 100, 100, 20, 30, 0, 0, null);
+    f4.getBoundingClientRect = () => caseG.rect;
+
+    // Case 5: Scrolled G -> scrolled fixed F_wrap -> static child C (skips G scroll, subtracts F_wrap scroll)
+    const g5 = makeRoot(20, 100);
+    const fWrap = document.createElement('div');
+    const c5 = document.createElement('div');
+    fWrap.appendChild(c5);
+    g5.appendChild(fWrap);
+    defineBox(fWrap, 200, 200, 20, 30, 0, 0, null, 10, 50);
+    defineBox(c5, 100, 100, 10, 15, 0, 0, fWrap);
+    c5.getBoundingClientRect = () => caseC.rect;
+
+    const gStyle = {
+      position: 'relative',
+      transform: gTransform,
+      translate: 'none',
+      rotate: 'none',
+      scale: 'none',
+      transformOrigin: '200px 200px',
+      transformStyle: 'flat',
+      perspective: 'none',
+      perspectiveOrigin: '50% 50%',
+    } as unknown as CSSStyleDeclaration;
+    const baseStyle = (position: string, extra: Record<string, string | undefined> = {}) =>
+      ({
+        position,
+        transform: 'none',
+        translate: 'none',
+        rotate: 'none',
+        scale: 'none',
+        transformOrigin: '0px 0px',
+        transformStyle: 'flat',
+        perspective: 'none',
+        perspectiveOrigin: '50% 50%',
+        filter: 'none',
+        contain: 'none',
+        willChange: 'auto',
+        ...extra,
+      }) as unknown as CSSStyleDeclaration;
+
+    const origGCS = window.getComputedStyle.bind(window);
+    let spy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      for (const r of roots) document.body.appendChild(r);
+      spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((node) => {
+        if (node === g1 || node === g2 || node === g3 || node === g4 || node === g5) return gStyle;
+        if (node === m1) return baseStyle('static', { willChange: 'transform-origin, perspective-origin' });
+        if (node === m2) return baseStyle('static', { backdropFilter: undefined, webkitBackdropFilter: 'blur(4px)' });
+        if (node === m3) return baseStyle('static', { contentVisibility: 'auto', contain: 'none' });
+        if (node === p4) return baseStyle('relative');
+        if (node === s4 || node === c5) return baseStyle('static');
+        if (node === f1 || node === f2 || node === f3 || node === f4 || node === fWrap) return baseStyle('fixed');
+        return origGCS(node);
+      });
+
+      const expectRecoversBR = (el: Element, br: { x: number; y: number }) => {
+        const pt = planarHomographyProjector(el).projectPoint(br.x, br.y);
+        expect(pt).not.toBeNull();
+        expect(pt?.x).toBeCloseTo(100, 1);
+        expect(pt?.y).toBeCloseTo(100, 1);
+      };
+
+      expectRecoversBR(f1, caseG.br);
+      expectRecoversBR(f2, caseM.br);
+      expectRecoversBR(f3, caseM.br);
+      expectRecoversBR(f4, caseG.br);
+      expectRecoversBR(c5, caseC.br);
+    } finally {
+      spy?.mockRestore();
+      for (const r of roots) r.remove();
+    }
+  });
 });

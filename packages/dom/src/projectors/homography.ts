@@ -132,63 +132,109 @@ function offsetToDocument(el: HTMLElement): readonly [number, number] {
   return [x, y];
 }
 
-const FIXED_CB_CONTAIN_RE = /\b(?:layout|paint|strict|content)\b/;
-const FIXED_CB_WILL_CHANGE_RE = /\b(?:transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/;
+const FIXED_CB_CONTAIN_RE = /(?:^|\s)(?:layout|paint|strict|content)(?:\s|$)/i;
+const FIXED_CB_WILL_CHANGE = new Set([
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'perspective',
+  'transform-style',
+  'filter',
+  'backdrop-filter',
+  '-webkit-backdrop-filter',
+  'contain',
+]);
+
+type ChainEntry = { readonly node: Element; readonly cs: TransformStyleDeclaration };
 
 function establishesFixedContainingBlock(cs: TransformStyleDeclaration, hasTransform: boolean): boolean {
   if (hasTransform || (cs.perspective && cs.perspective !== 'none') || cs.transformStyle === 'preserve-3d') {
     return true;
   }
   if (cs.filter && cs.filter !== 'none') return true;
-  const ext = cs as CSSStyleDeclaration & { backdropFilter?: string; contain?: string };
+  const ext = cs as CSSStyleDeclaration & {
+    backdropFilter?: string;
+    webkitBackdropFilter?: string;
+    contain?: string;
+    contentVisibility?: string;
+  };
   if (ext.backdropFilter && ext.backdropFilter !== 'none') return true;
+  if (ext.webkitBackdropFilter && ext.webkitBackdropFilter !== 'none') return true;
   if (ext.contain && FIXED_CB_CONTAIN_RE.test(ext.contain)) return true;
-  if (cs.willChange && FIXED_CB_WILL_CHANGE_RE.test(cs.willChange)) return true;
+  if (ext.contentVisibility === 'auto' || ext.contentVisibility === 'hidden') return true;
+  if (cs.willChange && cs.willChange !== 'auto') {
+    for (const token of cs.willChange.split(',')) {
+      if (FIXED_CB_WILL_CHANGE.has(token.trim().toLowerCase())) return true;
+    }
+  }
   return false;
 }
 
-function layoutOffsetWithin(
-  child: Element,
-  ancestor: Element,
-  childPos?: string,
-  fixedCb?: Element | null,
+function flattenZ(acc: DOMMatrix): void {
+  acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
+  acc.m33 = 1;
+}
+
+function layoutOffsetBetween(
+  chain: readonly ChainEntry[],
+  childIdx: number,
+  anchorIdx: number,
+  fixedCb: Element | null,
 ): readonly [number, number] {
-  const ch = child as HTMLElement;
-  const anc = ancestor as HTMLElement;
+  const chEntry = chain[childIdx];
+  const ancEntry = chain[anchorIdx];
+  if (!chEntry || !ancEntry) return [0, 0];
+  const ch = chEntry.node as HTMLElement;
+  const anc = ancEntry.node as HTMLElement;
+  const childPos = chEntry.cs.position;
+  const ancPos = ancEntry.cs.position;
   let x = 0;
   let y = 0;
-  const effectiveOp = (ch.offsetParent ?? (childPos === 'fixed' ? fixedCb : null)) as HTMLElement | null;
-  if (effectiveOp === anc) {
+  const chOp = (ch.offsetParent ?? (childPos === 'fixed' ? fixedCb : null)) as HTMLElement | null;
+  const ancOp = (anc.offsetParent ?? (ancPos === 'fixed' ? fixedCb : null)) as HTMLElement | null;
+  if (chOp === anc) {
     x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
     y = (ch.offsetTop || 0) + (anc.clientTop || 0);
-  } else if (effectiveOp && effectiveOp === anc.offsetParent) {
+  } else if (chOp && chOp === ancOp) {
     x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
     y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
   } else {
-    let cx: number;
-    let cy: number;
-    if (!ch.offsetParent && effectiveOp) {
-      const [fx, fy] = offsetToDocument(effectiveOp);
-      cx = fx + (effectiveOp.clientLeft || 0) + (ch.offsetLeft || 0);
-      cy = fy + (effectiveOp.clientTop || 0) + (ch.offsetTop || 0);
-    } else {
-      [cx, cy] = offsetToDocument(ch);
-    }
+    const [cx, cy] = offsetToDocument(ch);
     const [ax, ay] = offsetToDocument(anc);
     x = cx - ax;
     y = cy - ay;
   }
-  if (childPos !== 'fixed') {
-    // Skip intermediate static scrollers that do not scroll an out-of-flow (position: absolute) descendant.
-    let passedContaining = childPos !== 'absolute';
-    const offsetPar = ch.offsetParent;
-    for (let s: Element | null = flatParent(ch); s; s = flatParent(s)) {
-      if (!passedContaining && s === offsetPar) passedContaining = true;
-      if (passedContaining) {
-        x -= s.scrollLeft || 0;
-        y -= s.scrollTop || 0;
+  // Subtract scroll offsets along chain[childIdx .. anchorIdx], stopping at fixed elements
+  // and jumping over intermediate static scrollers that do not scroll an absolute descendant.
+  let k = childIdx;
+  while (k < anchorIdx) {
+    const cur = chain[k];
+    if (!cur) break;
+    const pos = cur.cs.position;
+    if (pos === 'fixed') break;
+    if (pos === 'absolute') {
+      const op = (cur.node as HTMLElement).offsetParent;
+      let nextIdx = -1;
+      for (let j = k + 1; j <= anchorIdx; j++) {
+        if (chain[j]?.node === op) {
+          nextIdx = j;
+          break;
+        }
       }
-      if (s === anc) break;
+      if (nextIdx === -1) break;
+      const cb = chain[nextIdx]?.node;
+      if (cb) {
+        x -= cb.scrollLeft || 0;
+        y -= cb.scrollTop || 0;
+      }
+      k = nextIdx;
+    } else {
+      const parent = chain[++k]?.node;
+      if (parent) {
+        x -= parent.scrollLeft || 0;
+        y -= parent.scrollTop || 0;
+      }
     }
   }
   return [x, y];
@@ -246,39 +292,6 @@ function composeNodeTransform(
   }
   const [ox, oy, oz] = parseOrigin(cs.transformOrigin, nodeW, nodeH);
   return new DOMMat().translate(ox, oy, oz).multiply(localTransform).translate(-ox, -oy, -oz);
-}
-
-/** Applies ancestor preserve-3d flattening, CSS `perspective`, and descendant layout offset relative to `perspective-origin`. */
-function applyAncestorPerspective(
-  DOMMat: typeof DOMMatrix,
-  acc: DOMMatrix,
-  cs: TransformStyleDeclaration,
-  node: Element,
-  nextChild: Element | undefined,
-  nextChildPos: string | undefined,
-  fixedCb: Element | null,
-  nodeW: number,
-  nodeH: number,
-): DOMMatrix {
-  if (cs.transformStyle && cs.transformStyle !== 'preserve-3d') {
-    acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
-    acc.m33 = 1;
-  }
-  let out = acc;
-  if (cs.perspective && cs.perspective !== 'none') {
-    const p = Number.parseFloat(cs.perspective);
-    if (Number.isFinite(p) && p > 0) {
-      const [px, py] = parseOrigin(cs.perspectiveOrigin, nodeW, nodeH);
-      const pMat = new DOMMat();
-      pMat.m34 = -1 / p;
-      out = out.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
-    }
-  }
-  if (nextChild && (out.m14 !== 0 || out.m24 !== 0 || out.m34 !== 0)) {
-    const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos, fixedCb);
-    if (lx !== 0 || ly !== 0) out = out.multiply(new DOMMat().translate(lx, ly, 0));
-  }
-  return out;
 }
 
 /**
@@ -347,7 +360,7 @@ function readElementMatrix(el: Element, rectZoomDivisor: number): readonly numbe
   }
 
   // Walk flat tree and skip display:contents ancestors (e.g. default <slot>) that generate no CSS layout box.
-  const chain: Array<{ readonly node: Element; readonly cs: TransformStyleDeclaration }> = [];
+  const chain: ChainEntry[] = [];
   for (let cur: Element | null = el; cur; cur = flatParent(cur)) {
     const cs = win.getComputedStyle(cur) as TransformStyleDeclaration;
     if (cur !== el && cs.display === 'contents') continue;
@@ -356,6 +369,7 @@ function readElementMatrix(el: Element, rectZoomDivisor: number): readonly numbe
 
   let acc = new DOMMat();
   let fixedCb: Element | null = null;
+  let anchorIdx = -1;
   for (let i = chain.length - 1; i >= 0; i--) {
     const entry = chain[i];
     if (!entry) continue;
@@ -363,11 +377,43 @@ function readElementMatrix(el: Element, rectZoomDivisor: number): readonly numbe
     const nodeW = (node as HTMLElement).offsetWidth || 0;
     const nodeH = (node as HTMLElement).offsetHeight || 0;
     const local = composeNodeTransform(DOMMat, cs, nodeW, nodeH);
-    if (local) acc = acc.multiply(local);
+    const hasPersp = i > 0 && Boolean(cs.perspective && cs.perspective !== 'none');
+    const isFixedCb = i > 0 && establishesFixedContainingBlock(cs, local !== null);
+    const needsBoundary = i === 0 || local !== null || hasPersp || isFixedCb || cs.position === 'fixed';
+
+    // When a node has no local transform, flattenZ commutes with 2D layout translations:
+    // flatten(M * T(lx, ly, 0)) === flatten(M) * T(lx, ly, 0), avoiding redundant offset reads
+    // when an ancestor's perspective flattens back to affine 2D.
+    if (!local && i > 0 && cs.transformStyle && cs.transformStyle !== 'preserve-3d') {
+      flattenZ(acc);
+    }
+
+    if (needsBoundary && anchorIdx !== -1 && (acc.m14 !== 0 || acc.m24 !== 0 || acc.m34 !== 0)) {
+      const [lx, ly] = layoutOffsetBetween(chain, i, anchorIdx, fixedCb);
+      if (lx !== 0 || ly !== 0) acc = acc.multiply(new DOMMat().translate(lx, ly, 0));
+      anchorIdx = i;
+    }
+
+    if (local) {
+      acc = acc.multiply(local);
+      anchorIdx = i;
+    }
+
     if (i > 0) {
-      if (establishesFixedContainingBlock(cs, local !== null)) fixedCb = node;
-      const next = chain[i - 1];
-      acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, fixedCb, nodeW, nodeH);
+      if (local && cs.transformStyle && cs.transformStyle !== 'preserve-3d') {
+        flattenZ(acc);
+      }
+      if (hasPersp && cs.perspective) {
+        const p = Number.parseFloat(cs.perspective);
+        if (Number.isFinite(p) && p > 0) {
+          const [px, py] = parseOrigin(cs.perspectiveOrigin, nodeW, nodeH);
+          const pMat = new DOMMat();
+          pMat.m34 = -1 / p;
+          acc = acc.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
+          anchorIdx = i;
+        }
+      }
+      if (isFixedCb) fixedCb = node;
     }
   }
 
