@@ -7,6 +7,7 @@ export {
   type MotionBounds,
   type MotionBoundsOption,
   type MotionController,
+  type MotionControllerApi,
   type MotionDecayOption,
   type MotionDelta,
   type MotionOptions,

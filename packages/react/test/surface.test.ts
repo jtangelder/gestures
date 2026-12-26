@@ -2,8 +2,10 @@
 import { createElement, createRef, StrictMode, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GestureHandle } from '@gestures/dom';
+import { bindTransform } from '@gestures/dom/helpers';
+import { withPhysics, type MotionController, type MotionTicker } from '@gestures/physics/motion';
 import { pan, tap } from '@gestures/recognizers';
-import { GestureSurface, useSurface } from '@gestures/react';
+import { GestureSurface, useMotion, useSurface } from '@gestures/react';
 import { cleanupMountedTrees, makePointer, mountReact } from './react-test-helpers.js';
 
 afterEach(() => {
@@ -541,5 +543,169 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(refBSpuriousNull).toBe(0);
     tree.unmount();
   });
-});
 
+  it('supports single/array/3-arg shorthand on useSurface() while preserving contextual onFrame typing', () => {
+    const log: string[] = [];
+    let frames = 0;
+
+    function Single() {
+      const { ref } = useSurface<HTMLDivElement>(pan((e) => log.push(`single:${Math.round(e.totalX)}`)));
+      return createElement('div', { ref, 'data-testid': 'single' });
+    }
+    const t1 = mountReact(createElement(Single));
+    const el1 = t1.container.querySelector('[data-testid="single"]') as HTMLDivElement;
+    el1.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    el1.dispatchEvent(makePointer('pointermove', { clientX: 25, clientY: 0, timeStamp: 26 }));
+    el1.dispatchEvent(makePointer('pointerup', { clientX: 25, clientY: 0, timeStamp: 40 }));
+    expect(log.some((entry) => entry.startsWith('single:'))).toBe(true);
+    t1.unmount();
+
+    log.length = 0;
+    function Arr() {
+      const { ref } = useSurface<HTMLDivElement>([pan({ axis: 'x' }), tap(() => log.push('arr:tap'))]);
+      return createElement('div', { ref, 'data-testid': 'arr' });
+    }
+    const t2 = mountReact(createElement(Arr));
+    const el2 = t2.container.querySelector('[data-testid="arr"]') as HTMLDivElement;
+    el2.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 60 }));
+    el2.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 80 }));
+    expect(log).toEqual(['arr:tap']);
+    t2.unmount();
+
+    log.length = 0;
+    function ThreeArg({ enabled }: { readonly enabled: boolean }) {
+      const { ref } = useSurface<HTMLDivElement>(tap(() => log.push('three:tap')), {
+        enabled,
+        onFrame: (frame) => {
+          if (frame.kind === 'direct') frames++;
+        },
+      });
+      return createElement('div', { ref, 'data-testid': 'three' });
+    }
+    const t3 = mountReact(createElement(ThreeArg, { enabled: true }));
+    const el3 = t3.container.querySelector('[data-testid="three"]') as HTMLDivElement;
+    el3.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 100 }));
+    el3.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 120 }));
+    expect(frames).toBeGreaterThanOrEqual(2);
+    expect(log).toEqual(['three:tap']);
+
+    log.length = 0;
+    t3.rerender(createElement(ThreeArg, { enabled: false }));
+    el3.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 140 }));
+    el3.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 160 }));
+    expect(log).toEqual([]);
+    t3.unmount();
+
+    // Options object with onFrame still works cleanly
+    let optFrames = 0;
+    log.length = 0;
+    function OptsWithFrame() {
+      const { ref } = useSurface<HTMLDivElement>({
+        gestures: tap(() => log.push('opts:tap')),
+        onFrame: (frame) => {
+          if (frame.kind === 'direct') optFrames++;
+        },
+      });
+      return createElement('div', { ref, 'data-testid': 'opts' });
+    }
+    const t4 = mountReact(createElement(OptsWithFrame));
+    const el4 = t4.container.querySelector('[data-testid="opts"]') as HTMLDivElement;
+    el4.dispatchEvent(makePointer('pointerdown', { clientX: 5, clientY: 5, timeStamp: 180 }));
+    el4.dispatchEvent(makePointer('pointerup', { clientX: 5, clientY: 5, timeStamp: 200 }));
+    expect(optFrames).toBeGreaterThanOrEqual(2);
+    expect(log).toEqual(['opts:tap']);
+    t4.unmount();
+  });
+
+  it('useMotion() keeps a stable ref, syncs/clears options live, survives StrictMode, stops synchronously on unmount, and composes with withPhysics/bindTransform', async () => {
+    const createTestTicker = () => {
+      let time = 0;
+      let nextId = 1;
+      const queue = new Map<number, FrameRequestCallback>();
+      const ticker: MotionTicker = {
+        now: () => time,
+        requestFrame: (cb) => {
+          const id = nextId++;
+          queue.set(id, cb);
+          return id;
+        },
+        cancelFrame: (id) => {
+          queue.delete(id);
+        },
+      };
+      return {
+        ticker,
+        pendingCount: () => queue.size,
+        step: (dt: number) => {
+          time += dt;
+          const entries = [...queue.entries()];
+          queue.clear();
+          for (const [, cb] of entries) cb(time);
+        },
+      };
+    };
+
+    const t = createTestTicker();
+    const updates: string[] = [];
+    let captured: MotionController | null = null;
+    const ac = new AbortController();
+
+    function Mover({
+      label,
+      bounded,
+      signal,
+    }: {
+      readonly label: string;
+      readonly bounded: boolean;
+      readonly signal?: AbortSignal;
+    }) {
+      const boxRef = useRef<HTMLDivElement | null>(null);
+      const motion = useMotion({
+        ticker: t.ticker,
+        initial: { x: 0 },
+        ...(bounded ? { bounds: { x: [-20, 20] } } : {}),
+        ...(signal ? { signal } : {}),
+        rubberBand: false,
+        onUpdate: (s) => {
+          updates.push(`${label}:${Math.round(s.x)}`);
+          bindTransform(boxRef)(s);
+        },
+      });
+      captured = motion;
+      const { ref } = useSurface<HTMLDivElement>(withPhysics(pan({ axis: 'x', slopPx: 0 }), motion), {
+        target: boxRef,
+      });
+      return createElement('div', { ref: (node: HTMLDivElement | null) => { boxRef.current = node; ref(node); }, 'data-testid': 'mover' });
+    }
+
+    const tree = mountReact(createElement(StrictMode, null, createElement(Mover, { label: 'v1', bounded: true, signal: ac.signal })));
+    const firstMotion = captured as unknown as MotionController;
+    const el = tree.container.querySelector('[data-testid="mover"]') as HTMLDivElement;
+
+    // Still alive after StrictMode simulated unmount/remount
+    firstMotion.grab();
+    firstMotion.move({ deltaX: 50 });
+    expect(firstMotion.state.x).toBe(20);
+    expect(el.style.transform).toContain('translate3d(20.0px, 0.0px, 0)');
+
+    // Re-render updates callback and clears removed bounds + signal without resetting pose
+    tree.rerender(createElement(StrictMode, null, createElement(Mover, { label: 'v2', bounded: false })));
+    expect(captured).toBe(firstMotion);
+    expect(firstMotion.state.x).toBe(20);
+    // Removed signal must no longer dispose the controller
+    ac.abort();
+    firstMotion.move({ deltaX: 50 });
+    expect(firstMotion.state.x).toBe(70);
+    expect(updates.at(-1)).toBe('v2:70');
+
+    // Start an animation, then unmount: stops ticker synchronously and disposes after microtask flush
+    firstMotion.animateTo({ x: 200 });
+    expect(t.pendingCount()).toBe(1);
+    tree.unmount();
+    expect(t.pendingCount()).toBe(0);
+    await Promise.resolve();
+    const xAfterUnmount = firstMotion.state.x;
+    firstMotion.move({ deltaX: 100 });
+    expect(firstMotion.state.x).toBe(xAfterUnmount);
+  });
+});

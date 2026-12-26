@@ -1,3 +1,4 @@
+import type { GestureNode } from '@gestures/core';
 import { useCallback, useEffect, useRef, type RefCallback, type RefObject } from 'react';
 import {
   attachSurface,
@@ -194,6 +195,18 @@ export function useSurfaceCore<T extends Element = HTMLElement>(
  * Updates gesture trees and callbacks in place across re-renders without tearing down active gestures or DOM listeners.
  * Customize or disable individual sensors/plugins at mount time via `sensors`, `plugins`, `sensorOptions`, and `pluginOptions`.
  */
-export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceOptions<T>): UseSurfaceResult<T> {
+export function useSurface<T extends Element = HTMLElement>(options: UseSurfaceOptions<T>): UseSurfaceResult<T>;
+export function useSurface<T extends Element = HTMLElement>(
+  gestures: GestureNode | readonly GestureNode[],
+  options?: Omit<UseSurfaceOptions<T>, 'gestures'>,
+): UseSurfaceResult<T>;
+export function useSurface<T extends Element = HTMLElement>(
+  optionsOrGestures: UseSurfaceOptions<T> | GestureNode | readonly GestureNode[],
+  extraOptions?: Omit<UseSurfaceOptions<T>, 'gestures'>,
+): UseSurfaceResult<T> {
+  const options: UseSurfaceOptions<T> =
+    !Array.isArray(optionsOrGestures) && 'gestures' in optionsOrGestures
+      ? optionsOrGestures
+      : ({ ...extraOptions, gestures: optionsOrGestures } as UseSurfaceOptions<T>);
   return useSurfaceCore(options);
 }

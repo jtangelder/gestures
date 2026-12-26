@@ -100,11 +100,78 @@ function dispatchStream<TPayload, TState extends CommonGestureState>(
   }
 }
 
-function dispatchCancel<TPayload, TState extends CommonGestureState>(
+function emitSemanticOneShot<TPayload extends { readonly timeStamp: number; readonly modifiers: ModifierMask }, TState extends CommonGestureState>(
+  ctx: EmitterContext,
   tracker: StreamTracker<TPayload>,
-  state: TState,
+  p: TPayload,
+  offset: Vector2,
+  buildFields: (common: CommonGestureState, offset: Vector2) => TState,
+  handler: GestureHandler<TState> | undefined,
+  initial?: Vector2,
+): void {
+  tracker.base = offset;
+  tracker.offset = offset;
+  if (initial) tracker.initial = initial;
+  tracker.startTime = p.timeStamp;
+  tracker.memo = undefined;
+  tracker.firstPending = false;
+  tracker.lastPayload = null;
+  const common = buildCommonState(ctx, p.timeStamp, p.timeStamp, p.modifiers, undefined, {
+    active: false,
+    first: true,
+    last: true,
+    canceled: false,
+  });
+  handler?.(buildFields(common, offset));
+}
+
+function emitTrackedStream<TPayload extends { readonly timeStamp: number; readonly modifiers: ModifierMask }, TState extends CommonGestureState>(
+  ctx: EmitterContext,
+  tracker: StreamTracker<TPayload>,
+  p: TPayload,
+  phase: StreamPhase,
+  from: Vector2 | (() => Vector2) | undefined,
+  computeOffset: (base: Vector2) => Vector2,
+  buildState: (common: CommonGestureState, offset: Vector2, active: boolean) => TState,
+  handlers: StreamHandlers<TState>,
+  initOnStart?: (tracker: StreamTracker<TPayload>, payload: TPayload) => void,
+): void {
+  const isStart = phase === 'start';
+  const isEnd = phase === 'end';
+  if (isStart) {
+    tracker.base = resolveFrom(from, tracker.offset);
+    initOnStart?.(tracker, p);
+    tracker.startTime = p.timeStamp;
+    tracker.memo = undefined;
+    tracker.firstPending = true;
+  }
+  const offset = computeOffset(tracker.base);
+  tracker.offset = offset;
+  const active = !isEnd;
+  const common = buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
+    active,
+    first: isStart || tracker.firstPending,
+    last: isEnd,
+    canceled: false,
+  });
+  dispatchStream(tracker, p, phase, buildState(common, offset, active), handlers);
+}
+
+function emitTrackedCancel<TPayload extends { readonly timeStamp: number; readonly modifiers: ModifierMask }, TState extends CommonGestureState>(
+  ctx: EmitterContext,
+  tracker: StreamTracker<TPayload>,
+  buildState: (common: CommonGestureState, payload: TPayload) => TState,
   handlers: StreamHandlers<TState>,
 ): void {
+  const p = tracker.lastPayload;
+  if (!p) return;
+  const common = buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
+    active: false,
+    first: false,
+    last: true,
+    canceled: true,
+  });
+  const state = buildState(common, p);
   tracker.lastPayload = null;
   tracker.firstPending = false;
   const ret = handlers.onChange?.(state);
@@ -124,102 +191,80 @@ export function emitDrag(
   if (p.modality === 'semantic' && tracker.lastPayload === null) {
     const base = resolveFrom(dragCfg?.from, tracker.offset);
     const offset = clampVector(base[0] + p.deltaX, base[1] + p.deltaY, dragCfg?.bounds);
-    tracker.base = offset;
-    tracker.offset = offset;
-    tracker.initial = [p.x, p.y];
-    tracker.startTime = p.timeStamp;
-    tracker.memo = undefined;
-    tracker.firstPending = false;
-    tracker.lastPayload = null;
-    const state: DragState = {
-      ...buildCommonState(ctx, p.timeStamp, p.timeStamp, p.modifiers, undefined, {
-        active: false,
-        first: true,
-        last: true,
-        canceled: false,
-      }),
-      xy: [p.x, p.y],
-      initial: [p.x, p.y],
-      delta: [p.deltaX, p.deltaY],
-      movement: [p.deltaX, p.deltaY],
+    emitSemanticOneShot<PanPayload, DragState>(
+      ctx,
+      tracker,
+      p,
       offset,
-      velocity: [0, 0],
-      direction: [sign(p.deltaX), sign(p.deltaY)],
-      distance: [Math.abs(p.deltaX), Math.abs(p.deltaY)],
-      down: false,
-      pointers: p.pointers,
-      payload: p,
-    };
-    h.onDrag?.(state);
+      (common, nextOffset) => ({
+        ...common,
+        xy: [p.x, p.y],
+        initial: [p.x, p.y],
+        delta: [p.deltaX, p.deltaY],
+        movement: [p.deltaX, p.deltaY],
+        offset: nextOffset,
+        velocity: [0, 0],
+        direction: [sign(p.deltaX), sign(p.deltaY)],
+        distance: [Math.abs(p.deltaX), Math.abs(p.deltaY)],
+        down: false,
+        pointers: p.pointers,
+        payload: p,
+      }),
+      h.onDrag,
+      [p.x, p.y],
+    );
     return;
   }
 
-  const isStart = phase === 'start';
-  const isEnd = phase === 'end';
-
-  if (isStart) {
-    tracker.base = resolveFrom(dragCfg?.from, tracker.offset);
-    tracker.initial = [p.x - p.totalX, p.y - p.totalY];
-    tracker.startTime = p.timeStamp;
-    tracker.memo = undefined;
-    tracker.firstPending = true;
-  }
-
-  const offset = clampVector(tracker.base[0] + p.totalX, tracker.base[1] + p.totalY, dragCfg?.bounds);
-  tracker.offset = offset;
-
-  const active = !isEnd;
-  const state: DragState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active,
-      first: isStart || tracker.firstPending,
-      last: isEnd,
-      canceled: false,
+  emitTrackedStream<PanPayload, DragState>(
+    ctx,
+    tracker,
+    p,
+    phase,
+    dragCfg?.from,
+    (base) => clampVector(base[0] + p.totalX, base[1] + p.totalY, dragCfg?.bounds),
+    (common, offset, active) => ({
+      ...common,
+      xy: [p.x, p.y],
+      initial: tracker.initial,
+      delta: [p.deltaX, p.deltaY],
+      movement: [p.totalX, p.totalY],
+      offset,
+      velocity: [p.vx, p.vy],
+      direction: [sign(p.deltaX), sign(p.deltaY)],
+      distance: [Math.abs(p.totalX), Math.abs(p.totalY)],
+      down: active,
+      pointers: p.pointers,
+      payload: p,
     }),
-    xy: [p.x, p.y],
-    initial: tracker.initial,
-    delta: [p.deltaX, p.deltaY],
-    movement: [p.totalX, p.totalY],
-    offset,
-    velocity: [p.vx, p.vy],
-    direction: [sign(p.deltaX), sign(p.deltaY)],
-    distance: [Math.abs(p.totalX), Math.abs(p.totalY)],
-    down: active,
-    pointers: p.pointers,
-    payload: p,
-  };
-
-  dispatchStream(tracker, p, phase, state, {
-    onStart: h.onDragStart,
-    onChange: h.onDrag,
-    onEnd: h.onDragEnd,
-  });
+    { onStart: h.onDragStart, onChange: h.onDrag, onEnd: h.onDragEnd },
+    (tr, payload) => {
+      tr.initial = [payload.x - payload.totalX, payload.y - payload.totalY];
+    },
+  );
 }
 
 export function emitDragCancel(ctx: EmitterContext, tracker: StreamTracker<PanPayload>): void {
-  const p = tracker.lastPayload;
-  if (!p) return;
-  const state: DragState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active: false,
-      first: false,
-      last: true,
-      canceled: true,
-    }),
-    xy: [p.x, p.y],
-    initial: tracker.initial,
-    delta: [0, 0],
-    movement: [p.totalX, p.totalY],
-    offset: tracker.offset,
-    velocity: [0, 0],
-    direction: [0, 0],
-    distance: [Math.abs(p.totalX), Math.abs(p.totalY)],
-    down: false,
-    pointers: 0,
-    payload: p,
-  };
   const h = ctx.getSnapshot().handlers;
-  dispatchCancel(tracker, state, { onChange: h.onDrag, onEnd: h.onDragEnd });
+  emitTrackedCancel<PanPayload, DragState>(
+    ctx,
+    tracker,
+    (common, p) => ({
+      ...common,
+      xy: [p.x, p.y],
+      initial: tracker.initial,
+      delta: [0, 0],
+      movement: [p.totalX, p.totalY],
+      offset: tracker.offset,
+      velocity: [0, 0],
+      direction: [0, 0],
+      distance: [Math.abs(p.totalX), Math.abs(p.totalY)],
+      down: false,
+      pointers: 0,
+      payload: p,
+    }),
+    { onChange: h.onDrag, onEnd: h.onDragEnd },
+  );
 }
 
 export function emitPinch(
@@ -234,102 +279,76 @@ export function emitPinch(
   if (p.modality === 'semantic' && tracker.lastPayload === null) {
     const base = resolveFrom(pinchCfg?.from, tracker.offset);
     const nextScale = clamp(base[0] * p.deltaScale, pinchCfg?.scaleBounds?.min, pinchCfg?.scaleBounds?.max);
-    const offset: Vector2 = [nextScale, 0];
-    tracker.base = offset;
-    tracker.offset = offset;
-    tracker.startTime = p.timeStamp;
-    tracker.memo = undefined;
-    tracker.firstPending = false;
-    tracker.lastPayload = null;
-    const state: PinchState = {
-      ...buildCommonState(ctx, p.timeStamp, p.timeStamp, p.modifiers, undefined, {
-        active: false,
-        first: true,
-        last: true,
-        canceled: false,
+    emitSemanticOneShot<PinchPayload, PinchState>(
+      ctx,
+      tracker,
+      p,
+      [nextScale, 0],
+      (common, offset) => ({
+        ...common,
+        scale: p.scale,
+        deltaScale: p.deltaScale,
+        span: p.span,
+        origin: [p.focalX, p.focalY],
+        da: [p.span, 0],
+        delta: [p.deltaScale, 0],
+        movement: [p.deltaScale, 0],
+        offset,
+        pinching: false,
+        pointers: p.pointers,
+        payload: p,
       }),
+      h.onPinch,
+    );
+    return;
+  }
+
+  emitTrackedStream<PinchPayload, PinchState>(
+    ctx,
+    tracker,
+    p,
+    phase,
+    pinchCfg?.from,
+    (base) => [clamp(base[0] * p.scale, pinchCfg?.scaleBounds?.min, pinchCfg?.scaleBounds?.max), 0],
+    (common, offset, active) => ({
+      ...common,
       scale: p.scale,
       deltaScale: p.deltaScale,
       span: p.span,
       origin: [p.focalX, p.focalY],
       da: [p.span, 0],
       delta: [p.deltaScale, 0],
-      movement: [p.deltaScale, 0],
+      movement: [p.scale, 0],
       offset,
-      pinching: false,
+      pinching: active,
       pointers: p.pointers,
       payload: p,
-    };
-    h.onPinch?.(state);
-    return;
-  }
-
-  const isStart = phase === 'start';
-  const isEnd = phase === 'end';
-
-  if (isStart) {
-    tracker.base = resolveFrom(pinchCfg?.from, tracker.offset);
-    tracker.startTime = p.timeStamp;
-    tracker.memo = undefined;
-    tracker.firstPending = true;
-  }
-
-  const nextScale = clamp(tracker.base[0] * p.scale, pinchCfg?.scaleBounds?.min, pinchCfg?.scaleBounds?.max);
-  const offset: Vector2 = [nextScale, 0];
-  tracker.offset = offset;
-
-  const active = !isEnd;
-  const state: PinchState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active,
-      first: isStart || tracker.firstPending,
-      last: isEnd,
-      canceled: false,
     }),
-    scale: p.scale,
-    deltaScale: p.deltaScale,
-    span: p.span,
-    origin: [p.focalX, p.focalY],
-    da: [p.span, 0],
-    delta: [p.deltaScale, 0],
-    movement: [p.scale, 0],
-    offset,
-    pinching: active,
-    pointers: p.pointers,
-    payload: p,
-  };
-
-  dispatchStream(tracker, p, phase, state, {
-    onStart: h.onPinchStart,
-    onChange: h.onPinch,
-    onEnd: h.onPinchEnd,
-  });
+    { onStart: h.onPinchStart, onChange: h.onPinch, onEnd: h.onPinchEnd },
+  );
 }
 
 export function emitPinchCancel(ctx: EmitterContext, tracker: StreamTracker<PinchPayload>): void {
-  const p = tracker.lastPayload;
-  if (!p) return;
-  const state: PinchState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active: false,
-      first: false,
-      last: true,
-      canceled: true,
-    }),
-    scale: p.scale,
-    deltaScale: 1,
-    span: p.span,
-    origin: [p.focalX, p.focalY],
-    da: [p.span, 0],
-    delta: [1, 0],
-    movement: [p.scale, 0],
-    offset: tracker.offset,
-    pinching: false,
-    pointers: 0,
-    payload: p,
-  };
   const h = ctx.getSnapshot().handlers;
-  dispatchCancel(tracker, state, { onChange: h.onPinch, onEnd: h.onPinchEnd });
+  emitTrackedCancel<PinchPayload, PinchState>(
+    ctx,
+    tracker,
+    (common, p) => ({
+      ...common,
+      scale: p.scale,
+      deltaScale: 1,
+      span: p.span,
+      origin: [p.focalX, p.focalY],
+      da: [p.span, 0],
+      delta: [1, 0],
+      movement: [p.scale, 0],
+      offset: tracker.offset,
+      pinching: false,
+      pointers: 0,
+      payload: p,
+    }),
+    { onChange: h.onPinch, onEnd: h.onPinchEnd },
+  );
 }
 
 export function emitWheel(
@@ -340,64 +359,45 @@ export function emitWheel(
 ): void {
   const snapshot = ctx.getSnapshot();
   const wheelCfg = snapshot.config.wheel;
-  const isStart = phase === 'start';
-  const isEnd = phase === 'end';
-
-  if (isStart) {
-    tracker.base = resolveFrom(wheelCfg?.from, tracker.offset);
-    tracker.startTime = p.timeStamp;
-    tracker.memo = undefined;
-    tracker.firstPending = true;
-  }
-
-  const offset = clampVector(tracker.base[0] + p.totalX, tracker.base[1] + p.totalY, wheelCfg?.bounds);
-  tracker.offset = offset;
-
-  const active = !isEnd;
-  const state: WheelState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active,
-      first: isStart || tracker.firstPending,
-      last: isEnd,
-      canceled: false,
-    }),
-    delta: [p.deltaX, p.deltaY],
-    movement: [p.totalX, p.totalY],
-    offset,
-    direction: [sign(p.deltaX), sign(p.deltaY)],
-    velocity: [p.vx, p.vy],
-    wheeling: active,
-    momentum: p.momentum,
-  };
-
   const h = snapshot.handlers;
-  dispatchStream(tracker, p, phase, state, {
-    onStart: h.onWheelStart,
-    onChange: h.onWheel,
-    onEnd: h.onWheelEnd,
-  });
+  emitTrackedStream<WheelRecognizerPayload, WheelState>(
+    ctx,
+    tracker,
+    p,
+    phase,
+    wheelCfg?.from,
+    (base) => clampVector(base[0] + p.totalX, base[1] + p.totalY, wheelCfg?.bounds),
+    (common, offset, active) => ({
+      ...common,
+      delta: [p.deltaX, p.deltaY],
+      movement: [p.totalX, p.totalY],
+      offset,
+      direction: [sign(p.deltaX), sign(p.deltaY)],
+      velocity: [p.vx, p.vy],
+      wheeling: active,
+      momentum: p.momentum,
+    }),
+    { onStart: h.onWheelStart, onChange: h.onWheel, onEnd: h.onWheelEnd },
+  );
 }
 
 export function emitWheelCancel(ctx: EmitterContext, tracker: StreamTracker<WheelRecognizerPayload>): void {
-  const p = tracker.lastPayload;
-  if (!p) return;
-  const state: WheelState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active: false,
-      first: false,
-      last: true,
-      canceled: true,
-    }),
-    delta: [0, 0],
-    movement: [p.totalX, p.totalY],
-    offset: tracker.offset,
-    direction: [0, 0],
-    velocity: [0, 0],
-    wheeling: false,
-    momentum: p.momentum,
-  };
   const h = ctx.getSnapshot().handlers;
-  dispatchCancel(tracker, state, { onChange: h.onWheel, onEnd: h.onWheelEnd });
+  emitTrackedCancel<WheelRecognizerPayload, WheelState>(
+    ctx,
+    tracker,
+    (common, p) => ({
+      ...common,
+      delta: [0, 0],
+      movement: [p.totalX, p.totalY],
+      offset: tracker.offset,
+      direction: [0, 0],
+      velocity: [0, 0],
+      wheeling: false,
+      momentum: p.momentum,
+    }),
+    { onChange: h.onWheel, onEnd: h.onWheelEnd },
+  );
 }
 
 export function emitMove(
@@ -408,64 +408,45 @@ export function emitMove(
 ): void {
   const snapshot = ctx.getSnapshot();
   const moveCfg = snapshot.config.move;
-  const isStart = phase === 'start';
-  const isEnd = phase === 'end';
-
-  if (isStart) {
-    tracker.base = resolveFrom(moveCfg?.from, tracker.offset);
-    tracker.startTime = p.timeStamp;
-    tracker.memo = undefined;
-    tracker.firstPending = true;
-  }
-
-  const offset = clampVector(tracker.base[0] + p.totalX, tracker.base[1] + p.totalY, moveCfg?.bounds);
-  tracker.offset = offset;
-
-  const active = !isEnd;
-  const state: MoveState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active,
-      first: isStart || tracker.firstPending,
-      last: isEnd,
-      canceled: false,
-    }),
-    xy: [p.x, p.y],
-    delta: [p.deltaX, p.deltaY],
-    movement: [p.totalX, p.totalY],
-    offset,
-    direction: [sign(p.deltaX), sign(p.deltaY)],
-    velocity: [p.vx, p.vy],
-    moving: active,
-    deviceKind: p.deviceKind,
-  };
-
   const h = snapshot.handlers;
-  dispatchStream(tracker, p, phase, state, {
-    onStart: h.onMoveStart,
-    onChange: h.onMove,
-    onEnd: h.onMoveEnd,
-  });
+  emitTrackedStream<MoveRecognizerPayload, MoveState>(
+    ctx,
+    tracker,
+    p,
+    phase,
+    moveCfg?.from,
+    (base) => clampVector(base[0] + p.totalX, base[1] + p.totalY, moveCfg?.bounds),
+    (common, offset, active) => ({
+      ...common,
+      xy: [p.x, p.y],
+      delta: [p.deltaX, p.deltaY],
+      movement: [p.totalX, p.totalY],
+      offset,
+      direction: [sign(p.deltaX), sign(p.deltaY)],
+      velocity: [p.vx, p.vy],
+      moving: active,
+      deviceKind: p.deviceKind,
+    }),
+    { onStart: h.onMoveStart, onChange: h.onMove, onEnd: h.onMoveEnd },
+  );
 }
 
 export function emitMoveCancel(ctx: EmitterContext, tracker: StreamTracker<MoveRecognizerPayload>): void {
-  const p = tracker.lastPayload;
-  if (!p) return;
-  const state: MoveState = {
-    ...buildCommonState(ctx, p.timeStamp, tracker.startTime, p.modifiers, tracker.memo, {
-      active: false,
-      first: false,
-      last: true,
-      canceled: true,
-    }),
-    xy: [p.x, p.y],
-    delta: [0, 0],
-    movement: [p.totalX, p.totalY],
-    offset: tracker.offset,
-    direction: [0, 0],
-    velocity: [0, 0],
-    moving: false,
-    deviceKind: p.deviceKind,
-  };
   const h = ctx.getSnapshot().handlers;
-  dispatchCancel(tracker, state, { onChange: h.onMove, onEnd: h.onMoveEnd });
+  emitTrackedCancel<MoveRecognizerPayload, MoveState>(
+    ctx,
+    tracker,
+    (common, p) => ({
+      ...common,
+      xy: [p.x, p.y],
+      delta: [0, 0],
+      movement: [p.totalX, p.totalY],
+      offset: tracker.offset,
+      direction: [0, 0],
+      velocity: [0, 0],
+      moving: false,
+      deviceKind: p.deviceKind,
+    }),
+    { onChange: h.onMove, onEnd: h.onMoveEnd },
+  );
 }

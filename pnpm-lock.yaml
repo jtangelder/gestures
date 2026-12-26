@@ -251,6 +251,9 @@ importers:
       '@gestures/dom':
         specifier: workspace:*
         version: link:../dom
+      '@gestures/physics':
+        specifier: workspace:*
+        version: link:../physics
       '@gestures/recognizers':
         specifier: workspace:*
         version: link:../recognizers

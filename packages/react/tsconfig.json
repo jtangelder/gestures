@@ -16,6 +16,9 @@
       "path": "../dom"
     },
     {
+      "path": "../physics"
+    },
+    {
       "path": "../recognizers"
     }
   ]

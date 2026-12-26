@@ -39,9 +39,9 @@ module.exports = {
     {
       name: 'react-allowed-deps',
       severity: 'error',
-      comment: '@gestures/react may depend only on @gestures/{core,dom,recognizers}.',
+      comment: '@gestures/react may depend only on @gestures/{core,dom,physics,recognizers}.',
       from: { path: '^packages/react/src/' },
-      to: { path: '^packages/(?!react/|core/|dom/|recognizers/)' },
+      to: { path: '^packages/(?!react/|core/|dom/|physics/|recognizers/)' },
     },
     {
       name: 'devtools-allowed-deps',

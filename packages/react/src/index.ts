@@ -5,6 +5,7 @@ export {
   type UseSurfaceResult,
 } from './surface.js';
 export { GestureSurface, type GestureSurfaceProps } from './component.js';
+export { useMotion } from './motion.js';
 export {
   useDrag,
   useGesture,
