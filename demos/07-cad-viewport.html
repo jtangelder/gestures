@@ -74,7 +74,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; }
 .demo-nav a:hover { text-decoration: underline; }
 .skip-link { position: fixed; inset-block-start: -100px; inset-inline-start: 0.75rem; z-index: 100; padding: 0.5rem 0.85rem; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); border: 2px solid var(--accent); font-size: 0.9rem; font-weight: 600; text-decoration: none; }
-.skip-link:focus-visible { inset-block-start: 0.75rem; }
+.skip-link:focus-visible { inset-block-start: 0.75rem; outline-color: #ffffff; }
 .demo-hero { margin-top: clamp(1.4rem, 4vw, 2.2rem); }
 .demo-hero h1 { margin: 0 0 0.5rem; font-size: clamp(1.6rem, 4.6vw, 2.3rem); font-weight: 700; line-height: 1.12; letter-spacing: -0.028em; color: var(--splash-ink); }
 .demo-sub { margin: 0 0 1.15rem; max-width: 54ch; font-size: clamp(0.98rem, 2.4vw, 1.08rem); line-height: 1.55; color: var(--splash-muted); }
@@ -1539,7 +1539,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             const cancelledPossible = this.#claimWinner(slot, historicalEnd);
             if (!historicalEnd && cancelledPossible && this.#generation === generation) {
-              this.#flushDeferred(true);
+              if (!this.#flushHistoricalAndCanCommit(slot, queue, generation)) continue;
             }
             if (this.#generation === generation) {
               this.#commitQueue(slot, queue, generation, historicalEnd);
@@ -1548,6 +1548,21 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         }
       } while (cancelledAny && this.#generation === generation);
+    }
+    #flushHistoricalAndCanCommit(slot, queue, generation, setEpoch) {
+      this.#flushDeferred(true);
+      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isTerminal(this.#states[slot])) return false;
+      if (this.#hasBlocker(slot, isWinning)) {
+        this.#cancelSlot(slot, "arbitration-denied");
+        return false;
+      }
+      if (!isLive(this.#states[slot]) && this.#hasBlocker(slot, isPossible)) {
+        this.#deferredQueues[slot] = queue;
+        if (setEpoch) this.#deferredEpoch[slot] = this.#strokeEpoch;
+        this.#states[slot] = "possible";
+        return false;
+      }
+      return true;
     }
     #applyResult(slot, result, timeStamp, isTrusted, frameCancelReason) {
       const nextState = result.state;
@@ -1583,14 +1598,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
         this.#deferredQueues[slot] = void 0;
         let cancelledPossible = false;
+        const toCommit = queued ?? [event];
         if (!isLive(prevState) && (queued || nextState !== "changed")) {
           cancelledPossible = this.#claimWinner(slot);
           if (cancelledPossible && this.#generation === generation) {
-            this.#flushDeferred(true);
+            if (!this.#flushHistoricalAndCanCommit(slot, toCommit, generation, !queued)) return;
           }
         }
         if (this.#generation === generation) {
-          this.#commitQueue(slot, queued ?? [event], generation);
+          this.#commitQueue(slot, toCommit, generation);
         }
         if (cancelledPossible && this.#generation === generation) {
           this.#flushDeferred();
@@ -6027,7 +6043,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return [x, y];
   }
-  function layoutOffsetWithin(child, ancestor) {
+  function layoutOffsetWithin(child, ancestor, childPos) {
     const ch = child;
     const anc = ancestor;
     let x = 0;
@@ -6055,20 +6071,40 @@ a { color: var(--accent); text-underline-offset: 3px; }
         cur = op;
       }
       if (!foundAnc) {
-        if (ch.getRootNode() === anc.getRootNode()) {
-          const [ax, ay] = offsetFromRoot(anc);
+        const chRoot = ch.getRootNode();
+        const ancRoot = anc.getRootNode();
+        const [ax, ay] = offsetFromRoot(anc);
+        if (chRoot === ancRoot) {
           x -= ax;
           y -= ay;
-        } else {
-          x += anc.clientLeft || 0;
-          y += anc.clientTop || 0;
+        } else if ("host" in ancRoot) {
+          const host = ancRoot.host;
+          const [hx, hy] = host.getRootNode() === chRoot ? offsetFromRoot(host) : [0, 0];
+          x -= hx + (host.clientLeft || 0) + ax;
+          y -= hy + (host.clientTop || 0) + ay;
+        } else if ("host" in chRoot) {
+          const host = chRoot.host;
+          x += host.clientLeft || 0;
+          y += host.clientTop || 0;
+          if (host !== anc && host.getRootNode() === ancRoot) {
+            const [hx, hy] = offsetFromRoot(host);
+            x += hx - ax;
+            y += hy - ay;
+          }
         }
       }
     }
-    for (let s = flatParent(ch); s; s = flatParent(s)) {
-      x -= s.scrollLeft || 0;
-      y -= s.scrollTop || 0;
-      if (s === anc) break;
+    if (childPos !== "fixed") {
+      let passedContaining = childPos !== "absolute";
+      const offsetPar = ch.offsetParent;
+      for (let s = flatParent(ch); s; s = flatParent(s)) {
+        if (!passedContaining && s === offsetPar) passedContaining = true;
+        if (passedContaining) {
+          x -= s.scrollLeft || 0;
+          y -= s.scrollTop || 0;
+        }
+        if (s === anc) break;
+      }
     }
     return [x, y];
   }
@@ -6106,7 +6142,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const [ox, oy, oz] = parseOrigin(cs.transformOrigin, nodeW, nodeH);
     return new DOMMat().translate(ox, oy, oz).multiply(localTransform).translate(-ox, -oy, -oz);
   }
-  function applyAncestorPerspective(DOMMat, acc, cs, node, nextChild, nodeW, nodeH) {
+  function applyAncestorPerspective(DOMMat, acc, cs, node, nextChild, nextChildPos, nodeW, nodeH) {
     if (cs.transformStyle && cs.transformStyle !== "preserve-3d") {
       acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
       acc.m33 = 1;
@@ -6122,7 +6158,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
     }
     if (nextChild && (out.m14 !== 0 || out.m24 !== 0 || out.m34 !== 0)) {
-      const [lx, ly] = layoutOffsetWithin(nextChild, node);
+      const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos);
       if (lx !== 0 || ly !== 0) out = out.multiply(new DOMMat().translate(lx, ly, 0));
     }
     return out;
@@ -6187,22 +6223,23 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rLeft, rTop, 0, 1];
     }
     const chain = [];
-    let cur = el2;
-    while (cur) {
-      chain.push(cur);
-      cur = flatParent(cur);
+    for (let cur = el2; cur; cur = flatParent(cur)) {
+      const cs = win.getComputedStyle(cur);
+      if (cur !== el2 && cs.display === "contents") continue;
+      chain.push({ node: cur, cs });
     }
     let acc = new DOMMat();
     for (let i = chain.length - 1; i >= 0; i--) {
-      const node = chain[i];
-      if (!node) continue;
-      const cs = win.getComputedStyle(node);
+      const entry = chain[i];
+      if (!entry) continue;
+      const { node, cs } = entry;
       const nodeW = node.offsetWidth || 0;
       const nodeH = node.offsetHeight || 0;
       const local = composeNodeTransform(DOMMat, cs, nodeW, nodeH);
       if (local) acc = acc.multiply(local);
       if (i > 0) {
-        acc = applyAncestorPerspective(DOMMat, acc, cs, node, chain[i - 1], nodeW, nodeH);
+        const next = chain[i - 1];
+        acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, nodeW, nodeH);
       }
     }
     return anchorMatrixToBoundingRect(el2, acc, rect, rectZoomDivisor, rLeft, rTop);

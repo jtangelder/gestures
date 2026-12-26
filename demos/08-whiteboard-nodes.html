@@ -74,7 +74,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; }
 .demo-nav a:hover { text-decoration: underline; }
 .skip-link { position: fixed; inset-block-start: -100px; inset-inline-start: 0.75rem; z-index: 100; padding: 0.5rem 0.85rem; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); border: 2px solid var(--accent); font-size: 0.9rem; font-weight: 600; text-decoration: none; }
-.skip-link:focus-visible { inset-block-start: 0.75rem; }
+.skip-link:focus-visible { inset-block-start: 0.75rem; outline-color: #ffffff; }
 .demo-hero { margin-top: clamp(1.4rem, 4vw, 2.2rem); }
 .demo-hero h1 { margin: 0 0 0.5rem; font-size: clamp(1.6rem, 4.6vw, 2.3rem); font-weight: 700; line-height: 1.12; letter-spacing: -0.028em; color: var(--splash-ink); }
 .demo-sub { margin: 0 0 1.15rem; max-width: 54ch; font-size: clamp(0.98rem, 2.4vw, 1.08rem); line-height: 1.55; color: var(--splash-muted); }
@@ -210,7 +210,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     <section class="demo-intro" id="demo-intro" aria-label="About this demo">
       <p class="demo-about">An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once.</p>
       <h2>Gestures to try</h2>
-      <ul class="demo-gestures"><li><strong>Drag the background</strong> — pan the whiteboard (Hand tool, or Select tool with two fingers)</li><li><strong>Pinch or Ctrl/⌘ + scroll</strong> — zoom the whole board</li><li><strong>Twist a note with two fingers</strong> — rotate that sticky note</li><li><strong>Drag a note</strong> — move it; adding a second finger takes over and moves the whole board instead</li><li><strong>Double-tap a note</strong> — edit its text; tap outside or press Esc to finish</li><li><strong>Tool button</strong> — switch between Select and Hand</li></ul>
+      <ul class="demo-gestures"><li><strong>Drag the background</strong> — pan the whiteboard (Hand tool, or Select tool with two fingers)</li><li><strong>Pinch or Ctrl/⌘ + scroll</strong> — zoom the whole board</li><li><strong>Twist a note with two fingers</strong> — rotate that sticky note</li><li><strong>Drag a note</strong> — move it; adding a second finger takes over and moves the whole board instead</li><li><strong>Double-tap a note</strong> — edit its text; tap outside or press Esc to finish</li><li><strong>Tool button</strong> — switch between Select and Hand</li><li><strong>Keyboard</strong> — focus a note and press Arrow keys (Shift for 40px) to move it, or Enter to edit</li></ul>
     </section>
     <section class="demo-showcase">
       <div class="demo-controls" id="demo-controls"></div>
@@ -1539,7 +1539,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             const cancelledPossible = this.#claimWinner(slot, historicalEnd);
             if (!historicalEnd && cancelledPossible && this.#generation === generation) {
-              this.#flushDeferred(true);
+              if (!this.#flushHistoricalAndCanCommit(slot, queue, generation)) continue;
             }
             if (this.#generation === generation) {
               this.#commitQueue(slot, queue, generation, historicalEnd);
@@ -1548,6 +1548,21 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         }
       } while (cancelledAny && this.#generation === generation);
+    }
+    #flushHistoricalAndCanCommit(slot, queue, generation, setEpoch) {
+      this.#flushDeferred(true);
+      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isTerminal(this.#states[slot])) return false;
+      if (this.#hasBlocker(slot, isWinning)) {
+        this.#cancelSlot(slot, "arbitration-denied");
+        return false;
+      }
+      if (!isLive(this.#states[slot]) && this.#hasBlocker(slot, isPossible)) {
+        this.#deferredQueues[slot] = queue;
+        if (setEpoch) this.#deferredEpoch[slot] = this.#strokeEpoch;
+        this.#states[slot] = "possible";
+        return false;
+      }
+      return true;
     }
     #applyResult(slot, result, timeStamp, isTrusted, frameCancelReason) {
       const nextState = result.state;
@@ -1583,14 +1598,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
         this.#deferredQueues[slot] = void 0;
         let cancelledPossible = false;
+        const toCommit = queued ?? [event];
         if (!isLive(prevState) && (queued || nextState !== "changed")) {
           cancelledPossible = this.#claimWinner(slot);
           if (cancelledPossible && this.#generation === generation) {
-            this.#flushDeferred(true);
+            if (!this.#flushHistoricalAndCanCommit(slot, toCommit, generation, !queued)) return;
           }
         }
         if (this.#generation === generation) {
-          this.#commitQueue(slot, queued ?? [event], generation);
+          this.#commitQueue(slot, toCommit, generation);
         }
         if (cancelledPossible && this.#generation === generation) {
           this.#flushDeferred();
@@ -7634,7 +7650,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     function isDirectSlopMet(frame, ctx, snap) {
       if (slopBypassed || cfg.slopPx === 0) {
-        return !(snap.totalX === 0 && snap.totalY === 0 && snap.span === startSpan && (cfg.allowRotate === false || snap.rotationRad === 0));
+        return !(snap.totalX === 0 && snap.totalY === 0 && snap.rmsScale === 1 && (cfg.allowRotate === false || snap.rotationRad === 0));
       }
       const vis = Math.max(1, ctx.metrics.visualScale);
       const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
@@ -7886,7 +7902,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const nodeUpdaters = [];
     for (const note of notes) {
       const body = el("div", { className: "wb-node-text", contenteditable: "false", id: `${note.id}-text` }, note.text);
-      const nodeEl = el("div", { className: "wb-node", id: note.id, tabindex: 0, "data-editing": "false" }, el("strong", {}, note.id), body);
+      const noteLabel = () => `${note.id}: ${note.text}. Press Enter to edit or arrow keys to move.`;
+      const nodeEl = el(
+        "div",
+        {
+          className: "wb-node",
+          id: note.id,
+          role: "group",
+          tabindex: 0,
+          "aria-label": noteLabel(),
+          "data-editing": "false"
+        },
+        el("strong", {}, note.id),
+        body
+      );
       const paintNote = () => {
         nodeEl.style.transform = `translate3d(${note.x.toFixed(1)}px, ${note.y.toFixed(1)}px, 0) rotate(${note.rot.toFixed(1)}deg)`;
       };
@@ -7918,6 +7947,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           body.focus();
         } else {
           note.text = body.textContent ?? "";
+          nodeEl.setAttribute("aria-label", noteLabel());
           if (document.activeElement === body) body.blur();
           window.getSelection()?.removeAllRanges();
         }
