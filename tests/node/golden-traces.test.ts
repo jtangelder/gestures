@@ -126,6 +126,12 @@ describe('Golden JSONL trace deterministic replay & snapshot diffing (tests/trac
       base,
     );
     expect(drift).toHaveLength(4);
+    expect(
+      diffGestureSnapshots(
+        [{ kind: 'pinch', state: 'ended', scale: Number.NaN }],
+        [{ kind: 'pinch', state: 'ended', scale: 2.0 }],
+      ),
+    ).toHaveLength(1);
   });
 
   it('replays pan-flick-swipe.jsonl into simultaneous pan + swipe right with numeric snapshot parity', () => {

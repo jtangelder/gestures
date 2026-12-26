@@ -494,26 +494,30 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       return createElement('div', { ...bind(), 'data-testid': 'ref-el' });
     }
 
-    const toggleTree = mountReact(createElement(ToggleTarget, { useExternal: false }));
-    const refEl = toggleTree.container.querySelector('[data-testid="ref-el"]') as HTMLDivElement;
+    let toggleTree: ReturnType<typeof mountReact> | undefined;
+    try {
+      toggleTree = mountReact(createElement(ToggleTarget, { useExternal: false }));
+      const refEl = toggleTree.container.querySelector('[data-testid="ref-el"]') as HTMLDivElement;
 
-    // Switch to external target -> refEl binding must be disposed
-    toggleTree.rerender(createElement(ToggleTarget, { useExternal: true }));
-    calls.length = 0;
-    refEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
-    refEl.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 20 }));
-    refEl.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 30 }));
-    expect(calls).toEqual([]);
+      // Switch to external target -> refEl binding must be disposed
+      toggleTree.rerender(createElement(ToggleTarget, { useExternal: true }));
+      calls.length = 0;
+      refEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+      refEl.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 20 }));
+      refEl.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 30 }));
+      expect(calls).toEqual([]);
 
-    // Switch back to ref mode -> extEl binding must be disposed
-    toggleTree.rerender(createElement(ToggleTarget, { useExternal: false }));
-    calls.length = 0;
-    extEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 50 }));
-    extEl.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 60 }));
-    extEl.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 70 }));
-    expect(calls).toEqual([]);
-    toggleTree.unmount();
-    extEl.remove();
+      // Switch back to ref mode -> extEl binding must be disposed
+      toggleTree.rerender(createElement(ToggleTarget, { useExternal: false }));
+      calls.length = 0;
+      extEl.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 50 }));
+      extEl.dispatchEvent(makePointer('pointermove', { clientX: 30, clientY: 0, timeStamp: 60 }));
+      extEl.dispatchEvent(makePointer('pointerup', { clientX: 30, clientY: 0, timeStamp: 70 }));
+      expect(calls).toEqual([]);
+    } finally {
+      toggleTree?.unmount();
+      extEl.remove();
+    }
 
     // 2. Keyed list removal preserves surviving item's accumulated offset
     const offsets = new Map<string, number>();

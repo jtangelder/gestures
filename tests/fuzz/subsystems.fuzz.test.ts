@@ -611,13 +611,6 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             const rafQueue: FrameRequestCallback[] = [];
             const origRaf = window.requestAnimationFrame;
             const origCaf = window.cancelAnimationFrame;
-            window.requestAnimationFrame = (cb) => {
-              rafQueue.push(cb);
-              return rafQueue.length;
-            };
-            window.cancelAnimationFrame = () => {
-              rafQueue.length = 0;
-            };
             const flushRaf = () => {
               const batch = rafQueue.splice(0);
               for (const cb of batch) cb(performance.now());
@@ -629,36 +622,43 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             let lastTotalY = 0;
             let endSeen = false;
             const changeOrder: number[] = [];
-
-            const handle = attach(el, {
-              sensors: [],
-              plugins: [rafSchedulePlugin()],
-              gestures: pan({
-                id: 'raf-pan',
-                axis: 'both',
-                slopPx: 4,
-                onChange: (p) => {
-                  expect(endSeen).toBe(false);
-                  sumDx += p.deltaX;
-                  sumDy += p.deltaY;
-                  lastTotalX = p.totalX;
-                  lastTotalY = p.totalY;
-                  changeOrder.push(p.timeStamp);
-                },
-                onEnd: (p) => {
-                  endSeen = true;
-                  sumDx += p.deltaX;
-                  sumDy += p.deltaY;
-                  lastTotalX = p.totalX;
-                  lastTotalY = p.totalY;
-                },
-                onCancel: () => {
-                  endSeen = true;
-                },
-              }),
-            });
+            let handle: ReturnType<typeof attach> | undefined;
 
             try {
+              window.requestAnimationFrame = (cb) => {
+                rafQueue.push(cb);
+                return rafQueue.length;
+              };
+              window.cancelAnimationFrame = () => {
+                rafQueue.length = 0;
+              };
+              handle = attach(el, {
+                sensors: [],
+                plugins: [rafSchedulePlugin()],
+                gestures: pan({
+                  id: 'raf-pan',
+                  axis: 'both',
+                  slopPx: 4,
+                  onChange: (p) => {
+                    expect(endSeen).toBe(false);
+                    sumDx += p.deltaX;
+                    sumDy += p.deltaY;
+                    lastTotalX = p.totalX;
+                    lastTotalY = p.totalY;
+                    changeOrder.push(p.timeStamp);
+                  },
+                  onEnd: (p) => {
+                    endSeen = true;
+                    sumDx += p.deltaX;
+                    sumDy += p.deltaY;
+                    lastTotalX = p.totalX;
+                    lastTotalY = p.totalY;
+                  },
+                  onCancel: () => {
+                    endSeen = true;
+                  },
+                }),
+              });
               let x = 100;
               let y = 100;
               let t = 10;
@@ -687,7 +687,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
                   timeStamp: t,
                   isTrusted: true,
                 };
-                handle.session.dispatch({
+                handle?.session.dispatch({
                   kind: 'direct',
                   phase,
                   timeStamp: t,
@@ -729,7 +729,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
                 expect(sumDy).toBeCloseTo(lastTotalY, 4);
               }
             } finally {
-              handle.dispose();
+              handle?.dispose();
               window.requestAnimationFrame = origRaf;
               window.cancelAnimationFrame = origCaf;
               el.remove();
