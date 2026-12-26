@@ -291,7 +291,7 @@
             </div>
             <div class="ref-row">
               <dt><code>withPhysics()</code></dt>
-              <dd>Wraps any recognizer or combinator tree with rubber-band bounds, fling decay, snaps, and springs (from <code>@gestures/physics/motion</code>).</dd>
+              <dd>Wraps any recognizer or combinator tree with rubber-band bounds, fling decay, snaps, and springs (from <code>@gestures/physics</code>).</dd>
             </div>
           </dl>
         </div>
@@ -340,11 +340,10 @@
               <h3>Optional motion physics, framework-agnostic</h3>
               <p>
                 <code>@gestures/core</code> is 5.2&nbsp;KB brotli, <code>@gestures/dom</code>
-                (base + pointer sensor) is 4.3&nbsp;KB, optional <code>@gestures/physics</code> adds
-                1.7&nbsp;KB of spring, decay, and rubber-band math, and
-                <code>@gestures/physics/motion</code> adds <code>withPhysics()</code> snap
-                points and motion controllers (~5.7&nbsp;KB). No external runtime dependencies and
-                works the same in plain JS, React, Vue, Svelte, or Web Components.
+                (base + pointer sensor) is 4.3&nbsp;KB, and optional
+                <code>@gestures/physics</code> adds spring, decay, and rubber-band math plus
+                <code>withPhysics()</code> snap points and motion controllers. No external runtime
+                dependencies and works the same in plain JS, React, Vue, Svelte, or Web Components.
               </p>
             </article>
 
@@ -396,7 +395,7 @@
             </div>
             <div class="ref-row">
               <dt><code>@gestures/physics</code></dt>
-              <dd>Pure ES2022 springs, exponential fling decay, rubber-banding, 1€ smoothing, and <code>@gestures/physics/motion</code> (<code>withPhysics()</code> / <code>createMotion()</code>).</dd>
+              <dd>Pure ES2022 springs, exponential fling decay, rubber-banding, <code>withPhysics()</code>, and <code>createMotion()</code>.</dd>
             </div>
             <div class="ref-row">
               <dt><code>@gestures/dom</code></dt>
@@ -404,11 +403,11 @@
             </div>
             <div class="ref-row">
               <dt><code>@gestures/react</code></dt>
-              <dd>Optional React 18/19 adapter with <code>useSurface()</code>, <code>&lt;GestureSurface&gt;</code>, and <code>useMotion()</code>.</dd>
+              <dd>Optional React 18/19 adapter with <code>useSurface()</code>, <code>&lt;GestureSurface&gt;</code>, <code>useMotion()</code>, and re-exported combinators.</dd>
             </div>
             <div class="ref-row">
               <dt><code>@gestures/devtools</code></dt>
-              <dd>Passive trace recorder, accessibility auditor, and Node JSONL replay.</dd>
+              <dd>Passive zero-PII JSONL trace recorder and deterministic Node replay.</dd>
             </div>
           </dl>
 

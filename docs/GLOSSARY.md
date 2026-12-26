@@ -41,7 +41,7 @@ _Avoid_: Fallback handler, synthetic click
 ### Space, Time & Kinematics
 
 **Projector**:
-A pluggable spatial transform (`viewportProjector`, `elementProjector`, `contentRectProjector`) that maps raw viewport coordinates into a **Surface**'s working coordinate space (viewport, element-local, or letterboxed content rect) without altering right-handed rotation polarity.
+A pluggable spatial transform (`viewportProjector`, `elementProjector`) that maps raw viewport coordinates into a **Surface**'s working coordinate space (viewport or element-local) without altering right-handed rotation polarity.
 _Avoid_: Coordinate helper, transformer
 
 **Logical Axes**:

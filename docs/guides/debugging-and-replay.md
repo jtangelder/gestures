@@ -2,7 +2,7 @@
 
 The hardest gesture bugs only happen on a user's phone, tablet, or trackpad. `@gestures/devtools` gives you two ways to turn them into deterministic Node tests with zero observer effect and no PII:
 
-1. **Passive DOM anomaly recording** (`DomTraceRecorder`, `parseDomTrace`, `analyzeAnomalies`) to inspect what the browser actually dispatched.
+1. **Passive DOM trace recording** (`DomTraceRecorder`) to capture what the browser actually dispatched as versioned JSONL.
 2. **Canonical `InputFrame` trace replay** (`serializeTrace`, `parseTrace`, `replayTrace`) to replay the exact gesture sequence against `GestureSession` + `createManualClock()` in Vitest.
 
 Install it as a dev dependency:
@@ -16,10 +16,7 @@ pnpm add -D @gestures/devtools
 `DomTraceRecorder` uses strictly `{ passive: true }` listeners on pointer, wheel, Safari `GestureEvent`, `dragstart`, and `selectstart` events — never `touchstart`/`touchmove`/`touchend`, so it won't interfere with VoiceOver click handling or compositor scrolling.
 
 ```ts
-import { auditSurface, DomTraceRecorder } from '@gestures/devtools';
-
-// Catch 20 common touch-action, ARIA, viewport, selection, and stylus traps up front:
-const warnings = auditSurface(stageEl);
+import { DomTraceRecorder } from '@gestures/devtools';
 
 const recorder = new DomTraceRecorder({ maxEntries: 4096 });
 const stop = recorder.start(stageEl);
@@ -27,18 +24,6 @@ const stop = recorder.start(stageEl);
 // When the user clicks "Export bug trace":
 stop();
 const jsonl = recorder.exportJsonl({ surface: 'canvas' });
-const anomalies = recorder.analyze();
-```
-
-In Node/CI (zero DOM globals required), import from `@gestures/devtools/trace`:
-
-```ts
-import { analyzeAnomalies, parseDomTrace } from '@gestures/devtools/trace';
-
-const { entries } = parseDomTrace(jsonl);
-const anomalies = analyzeAnomalies(entries);
-// Detects 13 anomaly codes: unmatched pointerdown, zero coords on cancel,
-// non-monotonic timestamps, Safari double-zoom, resting-palm cancel storms, etc.
 ```
 
 ## 2. Capture & replay canonical `InputFrame` traces in Vitest
@@ -94,4 +79,4 @@ it('reproduces reported trackpad + touch sequence', () => {
 });
 ```
 
-`parseTrace(jsonl, { mode: 'strict' })` validates schema version, frame kind (`direct`, `indirect`, `semantic`, `custom`), finite timestamps, and required per-kind fields — throwing `TraceParseError` with the exact line number if a fixture is malformed. Passing `{ flushMs: 500 }` advances the manual clock after the last frame so pending `hold()` or double-`tap()` timers settle cleanly.
+`parseTrace(jsonl, { mode: 'strict' })` validates schema version, frame kind (`direct`, `indirect`, `semantic`), finite timestamps, and required per-kind fields — throwing `TraceParseError` with the exact line number if a fixture is malformed. Passing `{ flushMs: 500 }` advances the manual clock after the last frame so pending `hold()` or double-`tap()` timers settle cleanly.

@@ -30,9 +30,8 @@ Both `useSurface()` and `<GestureSurface>` update gestures and callbacks **in pl
 
 ```tsx
 import { useRef } from 'react';
-import { GestureSurface, useMotion, useSurface } from '@gestures/react';
-import { simultaneous } from '@gestures/dom';
-import { withPhysics } from '@gestures/physics/motion';
+import { GestureSurface, simultaneous, useMotion, useSurface } from '@gestures/react';
+import { withPhysics } from '@gestures/physics';
 import { pan, pinch } from '@gestures/recognizers';
 
 export function PhysicsTrack() {

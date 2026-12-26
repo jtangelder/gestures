@@ -1,6 +1,6 @@
 # @gestures/dom
 
-Browser ingestion, lean `attach()` (defaults to `[pointerSensor()]`), batteries-included `attachSurface()`, re-exported DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), opt-in `AttachPlugin` middleware (`standardPlugins`, `coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `inputGuardsPlugin`, `selectionArbiterPlugin`, `viewportStabilizerPlugin`, `rafSchedulePlugin`), unified sensors (`standardSensors`, `pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `hoverSensor`, `pointerLockSensor`, `a11ySensor`), plus tree-shakeable subpaths `@gestures/dom/projectors` and `@gestures/dom/helpers`.
+Browser ingestion, lean `attach()` (defaults to `[pointerSensor()]`), batteries-included `attachSurface()`, re-exported DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), coordinate projectors (`elementProjector`, `viewportProjector`), `AttachPlugin` middleware (`standardPlugins`, `coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `inputGuardsPlugin`), and unified sensors (`standardSensors`, `pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `hoverSensor`, `a11ySensor`).
 
 ## Install
 
@@ -8,20 +8,13 @@ Browser ingestion, lean `attach()` (defaults to `[pointerSensor()]`), batteries-
 pnpm add @gestures/dom @gestures/recognizers
 ```
 
-## Subpaths
-
-- `@gestures/dom`: `attach`, `attachSurface`, `standardSensors`, `standardPlugins`, `computeTouchAction`, `TouchActionMode`, re-exported combinators, sensors (with lazy element-scoped `{ passive: false }` binding on `trackpadSensor` & `webkitGestureSensor`), and plugins
-- `@gestures/dom/projectors`: `viewportProjector`, `elementProjector`, `contentRectProjector`, `computeContentRect`
-- `@gestures/dom/helpers`: `observeReducedMotion`, `observeDevicePixelRatio`, `onScrollEnd`, `scrubAnimation`, `releaseAnimation`, `regrabAnimation`, `bindDismiss`, `requestSmartPointerLock`, `focusInputSynchronously`, `dismissKeyboardWithoutJump`, `isPointInOrNearActiveSelection`
-
 ## Example
 
 ```ts
-import { attachSurface, rafSchedulePlugin } from '@gestures/dom';
+import { attachSurface } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
 
 const handle = attachSurface(el, {
-  plugins: [rafSchedulePlugin()],
   gestures: [
     pan({ axis: 'x', onChange: (e) => console.log(e.deltaX) }),
     tap({ onRecognize: () => console.log('tap') }),

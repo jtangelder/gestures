@@ -20,12 +20,12 @@ Read `CONSTRAINTS.md` and `docs/GLOSSARY.md` before writing code. Do not weaken 
 
 ## Architecture & Package Map
 
-- **`@gestures/core`** (`packages/core/src/`) — Pure ES2022 `GestureSession` FSM (`session.ts`, `session-arbitration.ts`), combinator algebra (`algebra.ts`: `simultaneous`, `exclusive`, `sequence`, `race`), canonical 4-variant `InputFrame` (`types.ts`), Procrustes `MultiTouchGeometry` (`geometry.ts`), and `VelocityEngine` (`velocity.ts`).
-- **`@gestures/physics`** (`packages/physics/src/`) — Pure ES2022 analytical math (`spring.ts`, `decay.ts`, `rubber-band.ts`, `one-euro.ts`, `camera.ts`) and `@gestures/physics/motion` (`motion-controller.ts`, `with-physics.ts`).
-- **`@gestures/recognizers`** (`packages/recognizers/src/`) — Pure ES2022 recognizers (`pan`, `pinch`, `rotate`, `transform`, `tap`, `hold`, `swipe`, `quick-scale`, `edge`) and `PalmGuard`/`withPalmGuard` (`palm-guard.ts`).
-- **`@gestures/dom`** (`packages/dom/src/`) — `attach()`, `attachSurface()`, `DocumentCoordinator`, `DocumentDispatcher`, ref-counted `SurfacePolicy` (`policy*.ts`, `touch-action.ts`), sensors (`sensors/`: `pointer`, `trackpad`, `webkit-gesture`, `hover`, `pointer-lock`, `a11y`), plugins (`plugins/`: `coordinator-plugin`, `surface-policy`, `viewport-metrics`, `input-guards`, `raf-schedule`), and projectors (`projectors/`).
-- **`@gestures/react`** (`packages/react/src/`) — `useSurface()`, polymorphic `<GestureSurface>`, and `useMotion()` (`surface.ts`, `component.ts`, `motion.ts`).
-- **`@gestures/devtools`** (`packages/devtools/src/`) — Zero-PII JSONL trace serialization/replay (`trace-log.ts`), passive `DomTraceRecorder` (`dom-recorder.ts`), anomaly analyzer (`analysis.ts`), and `auditSurface` (`warnings.ts`).
+- **`@gestures/core`** (`packages/core/src/`) — Pure ES2022 `GestureSession` FSM (`session.ts`, `session-arbitration.ts`), combinator algebra (`algebra.ts`: `simultaneous`, `exclusive`, `sequence`, `race`), canonical 3-variant `InputFrame` (`types.ts`), Procrustes `MultiTouchGeometry` (`geometry.ts`), and `VelocityEngine` (`velocity.ts`).
+- **`@gestures/physics`** (`packages/physics/src/`) — Pure ES2022 analytical math (`spring.ts`, `decay.ts`, `rubber-band.ts`, `camera.ts`) and composable motion (`motion-controller.ts`, `with-physics.ts`).
+- **`@gestures/recognizers`** (`packages/recognizers/src/`) — Pure ES2022 recognizers (`pan`, `pinch`, `rotate`, `transform`, `tap`, `hold`, `swipe`, `quick-scale`) and `PalmGuard`/`withPalmGuard` (`palm-guard.ts`).
+- **`@gestures/dom`** (`packages/dom/src/`) — `attach()`, `attachSurface()`, `DocumentCoordinator`, `DocumentDispatcher`, ref-counted `SurfacePolicy` (`policy*.ts`, `touch-action.ts`), sensors (`sensors/`: `pointer`, `trackpad`, `webkit-gesture`, `hover`, `a11y`), plugins (`plugins/`: `coordinator-plugin`, `surface-policy`, `viewport-metrics`, `input-guards`), and projectors (`projectors/`).
+- **`@gestures/react`** (`packages/react/src/`) — `useSurface()`, polymorphic `<GestureSurface>`, `useMotion()`, and re-exported combinators (`surface.ts`, `component.ts`, `motion.ts`).
+- **`@gestures/devtools`** (`packages/devtools/src/`) — Zero-PII JSONL trace serialization/replay (`trace-log.ts`) and passive `DomTraceRecorder` (`dom-recorder.ts`).
 
 ## Reference & Research Pointers
 
