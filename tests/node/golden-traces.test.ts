@@ -68,7 +68,7 @@ export function diffGestureSnapshots(
       const ev = e[field];
       const av = a[field];
       if (typeof ev !== 'number') return;
-      if (typeof av !== 'number' || Math.abs(av - ev) > tol) {
+      if (typeof av !== 'number' || !(Math.abs(av - ev) <= tol)) {
         diffs.push(`${prefix}: ${field} got ${String(av)} expected ${ev} (±${tol})`);
       }
     };

@@ -51,10 +51,14 @@ test('playground loads with zero errors, switches presets, shows detected gestur
 
   await page.locator('#popoverTrigger').click();
   await expect(page.locator('#testPopover')).toBeVisible();
-  await page.mouse.click(cx, cy);
+  const stageBoxNow = await page.locator('#stage').boundingBox();
+  expect(stageBoxNow).not.toBeNull();
+  const dismissX = (stageBoxNow?.x ?? 0) + (stageBoxNow?.width ?? 300) * 0.35;
+  const dismissY = (stageBoxNow?.y ?? 0) + (stageBoxNow?.height ?? 300) * 0.65;
+  const expectedLocalX = dismissX - (stageBoxNow?.x ?? 0);
+  const expectedLocalY = dismissY - (stageBoxNow?.y ?? 0);
+  await page.mouse.click(dismissX, dismissY);
   await expect(page.locator('#testPopover')).not.toBeVisible();
-  const expectedLocalX = cx - (box?.x ?? 0);
-  const expectedLocalY = cy - (box?.y ?? 0);
   await expect
     .poll(async () => {
       const name = (await page.locator('#hudGestureName').textContent()) ?? '';

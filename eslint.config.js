@@ -8,7 +8,15 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.strict,
   {
-    files: ['packages/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}', 'playground/**/*.{ts,tsx}', 'site/**/*.{ts,tsx}'],
+    files: [
+      'packages/**/*.{ts,tsx}',
+      'tests/**/*.{ts,tsx}',
+      'playground/**/*.{ts,tsx}',
+      'site/**/*.{ts,tsx}',
+      'vitest.config.ts',
+      'vitest.ios.config.ts',
+      'playwright.config.ts',
+    ],
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],

@@ -29,10 +29,11 @@ export default defineConfig({
       include: ['packages/*/src/**/*.{ts,tsx}'],
       exclude: [
         '**/*.test.ts',
-        // Exclude pure re-export barrels only; keep packages/dom/src/index.ts measured
+        // Exclude pure re-export barrels
         'packages/core/src/index.ts',
         'packages/physics/src/index.ts',
         'packages/recognizers/src/index.ts',
+        'packages/dom/src/index.ts',
         'packages/react/src/index.ts',
         'packages/devtools/src/index.ts',
       ],

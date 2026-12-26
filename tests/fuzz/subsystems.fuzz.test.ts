@@ -1496,17 +1496,18 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
 
           const seenFrames: string[] = [];
           const taps: string[] = [];
-          const handle = attachSurface(el, {
-            touchActionMode: 'manual',
-            sensors: [pointerSensor(), hoverSensor(), a11ySensor()],
-            plugins: [inputGuardsPlugin(), selectionArbiterPlugin()],
-            onFrame: (f) => {
-              if (f.kind === 'direct') seenFrames.push(f.phase);
-            },
-            gestures: [pan({ slopPx: 5 }), tap({ onRecognize: (p) => taps.push(p.deviceKind) })],
-          });
+          let handle: ReturnType<typeof attachSurface> | undefined;
 
           try {
+            handle = attachSurface(el, {
+              touchActionMode: 'manual',
+              sensors: [pointerSensor(), hoverSensor(), a11ySensor()],
+              plugins: [inputGuardsPlugin(), selectionArbiterPlugin()],
+              onFrame: (f) => {
+                if (f.kind === 'direct') seenFrames.push(f.phase);
+              },
+              gestures: [pan({ slopPx: 5 }), tap({ onRecognize: (p) => taps.push(p.deviceKind) })],
+            });
             el.style.touchAction = userTouchAction;
 
             // 9a. Missed pointerup on mouse followed by fresh primary click must still recognize tap
@@ -1549,7 +1550,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             document.dispatchEvent(mkEv('pointerup', { pointerId: 4, pointerType: 'touch', isPrimary: true, buttons: 0, clientX: 40, clientY: 40 }, t2 + 2));
             expect(seenFrames.filter((p) => p === 'down')).toHaveLength(2);
           } finally {
-            handle.dispose();
+            handle?.dispose();
             el.remove();
           }
 
