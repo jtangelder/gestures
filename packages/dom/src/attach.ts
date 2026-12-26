@@ -68,6 +68,10 @@ export interface GestureHandleApi {
   readonly session: GestureSession;
   readonly isDisposed: boolean;
   update(patch: UpdateAttachOptions): void;
+  update(
+    gestures: GestureNode | readonly GestureNode[],
+    patch?: Omit<UpdateAttachOptions, 'gestures'>,
+  ): void;
   trigger(
     action: SemanticActionInput,
     sourceEvent?: { readonly isTrusted?: boolean; readonly timeStamp?: number },
@@ -78,6 +82,14 @@ export interface GestureHandleApi {
 }
 
 export type GestureHandle = GestureHandleApi & MaybeDisposable;
+
+function isGestureInput(input: object): input is GestureNode | readonly GestureNode[] {
+  return (
+    Array.isArray(input) ||
+    ('combinator' in input && Array.isArray((input as { readonly children?: unknown }).children)) ||
+    ('kind' in input && typeof (input as { readonly reset?: unknown }).reset === 'function')
+  );
+}
 
 /** Distinguishes options objects (`{ gestures, ... }`) from bare gesture node/array shorthands. */
 export function normalizeAttachInput<T extends AttachOptions>(
@@ -285,8 +297,19 @@ export function attach(
     }
   }
 
-  function update(patch: UpdateAttachOptions): void {
+  function update(patch: UpdateAttachOptions): void;
+  function update(
+    gestures: GestureNode | readonly GestureNode[],
+    patch?: Omit<UpdateAttachOptions, 'gestures'>,
+  ): void;
+  function update(
+    patchOrGestures: UpdateAttachOptions | GestureNode | readonly GestureNode[],
+    extraPatch?: Omit<UpdateAttachOptions, 'gestures'>,
+  ): void {
     if (disposed) return;
+    const patch: UpdateAttachOptions = isGestureInput(patchOrGestures)
+      ? { ...extraPatch, gestures: patchOrGestures }
+      : patchOrGestures;
     ctx.update(patch);
   }
 

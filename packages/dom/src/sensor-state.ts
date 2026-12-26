@@ -1,4 +1,5 @@
 import type {
+  AbortSignalLike,
   ContactEpoch,
   CoordinateProjector,
   DeviceKind,
@@ -334,4 +335,67 @@ export function readTextDirection(el: Element, computedStyle?: CSSStyleDeclarati
     }
   }
   return 'ltr';
+}
+
+/** Evaluates a policy predicate against the connecting session (or any attached session on this element). */
+export function matchesSurfacePolicy(
+  elState: ElementSensorState,
+  ownerSession: GestureSession | null,
+  predicate: (policy: SurfacePolicyRequirements) => boolean,
+  defaultWhenUnattached = true,
+): boolean {
+  if (ownerSession) return predicate(ownerSession.policy);
+  if (!elState.sessions?.size) return defaultWhenUnattached;
+  for (const s of elState.sessions) {
+    if (predicate(s.policy)) return true;
+  }
+  return false;
+}
+
+/** Binds/unbinds sensor listeners lazily as element surface policies change, returning a live bound check. */
+export function bindLazyPolicy(
+  elState: ElementSensorState,
+  signal: AbortSignalLike,
+  shouldBind: () => boolean,
+  onBind: (listenerSignal: AbortSignal) => (() => void) | undefined,
+  onPolicyUnbind?: () => void,
+  onAbortCleanup?: () => void,
+  observePolicy = true,
+): () => boolean {
+  let listenerAc: AbortController | null = null;
+  let unbindInner: (() => void) | undefined;
+
+  const teardown = () => {
+    listenerAc?.abort();
+    listenerAc = null;
+    unbindInner?.();
+    unbindInner = undefined;
+  };
+
+  const syncBinding = () => {
+    if (signal.aborted) return;
+    const want = shouldBind();
+    if (want && !listenerAc) {
+      listenerAc = new AbortController();
+      unbindInner = onBind(listenerAc.signal);
+    } else if (!want && listenerAc) {
+      teardown();
+      onPolicyUnbind?.();
+    }
+  };
+
+  if (observePolicy) (elState.sync ??= new Set()).add(syncBinding);
+  syncBinding();
+
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (observePolicy) elState.sync?.delete(syncBinding);
+      teardown();
+      onAbortCleanup?.();
+    },
+    { once: true },
+  );
+
+  return () => listenerAc !== null;
 }

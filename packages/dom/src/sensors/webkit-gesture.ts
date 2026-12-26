@@ -1,11 +1,13 @@
 import type { AbortSignalLike, IndirectPinchFrame, InputFrame, Sensor } from '@gestures/core';
 import {
   acquireKeyModifiers,
+  bindLazyPolicy,
   bindPageVisibilityCancel,
   claimedIndirectOwner,
   docNow,
   getDocumentTouchCount,
   getElementState,
+  matchesSurfacePolicy,
   readModifiers,
 } from '../sensor-state.js';
 
@@ -41,7 +43,6 @@ export function webkitGestureSensor(): Sensor<Element> {
 
       const elState = getElementState(target);
       const ownerSession = elState.connectingSession ?? null;
-      let listenerAc: AbortController | null = null;
       let keyMods: ReturnType<typeof acquireKeyModifiers> | null = null;
       let active = false;
       let prevScale = 1;
@@ -49,12 +50,10 @@ export function webkitGestureSensor(): Sensor<Element> {
       let lastX = 0;
       let lastY = 0;
       let sessionTrusted = true;
+      let isBound = (): boolean => false;
 
       const wantsSafariGesture = (): boolean =>
-        ownerSession
-          ? !!(ownerSession.policy.requireSafariGesture && !ownerSession.policy.preservePinchZoom)
-          : !elState.sessions?.size ||
-            [...elState.sessions].some((s) => !!(s.policy.requireSafariGesture && !s.policy.preservePinchZoom));
+        matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireSafariGesture && !p.preservePinchZoom));
 
       // Exclude touchscreen gestures document-wide: iOS WKTouchEventsGestureRecognizer synthesizes GestureEvent from
       // an unordered NSSet (swapping 3+ finger pairs), so multi-touch screens always use PointerEvent geometry instead.
@@ -68,8 +67,8 @@ export function webkitGestureSensor(): Sensor<Element> {
         readonly deltaRotationRad: number;
         readonly modifiers: number;
         readonly nativeEvent?: Event;
-      }) =>
-        sink({
+      }) => {
+        const frame: IndirectPinchFrame = {
           kind: 'indirect',
           modality: 'pinch',
           phase: p.phase,
@@ -82,8 +81,10 @@ export function webkitGestureSensor(): Sensor<Element> {
           isDiscrete: false,
           isTrusted: sessionTrusted,
           modifiers: p.modifiers,
-          ...(p.nativeEvent ? { nativeEvent: p.nativeEvent } : {}),
-        });
+        };
+        if (p.nativeEvent) (frame as { nativeEvent?: Event }).nativeEvent = p.nativeEvent;
+        sink(frame);
+      };
 
       let activeAc: AbortController | null = null;
       const endActive = (timeStamp: number) => {
@@ -130,7 +131,7 @@ export function webkitGestureSensor(): Sensor<Element> {
         if (isStart && projected === null) return;
         if (isStart && active) {
           cancelActive(event.timeStamp);
-          if (signal.aborted || !listenerAc) return;
+          if (signal.aborted || !isBound()) return;
         }
         if (projected) ({ x: lastX, y: lastY } = projected);
         else if (!elState.projector) {
@@ -180,46 +181,31 @@ export function webkitGestureSensor(): Sensor<Element> {
         });
       };
 
-      const unbind = () => {
-        activeAc?.abort();
-        activeAc = null;
-        listenerAc?.abort();
-        listenerAc = null;
-        keyMods?.[1]();
-        keyMods = null;
-      };
-
       // Only bind { passive: false } gesturestart/change/end when a session actually needs Safari GestureEvent;
       // binding unconditionally on iOS/iPadOS adds target to WebKit's synchronous touch dispatch regions.
-      const syncBinding = () => {
-        if (signal.aborted) return;
-        const want = wantsSafariGesture();
-        if (want && !listenerAc) {
-          listenerAc = new AbortController();
+      isBound = bindLazyPolicy(
+        elState,
+        signal,
+        wantsSafariGesture,
+        (listenerSignal) => {
           keyMods = acquireKeyModifiers(doc);
-          const opts: AddEventListenerOptions = { passive: false, signal: listenerAc.signal };
+          const opts: AddEventListenerOptions = { passive: false, signal: listenerSignal };
           WEBKIT_GESTURE_EVENTS.forEach((eventType) => target.addEventListener(eventType, onGesture, opts));
-        } else if (!want && listenerAc) {
-          unbind();
-          cancelActive(docNow(doc));
-        }
-      };
-
-      (elState.sync ??= new Set()).add(syncBinding);
-      syncBinding();
-
-      signal.addEventListener(
-        'abort',
+          return () => {
+            activeAc?.abort();
+            activeAc = null;
+            keyMods?.[1]();
+            keyMods = null;
+          };
+        },
+        () => cancelActive(docNow(doc)),
         () => {
-          elState.sync?.delete(syncBinding);
-          unbind();
           if (active) {
             active = false;
             elState.safariGestureCount = Math.max(0, (elState.safariGestureCount ?? 1) - 1);
             elState.safariGestureActive = elState.safariGestureCount > 0;
           }
         },
-        { once: true },
       );
     },
   };

@@ -849,4 +849,54 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
 
     el.remove();
   });
+
+  it('supports handle.update() single/array/2-arg gesture shorthand and preserves options-only patches', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const log: string[] = [];
+    const h = attach(el, pan(() => log.push('init:pan')));
+
+    // Single recognizer shorthand
+    h.update(tap(() => log.push('upd:single')));
+    el.dispatchEvent(pe('pointerdown', 10, 10, 10));
+    document.dispatchEvent(pe('pointerup', 10, 10, 30));
+    expect(log).toEqual(['upd:single']);
+
+    // Array shorthand
+    log.length = 0;
+    h.update([pan({ axis: 'x' }), tap(() => log.push('upd:arr'))]);
+    expect(el.style.touchAction).toBe('pan-y');
+    el.dispatchEvent(pe('pointerdown', 10, 10, 50));
+    document.dispatchEvent(pe('pointerup', 10, 10, 70));
+    expect(log).toEqual(['upd:arr']);
+
+    // 2-arg shorthand with contextual typing for onFrame
+    log.length = 0;
+    let frames = 0;
+    h.update(tap(() => log.push('upd:two')), {
+      onFrame: (frame) => {
+        if (frame.kind === 'direct') frames++;
+      },
+    });
+    el.dispatchEvent(pe('pointerdown', 10, 10, 90));
+    document.dispatchEvent(pe('pointerup', 10, 10, 110));
+    expect(frames).toBeGreaterThanOrEqual(2);
+    expect(log).toEqual(['upd:two']);
+
+    // Options-only patches without `gestures` must continue to work normally
+    let optFrames = 0;
+    h.update({
+      onFrame: (frame) => {
+        if (frame.kind === 'direct') optFrames++;
+      },
+    });
+    h.update({ touchActionMode: 'manual' });
+    expect(el.style.touchAction).toBe('');
+    el.dispatchEvent(pe('pointerdown', 10, 10, 130));
+    document.dispatchEvent(pe('pointerup', 10, 10, 150));
+    expect(optFrames).toBeGreaterThanOrEqual(2);
+
+    h.dispose();
+    el.remove();
+  });
 });

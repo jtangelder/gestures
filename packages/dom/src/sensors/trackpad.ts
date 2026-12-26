@@ -9,10 +9,12 @@ import {
   CTRL_BIT,
   SHIFT_BIT,
   acquireKeyModifiers,
+  bindLazyPolicy,
   bindPageVisibilityCancel,
   claimedIndirectOwner,
   docNow,
   getElementState,
+  matchesSurfacePolicy,
   readModifiers,
 } from '../sensor-state.js';
 
@@ -54,9 +56,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const elState = getElementState(target);
       const ownerSession = elState.connectingSession ?? null;
 
-      let listenerAc: AbortController | null = null;
       let activeAc: AbortController | null = null;
       let keyMods: ReturnType<typeof acquireKeyModifiers> | null = null;
+      let isBound = (): boolean => false;
 
       // Two-tier momentum classifier: prefer truthy native WheelEvent.momentum (guarded against Chromium Linux false), else 4-sample ring
       let sawNativeMomentum = false;
@@ -82,17 +84,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         }
       };
 
-      const wantsWheel = (): boolean => {
-        if (elState.shouldInterceptWheel) return true;
-        if (ownerSession) {
-          return Boolean(ownerSession.policy.requireTick1Wheel || ownerSession.policy.requireSafariGesture);
-        }
-        if (!elState.sessions?.size) return true;
-        for (const s of elState.sessions) {
-          if (s.policy.requireTick1Wheel || s.policy.requireSafariGesture) return true;
-        }
-        return false;
-      };
+      const wantsWheel = (): boolean =>
+        Boolean(elState.shouldInterceptWheel) ||
+        matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireTick1Wheel || p.requireSafariGesture));
 
       const shouldIntercept = (frame: IndirectPinchFrame | IndirectScrollFrame): boolean => {
         if (elState.shouldInterceptWheel?.(frame) === 'intercept') return true;
@@ -308,7 +302,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const nextMode: 'scroll' | 'pinch' = isCtrl ? 'pinch' : 'scroll';
         if (activeMode !== null && activeMode !== nextMode) {
           finishSession('end', event.timeStamp);
-          if (signal.aborted || !listenerAc) return;
+          if (signal.aborted || !isBound()) return;
         }
         const isFirst = activeMode === null;
         if (isFirst) {
@@ -340,31 +334,21 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
         }
 
-        if (signal.aborted || !listenerAc || activeMode === null) return;
+        if (signal.aborted || !isBound() || activeMode === null) return;
         clearIdle();
         idleTimer = setTimeout(() => finishSession('end', event.timeStamp + idleMs), idleMs);
       };
 
-      const unbind = () => {
-        clearIdle();
-        activeAc?.abort();
-        activeAc = null;
-        listenerAc?.abort();
-        listenerAc = null;
-        keyMods?.[1]();
-        keyMods = null;
-      };
-
       // Only bind element-scoped { passive: false } wheel listener when a session needs Tick-#1 wheel or Safari pinch
       // suppression; avoids registering non-fast scrollable regions on tap/hold/swipe-only surfaces.
-      const syncBinding = () => {
-        if (signal.aborted) return;
-        const want = wantsWheel();
-        if (want && !listenerAc) {
-          listenerAc = new AbortController();
+      isBound = bindLazyPolicy(
+        elState,
+        signal,
+        wantsWheel,
+        (listenerSignal) => {
           keyMods = acquireKeyModifiers(doc);
           // Element-scoped ONLY — never attach passive: false on window or document
-          target.addEventListener('wheel', onWheel, { passive: false, signal: listenerAc.signal });
+          target.addEventListener('wheel', onWheel, { passive: false, signal: listenerSignal });
           // Cold-boundary projector sync on cursor entry so wheel never forces a layout reflow
           target.addEventListener(
             'pointerenter',
@@ -378,24 +362,17 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
                 elState.projector?.sync?.();
               }
             },
-            { passive: true, signal: listenerAc.signal },
+            { passive: true, signal: listenerSignal },
           );
-        } else if (!want && listenerAc) {
-          unbind();
-          finishSession('cancel', docNow(doc));
-        }
-      };
-
-      (elState.sync ??= new Set()).add(syncBinding);
-      syncBinding();
-
-      signal.addEventListener(
-        'abort',
-        () => {
-          elState.sync?.delete(syncBinding);
-          unbind();
+          return () => {
+            clearIdle();
+            activeAc?.abort();
+            activeAc = null;
+            keyMods?.[1]();
+            keyMods = null;
+          };
         },
-        { once: true },
+        () => finishSession('cancel', docNow(doc)),
       );
     },
   };

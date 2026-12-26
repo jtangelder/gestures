@@ -76,6 +76,9 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       const capturedKeys = new Set<string>();
       let trackedTouches = 0;
       let trackedPens = 0;
+      let lastKeyKind: DeviceKind | '' = '';
+      let lastKeyId = -1;
+      let lastKey = '';
 
       const normalize = (
         event: ExtendedPointerEvent,
@@ -97,7 +100,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const persistentDeviceId =
           (event.persistentDeviceId ?? 0) > 0 ? event.persistentDeviceId : prev?.persistentDeviceId;
 
-        return {
+        const contact: DirectContact = {
           epoch,
           pointerId: event.pointerId,
           deviceKind: deviceKindOf(event),
@@ -124,11 +127,12 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
             (event.buttons & BUTTONS_ERASER_MASK) !== 0 ||
             event.button === BUTTON_ERASER ||
             (isUpEvent && !!prev?.isEraser),
-          ...(persistentDeviceId ? { persistentDeviceId } : {}),
           timeStamp: prev ? Math.max(prev.timeStamp, event.timeStamp) : event.timeStamp,
           // Monotonic trust: once an epoch is untrusted, never upgrade back to trusted
           isTrusted: trustedOverride && (prev?.isTrusted ?? true),
         };
+        if (persistentDeviceId) (contact as { persistentDeviceId?: number }).persistentDeviceId = persistentDeviceId;
+        return contact;
       };
 
       const syncCounts = () => {
@@ -171,7 +175,8 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         syncCounts();
       };
 
-      const allTrusted = (list: readonly DirectContact[]): boolean => list.every((c) => c.isTrusted);
+      const allTrusted = (list: readonly DirectContact[]): boolean =>
+        list.length === 1 ? (list[0] as DirectContact).isTrusted : list.every((c) => c.isTrusted);
 
       const emit = (
         phase: DirectContactFrame['phase'],
@@ -179,9 +184,11 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         event?: PointerEvent,
         coalesced: DirectContact[] = changed,
         cancelReason?: CancelReason,
+        singleActive = false,
       ) => {
-        const active = [...contactsByKey.values()];
-        sink({
+        const active =
+          contactsByKey.size === 0 ? EMPTY_CONTACTS : singleActive ? changed : [...contactsByKey.values()];
+        const frame: DirectContactFrame = {
           kind: 'direct',
           phase,
           timeStamp: (changed[0] as DirectContact).timeStamp,
@@ -189,11 +196,12 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           active,
           coalesced,
           predicted: EMPTY_CONTACTS,
-          isTrusted: (event?.isTrusted ?? true) && allTrusted(changed) && allTrusted(active),
+          isTrusted: (event?.isTrusted ?? true) && allTrusted(changed) && (singleActive || allTrusted(active)),
           modifiers: event ? readModifiers(event) : 0,
           nativeEvent: event,
-          ...(cancelReason ? { cancelReason } : {}),
-        });
+        };
+        if (cancelReason) (frame as { cancelReason?: CancelReason }).cancelReason = cancelReason;
+        sink(frame);
       };
 
       /** Synthesize cancel coordinates from last valid sample (never bogus browser (0, 0)). */
@@ -221,9 +229,14 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         cancelContacts(reason, event.timeStamp, event, (_, candidateKey) => candidateKey === key);
 
       /** single-pass >=4ms time-bucketed coalesced downsampling preserving oldest [0] and newest [last]. */
-      const extractCoalesced = (event: ExtendedPointerEvent, prev: DirectContact, next: DirectContact): DirectContact[] => {
+      const extractCoalesced = (
+        event: ExtendedPointerEvent,
+        prev: DirectContact,
+        next: DirectContact,
+        singleFallback: DirectContact[],
+      ): DirectContact[] => {
         const raw = event.getCoalescedEvents?.();
-        if (!raw || raw.length <= 1) return [next];
+        if (!raw || raw.length <= 1) return singleFallback;
         const mapped: DirectContact[] = [];
         let lastSample = prev;
         let lastT = -Infinity;
@@ -250,7 +263,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           }
         }
         if (mapped.length > MAX_COALESCED_PER_FRAME) mapped.splice(1, mapped.length - MAX_COALESCED_PER_FRAME);
-        return mapped.length ? mapped : [next];
+        return mapped.length ? mapped : singleFallback;
       };
 
       // Deferred post-slop pointer capture registered in multi-handle Set
@@ -271,7 +284,12 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
 
       // Key by `${deviceKind}:${pointerId}` (never bare pointerId or dense array): Firefox mouse uses pointerId=0,
       // and iOS WebKit seeds touch IDs via arc4random() wrapping UINT_MAX -> 1 without excluding mousePointerID=1.
-      const contactKey = (kind: DeviceKind, ev: PointerEvent) => `${kind}:${ev.pointerId}`;
+      const contactKey = (kind: DeviceKind, ev: PointerEvent) => {
+        if (kind === lastKeyKind && ev.pointerId === lastKeyId) return lastKey;
+        lastKeyKind = kind;
+        lastKeyId = ev.pointerId;
+        return (lastKey = `${kind}:${ev.pointerId}`);
+      };
 
       const onDocumentEvent: DispatcherListener = (event, cancelReason, cancelTime) => {
         // Global cancellation (window blur, pagehide, visibilitychange, pointerlockchange, IME, unprevented contextmenu)
@@ -323,11 +341,14 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           }
 
           contactsByKey.set(key, next);
+          const changed = [next];
           emit(
             isUp || (canChord && buttons !== prev.buttons) ? 'chord' : 'move',
-            [next],
+            changed,
             event,
-            isUp ? [next] : extractCoalesced(extEvent, prev, next),
+            isUp ? changed : extractCoalesced(extEvent, prev, next, changed),
+            undefined,
+            contactsByKey.size === 1,
           );
         } else if (eventType === 'pointercancel') {
           // Blink CreatePointerCancelEvent() and WebKit out-of-band cancelPointer() zero clientX/Y to (0, 0);

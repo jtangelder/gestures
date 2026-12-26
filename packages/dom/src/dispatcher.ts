@@ -37,9 +37,11 @@ const flatDepth = (el: Element | null | undefined): number => {
 
 /** Orders descendants before ancestors across light & shadow DOM via transitive flat-tree depth. */
 function sortListeners(entries: Map<DispatcherListener, Element | undefined>): DispatcherListener[] {
-  return entries.size <= 1
-    ? [...entries.keys()]
-    : [...entries].sort((a, b) => flatDepth(b[1]) - flatDepth(a[1])).map(([fn]) => fn);
+  if (entries.size <= 1) return [...entries.keys()];
+  const withDepth: [DispatcherListener, number][] = [];
+  for (const [fn, el] of entries) withDepth.push([fn, flatDepth(el)]);
+  withDepth.sort((a, b) => b[1] - a[1]);
+  return withDepth.map(([fn]) => fn);
 }
 
 function createDocumentDispatcher(doc: Document): DocumentDispatcher {
@@ -48,7 +50,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
   let ordered: DispatcherListener[] = [];
   let armedController: AbortController | null = null;
 
-  const broadcastCancel = (reason: CancelReason, timeStamp: number) => {
+  const dispatchSnapshot = (invoke: (sub: DispatcherListener) => void) => {
     let firstErr: unknown;
     let hasErr = false;
     const snapshot = ordered;
@@ -56,7 +58,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
       const fn = snapshot[i];
       if (!fn || !activeListeners.has(fn)) continue;
       try {
-        fn(null, reason, timeStamp);
+        invoke(fn);
       } catch (err) {
         if (!hasErr) {
           firstErr = err;
@@ -66,6 +68,9 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
     }
     if (hasErr) throw firstErr;
   };
+
+  const broadcastCancel = (reason: CancelReason, timeStamp: number) =>
+    dispatchSnapshot((fn) => fn(null, reason, timeStamp));
 
   return {
     get isArmed() {
@@ -97,24 +102,7 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         const listen = (type: string, handler: EventListener, capture = false) =>
           doc.addEventListener(type, handler, { passive: true, capture, signal });
 
-        const onDocumentPointer = (event: Event) => {
-          let firstErr: unknown;
-          let hasErr = false;
-          const snapshot = ordered;
-          for (let i = 0; i < snapshot.length; i++) {
-            const sub = snapshot[i];
-            if (!sub || !activeListeners.has(sub)) continue;
-            try {
-              sub(event as PointerEvent);
-            } catch (err) {
-              if (!hasErr) {
-                firstErr = err;
-                hasErr = true;
-              }
-            }
-          }
-          if (hasErr) throw firstErr;
-        };
+        const onDocumentPointer = (event: Event) => dispatchSnapshot((sub) => sub(event as PointerEvent));
         // Bind all document pointer events in capture phase so child stopPropagation() never strands pointers
         DOC_POINTER_EVENTS.forEach((t) => listen(t, onDocumentPointer, true));
 

@@ -1,5 +1,11 @@
 import { asContactEpoch, type AbortSignalLike, type DeviceKind, type DirectContact, type InputFrame, type Sensor } from '@gestures/core';
-import { getElementState, getLastDocumentTouchTime, readModifiers } from '../sensor-state.js';
+import {
+  bindLazyPolicy,
+  getElementState,
+  getLastDocumentTouchTime,
+  matchesSurfacePolicy,
+  readModifiers,
+} from '../sensor-state.js';
 import { normalizeAltitudeAngle } from './pointer.js';
 
 export interface HoverSensorOptions {
@@ -22,7 +28,6 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
       const ownerSession = elState.connectingSession ?? null;
       const allowedKinds = options.allowedDeviceKinds ?? DEFAULT_HOVER_KINDS;
       const lazy = Boolean(options.lazy);
-      let listenerAc: AbortController | null = null;
 
       const onPointerMove = (raw: Event) => {
         const event = raw as PointerEvent & {
@@ -51,7 +56,6 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
         const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY, false) : undefined;
         if (projected === null) return;
         const rawDevId = event.persistentDeviceId;
-        const persistentDeviceId = typeof rawDevId === 'number' && rawDevId > 0 ? rawDevId : undefined;
         const contact: DirectContact = {
           epoch: asContactEpoch(0),
           pointerId: event.pointerId,
@@ -72,10 +76,12 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
           button: event.button,
           buttons: 0,
           isEraser: false,
-          ...(persistentDeviceId ? { persistentDeviceId } : {}),
           timeStamp: event.timeStamp,
           isTrusted: event.isTrusted,
         };
+        if (typeof rawDevId === 'number' && rawDevId > 0) {
+          (contact as { persistentDeviceId?: number }).persistentDeviceId = rawDevId;
+        }
         const changed = [contact];
         sink({
           kind: 'direct',
@@ -91,18 +97,15 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
         });
       };
 
-      const wantsHover = (): boolean => {
-        if (!lazy) return true;
-        if (ownerSession) return Boolean(ownerSession.policy.requireHoverFrames);
-        return Boolean(elState.sessions && [...elState.sessions].some((s) => s.policy.requireHoverFrames));
-      };
+      const wantsHover = (): boolean =>
+        !lazy || matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireHoverFrames), false);
 
-      const syncBinding = () => {
-        if (signal.aborted) return;
-        const want = wantsHover();
-        if (want && !listenerAc) {
-          listenerAc = new AbortController();
-          target.addEventListener('pointermove', onPointerMove, { passive: true, signal: listenerAc.signal });
+      bindLazyPolicy(
+        elState,
+        signal,
+        wantsHover,
+        (listenerSignal) => {
+          target.addEventListener('pointermove', onPointerMove, { passive: true, signal: listenerSignal });
           target.addEventListener(
             'pointerenter',
             (raw) => {
@@ -110,25 +113,13 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
                 elState.projector?.sync?.();
               }
             },
-            { passive: true, signal: listenerAc.signal },
+            { passive: true, signal: listenerSignal },
           );
-        } else if (!want && listenerAc) {
-          listenerAc.abort();
-          listenerAc = null;
-        }
-      };
-
-      if (lazy) (elState.sync ??= new Set()).add(syncBinding);
-      syncBinding();
-
-      signal.addEventListener(
-        'abort',
-        () => {
-          if (lazy) elState.sync?.delete(syncBinding);
-          listenerAc?.abort();
-          listenerAc = null;
+          return undefined;
         },
-        { once: true },
+        undefined,
+        undefined,
+        lazy,
       );
     },
   };

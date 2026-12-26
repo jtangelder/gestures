@@ -122,9 +122,7 @@ function subscribeViewportHub(doc: Document, sub: ViewportSubscriber, signal: Ab
       }
     };
     const handleScroll = (needsFallback: boolean) => {
-      for (const s of [...subs]) {
-        if (subs.has(s)) s.onScrollDirty();
-      }
+      for (const s of subs) s.onScrollDirty();
       if (needsFallback) {
         clearTimer();
         fallbackTimer = setTimeout(fireScrollEnd, SCROLL_END_FALLBACK_MS);

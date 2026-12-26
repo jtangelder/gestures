@@ -256,6 +256,18 @@ interface AggregatedLeases {
 }
 
 function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
+  if (leases.size === 1) {
+    const entry = leases.values().next().value as LeaseEntry;
+    return {
+      merged: entry.req,
+      managedMerged: entry.mode !== 'manual' ? entry.req : null,
+      cssMode: entry.mode === 'manual' ? 'auto' : entry.mode,
+      anyActive: entry.active,
+      optMiddle: Boolean(entry.opts.suppressMiddleClickAutoscroll),
+      optSide: Boolean(entry.opts.suppressSideButtonNavigation),
+      optRightDrag: Boolean(entry.opts.suppressRightDragContextMenu),
+    };
+  }
   const allReqs: SurfacePolicyRequirements[] = [];
   const managedReqs: SurfacePolicyRequirements[] = [];
   let hasAuto = false;
