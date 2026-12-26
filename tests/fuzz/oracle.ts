@@ -439,24 +439,6 @@ export class GestureOracle {
     }
   }
 
-  /** INV-5: Assert anchor-rebase continuity (adding/removing a finger without motion <= 0.001 px jump). */
-  checkAnchorRebase(
-    label: string,
-    prevX: number,
-    prevY: number,
-    nextX: number,
-    nextY: number,
-    tolerancePx = 0.001,
-  ): void {
-    const dx = Math.abs(nextX - prevX);
-    const dy = Math.abs(nextY - prevY);
-    if (dx > tolerancePx || dy > tolerancePx) {
-      this.violations.push(
-        `INV-5 violation (${label}): anchor-rebase jump dX=${dx.toFixed(4)}, dY=${dy.toFixed(4)} > ${tolerancePx}`,
-      );
-    }
-  }
-
   /** INV-7: Assert idempotent teardown (restored inline touch-action + zero leaked listeners). */
   checkTeardown(opts: {
     readonly expectedTouchAction: string;
@@ -473,20 +455,8 @@ export class GestureOracle {
     }
   }
 
-  notifyExternalReset(): void {
-    this.#activeContinuous.clear();
-    this.#lastActiveCoords.clear();
-    this.#deltaAccum.clear();
-    this.#preSemantic.clear();
-  }
-
   ofKind(kind: string, state?: GestureSnapshot['state']): RecordedEmit[] {
     return this.records.filter((r) => r.event.kind === kind && (state === undefined || r.event.state === state));
-  }
-
-  clear(): void {
-    this.records.length = 0;
-    this.violations.length = 0;
   }
 
   /** Asserts all continuous invariants, post-emit payload immutability, and optional quiescence (`INV-2`). */

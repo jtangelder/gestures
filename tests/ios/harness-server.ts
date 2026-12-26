@@ -183,6 +183,11 @@ export class HarnessServer {
     }
 
     if (req.method === 'GET' && pathname === '/next') {
+      if (this.#closed) {
+        res.writeHead(503, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Server closed');
+        return;
+      }
       this.#markConnected();
       this.#endActivePoll();
       this.#activePollRes = res;

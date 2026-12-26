@@ -509,7 +509,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     }
   });
 
-  test('hybrid touch -> immediate mouse interleaving never triggers stuck touch mute and supports CDP touch emulation + staggered release', { tag: '@cdp' }, async ({ page }) => {
+  test('hybrid touch -> immediate mouse interleaving never triggers stuck touch mute and supports CDP touch emulation', { tag: '@cdp' }, async ({ page }) => {
     await page.setViewportSize({ width: 460, height: 420 });
     await page.setContent(`<div id="hybrid" style="width:360px;height:220px;margin:20px;background:#f1f5f9;"></div>`);
     await page.addScriptTag({ content: bundleJs });

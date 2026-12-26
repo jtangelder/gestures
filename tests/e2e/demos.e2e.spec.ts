@@ -2,7 +2,6 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
-import { buildDemos } from '../demos/build.mjs';
 
 const distDir = resolve(process.cwd(), 'tests/demos/dist');
 let server: Server;
@@ -22,7 +21,6 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
   // Tall viewport: the page chrome (splash + intro) pushes every stage down, and raw mouse/CDP input does not auto-scroll.
   test.use({ viewport: { width: 1280, height: 1600 } });
   test.beforeAll(async () => {
-    await buildDemos();
     server = createServer((req, res) => {
       const path = (req.url ?? '/').split('?')[0] ?? '/';
       if (path === '/favicon.ico') {

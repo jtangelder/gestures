@@ -11,7 +11,7 @@ const rootDir = path.resolve(__dirname, '..', '..');
 function extractChangeGateScript(workflowFile: string): string {
   const fullPath = path.join(rootDir, '.github', 'workflows', workflowFile);
   const content = readFileSync(fullPath, 'utf8');
-  const match = content.match(/run: \|\n([\s\S]+?)\n\n {2}(?:ios-safari|deep-fuzz):/);
+  const match = content.match(/run: \|\n([\s\S]+?)\n\n {2}deep-fuzz:/);
   if (!match?.[1]) {
     throw new Error(`Could not locate check-changes run script in ${workflowFile}`);
   }

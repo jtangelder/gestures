@@ -1,13 +1,8 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const PLAYGROUND_URL = pathToFileURL(resolve(process.cwd(), 'playground/dist/index.html')).href;
-
-test.beforeAll(() => {
-  execFileSync(process.execPath, [resolve(process.cwd(), 'scripts/build-playground.mjs')], { stdio: 'inherit' });
-});
 
 test('playground loads with zero errors, switches presets, shows detected gestures, event payload JSON, and supports CDP multi-touch + keyboard', async ({ page, browserName }) => {
   const errors: string[] = [];

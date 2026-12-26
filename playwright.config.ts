@@ -4,6 +4,7 @@ const systemChrome = process.env['CHROME_PATH'] || undefined;
 
 export default defineConfig({
   testDir: './tests/e2e',
+  globalSetup: './tests/e2e/global-setup.ts',
   timeout: 30_000,
   retries: 0,
   use: {

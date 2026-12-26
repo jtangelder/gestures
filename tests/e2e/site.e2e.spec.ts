@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,10 +8,6 @@ const siteDir = resolve(process.cwd(), 'site/dist');
 const siteIndex = resolve(siteDir, 'index.html');
 const sitePlayground = resolve(siteDir, 'playground.html');
 const siteApi = resolve(siteDir, 'api/index.html');
-
-test.beforeAll(() => {
-  execFileSync(process.execPath, [resolve(process.cwd(), 'scripts/build-site.mjs')], { stdio: 'inherit' });
-});
 
 test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fling), switches code tabs, guarantees zero layout shift on Pixel 10, and links to playground', async ({
   page,
