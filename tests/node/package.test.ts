@@ -556,6 +556,8 @@ export function wireConsumer(el: HTMLElement): () => void {
   const shortA = attach(el, pan(() => {}));
   const shortB = attach(el, tap(() => {}), { signal: ac.signal });
   const shortC = attachSurface(el, [pan((p) => void p.totalX), tap(() => {})]);
+  shortA.update(pan(() => {}));
+  shortB.update([pan(() => {}), tap(() => {})], { touchActionMode: 'manual' });
   shortA.dispose();
   shortB.dispose();
   shortC.dispose();

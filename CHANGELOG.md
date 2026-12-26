@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@gestures/core`: Added conditional `MaybeDisposable` type and progressive `Symbol.dispose` support on `GestureSession` (pure ES2022 and `sideEffects: false`-safe).
 - `@gestures/physics`: Added `formatPose()` (with precision-scaled identity omission), `signal?: MotionAbortSignal` lifecycle support on `createMotion()` / `updateOptions()`, and progressive `Symbol.dispose` on `MotionController`.
 - `@gestures/recognizers`: Added callback shorthand across all 9 recognizers (`pan(fn)`, `pinch(fn)`, `rotate(fn)`, `transform(fn)`, `quickScale(fn)`, `tap(fn)`, `hold(fn)`, `swipe(fn)`, and `edge(side, optionsOrOnChange?)`).
-- `@gestures/dom`: Added 2-overload gesture shorthand (`attach(el, gestures, options?)` and `attachSurface(el, gestures, options?)`), `formatTransform()` / `applyTransform()` / `bindTransform()` in `@gestures/dom/helpers`, and progressive `Symbol.dispose` on `GestureHandle`.
+- `@gestures/dom`: Added 2-overload gesture shorthand (`attach(el, gestures, options?)`, `attachSurface(el, gestures, options?)`, and `handle.update(gestures, patch?)`), `formatTransform()` / `applyTransform()` / `bindTransform()` in `@gestures/dom/helpers`, and progressive `Symbol.dispose` on `GestureHandle`.
 - `@gestures/react`: Added StrictMode-safe `useMotion()` hook (wired to `@gestures/physics/motion`) and 2-overload gesture shorthand (`useSurface(gestures, options?)`).
 
 ### Changed
@@ -20,7 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `@gestures/core`: Unified `#resetNonIdleSlots()` and `#resetAllSlots()` into `#resetSlots()` and extracted pure `pendingComponentSlots()` / `hasUnlockedSequenceSuccessor()` helpers in `session-arbitration.ts`.
 - `@gestures/physics`: Extracted stateless motion math/types into `motion-math.ts` and shared `solveFocalTranslation()` between `camera.ts` and `motion-controller.ts`.
 - `@gestures/recognizers`: Extracted shared two-finger recognizer engine `createTwoFingerRecognizer()` backing both `pinch` and `rotate`.
-- `@gestures/react`: Deduplicated `stream-emitters.ts` via shared `emitSemanticOneShot()`, `emitTrackedStream()`, and `emitTrackedCancel()` helpers.
+- `@gestures/dom`: Extracted shared `matchesSurfacePolicy()` / `bindLazyPolicy()` helpers across `trackpadSensor`, `webkitGestureSensor`, and `hoverSensor`, and shared `dispatchSnapshot()` in `DocumentDispatcher`.
+- `@gestures/react`: Collapsed boilerplate across `stream-emitters.ts` (shared per-gesture state builders), `gesture-binding.ts` (`pickDefined()` / `#passthroughHandlers()`), `react-recognizers.ts` (`createIdleStreamRecognizer()`), and `dom-bindings.ts` (`buildCommonState()`).
+
+### Performance
+
+- `@gestures/core`: Reused `#unlockedScratch` on top-level `GestureSession.dispatch()` (keeping `.slice()` for re-entrant calls), short-circuited `#isPeerBlocked()` for single-leaf sessions, and replaced per-move `stats()` object allocations in `MultiTouchGeometry.update()` with private numeric fields.
+- `@gestures/dom`: Cached the last single-contact key and reused the 1-contact array for `active`/`coalesced` in `pointerSensor` (avoiding empty conditional spreads across `pointer`/`hover`/`webkit-gesture`), added a single-lease fast path in `SurfacePolicy`, precomputed flat-tree depths once in `DocumentDispatcher.sortListeners()`, and iterated `viewportMetricsPlugin` subscribers directly during `scroll`.
 
 ## [0.0.2] - 2026-12-26
 
