@@ -461,30 +461,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const r = ((deltaRad + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
     return r === -Math.PI ? Math.PI : r;
   }
-  function stats(pts) {
-    const n = pts.length;
-    let sx = 0;
-    let sy = 0;
-    for (let i = 0; i < n; i++) {
-      const p = pts[i];
-      sx += p.x;
-      sy += p.y;
-    }
-    const cx = n ? sx / n : 0;
-    const cy = n ? sy / n : 0;
-    let spp = 0;
-    for (let i = 0; i < n; i++) {
-      const p = pts[i];
-      const dx = p.x - cx;
-      const dy = p.y - cy;
-      spp += dx * dx + dy * dy;
-    }
-    return { cx, cy, span: n >= 2 ? 2 * Math.sqrt(spp / n) : 0, spp };
-  }
   var safeMinSpan = (v) => v !== void 0 && Number.isFinite(v) && v >= 0 ? v : 16;
   var MultiTouchGeometry = class {
     #minSpan;
     #anchors = [];
+    #scx = 0;
+    #scy = 0;
+    #sSpan = 0;
+    #sSpp = 0;
     #acx = 0;
     #acy = 0;
     #aSpan = 0;
@@ -507,17 +491,40 @@ a { color: var(--accent); text-underline-offset: 3px; }
     setMinSpanPx(minSpanPx) {
       this.#minSpan = safeMinSpan(minSpanPx);
     }
-    #rebase(sorted, c) {
+    #computeStats(pts) {
+      const n = pts.length;
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        sx += p.x;
+        sy += p.y;
+      }
+      const cx = n ? sx / n : 0;
+      const cy = n ? sy / n : 0;
+      let spp = 0;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i];
+        const dx = p.x - cx;
+        const dy = p.y - cy;
+        spp += dx * dx + dy * dy;
+      }
+      this.#scx = cx;
+      this.#scy = cy;
+      this.#sSpan = n >= 2 ? 2 * Math.sqrt(spp / n) : 0;
+      this.#sSpp = spp;
+    }
+    #rebase(sorted) {
       this.#bx = this.#lx;
       this.#by = this.#ly;
       this.#bs = this.#ls;
       this.#brms = this.#lrms;
       this.#br = this.#lr;
       this.#anchors = sorted.map((p) => ({ epoch: p.epoch, x: p.x, y: p.y, lx: p.x, ly: p.y }));
-      this.#acx = c.cx;
-      this.#acy = c.cy;
-      this.#aSpan = c.span;
-      this.#aSpp = c.spp;
+      this.#acx = this.#scx;
+      this.#acy = this.#scy;
+      this.#aSpan = this.#sSpan;
+      this.#aSpp = this.#sSpp;
       this.#la = 0;
       this.#ua = 0;
     }
@@ -536,7 +543,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
       for (let i = 0; same && i < n; i++) {
         if (sorted[i]?.epoch !== this.#anchors[i]?.epoch) same = false;
       }
-      const c = stats(sorted);
+      this.#computeStats(sorted);
+      const cx = this.#scx;
+      const cy = this.#scy;
+      const span = this.#sSpan;
+      const spp = this.#sSpp;
       if (!same) {
         let survDx = 0;
         let survDy = 0;
@@ -559,11 +570,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#lx += survDx;
           this.#ly += survDy;
         }
-        this.#rebase(sorted, c);
-        return this.#snap(n, c.cx, c.cy, survDx, survDy, c.span, 1, 1, 0);
+        this.#rebase(sorted);
+        return this.#snap(n, cx, cy, survDx, survDy, span, 1, 1, 0);
       }
-      const tx = this.#bx + (c.cx - this.#acx);
-      const ty = this.#by + (c.cy - this.#acy);
+      const tx = this.#bx + (cx - this.#acx);
+      const ty = this.#by + (cy - this.#acy);
       const dx = tx - this.#lx;
       const dy = ty - this.#ly;
       let ds = 1;
@@ -576,14 +587,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
         an.ly = pt.y;
       }
       const minSpp = n * (this.#minSpan * 0.5) ** 2;
-      if (n >= 2 && (this.#aSpp <= 0 || this.#aSpp < minSpp) && c.spp > 0 && c.spp >= minSpp) {
+      if (n >= 2 && (this.#aSpp <= 0 || this.#aSpp < minSpp) && spp > 0 && spp >= minSpp) {
         this.#lx = tx;
         this.#ly = ty;
-        this.#rebase(sorted, c);
-        return this.#snap(n, c.cx, c.cy, dx, dy, c.span, 1, 1, 0);
+        this.#rebase(sorted);
+        return this.#snap(n, cx, cy, dx, dy, span, 1, 1, 0);
       }
-      if (n >= 2 && this.#aSpp >= minSpp && c.spp >= minSpp) {
-        const rStep = this.#aSpan > 0 ? c.span / this.#aSpan : 1;
+      if (n >= 2 && this.#aSpp >= minSpp && spp >= minSpp) {
+        const rStep = this.#aSpan > 0 ? span / this.#aSpan : 1;
         if (rStep > 0) {
           const next = this.#brms * rStep;
           drms = this.#lrms > 0 ? next / this.#lrms : 1;
@@ -596,8 +607,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const pt = sorted[i];
           const px = an.x - this.#acx;
           const py = an.y - this.#acy;
-          const qx = pt.x - c.cx;
-          const qy = pt.y - c.cy;
+          const qx = pt.x - cx;
+          const qy = pt.y - cy;
           dotSum += px * qx + py * qy;
           crossSum += px * qy - py * qx;
         }
@@ -617,7 +628,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       this.#lx = tx;
       this.#ly = ty;
-      return this.#snap(n, c.cx, c.cy, dx, dy, c.span, ds, drms, dr);
+      return this.#snap(n, cx, cy, dx, dy, span, ds, drms, dr);
     }
     #snap(contactCount, centroidX, centroidY, deltaX, deltaY, span, deltaScale, deltaRmsScale, deltaRotationRad) {
       return {
@@ -639,6 +650,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     reset() {
       this.#anchors = [];
+      this.#scx = 0;
+      this.#scy = 0;
+      this.#sSpan = 0;
+      this.#sSpp = 0;
       this.#acx = 0;
       this.#acy = 0;
       this.#aSpan = 0;
@@ -757,6 +772,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     // Per-slot runtime state
     #states = [];
     #unlocked = [];
+    #unlockedScratch = [];
     #untrusted = [];
     #deferredQueues = [];
     #pendingCaptures = [];
@@ -937,7 +953,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
       }
       const generation = this.#generation;
-      const unlockedBefore = this.#hasSequence ? this.#unlocked.slice() : this.#unlocked;
+      let unlockedBefore;
+      if (!this.#hasSequence) {
+        unlockedBefore = this.#unlocked;
+      } else if (this.#dispatchDepth === 0) {
+        const len = this.#unlocked.length;
+        this.#unlockedScratch.length = len;
+        for (let i = 0; i < len; i++) this.#unlockedScratch[i] = this.#unlocked[i];
+        unlockedBefore = this.#unlockedScratch;
+      } else {
+        unlockedBefore = this.#unlocked.slice();
+      }
       const prevStates = isSemantic ? this.#states.slice() : null;
       const frameCancelReason = isDirect ? frame.cancelReason : void 0;
       const prevSemantic = this.#semanticDispatch;
@@ -950,7 +976,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       try {
         for (let slot = 0; slot < this.#leaves.length; slot++) {
           const currentState = this.#states[slot];
-          if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(this.#deferredQueues[slot]) || !isLive(currentState) && this.#isPeerBlocked(slot, contactCount, isWinning)) {
+          if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(this.#deferredQueues[slot]) || !isLive(currentState) && this.#leaves.length > 1 && this.#isPeerBlocked(slot, contactCount, isWinning)) {
             continue;
           }
           const recognizer = this.#leaves[slot];
@@ -1071,6 +1097,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             this.#deferredQueues = [];
             this.#pendingCaptures = [];
             this.#states = [];
+            this.#unlockedScratch = [];
             this.#callbacks = {};
             if (this.#ownsClock) this.#clock.dispose();
           } else {
@@ -1793,6 +1820,47 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return "ltr";
   }
+  function matchesSurfacePolicy(elState, ownerSession, predicate, defaultWhenUnattached = true) {
+    if (ownerSession) return predicate(ownerSession.policy);
+    if (!elState.sessions?.size) return defaultWhenUnattached;
+    for (const s of elState.sessions) {
+      if (predicate(s.policy)) return true;
+    }
+    return false;
+  }
+  function bindLazyPolicy(elState, signal, shouldBind, onBind, onPolicyUnbind, onAbortCleanup, observePolicy = true) {
+    let listenerAc = null;
+    let unbindInner;
+    const teardown = () => {
+      listenerAc?.abort();
+      listenerAc = null;
+      unbindInner?.();
+      unbindInner = void 0;
+    };
+    const syncBinding = () => {
+      if (signal.aborted) return;
+      const want = shouldBind();
+      if (want && !listenerAc) {
+        listenerAc = new AbortController();
+        unbindInner = onBind(listenerAc.signal);
+      } else if (!want && listenerAc) {
+        teardown();
+        onPolicyUnbind?.();
+      }
+    };
+    if (observePolicy) (elState.sync ??= /* @__PURE__ */ new Set()).add(syncBinding);
+    syncBinding();
+    signal.addEventListener(
+      "abort",
+      () => {
+        if (observePolicy) elState.sync?.delete(syncBinding);
+        teardown();
+        onAbortCleanup?.();
+      },
+      { once: true }
+    );
+    return () => listenerAc !== null;
+  }
 
   // packages/dom/src/dispatcher.ts
   var DISPATCHERS = /* @__PURE__ */ new WeakMap();
@@ -1803,14 +1871,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
     return d;
   };
   function sortListeners(entries) {
-    return entries.size <= 1 ? [...entries.keys()] : [...entries].sort((a, b) => flatDepth(b[1]) - flatDepth(a[1])).map(([fn]) => fn);
+    if (entries.size <= 1) return [...entries.keys()];
+    const withDepth = [];
+    for (const [fn, el2] of entries) withDepth.push([fn, flatDepth(el2)]);
+    withDepth.sort((a, b) => b[1] - a[1]);
+    return withDepth.map(([fn]) => fn);
   }
   function createDocumentDispatcher(doc) {
     const activeListeners = /* @__PURE__ */ new Map();
     const guards = /* @__PURE__ */ new Set();
     let ordered = [];
     let armedController = null;
-    const broadcastCancel = (reason, timeStamp) => {
+    const dispatchSnapshot = (invoke) => {
       let firstErr;
       let hasErr = false;
       const snapshot = ordered;
@@ -1818,7 +1890,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const fn = snapshot[i];
         if (!fn || !activeListeners.has(fn)) continue;
         try {
-          fn(null, reason, timeStamp);
+          invoke(fn);
         } catch (err) {
           if (!hasErr) {
             firstErr = err;
@@ -1828,6 +1900,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       if (hasErr) throw firstErr;
     };
+    const broadcastCancel = (reason, timeStamp) => dispatchSnapshot((fn) => fn(null, reason, timeStamp));
     return {
       get isArmed() {
         return armedController !== null;
@@ -1855,24 +1928,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (activeListeners.size > 0 && !armedController) {
           const signal = (armedController = new AbortController()).signal;
           const listen = (type, handler, capture = false) => doc.addEventListener(type, handler, { passive: true, capture, signal });
-          const onDocumentPointer = (event) => {
-            let firstErr;
-            let hasErr = false;
-            const snapshot = ordered;
-            for (let i = 0; i < snapshot.length; i++) {
-              const sub = snapshot[i];
-              if (!sub || !activeListeners.has(sub)) continue;
-              try {
-                sub(event);
-              } catch (err) {
-                if (!hasErr) {
-                  firstErr = err;
-                  hasErr = true;
-                }
-              }
-            }
-            if (hasErr) throw firstErr;
-          };
+          const onDocumentPointer = (event) => dispatchSnapshot((sub) => sub(event));
           DOC_POINTER_EVENTS.forEach((t) => listen(t, onDocumentPointer, true));
           listen("contextmenu", (ev) => {
             if (!ev.defaultPrevented) broadcastCancel("platform-cancel", ev.timeStamp);
@@ -1923,6 +1979,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const capturedKeys = /* @__PURE__ */ new Set();
         let trackedTouches = 0;
         let trackedPens = 0;
+        let lastKeyKind = "";
+        let lastKeyId = -1;
+        let lastKey = "";
         const normalize = (event, epoch, prev, trustedOverride = event.isTrusted, forceEraser) => {
           const shift = ownerSession ? elState.viewportShifts?.get(ownerSession) : void 0;
           const cx = shift ? event.clientX + shift.x : event.clientX;
@@ -1933,7 +1992,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const rawPressure = Number.isFinite(event.pressure) ? Math.max(0, Math.min(1, event.pressure)) : 0;
           const isUpEvent = event.type === "pointerup";
           const persistentDeviceId = (event.persistentDeviceId ?? 0) > 0 ? event.persistentDeviceId : prev?.persistentDeviceId;
-          return {
+          const contact = {
             epoch,
             pointerId: event.pointerId,
             deviceKind: deviceKindOf(event),
@@ -1955,11 +2014,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
             button: event.button,
             buttons: event.buttons,
             isEraser: !!forceEraser || (event.buttons & BUTTONS_ERASER_MASK) !== 0 || event.button === BUTTON_ERASER || isUpEvent && !!prev?.isEraser,
-            ...persistentDeviceId ? { persistentDeviceId } : {},
             timeStamp: prev ? Math.max(prev.timeStamp, event.timeStamp) : event.timeStamp,
             // Monotonic trust: once an epoch is untrusted, never upgrade back to trusted
             isTrusted: trustedOverride && (prev?.isTrusted ?? true)
           };
+          if (persistentDeviceId) contact.persistentDeviceId = persistentDeviceId;
+          return contact;
         };
         const syncCounts = () => {
           let nextTouches = 0;
@@ -1997,10 +2057,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
           contactsByKey.forEach((contact, key) => dropContact(key, contact));
           syncCounts();
         };
-        const allTrusted2 = (list) => list.every((c) => c.isTrusted);
-        const emit = (phase, changed, event, coalesced = changed, cancelReason) => {
-          const active = [...contactsByKey.values()];
-          sink({
+        const allTrusted2 = (list) => list.length === 1 ? list[0].isTrusted : list.every((c) => c.isTrusted);
+        const emit = (phase, changed, event, coalesced = changed, cancelReason, singleActive = false) => {
+          const active = contactsByKey.size === 0 ? EMPTY_CONTACTS : singleActive ? changed : [...contactsByKey.values()];
+          const frame = {
             kind: "direct",
             phase,
             timeStamp: changed[0].timeStamp,
@@ -2008,11 +2068,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
             active,
             coalesced,
             predicted: EMPTY_CONTACTS,
-            isTrusted: (event?.isTrusted ?? true) && allTrusted2(changed) && allTrusted2(active),
+            isTrusted: (event?.isTrusted ?? true) && allTrusted2(changed) && (singleActive || allTrusted2(active)),
             modifiers: event ? readModifiers(event) : 0,
-            nativeEvent: event,
-            ...cancelReason ? { cancelReason } : {}
-          });
+            nativeEvent: event
+          };
+          if (cancelReason) frame.cancelReason = cancelReason;
+          sink(frame);
         };
         const cancelContacts = (reason, timeStamp, event, pred) => {
           const cancelled = [];
@@ -2029,9 +2090,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         };
         const cancelKey = (key, event, reason = "platform-cancel") => cancelContacts(reason, event.timeStamp, event, (_, candidateKey) => candidateKey === key);
-        const extractCoalesced = (event, prev, next) => {
+        const extractCoalesced = (event, prev, next, singleFallback) => {
           const raw = event.getCoalescedEvents?.();
-          if (!raw || raw.length <= 1) return [next];
+          if (!raw || raw.length <= 1) return singleFallback;
           const mapped = [];
           let lastSample = prev;
           let lastT = -Infinity;
@@ -2053,7 +2114,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             }
           }
           if (mapped.length > MAX_COALESCED_PER_FRAME) mapped.splice(1, mapped.length - MAX_COALESCED_PER_FRAME);
-          return mapped.length ? mapped : [next];
+          return mapped.length ? mapped : singleFallback;
         };
         const captureCb = (epoch) => {
           contactsByKey.forEach((contact, key) => {
@@ -2068,7 +2129,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
         };
         const taggedCaptureCb = Object.assign(captureCb, { owner: ownerSession });
         (elState.captureCallbacks ??= /* @__PURE__ */ new Set()).add(taggedCaptureCb);
-        const contactKey = (kind, ev) => `${kind}:${ev.pointerId}`;
+        const contactKey = (kind, ev) => {
+          if (kind === lastKeyKind && ev.pointerId === lastKeyId) return lastKey;
+          lastKeyKind = kind;
+          lastKeyId = ev.pointerId;
+          return lastKey = `${kind}:${ev.pointerId}`;
+        };
         const onDocumentEvent = (event, cancelReason, cancelTime) => {
           if (!event) {
             cancelContacts(cancelReason ?? "platform-cancel", cancelTime ?? docNow(doc));
@@ -2106,11 +2172,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
               return;
             }
             contactsByKey.set(key, next);
+            const changed = [next];
             emit(
               isUp || canChord && buttons !== prev.buttons ? "chord" : "move",
-              [next],
+              changed,
               event,
-              isUp ? [next] : extractCoalesced(extEvent, prev, next)
+              isUp ? changed : extractCoalesced(extEvent, prev, next, changed),
+              void 0,
+              contactsByKey.size === 1
             );
           } else if (eventType === "pointercancel") {
             cancelKey(key, event);
@@ -2234,6 +2303,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/dom/src/attach.ts
+  function isGestureInput(input) {
+    return Array.isArray(input) || "combinator" in input && Array.isArray(input.children) || "kind" in input && typeof input.reset === "function";
+  }
   function normalizeAttachInput(input, extra) {
     return !Array.isArray(input) && "gestures" in input ? input : { ...extra, gestures: input };
   }
@@ -2391,8 +2463,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         options.signal?.addEventListener("abort", dispose, { once: true });
       }
     }
-    function update(patch) {
+    function update(patchOrGestures, extraPatch) {
       if (disposed) return;
+      const patch = isGestureInput(patchOrGestures) ? { ...extraPatch, gestures: patchOrGestures } : patchOrGestures;
       ctx.update(patch);
     }
     function trigger(action, sourceEvent) {
@@ -3602,6 +3675,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
     POLICY_STACKS.delete(el2);
   }
   function aggregateLeases(leases) {
+    if (leases.size === 1) {
+      const entry = leases.values().next().value;
+      return {
+        merged: entry.req,
+        managedMerged: entry.mode !== "manual" ? entry.req : null,
+        cssMode: entry.mode === "manual" ? "auto" : entry.mode,
+        anyActive: entry.active,
+        optMiddle: Boolean(entry.opts.suppressMiddleClickAutoscroll),
+        optSide: Boolean(entry.opts.suppressSideButtonNavigation),
+        optRightDrag: Boolean(entry.opts.suppressRightDragContextMenu)
+      };
+    }
     const allReqs = [];
     const managedReqs = [];
     let hasAuto = false;
@@ -4011,9 +4096,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       };
       const handleScroll = (needsFallback) => {
-        for (const s of [...subs]) {
-          if (subs.has(s)) s.onScrollDirty();
-        }
+        for (const s of subs) s.onScrollDirty();
         if (needsFallback) {
           clearTimer();
           fallbackTimer = setTimeout(fireScrollEnd, SCROLL_END_FALLBACK_MS);
@@ -5221,7 +5304,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const ownerSession = elState.connectingSession ?? null;
         const allowedKinds = options.allowedDeviceKinds ?? DEFAULT_HOVER_KINDS;
         const lazy = Boolean(options.lazy);
-        let listenerAc = null;
         const onPointerMove = (raw) => {
           const event = raw;
           const doc = target.ownerDocument;
@@ -5239,7 +5321,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY, false) : void 0;
           if (projected === null) return;
           const rawDevId = event.persistentDeviceId;
-          const persistentDeviceId = typeof rawDevId === "number" && rawDevId > 0 ? rawDevId : void 0;
           const contact = {
             epoch: asContactEpoch(0),
             pointerId: event.pointerId,
@@ -5260,10 +5341,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
             button: event.button,
             buttons: 0,
             isEraser: false,
-            ...persistentDeviceId ? { persistentDeviceId } : {},
             timeStamp: event.timeStamp,
             isTrusted: event.isTrusted
           };
+          if (typeof rawDevId === "number" && rawDevId > 0) {
+            contact.persistentDeviceId = rawDevId;
+          }
           const changed = [contact];
           sink({
             kind: "direct",
@@ -5278,17 +5361,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
             nativeEvent: event
           });
         };
-        const wantsHover = () => {
-          if (!lazy) return true;
-          if (ownerSession) return Boolean(ownerSession.policy.requireHoverFrames);
-          return Boolean(elState.sessions && [...elState.sessions].some((s) => s.policy.requireHoverFrames));
-        };
-        const syncBinding = () => {
-          if (signal.aborted) return;
-          const want = wantsHover();
-          if (want && !listenerAc) {
-            listenerAc = new AbortController();
-            target.addEventListener("pointermove", onPointerMove, { passive: true, signal: listenerAc.signal });
+        const wantsHover = () => !lazy || matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireHoverFrames), false);
+        bindLazyPolicy(
+          elState,
+          signal,
+          wantsHover,
+          (listenerSignal) => {
+            target.addEventListener("pointermove", onPointerMove, { passive: true, signal: listenerSignal });
             target.addEventListener(
               "pointerenter",
               (raw) => {
@@ -5296,23 +5375,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
                   elState.projector?.sync?.();
                 }
               },
-              { passive: true, signal: listenerAc.signal }
+              { passive: true, signal: listenerSignal }
             );
-          } else if (!want && listenerAc) {
-            listenerAc.abort();
-            listenerAc = null;
-          }
-        };
-        if (lazy) (elState.sync ??= /* @__PURE__ */ new Set()).add(syncBinding);
-        syncBinding();
-        signal.addEventListener(
-          "abort",
-          () => {
-            if (lazy) elState.sync?.delete(syncBinding);
-            listenerAc?.abort();
-            listenerAc = null;
+            return void 0;
           },
-          { once: true }
+          void 0,
+          void 0,
+          lazy
         );
       }
     };
@@ -5491,9 +5560,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const win = doc.defaultView;
         const elState = getElementState(target);
         const ownerSession = elState.connectingSession ?? null;
-        let listenerAc = null;
         let activeAc = null;
         let keyMods = null;
+        let isBound = () => false;
         let sawNativeMomentum = false;
         const history = [0, 0, 0, 0];
         let historyLen = 0;
@@ -5514,17 +5583,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             idleTimer = null;
           }
         };
-        const wantsWheel = () => {
-          if (elState.shouldInterceptWheel) return true;
-          if (ownerSession) {
-            return Boolean(ownerSession.policy.requireTick1Wheel || ownerSession.policy.requireSafariGesture);
-          }
-          if (!elState.sessions?.size) return true;
-          for (const s of elState.sessions) {
-            if (s.policy.requireTick1Wheel || s.policy.requireSafariGesture) return true;
-          }
-          return false;
-        };
+        const wantsWheel = () => Boolean(elState.shouldInterceptWheel) || matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireTick1Wheel || p.requireSafariGesture));
         const shouldIntercept = (frame) => {
           if (elState.shouldInterceptWheel?.(frame) === "intercept") return true;
           if (ownerSession) {
@@ -5669,7 +5728,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const nextMode = isCtrl ? "pinch" : "scroll";
           if (activeMode !== null && activeMode !== nextMode) {
             finishSession("end", event.timeStamp);
-            if (signal.aborted || !listenerAc) return;
+            if (signal.aborted || !isBound()) return;
           }
           const isFirst = activeMode === null;
           if (isFirst) {
@@ -5697,26 +5756,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
           }
-          if (signal.aborted || !listenerAc || activeMode === null) return;
+          if (signal.aborted || !isBound() || activeMode === null) return;
           clearIdle();
           idleTimer = setTimeout(() => finishSession("end", event.timeStamp + idleMs), idleMs);
         };
-        const unbind = () => {
-          clearIdle();
-          activeAc?.abort();
-          activeAc = null;
-          listenerAc?.abort();
-          listenerAc = null;
-          keyMods?.[1]();
-          keyMods = null;
-        };
-        const syncBinding = () => {
-          if (signal.aborted) return;
-          const want = wantsWheel();
-          if (want && !listenerAc) {
-            listenerAc = new AbortController();
+        isBound = bindLazyPolicy(
+          elState,
+          signal,
+          wantsWheel,
+          (listenerSignal) => {
             keyMods = acquireKeyModifiers(doc);
-            target.addEventListener("wheel", onWheel, { passive: false, signal: listenerAc.signal });
+            target.addEventListener("wheel", onWheel, { passive: false, signal: listenerSignal });
             target.addEventListener(
               "pointerenter",
               (raw) => {
@@ -5724,22 +5774,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
                   elState.projector?.sync?.();
                 }
               },
-              { passive: true, signal: listenerAc.signal }
+              { passive: true, signal: listenerSignal }
             );
-          } else if (!want && listenerAc) {
-            unbind();
-            finishSession("cancel", docNow(doc));
-          }
-        };
-        (elState.sync ??= /* @__PURE__ */ new Set()).add(syncBinding);
-        syncBinding();
-        signal.addEventListener(
-          "abort",
-          () => {
-            elState.sync?.delete(syncBinding);
-            unbind();
+            return () => {
+              clearIdle();
+              activeAc?.abort();
+              activeAc = null;
+              keyMods?.[1]();
+              keyMods = null;
+            };
           },
-          { once: true }
+          () => finishSession("cancel", docNow(doc))
         );
       }
     };
@@ -5758,7 +5803,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (!win || !("GestureEvent" in win)) return;
         const elState = getElementState(target);
         const ownerSession = elState.connectingSession ?? null;
-        let listenerAc = null;
         let keyMods = null;
         let active = false;
         let prevScale = 1;
@@ -5766,23 +5810,27 @@ a { color: var(--accent); text-underline-offset: 3px; }
         let lastX = 0;
         let lastY = 0;
         let sessionTrusted = true;
-        const wantsSafariGesture = () => ownerSession ? !!(ownerSession.policy.requireSafariGesture && !ownerSession.policy.preservePinchZoom) : !elState.sessions?.size || [...elState.sessions].some((s) => !!(s.policy.requireSafariGesture && !s.policy.preservePinchZoom));
+        let isBound = () => false;
+        const wantsSafariGesture = () => matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireSafariGesture && !p.preservePinchZoom));
         const hasActiveTouch = () => (elState.activeTouchCount ?? 0) > 0 || getDocumentTouchCount(doc) > 0;
-        const emitPinch = (p) => sink({
-          kind: "indirect",
-          modality: "pinch",
-          phase: p.phase,
-          timeStamp: p.timeStamp,
-          x: lastX,
-          y: lastY,
-          deltaScale: p.deltaScale,
-          scale: p.scale,
-          deltaRotationRad: p.deltaRotationRad,
-          isDiscrete: false,
-          isTrusted: sessionTrusted,
-          modifiers: p.modifiers,
-          ...p.nativeEvent ? { nativeEvent: p.nativeEvent } : {}
-        });
+        const emitPinch = (p) => {
+          const frame = {
+            kind: "indirect",
+            modality: "pinch",
+            phase: p.phase,
+            timeStamp: p.timeStamp,
+            x: lastX,
+            y: lastY,
+            deltaScale: p.deltaScale,
+            scale: p.scale,
+            deltaRotationRad: p.deltaRotationRad,
+            isDiscrete: false,
+            isTrusted: sessionTrusted,
+            modifiers: p.modifiers
+          };
+          if (p.nativeEvent) frame.nativeEvent = p.nativeEvent;
+          sink(frame);
+        };
         let activeAc = null;
         const endActive = (timeStamp) => {
           activeAc?.abort();
@@ -5822,7 +5870,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (isStart && projected === null) return;
           if (isStart && active) {
             cancelActive(event.timeStamp);
-            if (signal.aborted || !listenerAc) return;
+            if (signal.aborted || !isBound()) return;
           }
           if (projected) ({ x: lastX, y: lastY } = projected);
           else if (!elState.projector) {
@@ -5866,41 +5914,29 @@ a { color: var(--accent); text-underline-offset: 3px; }
             nativeEvent: event
           });
         };
-        const unbind = () => {
-          activeAc?.abort();
-          activeAc = null;
-          listenerAc?.abort();
-          listenerAc = null;
-          keyMods?.[1]();
-          keyMods = null;
-        };
-        const syncBinding = () => {
-          if (signal.aborted) return;
-          const want = wantsSafariGesture();
-          if (want && !listenerAc) {
-            listenerAc = new AbortController();
+        isBound = bindLazyPolicy(
+          elState,
+          signal,
+          wantsSafariGesture,
+          (listenerSignal) => {
             keyMods = acquireKeyModifiers(doc);
-            const opts = { passive: false, signal: listenerAc.signal };
+            const opts = { passive: false, signal: listenerSignal };
             WEBKIT_GESTURE_EVENTS.forEach((eventType) => target.addEventListener(eventType, onGesture, opts));
-          } else if (!want && listenerAc) {
-            unbind();
-            cancelActive(docNow(doc));
-          }
-        };
-        (elState.sync ??= /* @__PURE__ */ new Set()).add(syncBinding);
-        syncBinding();
-        signal.addEventListener(
-          "abort",
+            return () => {
+              activeAc?.abort();
+              activeAc = null;
+              keyMods?.[1]();
+              keyMods = null;
+            };
+          },
+          () => cancelActive(docNow(doc)),
           () => {
-            elState.sync?.delete(syncBinding);
-            unbind();
             if (active) {
               active = false;
               elState.safariGestureCount = Math.max(0, (elState.safariGestureCount ?? 1) - 1);
               elState.safariGestureActive = elState.safariGestureCount > 0;
             }
-          },
-          { once: true }
+          }
         );
       }
     };
