@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `@gestures/core`: Added conditional `MaybeDisposable` type and progressive `Symbol.dispose` support on `GestureSession` (pure ES2022 and `sideEffects: false`-safe).
+- `@gestures/physics`: Added `formatPose()` (with precision-scaled identity omission), `signal?: MotionAbortSignal` lifecycle support on `createMotion()` / `updateOptions()`, and progressive `Symbol.dispose` on `MotionController`.
+- `@gestures/recognizers`: Added callback shorthand across all 9 recognizers (`pan(fn)`, `pinch(fn)`, `rotate(fn)`, `transform(fn)`, `quickScale(fn)`, `tap(fn)`, `hold(fn)`, `swipe(fn)`, and `edge(side, optionsOrOnChange?)`).
+- `@gestures/dom`: Added 2-overload gesture shorthand (`attach(el, gestures, options?)` and `attachSurface(el, gestures, options?)`), `formatTransform()` / `applyTransform()` / `bindTransform()` in `@gestures/dom/helpers`, and progressive `Symbol.dispose` on `GestureHandle`.
+- `@gestures/react`: Added StrictMode-safe `useMotion()` hook (wired to `@gestures/physics/motion`) and 2-overload gesture shorthand (`useSurface(gestures, options?)`).
+
+### Changed
+
+- `@gestures/core`: Unified `#resetNonIdleSlots()` and `#resetAllSlots()` into `#resetSlots()` and extracted pure `pendingComponentSlots()` / `hasUnlockedSequenceSuccessor()` helpers in `session-arbitration.ts`.
+- `@gestures/physics`: Extracted stateless motion math/types into `motion-math.ts` and shared `solveFocalTranslation()` between `camera.ts` and `motion-controller.ts`.
+- `@gestures/recognizers`: Extracted shared two-finger recognizer engine `createTwoFingerRecognizer()` backing both `pinch` and `rotate`.
+- `@gestures/react`: Deduplicated `stream-emitters.ts` via shared `emitSemanticOneShot()`, `emitTrackedStream()`, and `emitTrackedCancel()` helpers.
+
 ## [0.0.2] - 2026-12-26
 
 ### Changed

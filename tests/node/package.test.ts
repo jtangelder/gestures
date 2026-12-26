@@ -212,6 +212,7 @@ const checks = [
   ['physics.Spring', typeof physics.Spring === 'function'],
   ['physics.OneEuroFilter2D', typeof physics.OneEuroFilter2D === 'function'],
   ['physics/motion.createMotion', typeof physicsMotion.createMotion === 'function'],
+  ['physics/motion.formatPose', typeof physicsMotion.formatPose === 'function'],
   ['physics/motion.withPhysics', typeof physicsMotion.withPhysics === 'function'],
   ['recognizers.pan', typeof recognizers.pan === 'function'],
   ['recognizers.hold', typeof recognizers.hold === 'function'],
@@ -240,10 +241,14 @@ const checks = [
   ['dom/projectors.elementProjector', typeof domProjectors.elementProjector === 'function'],
   ['dom/projectors.contentRectProjector', typeof domProjectors.contentRectProjector === 'function'],
   ['dom/projectors.planarHomographyProjector', typeof domProjectors.planarHomographyProjector === 'function'],
+  ['dom/helpers.applyTransform', typeof domHelpers.applyTransform === 'function'],
+  ['dom/helpers.bindTransform', typeof domHelpers.bindTransform === 'function'],
   ['dom/helpers.createDelegatedInkBridge', typeof domHelpers.createDelegatedInkBridge === 'function'],
   ['dom/helpers.bindDismiss', typeof domHelpers.bindDismiss === 'function'],
+  ['dom/helpers.formatTransform', typeof domHelpers.formatTransform === 'function'],
   ['dom/helpers.observeDevicePixelRatio', typeof domHelpers.observeDevicePixelRatio === 'function'],
   ['react.useSurface', typeof reactAdapter.useSurface === 'function'],
+  ['react.useMotion', typeof reactAdapter.useMotion === 'function'],
   ['react.GestureSurface', typeof reactAdapter.GestureSurface === 'object'],
   ['react.useGesture', typeof reactAdapter.useGesture === 'function'],
   ['react.useDrag', typeof reactAdapter.useDrag === 'function'],
@@ -292,7 +297,16 @@ session.dispatch(frame('down', [c0], [c0], 0));
 clock.advance(260);
 session.dispatch(frame('move', [c1], [c1], 280));
 session.dispatch(frame('up', [], [c2], 300));
-session.dispose();
+if (Symbol.dispose) {
+  session[Symbol.dispose]();
+  const motion = physicsMotion.createMotion();
+  motion[Symbol.dispose]();
+} else {
+  session.dispose();
+}
+if (!session.isDisposed) {
+  throw new Error('Expected GestureSession to be disposed via Symbol.dispose/dispose()');
+}
 process.stdout.write(JSON.stringify({ events }));
 `,
       );
@@ -429,6 +443,7 @@ import {
 } from '@gestures/physics';
 import {
   createMotion,
+  formatPose,
   withPhysics,
   type MotionState,
 } from '@gestures/physics/motion';
@@ -448,6 +463,7 @@ import {
   type PanPayload,
 } from '@gestures/recognizers';
 import {
+  attach,
   attachSurface,
   exclusive,
   hoverSensor,
@@ -464,8 +480,11 @@ import {
   planarHomographyProjector,
 } from '@gestures/dom/projectors';
 import {
+  applyTransform,
   bindDismiss,
+  bindTransform,
   createDelegatedInkBridge,
+  formatTransform,
   observeDevicePixelRatio,
 } from '@gestures/dom/helpers';
 import {
@@ -473,6 +492,7 @@ import {
   useDrag,
   useGesture,
   useHover,
+  useMotion,
   useMove,
   usePinch,
   useScroll,
@@ -491,7 +511,9 @@ import { analyzeAnomalies, parseDomTrace } from '@gestures/devtools/trace';
 
 export function wireReactTypes(): void {
   void GestureSurface;
-  void useSurface;
+  void useSurface(pan((p) => void p.totalX));
+  void useSurface(pan(() => {}), { enabled: true });
+  void useMotion({ bounds: { x: [-50, 50] } });
   void useGesture;
   void usePinch;
   void useWheel;
@@ -523,8 +545,20 @@ export function wireConsumer(el: HTMLElement): () => void {
   const motion = createMotion({
     bounds: { x: [-120, 120], scale: [0.5, 3] },
     snap: { x: [-120, 0, 120] },
-    onUpdate: (s: MotionState) => void s.x,
+    signal: ac.signal,
+    onUpdate: (s: MotionState) => {
+      void formatPose(s);
+      void formatTransform(s);
+      applyTransform(el, s);
+      bindTransform(el)(s);
+    },
   });
+  const shortA = attach(el, pan(() => {}));
+  const shortB = attach(el, tap(() => {}), { signal: ac.signal });
+  const shortC = attachSurface(el, [pan((p) => void p.totalX), tap(() => {})]);
+  shortA.dispose();
+  shortB.dispose();
+  shortC.dispose();
   const handle = attachSurface(el, {
     signal: ac.signal,
     projector,
@@ -574,7 +608,13 @@ export function wireConsumer(el: HTMLElement): () => void {
         hold({ delayMs: { touch: 300, mouse: 200 }, onStart: (h: HoldPayload) => void h.durationMs }),
         pan({ axis: 'y' }),
       ),
-      race(swipe({ mode: 'fling' }), transform(), quickScale(), edge({ edge: 'left', edgeWidthPx: 24 })),
+      race(
+        swipe({ mode: 'fling' }),
+        transform(),
+        quickScale(),
+        edge({ edge: 'left', edgeWidthPx: 24 }),
+        edge('right', (e) => void e.progress),
+      ),
       asyncRecognizer({
         id: 'custom-async',
         classify: async (pts) => (pts.length > 0 ? 'stroke' : null),
@@ -626,17 +666,18 @@ import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
 import { OneEuroFilter2D, projectDecay } from '@gestures/physics';
-import { createMotion, withPhysics } from '@gestures/physics/motion';
-import { hold, pan, pinch, tap } from '@gestures/recognizers';
+import { createMotion, formatPose, withPhysics } from '@gestures/physics/motion';
+import { edge, hold, pan, pinch, tap } from '@gestures/recognizers';
 
 export function runPure(): number {
   const clock = createManualClock(0);
   const motion = createMotion({ bounds: { x: [-120, 120] }, decay: 'ios' });
-  const seq = mapGestureTree(sequence(hold({ delayMs: 250 }), pan({ axis: 'both' })), (r) => r);
+  void formatPose(motion.state);
+  const seq = mapGestureTree(sequence(hold({ delayMs: 250 }), pan((p) => void p.totalX)), (r) => r);
   void isCombinatorNode(seq);
   const s = new GestureSession({
     clock,
-    gestures: [withPhysics(seq, motion), pinch(), tap()],
+    gestures: [withPhysics(seq, motion), pinch(), tap(), edge('left', (e) => void e.progress)],
   });
   const f = new OneEuroFilter2D();
   const pt = f.filter({ x: 10, y: 20, timeStamp: 16 });
@@ -650,6 +691,26 @@ export function runPure(): number {
   motion.dispose();
   s.dispose();
   return projectDecay(pt.x, 250);
+}
+`,
+      );
+
+      // 3. Valid ESNext.Disposable consumer using explicit resource management (`using`)
+      writeFileSync(
+        path.join(consumerDir, 'valid-disposable.ts'),
+        `
+import { GestureSession } from '@gestures/core';
+import { attachSurface } from '@gestures/dom';
+import { createMotion } from '@gestures/physics/motion';
+import { pan, tap } from '@gestures/recognizers';
+
+export function runDisposable(el: HTMLElement): void {
+  using s = new GestureSession({ gestures: [tap()] });
+  using m = createMotion();
+  using h = attachSurface(el, pan(() => {}));
+  void s.isDisposed;
+  void m.state;
+  void h.isDisposed;
 }
 `,
       );
@@ -720,6 +781,26 @@ export function runPure(): number {
       );
       const resPure = runTsc(pureCfg);
       expect(resPure.status, `Pure ES2022 zero-DOM consumer tsc failed:\n${resPure.stdout}\n${resPure.stderr}`).toBe(0);
+
+      // Mode D: ESNext.Disposable consumer verifying `using` declarations on GestureSession, MotionController, and GestureHandle
+      const disposableCfg = path.join(consumerDir, 'tsconfig.disposable.json');
+      writeFileSync(
+        disposableCfg,
+        JSON.stringify({
+          compilerOptions: {
+            target: 'ES2022',
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            lib: ['ES2022', 'DOM', 'ESNext.Disposable'],
+            strict: true,
+            exactOptionalPropertyTypes: true,
+            skipLibCheck: false,
+          },
+          files: ['valid-disposable.ts'],
+        }),
+      );
+      const resDisposable = runTsc(disposableCfg);
+      expect(resDisposable.status, `ESNext.Disposable consumer tsc failed:\n${resDisposable.stdout}\n${resDisposable.stderr}`).toBe(0);
 
       // Negative type checks (verify published .d.ts catches all 6 invalid consumer patterns in one tsc run)
       const negativeCases: ReadonlyArray<{ name: string; code: string; expectedCode: string }> = [
