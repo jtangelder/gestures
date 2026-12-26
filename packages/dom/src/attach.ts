@@ -4,6 +4,7 @@ import {
   type GestureNode,
   type GestureSnapshot,
   type InputFrame,
+  type MaybeDisposable,
   type SemanticActionFrame,
   type Sensor,
 } from '@gestures/core';
@@ -62,7 +63,7 @@ export interface UpdateAttachOptions {
   readonly onFrame?: ((frame: InputFrame) => void) | undefined;
 }
 
-export interface GestureHandle {
+export interface GestureHandleApi {
   readonly element: Element;
   readonly session: GestureSession;
   readonly isDisposed: boolean;
@@ -74,6 +75,17 @@ export interface GestureHandle {
   /** Rebinds sensors and plugins after cross-document adoption (iframe / Document PiP). */
   adopt(): void;
   dispose(): void;
+}
+
+export type GestureHandle = GestureHandleApi & MaybeDisposable;
+
+/** Distinguishes options objects (`{ gestures, ... }`) from bare gesture node/array shorthands. */
+export function normalizeAttachInput<T extends AttachOptions>(
+  input: T | GestureNode | readonly GestureNode[],
+  extra?: Omit<T, 'gestures'>,
+): T {
+  // Check 'gestures' rather than 'onFrame' because AttachOptions also defines an optional onFrame callback
+  return !Array.isArray(input) && 'gestures' in input ? input : ({ ...extra, gestures: input } as T);
 }
 
 /** Deduplicates sensors or plugins by optional `.id` (last-wins, preserving first-seen slot order). */
@@ -91,7 +103,18 @@ function dedupeById<T extends { readonly id?: string }>(items: readonly T[]): T[
  * Defaults to `[pointerSensor()]` and manages inline `touch-action` (including `!important`);
  * use `attachSurface()` or `standardPlugins()` for full ref-counted CSS/drag/contextmenu policy and cross-tree arbitration.
  */
-export function attach(target: Element, options: AttachOptions): GestureHandle {
+export function attach(target: Element, options: AttachOptions): GestureHandle;
+export function attach(
+  target: Element,
+  gestures: GestureNode | readonly GestureNode[],
+  options?: Omit<AttachOptions, 'gestures'>,
+): GestureHandle;
+export function attach(
+  target: Element,
+  optionsOrGestures: AttachOptions | GestureNode | readonly GestureNode[],
+  extraOptions?: Omit<AttachOptions, 'gestures'>,
+): GestureHandle {
+  const options = normalizeAttachInput(optionsOrGestures, extraOptions);
   let disposed = !!options.signal?.aborted;
   let userOnEmit = options.onEmit;
   let userOnFrame = options.onFrame;
@@ -316,7 +339,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     session.dispose();
   }
 
-  return {
+  const handleBase: GestureHandleApi = {
     element: target,
     session,
     get isDisposed() {
@@ -327,4 +350,10 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     adopt,
     dispose,
   };
+  const handle = handleBase as GestureHandle;
+  const symDispose = (Symbol as { readonly dispose?: symbol }).dispose;
+  if (symDispose) {
+    (handle as unknown as Record<symbol, () => void>)[symDispose] = dispose;
+  }
+  return handle;
 }

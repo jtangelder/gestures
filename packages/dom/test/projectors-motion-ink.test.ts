@@ -27,7 +27,10 @@ import { normalizeStylusContact } from '@gestures/core/geometry';
 import { pan } from '@gestures/recognizers';
 import { attach, pointerSensor, surfacePolicyPlugin } from '../src/index.js';
 import {
+  applyTransform,
+  bindTransform,
   createDelegatedInkBridge,
+  formatTransform,
   observeDevicePixelRatio,
   onScrollEnd,
   releaseAnimation,
@@ -1366,5 +1369,37 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
       spy?.mockRestore();
       for (const r of roots) r.remove();
     }
+  });
+
+  it('formatTransform, applyTransform, and bindTransform format GPU transforms for HTML/SVG and ref-like targets', () => {
+    expect(formatTransform({ x: 0, y: 0, scale: 1, rotationRad: 0 })).toBe('translate3d(0.0px, 0.0px, 0)');
+    expect(formatTransform({ x: 10.24, y: -5.56, scale: 2, rotationRad: Math.PI / 2 })).toBe(
+      'translate3d(10.2px, -5.6px, 0) scale(2.000) rotate(90.0deg)',
+    );
+    expect(
+      formatTransform(
+        { x: 1.234, y: Number.NaN, scale: 1.2345, rotationRad: (0.02 * Math.PI) / 180 },
+        { translatePrecision: 2, scalePrecision: 2, rotatePrecision: 2 },
+      ),
+    ).toBe('translate3d(1.23px, 0.00px, 0) scale(1.23) rotate(0.02deg)');
+    expect(formatTransform({ rotationRad: (0.02 * Math.PI) / 180 })).toBe('translate3d(0.0px, 0.0px, 0)');
+
+    const div = document.createElement('div');
+    const svgG = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    expect(applyTransform(div, { x: 24, y: 12 })).toBe('translate3d(24.0px, 12.0px, 0)');
+    expect(div.style.transform).toBe('translate3d(24.0px, 12.0px, 0)');
+    expect(applyTransform(svgG, { x: 8, y: -4, scale: 1.25 })).toBe('translate3d(8.0px, -4.0px, 0) scale(1.250)');
+    expect(svgG.style.transform).toBe('translate3d(8.0px, -4.0px, 0) scale(1.250)');
+
+    const writeDirect = bindTransform(div);
+    writeDirect({ x: 5, y: 6 });
+    expect(div.style.transform).toBe('translate3d(5.0px, 6.0px, 0)');
+
+    const ref: { current: HTMLElement | null } = { current: null };
+    const writeRef = bindTransform(ref, { translatePrecision: 0 });
+    writeRef({ x: 99, y: 99 }); // no-op while ref.current is null
+    ref.current = div;
+    writeRef({ x: 12.4, y: 34.6 });
+    expect(div.style.transform).toBe('translate3d(12px, 35px, 0)');
   });
 });

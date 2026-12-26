@@ -1,5 +1,5 @@
-import type { Sensor } from '@gestures/core';
-import { attach, type AttachOptions, type GestureHandle } from './attach.js';
+import type { GestureNode, Sensor } from '@gestures/core';
+import { attach, normalizeAttachInput, type AttachOptions, type GestureHandle } from './attach.js';
 import { standardPlugins, type StandardPluginsOptions } from './plugins.js';
 import { a11ySensor, type A11ySensorOptions } from './sensors/a11y.js';
 import { forceTouchSensor } from './sensors/force-touch.js';
@@ -63,7 +63,18 @@ export interface AttachSurfaceOptions extends AttachOptions {
  * Batteries-included DOM gesture surface attaching `standardSensors()` and `standardPlugins()` by default.
  * Any additional `sensors` or `plugins` passed in `options` merge additively (same-ID entries override defaults).
  */
-export function attachSurface(target: Element, options: AttachSurfaceOptions): GestureHandle {
+export function attachSurface(target: Element, options: AttachSurfaceOptions): GestureHandle;
+export function attachSurface(
+  target: Element,
+  gestures: GestureNode | readonly GestureNode[],
+  options?: Omit<AttachSurfaceOptions, 'gestures'>,
+): GestureHandle;
+export function attachSurface(
+  target: Element,
+  optionsOrGestures: AttachSurfaceOptions | GestureNode | readonly GestureNode[],
+  extraOptions?: Omit<AttachSurfaceOptions, 'gestures'>,
+): GestureHandle {
+  const options = normalizeAttachInput(optionsOrGestures, extraOptions);
   return attach(target, {
     ...options,
     sensors: [...standardSensors(options.sensorOptions), ...(options.sensors ?? [])],

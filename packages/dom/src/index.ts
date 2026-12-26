@@ -5,6 +5,7 @@ export {
   type AttachPlugin,
   type AttachPluginContext,
   type GestureHandle,
+  type GestureHandleApi,
   type SemanticActionInput,
   type UpdateAttachOptions,
 } from './attach.js';

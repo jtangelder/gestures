@@ -1,10 +1,16 @@
 export {
+  applyTransform,
+  bindTransform,
+  formatTransform,
   observeDevicePixelRatio,
   observeReducedMotion,
   onScrollEnd,
   regrabAnimation,
   releaseAnimation,
   scrubAnimation,
+  type CssPoseLike,
+  type FormatTransformOptions,
+  type TransformTarget,
 } from './motion.js';
 export { bindDismiss } from './sensors/a11y.js';
 export { requestSmartPointerLock } from './sensors/pointer-lock.js';

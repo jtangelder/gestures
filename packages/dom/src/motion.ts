@@ -246,3 +246,63 @@ export function onScrollEnd(
   options.signal?.addEventListener('abort', cleanup, { once: true });
   return cleanup;
 }
+
+const RAD_TO_DEG = 180 / Math.PI;
+const finiteOr = (value: number | undefined, fallback: number): number =>
+  value !== undefined && Number.isFinite(value) ? value : fallback;
+
+/** Structural pose shape matching `MotionPose`, `TransformState`, and partial deltas without importing `@gestures/physics`. */
+export interface CssPoseLike {
+  readonly x?: number;
+  readonly y?: number;
+  readonly scale?: number;
+  readonly rotationRad?: number;
+}
+
+export interface FormatTransformOptions {
+  readonly translatePrecision?: number;
+  readonly scalePrecision?: number;
+  readonly rotatePrecision?: number;
+}
+
+export type TransformTarget = ElementCSSInlineStyle | { readonly current: ElementCSSInlineStyle | null };
+
+/** Formats a pose into a GPU-composited CSS `transform` string, omitting identity `scale` and `rotate` terms. */
+export function formatTransform(pose: CssPoseLike, options: FormatTransformOptions = {}): string {
+  const x = finiteOr(pose.x, 0);
+  const y = finiteOr(pose.y, 0);
+  const scale = finiteOr(pose.scale, 1);
+  const rotDeg = finiteOr(pose.rotationRad, 0) * RAD_TO_DEG;
+  const tp = options.translatePrecision ?? 1;
+  const sp = options.scalePrecision ?? 3;
+  const rp = options.rotatePrecision ?? 1;
+  const scaleEps = 0.5 * 10 ** -sp;
+  const rotEps = 0.5 * 10 ** -rp;
+  let out = `translate3d(${x.toFixed(tp)}px, ${y.toFixed(tp)}px, 0)`;
+  if (Math.abs(scale - 1) >= scaleEps) out += ` scale(${scale.toFixed(sp)})`;
+  if (Math.abs(rotDeg) >= rotEps) out += ` rotate(${rotDeg.toFixed(rp)}deg)`;
+  return out;
+}
+
+/** Applies a formatted GPU-composited CSS `transform` to an HTML or SVG element and returns the transform string. */
+export function applyTransform(
+  el: ElementCSSInlineStyle,
+  pose: CssPoseLike,
+  options?: FormatTransformOptions,
+): string {
+  const value = formatTransform(pose, options);
+  el.style.transform = value;
+  return value;
+}
+
+/** Returns an `onUpdate` callback that writes formatted transforms directly to an element or ref-like object. */
+export function bindTransform(
+  target: TransformTarget,
+  options?: FormatTransformOptions,
+): (pose: CssPoseLike) => void {
+  return (pose) => {
+    const el = 'current' in target ? target.current : target;
+    if (el) applyTransform(el, pose, options);
+  };
+}
+
