@@ -122,7 +122,11 @@ function offsetFromRoot(el: HTMLElement): readonly [number, number] {
   return [x, y];
 }
 
-function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number, number] {
+function layoutOffsetWithin(
+  child: Element,
+  ancestor: Element,
+  childPos?: string,
+): readonly [number, number] {
   const ch = child as HTMLElement;
   const anc = ancestor as HTMLElement;
   let x = 0;
@@ -150,21 +154,43 @@ function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number
       cur = op;
     }
     if (!foundAnc) {
-      if (ch.getRootNode() === anc.getRootNode()) {
-        const [ax, ay] = offsetFromRoot(anc);
+      const chRoot = ch.getRootNode();
+      const ancRoot = anc.getRootNode();
+      const [ax, ay] = offsetFromRoot(anc);
+      if (chRoot === ancRoot) {
         x -= ax;
         y -= ay;
-      } else {
-        x += anc.clientLeft || 0;
-        y += anc.clientTop || 0;
+      } else if ('host' in ancRoot) {
+        // anc is inside a ShadowRoot and ch is slotted from the light DOM.
+        const host = (ancRoot as ShadowRoot).host as HTMLElement;
+        const [hx, hy] = host.getRootNode() === chRoot ? offsetFromRoot(host) : [0, 0];
+        x -= hx + (host.clientLeft || 0) + ax;
+        y -= hy + (host.clientTop || 0) + ay;
+      } else if ('host' in chRoot) {
+        // ch is inside a ShadowRoot and anc is its shadow host or an outer light-DOM ancestor.
+        const host = (chRoot as ShadowRoot).host as HTMLElement;
+        x += host.clientLeft || 0;
+        y += host.clientTop || 0;
+        if (host !== anc && host.getRootNode() === ancRoot) {
+          const [hx, hy] = offsetFromRoot(host);
+          x += hx - ax;
+          y += hy - ay;
+        }
       }
     }
   }
-  // Subtract scroll offsets via flatParent walk so position:static and Shadow DOM scroll containers are accounted for.
-  for (let s: Element | null = flatParent(ch); s; s = flatParent(s)) {
-    x -= s.scrollLeft || 0;
-    y -= s.scrollTop || 0;
-    if (s === anc) break;
+  if (childPos !== 'fixed') {
+    // Skip intermediate static scrollers that do not scroll an out-of-flow (position: absolute) descendant.
+    let passedContaining = childPos !== 'absolute';
+    const offsetPar = ch.offsetParent;
+    for (let s: Element | null = flatParent(ch); s; s = flatParent(s)) {
+      if (!passedContaining && s === offsetPar) passedContaining = true;
+      if (passedContaining) {
+        x -= s.scrollLeft || 0;
+        y -= s.scrollTop || 0;
+      }
+      if (s === anc) break;
+    }
   }
   return [x, y];
 }
@@ -230,6 +256,7 @@ function applyAncestorPerspective(
   cs: TransformStyleDeclaration,
   node: Element,
   nextChild: Element | undefined,
+  nextChildPos: string | undefined,
   nodeW: number,
   nodeH: number,
 ): DOMMatrix {
@@ -248,7 +275,7 @@ function applyAncestorPerspective(
     }
   }
   if (nextChild && (out.m14 !== 0 || out.m24 !== 0 || out.m34 !== 0)) {
-    const [lx, ly] = layoutOffsetWithin(nextChild, node);
+    const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos);
     if (lx !== 0 || ly !== 0) out = out.multiply(new DOMMat().translate(lx, ly, 0));
   }
   return out;
@@ -319,25 +346,26 @@ function readElementMatrix(el: Element, rectZoomDivisor: number): readonly numbe
     return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, rLeft, rTop, 0, 1];
   }
 
-  // Walk flat tree to compose CSS Transforms L2 (translate/rotate/scale/transform), perspective, and preserve-3d flattening
-  const chain: Element[] = [];
-  let cur: Element | null = el;
-  while (cur) {
-    chain.push(cur);
-    cur = flatParent(cur);
+  // Walk flat tree and skip display:contents ancestors (e.g. default <slot>) that generate no CSS layout box.
+  const chain: Array<{ readonly node: Element; readonly cs: TransformStyleDeclaration }> = [];
+  for (let cur: Element | null = el; cur; cur = flatParent(cur)) {
+    const cs = win.getComputedStyle(cur) as TransformStyleDeclaration;
+    if (cur !== el && cs.display === 'contents') continue;
+    chain.push({ node: cur, cs });
   }
 
   let acc = new DOMMat();
   for (let i = chain.length - 1; i >= 0; i--) {
-    const node = chain[i];
-    if (!node) continue;
-    const cs = win.getComputedStyle(node) as TransformStyleDeclaration;
+    const entry = chain[i];
+    if (!entry) continue;
+    const { node, cs } = entry;
     const nodeW = (node as HTMLElement).offsetWidth || 0;
     const nodeH = (node as HTMLElement).offsetHeight || 0;
     const local = composeNodeTransform(DOMMat, cs, nodeW, nodeH);
     if (local) acc = acc.multiply(local);
     if (i > 0) {
-      acc = applyAncestorPerspective(DOMMat, acc, cs, node, chain[i - 1], nodeW, nodeH);
+      const next = chain[i - 1];
+      acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, nodeW, nodeH);
     }
   }
 

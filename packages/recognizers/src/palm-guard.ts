@@ -362,7 +362,10 @@ function wrapPalmGuardLeaf<TPayload>(
       const survivingPassed = survivors.filter((c) => passedEpochs.has(c.epoch));
       if (survivingPassed.length > 0) {
         for (const c of rejectedPassed) passedEpochs.delete(c.epoch);
-        return track(inner.onFrame(makeCancelFrame(frame, survivingPassed, rejectedPassed), ctx));
+        if (!isLive(innerState) && innerState !== 'possible') return preemptTimerRes ?? holdCurrentState();
+        const cancelRes = track(inner.onFrame(makeCancelFrame(frame, survivingPassed, rejectedPassed), ctx));
+        if (cancelRes.state === 'cancelled' || cancelRes.state === 'failed') passedEpochs.clear();
+        return cancelRes;
       }
     }
 

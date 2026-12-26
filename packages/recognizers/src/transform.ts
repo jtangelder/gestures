@@ -568,7 +568,7 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
       return !(
         snap.totalX === 0 &&
         snap.totalY === 0 &&
-        snap.span === startSpan &&
+        snap.rmsScale === 1 &&
         (cfg.allowRotate === false || snap.rotationRad === 0)
       );
     }
