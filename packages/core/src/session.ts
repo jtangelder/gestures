@@ -149,6 +149,7 @@ export class GestureSession extends DisposableBase {
   // Per-slot runtime state
   #states: RecognizerState[] = [];
   #unlocked: boolean[] = [];
+  #unlockedScratch: boolean[] = [];
   #untrusted: boolean[] = [];
   #deferredQueues: (QueuedEvent[] | undefined)[] = [];
   #pendingCaptures: (ContactEpoch[] | undefined)[] = [];
@@ -364,7 +365,18 @@ export class GestureSession extends DisposableBase {
     }
 
     const generation = this.#generation;
-    const unlockedBefore = this.#hasSequence ? this.#unlocked.slice() : this.#unlocked;
+    let unlockedBefore: readonly boolean[];
+    if (!this.#hasSequence) {
+      unlockedBefore = this.#unlocked;
+    } else if (this.#dispatchDepth === 0) {
+      const len = this.#unlocked.length;
+      this.#unlockedScratch.length = len;
+      for (let i = 0; i < len; i++) this.#unlockedScratch[i] = this.#unlocked[i] as boolean;
+      unlockedBefore = this.#unlockedScratch;
+    } else {
+      // Nested re-entrant dispatch must not clobber outer call's snapshot
+      unlockedBefore = this.#unlocked.slice();
+    }
     const prevStates = isSemantic ? this.#states.slice() : null;
     const frameCancelReason = isDirect ? frame.cancelReason : undefined;
     const prevSemantic = this.#semanticDispatch;
@@ -384,7 +396,7 @@ export class GestureSession extends DisposableBase {
           (!isSemantic && !unlockedBefore[slot]) ||
           isDone(currentState) ||
           hasEnded(this.#deferredQueues[slot]) ||
-          (!isLive(currentState) && this.#isPeerBlocked(slot, contactCount, isWinning))
+          (!isLive(currentState) && this.#leaves.length > 1 && this.#isPeerBlocked(slot, contactCount, isWinning))
         ) {
           continue;
         }
@@ -519,6 +531,7 @@ export class GestureSession extends DisposableBase {
           this.#deferredQueues = [];
           this.#pendingCaptures = [];
           this.#states = [];
+          this.#unlockedScratch = [];
           this.#callbacks = {};
           if (this.#ownsClock) this.#clock.dispose();
         } else {

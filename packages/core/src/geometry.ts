@@ -139,33 +139,16 @@ interface Anchor {
   ly: number;
 }
 
-function stats(pts: readonly { readonly x: number; readonly y: number }[]) {
-  const n = pts.length;
-  let sx = 0;
-  let sy = 0;
-  for (let i = 0; i < n; i++) {
-    const p = pts[i] as { readonly x: number; readonly y: number };
-    sx += p.x;
-    sy += p.y;
-  }
-  const cx = n ? sx / n : 0;
-  const cy = n ? sy / n : 0;
-  let spp = 0;
-  for (let i = 0; i < n; i++) {
-    const p = pts[i] as { readonly x: number; readonly y: number };
-    const dx = p.x - cx;
-    const dy = p.y - cy;
-    spp += dx * dx + dy * dy;
-  }
-  return { cx, cy, span: n >= 2 ? 2 * Math.sqrt(spp / n) : 0, spp };
-}
-
 const safeMinSpan = (v: number | undefined): number => (v !== undefined && Number.isFinite(v) && v >= 0 ? v : 16);
 
 /** Anchor-rebased multi-touch kinematics using O(N) 2D Procrustes + isotropic RMS span. */
 export class MultiTouchGeometry {
   #minSpan: number;
   #anchors: Anchor[] = [];
+  #scx = 0;
+  #scy = 0;
+  #sSpan = 0;
+  #sSpp = 0;
   #acx = 0;
   #acy = 0;
   #aSpan = 0;
@@ -191,17 +174,41 @@ export class MultiTouchGeometry {
     this.#minSpan = safeMinSpan(minSpanPx);
   }
 
-  #rebase(sorted: readonly ContactPosition[], c: { cx: number; cy: number; span: number; spp: number }): void {
+  #computeStats(pts: readonly ContactPosition[]): void {
+    const n = pts.length;
+    let sx = 0;
+    let sy = 0;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i] as ContactPosition;
+      sx += p.x;
+      sy += p.y;
+    }
+    const cx = n ? sx / n : 0;
+    const cy = n ? sy / n : 0;
+    let spp = 0;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i] as ContactPosition;
+      const dx = p.x - cx;
+      const dy = p.y - cy;
+      spp += dx * dx + dy * dy;
+    }
+    this.#scx = cx;
+    this.#scy = cy;
+    this.#sSpan = n >= 2 ? 2 * Math.sqrt(spp / n) : 0;
+    this.#sSpp = spp;
+  }
+
+  #rebase(sorted: readonly ContactPosition[]): void {
     this.#bx = this.#lx;
     this.#by = this.#ly;
     this.#bs = this.#ls;
     this.#brms = this.#lrms;
     this.#br = this.#lr;
     this.#anchors = sorted.map((p) => ({ epoch: p.epoch, x: p.x, y: p.y, lx: p.x, ly: p.y }));
-    this.#acx = c.cx;
-    this.#acy = c.cy;
-    this.#aSpan = c.span;
-    this.#aSpp = c.spp;
+    this.#acx = this.#scx;
+    this.#acy = this.#scy;
+    this.#aSpan = this.#sSpan;
+    this.#aSpp = this.#sSpp;
     this.#la = 0;
     this.#ua = 0;
   }
@@ -224,7 +231,11 @@ export class MultiTouchGeometry {
       if (sorted[i]?.epoch !== this.#anchors[i]?.epoch) same = false;
     }
 
-    const c = stats(sorted);
+    this.#computeStats(sorted);
+    const cx = this.#scx;
+    const cy = this.#scy;
+    const span = this.#sSpan;
+    const spp = this.#sSpp;
 
     if (!same) {
       // Preserve true translation of surviving contacts on batched finger join/lift before rebasing (zero centroid jump)
@@ -249,12 +260,12 @@ export class MultiTouchGeometry {
         this.#lx += survDx;
         this.#ly += survDy;
       }
-      this.#rebase(sorted, c);
-      return this.#snap(n, c.cx, c.cy, survDx, survDy, c.span, 1, 1, 0);
+      this.#rebase(sorted);
+      return this.#snap(n, cx, cy, survDx, survDy, span, 1, 1, 0);
     }
 
-    const tx = this.#bx + (c.cx - this.#acx);
-    const ty = this.#by + (c.cy - this.#acy);
+    const tx = this.#bx + (cx - this.#acx);
+    const ty = this.#by + (cy - this.#acy);
     const dx = tx - this.#lx;
     const dy = ty - this.#ly;
     let ds = 1;
@@ -271,16 +282,16 @@ export class MultiTouchGeometry {
 
     // Closed-form O(N) 2D Procrustes similarity fit against the current contact anchor set
     const minSpp = n * (this.#minSpan * 0.5) ** 2;
-    if (n >= 2 && (this.#aSpp <= 0 || this.#aSpp < minSpp) && c.spp > 0 && c.spp >= minSpp) {
+    if (n >= 2 && (this.#aSpp <= 0 || this.#aSpp < minSpp) && spp > 0 && spp >= minSpp) {
       // Promote anchor once closely-landed or coinciding contacts spread apart instead of staying frozen forever
       this.#lx = tx;
       this.#ly = ty;
-      this.#rebase(sorted, c);
-      return this.#snap(n, c.cx, c.cy, dx, dy, c.span, 1, 1, 0);
+      this.#rebase(sorted);
+      return this.#snap(n, cx, cy, dx, dy, span, 1, 1, 0);
     }
 
-    if (n >= 2 && this.#aSpp >= minSpp && c.spp >= minSpp) {
-      const rStep = this.#aSpan > 0 ? c.span / this.#aSpan : 1;
+    if (n >= 2 && this.#aSpp >= minSpp && spp >= minSpp) {
+      const rStep = this.#aSpan > 0 ? span / this.#aSpan : 1;
       if (rStep > 0) {
         const next = this.#brms * rStep;
         drms = this.#lrms > 0 ? next / this.#lrms : 1;
@@ -294,8 +305,8 @@ export class MultiTouchGeometry {
         const pt = sorted[i] as ContactPosition;
         const px = an.x - this.#acx;
         const py = an.y - this.#acy;
-        const qx = pt.x - c.cx;
-        const qy = pt.y - c.cy;
+        const qx = pt.x - cx;
+        const qy = pt.y - cy;
         dotSum += px * qx + py * qy;
         crossSum += px * qy - py * qx;
       }
@@ -316,7 +327,7 @@ export class MultiTouchGeometry {
 
     this.#lx = tx;
     this.#ly = ty;
-    return this.#snap(n, c.cx, c.cy, dx, dy, c.span, ds, drms, dr);
+    return this.#snap(n, cx, cy, dx, dy, span, ds, drms, dr);
   }
 
   #snap(
@@ -350,6 +361,10 @@ export class MultiTouchGeometry {
 
   reset(): void {
     this.#anchors = [];
+    this.#scx = 0;
+    this.#scy = 0;
+    this.#sSpan = 0;
+    this.#sSpp = 0;
     this.#acx = 0;
     this.#acy = 0;
     this.#aSpan = 0;
