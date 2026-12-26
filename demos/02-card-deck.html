@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
 <title>02 · Swipeable Card Deck</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, crisp reading column,
    hairline borders, flat 5/10px radii, sky-mist dotted stage, mono brand, and system dark mode. */
 :root {
   color-scheme: light dark;
-  --splash: #e63b34;
+  --splash: #d42f28;
   --splash-ink: #ffffff;
-  --splash-muted: rgba(255, 255, 255, 0.9);
+  --splash-muted: #ffffff;
   --bg: #ffffff;
   --surface: #ffffff;
   --surface-subtle: #f6f7f8;
@@ -20,7 +21,7 @@
   --muted: #5c6068;
   --border: #e5e7eb;
   --border-strong: #cdd2da;
-  --accent: #e63b34;
+  --accent: #c83224;
   --accent-soft: #fdecea;
   --ok: #15803d;
   --note-bg: #fef3c7;
@@ -70,8 +71,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-topbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .demo-brand { font-family: var(--font-mono); font-size: 1.02rem; font-weight: 700; letter-spacing: -0.02em; color: var(--splash-ink); text-decoration: none; }
 .demo-nav { display: flex; align-items: center; gap: 1.25rem; }
-.demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; opacity: 0.92; }
-.demo-nav a:hover { opacity: 1; text-decoration: underline; }
+.demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; }
+.demo-nav a:hover { text-decoration: underline; }
+.skip-link { position: fixed; inset-block-start: -100px; inset-inline-start: 0.75rem; z-index: 100; padding: 0.5rem 0.85rem; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); border: 2px solid var(--accent); font-size: 0.9rem; font-weight: 600; text-decoration: none; }
+.skip-link:focus-visible { inset-block-start: 0.75rem; }
 .demo-hero { margin-top: clamp(1.4rem, 4vw, 2.2rem); }
 .demo-hero h1 { margin: 0 0 0.5rem; font-size: clamp(1.6rem, 4.6vw, 2.3rem); font-weight: 700; line-height: 1.12; letter-spacing: -0.028em; color: var(--splash-ink); }
 .demo-sub { margin: 0 0 1.15rem; max-width: 54ch; font-size: clamp(0.98rem, 2.4vw, 1.08rem); line-height: 1.55; color: var(--splash-muted); }
@@ -97,6 +100,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-controls button { padding: 0.35rem 0.7rem; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-weight: 500; cursor: pointer; }
 .demo-controls button:hover { color: var(--text); background: var(--surface-subtle); }
 .demo-controls button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.demo-controls button:disabled { opacity: 0.5; cursor: not-allowed; }
 .demo-statusbar { display: flex; align-items: center; gap: 0.5rem; min-block-size: 2.3rem; padding-inline: 0.95rem; background: var(--surface-subtle); border-block-end: 1px solid var(--border); }
 .demo-dot { flex: none; inline-size: 0.46rem; block-size: 0.46rem; border-radius: 999px; background: var(--border-strong); }
 .demo-status { font-family: var(--font-mono); font-size: 0.76rem; color: var(--muted); min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -107,7 +111,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-log { margin: 0.5rem 0 0; padding: 0.7rem 0.9rem; min-height: 72px; max-height: 160px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--text); font-family: var(--font-mono); font-size: 0.76rem; line-height: 1.5; }
 
 /* Index */
-.demo-index-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.9rem; }
+.demo-index-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 0.9rem; }
 .demo-index-item { display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .demo-index-item:hover { border-color: var(--border-strong); }
 .demo-index-link { color: var(--text); text-decoration: none; flex: 1; }
@@ -122,7 +126,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .lightbox-photo { width: 320px; height: 220px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #ec4899); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; will-change: transform; transition: opacity 0.2s; }
 .lightbox-viewport[data-dismissed="true"] .lightbox-photo { opacity: 0.35; }
 .lightbox-chrome { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: rgba(22, 24, 27, 0.78); color: #f8fafc; font-size: 0.86rem; font-weight: 500; pointer-events: none; transition: opacity 0.2s; }
-.lightbox-viewport[data-chrome="false"] .lightbox-chrome { opacity: 0; }
+.lightbox-viewport[data-chrome="false"] .lightbox-chrome { opacity: 0; visibility: hidden; }
 .demo-controls[data-chrome-hidden="true"] { opacity: 0; visibility: hidden; pointer-events: none; }
 .deck-stage { display: grid; place-items: center; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; }
 .deck-card { position: absolute; width: 240px; height: 300px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column; justify-content: space-between; padding: 18px; will-change: transform; }
@@ -152,12 +156,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .ptr-spinner[data-armed="true"]::after { background: var(--accent); }
 .ptr-spinner[data-loading="true"]::after { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } .demo-source, .lightbox-photo, .lightbox-chrome { transition: none; } }
 .inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }
-.inbox-actions { position: absolute; inset: 1px; display: flex; justify-content: space-between; background: linear-gradient(to right, #dc2626 50%, #15803d 50%); }
+.inbox-actions { position: absolute; inset: 1px; display: flex; justify-content: space-between; background: linear-gradient(to right, #dc2626 50%, #15803d 50%); visibility: hidden; }
+.inbox-row-wrap[data-open="true"] .inbox-actions { visibility: visible; }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
-.inbox-row[data-selected="true"] { background: var(--accent-soft); }
+.inbox-row[data-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #16181b; color: #e5e7eb; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
 .wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(var(--stage-dot) 1px, transparent 1px) 0 0 / 22px 22px var(--stage); overflow: hidden; }
@@ -182,6 +187,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#demo-main">Skip to demo</a>
 <div id="demo-root">
   <header class="demo-splash">
     <div class="demo-wide demo-topbar">
@@ -197,7 +203,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/02-card-deck.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
-  <main class="demo-wide demo-main">
+  <main class="demo-wide demo-main" id="demo-main">
     <section class="demo-intro" id="demo-intro" aria-label="About this demo">
       <p class="demo-about">A Tinder-style card deck: swipe the top card away to like or pass, with the next card revealing as you drag.</p>
       <h2>Gestures to try</h2>
@@ -213,7 +219,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     </section>
     <details class="demo-logbox">
       <summary>Event log</summary>
-      <pre class="demo-log" id="demo-log"></pre>
+      <pre class="demo-log" id="demo-log" tabindex="0" aria-label="Event log"></pre>
     </details>
   </main>
 </div>
@@ -541,6 +547,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #pendingDispose = false;
     #semanticDispatch = false;
     #frameCommitted = false;
+    #suppressPolicyNotify = false;
     #committingBeganSlot = -1;
     /** Incremented whenever the recognizer list is replaced or the session stops/disposes to invalidate stale callbacks. */
     #generation = 0;
@@ -630,14 +637,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         }
         let cancelledAny = false;
-        for (let slot = 0; slot < this.#leaves.length; slot++) {
-          if (isStale()) return;
-          if (!this.#isSlotEnabled(slot) && (isPendingOrLive(this.#states[slot]) || this.#deferredQueues[slot])) {
-            this.#cancelSlot(slot, "reconfigured");
+        const prevSuppress = this.#suppressPolicyNotify;
+        this.#suppressPolicyNotify = true;
+        try {
+          for (let slot = 0; slot < this.#leaves.length; slot++) {
             if (isStale()) return;
-            this.#states[slot] = "idle";
-            cancelledAny = true;
+            if (!this.#isSlotEnabled(slot) && (isPendingOrLive(this.#states[slot]) || this.#deferredQueues[slot])) {
+              this.#cancelSlot(slot, "reconfigured");
+              if (isStale()) return;
+              this.#states[slot] = "idle";
+              cancelledAny = true;
+            }
           }
+        } finally {
+          this.#suppressPolicyNotify = prevSuppress;
         }
         if (cancelledAny && !isStale()) {
           this.#leafMinContacts = this.#leaves.map((r) => r.policy.minContacts ?? 1);
@@ -690,7 +703,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const resetPhaseless = isSemantic || !phase && this.#activeContacts.length === 0;
       const resetAllDone = (resetPhaseless || freshDirect || isIndirectStart) && !this.#hasLive();
       const resetUnblockedDone = resetPhaseless || freshDirect || isIndirectStart;
-      if (resetAllDone || resetUnblockedDone || isDirect && phase === "down") {
+      if (resetUnblockedDone || isDirect && phase === "down") {
         this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
       }
       const generation = this.#generation;
@@ -702,6 +715,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#semanticDispatch = isSemantic;
       this.#frameCommitted = false;
       this.#dispatchDepth++;
+      let endedThisFrame = false;
       try {
         for (let slot = 0; slot < this.#leaves.length; slot++) {
           const currentState = this.#states[slot];
@@ -721,6 +735,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             !this.#untrusted[slot],
             frameCancelReason
           );
+          if (result.state === "ended" && isDone(this.#states[slot])) endedThisFrame = true;
         }
         if (this.#generation === generation) {
           prevStates?.forEach((prev, slot) => {
@@ -732,7 +747,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
               this.#resetNonIdleSlots();
             }
-          } else if ((isEndPhase || frame.kind === "custom") && this.#activeContacts.length === 0) {
+          } else if ((isEndPhase || endedThisFrame || frame.kind === "custom") && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
           }
         }
@@ -789,6 +804,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (this.#disposed || !finalizeDispose && this.#pendingDispose) return;
       const generation = ++this.#generation;
       if (finalizeDispose) this.#disposed = true;
+      const prevSuppress = this.#suppressPolicyNotify;
+      if (suppressPolicyNotify) this.#suppressPolicyNotify = true;
       try {
         for (let slot = 0; slot < this.#leaves.length; slot++) {
           if (this.#generation !== generation) return;
@@ -807,6 +824,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         }
       } finally {
+        this.#suppressPolicyNotify = prevSuppress;
         if (this.#generation === generation) {
           this.#clearTimers();
           this.#activeContacts = [];
@@ -961,7 +979,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
             });
           }
         },
-        syncPolicy: () => this.#syncPolicy(true)
+        syncPolicy: () => {
+          if (!this.#suppressPolicyNotify) this.#syncPolicy(true);
+        }
       };
     }
     #pendingComponentSlots() {
@@ -1341,8 +1361,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (this.#generation === generation) {
           this.#flushDeferred();
         }
-      } else if (isPossible(prevState) && nextState === "idle" && this.#generation === generation) {
-        this.#flushDeferred();
+      } else if (isPossible(prevState) && nextState === "idle") {
+        this.#deferredQueues[slot] = void 0;
+        this.#clearTimers(slot);
+        if (this.#generation === generation) this.#flushDeferred();
       }
     }
   };
@@ -1799,7 +1821,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           const eventType = event.type;
           if (eventType === "lostpointercapture" && !target.isConnected) {
-            cancelContacts("lost-capture", event.timeStamp, event);
+            cancelContacts("lost-capture", event.timeStamp, event, (contact) => event.isTrusted || !contact.isTrusted);
             return;
           }
           const deviceKind = deviceKindOf(event);
@@ -1923,6 +1945,36 @@ a { color: var(--accent); text-underline-offset: 3px; }
     if (req.claimPanY) return (isAuto ? "pan-x" : mode) + pinch;
     return req.suppressDoubleTapZoom ? "manipulation" : "";
   }
+  function syncElementTouchAction(style, elState, owner, entry, editable) {
+    const existing = elState.autoTouch;
+    if (!entry && !existing?.[0].has(owner)) return false;
+    const prop = "touch-action";
+    const autoTouch = elState.autoTouch ??= [/* @__PURE__ */ new Map(), null];
+    const map = autoTouch[0];
+    if (entry) {
+      if (!map.size) autoTouch[1] = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+      map.set(owner, entry);
+    } else {
+      map.delete(owner);
+    }
+    const saved = autoTouch[1];
+    if (!saved) return false;
+    let cssMode = "";
+    const policies = [];
+    map.forEach((held) => {
+      cssMode = !cssMode || cssMode === held.mode ? held.mode : "auto";
+      policies.push(held.policy);
+    });
+    const computed = map.size && !editable ? computeTouchAction(mergePolicies(policies), cssMode || "auto") : "";
+    const [nextValue, nextPrio] = computed ? [computed, ""] : saved;
+    const changed = style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio;
+    if (changed) {
+      if (nextValue) style.setProperty(prop, nextValue, nextPrio);
+      else style.removeProperty(prop);
+    }
+    if (!map.size) autoTouch[1] = null;
+    return changed;
+  }
 
   // packages/dom/src/attach.ts
   function dedupeById(items) {
@@ -1958,29 +2010,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (wantGuard) target.addEventListener("touchmove", onTouchMove, { passive: false });
         else target.removeEventListener("touchmove", onTouchMove);
       }
-      if (!style || !enabled && !elState.autoTouch?.[0].has(session)) return;
-      const prop = "touch-action";
-      const autoTouch = elState.autoTouch ??= [/* @__PURE__ */ new Map(), null];
-      const map = autoTouch[0];
-      if (enabled && userTouchActionMode !== "manual") {
-        if (!map.size) autoTouch[1] = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
-        map.set(session, userTouchActionMode);
-      } else {
-        map.delete(session);
-      }
-      const saved = autoTouch[1];
-      if (!saved) return;
-      let cssMode = "";
-      map.forEach((mode) => {
-        cssMode = !cssMode || cssMode === mode ? mode : "auto";
-      });
-      const computed = map.size && !editable ? computeTouchAction(mergePolicies([...map.keys()].map((heldSession) => heldSession.policy)), cssMode || "auto") : "";
-      const [nextValue, nextPrio] = computed ? [computed, ""] : saved;
-      if (style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio) {
-        if (nextValue) style.setProperty(prop, nextValue, nextPrio);
-        else style.removeProperty(prop);
-      }
-      if (!map.size) autoTouch[1] = null;
+      if (!style) return;
+      const entry = enabled && userTouchActionMode !== "manual" ? { policy: session.policy, mode: userTouchActionMode } : null;
+      syncElementTouchAction(style, elState, session, entry, editable);
     };
     const notifySensors = () => elState.sync?.forEach((fn) => fn());
     const syncTouch = () => {
@@ -2937,8 +2969,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return Boolean(rec) && rec?.config?.["enabled"] !== false;
       };
       const flush = () => {
-        rafId = null;
-        rafWin = null;
+        if (rafId !== null) {
+          (rafWin ?? globalThis).cancelAnimationFrame?.(rafId);
+          rafId = null;
+          rafWin = null;
+        }
         if (disposed || pendingChanges.size === 0) return;
         const batch = [...pendingChanges.entries()];
         pendingChanges.clear();
@@ -3099,7 +3134,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       "touchstart",
       (raw) => {
         const ev = raw;
-        strokeEditable = isEditableElement(eventOrigin(ev));
+        if (ev.touches.length === 1 || strokeEditable === null) {
+          strokeEditable = isEditableElement(eventOrigin(ev));
+        }
         if (strokeEditable) return;
         const touches = ev.touches;
         if (touches.length >= 2 && stack.touchNeedMultiLock) {
@@ -3187,7 +3224,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // packages/dom/src/policy.ts
   var MANAGED_PROPS = [
-    "touch-action",
     "user-select",
     "-webkit-user-select",
     "-webkit-touch-callout",
@@ -3318,8 +3354,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       stack.rootLockDoc = null;
     }
     syncTouchScrollGuard(el2, stack, false);
+    syncElementTouchAction(el2.style, getElementState(el2), stack, null, isEditableElement(el2));
     for (const prop of stack.saved.keys()) {
-      if (prop === "touch-action" && !stack.managedTouchAction) continue;
       applyOrRestoreProp(el2.style, stack.saved, prop, "");
     }
     stack.listenersAc.abort();
@@ -3364,14 +3400,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
   }
   function syncTouchActionStyle(el2, stack, managedMerged, cssMode, editable) {
-    let taChanged = false;
-    if (managedMerged && !editable) {
-      stack.managedTouchAction = true;
-      taChanged = applyOrRestoreProp(el2.style, stack.saved, "touch-action", computeTouchAction(managedMerged, cssMode));
-    } else if (stack.managedTouchAction) {
-      stack.managedTouchAction = false;
-      taChanged = applyOrRestoreProp(el2.style, stack.saved, "touch-action", "");
-    }
+    const entry = managedMerged && !editable ? { policy: managedMerged, mode: cssMode } : null;
+    const taChanged = syncElementTouchAction(el2.style, getElementState(el2), stack, entry, editable);
     if (!taChanged || !stack.mounted || stack.touchActionRafId !== null) return;
     const win = el2.ownerDocument?.defaultView;
     if (win && typeof win.requestAnimationFrame === "function" && isWebKitTouchEngine(win)) {
@@ -3464,7 +3494,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         mounted: false,
         touchActionRafId: null,
         touchActionRafWin: null,
-        managedTouchAction: false,
         rootLockDoc: null,
         suppressRightDragCtx: false,
         rightButtonDown: false,
@@ -5020,7 +5049,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (want && !listenerAc) {
             listenerAc = new AbortController();
             target.addEventListener("pointermove", onPointerMove, { passive: true, signal: listenerAc.signal });
-            target.addEventListener("pointerenter", () => elState.projector?.sync?.(), { passive: true, signal: listenerAc.signal });
+            target.addEventListener(
+              "pointerenter",
+              () => {
+                if (!elState.activeTouchCount && !elState.activePenCount) elState.projector?.sync?.();
+              },
+              { passive: true, signal: listenerAc.signal }
+            );
           } else if (!want && listenerAc) {
             listenerAc.abort();
             listenerAc = null;
@@ -6996,6 +7031,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
     const reset = (ctx) => {
       clearTimers(ctx);
+      lastCtx = void 0;
       tapCount = 0;
       downActive = false;
       pendingInterCheck = false;
@@ -7990,7 +8026,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
       window.__demoState = {};
       stage.replaceChildren();
       controls.replaceChildren();
-      mountFn(stage, controls);
+      const cleanup = mountFn(stage, controls);
+      window.addEventListener(
+        "pagehide",
+        (ev) => {
+          if (!ev.persisted) cleanup();
+        },
+        { once: true }
+      );
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
@@ -8012,7 +8055,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let activeHandle = null;
     let activeMotion = null;
     let bgAnim = null;
+    const prefersReducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const nopeBtn = el("button", { id: "btn-nope" }, "Nope");
+    const likeBtn = el("button", { id: "btn-like" }, "Like");
+    const undoBtn = el("button", { id: "btn-undo" }, "Undo");
     const syncState = () => {
+      const empty = topIdx >= ITEMS.length;
+      nopeBtn.disabled = empty;
+      likeBtn.disabled = empty;
+      undoBtn.disabled = topIdx <= 0;
       setStatus(`Card ${Math.min(topIdx + 1, ITEMS.length)}/${ITEMS.length} \xB7 decisions=${decisions.length}`);
       report({ topIdx, decisions: [...decisions] });
     };
@@ -8025,6 +8076,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       mountTopCard();
     };
     const mountTopCard = () => {
+      const hadStageFocus = stage.contains(document.activeElement);
       activeHandle?.dispose();
       activeMotion?.dispose();
       bgAnim?.cancel();
@@ -8035,7 +8087,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const currentLabel = ITEMS[topIdx];
       const nextLabel = ITEMS[topIdx + 1];
       if (!currentLabel) {
-        stage.append(el("div", { id: "deck-empty" }, "All cards reviewed!"));
+        const emptyEl = el("div", { id: "deck-empty", tabindex: -1 }, "All cards reviewed!");
+        stage.append(emptyEl);
+        if (hadStageFocus) emptyEl.focus();
         syncState();
         return;
       }
@@ -8043,7 +8097,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const bgStamp = el("div", { className: "deck-stamp", "aria-hidden": "true" }, "LIKE");
         const bgCard = el("div", { className: "deck-card", id: "deck-bg-card" }, bgStamp, el("strong", {}, nextLabel));
         stage.append(bgCard);
-        if (typeof bgCard.animate === "function") {
+        if (!prefersReducedMotion() && typeof bgCard.animate === "function") {
           bgAnim = bgCard.animate(
             [
               { transform: "scale(0.92) translateY(14px)", opacity: "0.75" },
@@ -8054,9 +8108,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
           scrubAnimation(bgAnim, 0);
         }
       }
-      const stamp = el("div", { className: "deck-stamp" }, "LIKE");
+      const stamp = el("div", { className: "deck-stamp", "aria-hidden": "true" }, "LIKE");
       const card = el("div", { className: "deck-card", id: "deck-top-card", tabindex: 0, "aria-label": currentLabel }, stamp, el("strong", {}, currentLabel));
       stage.append(card);
+      if (hadStageFocus) card.focus();
       let committed = false;
       let pendingChoice = null;
       const motion = createMotion({
@@ -8140,9 +8195,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
       });
       syncState();
     };
-    const nopeBtn = el("button", { id: "btn-nope" }, "Nope");
-    const likeBtn = el("button", { id: "btn-like" }, "Like");
-    const undoBtn = el("button", { id: "btn-undo" }, "Undo");
     nopeBtn.addEventListener("click", () => commitDecision("nope"));
     likeBtn.addEventListener("click", () => commitDecision("like"));
     undoBtn.addEventListener("click", () => {

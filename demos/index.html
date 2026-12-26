@@ -3,14 +3,15 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
 <title>Gestures Demos</title>
 <style>/* Visual language shared with the homepage (site/styles.css): red splash, crisp reading column,
    hairline borders, flat 5/10px radii, sky-mist dotted stage, mono brand, and system dark mode. */
 :root {
   color-scheme: light dark;
-  --splash: #e63b34;
+  --splash: #d42f28;
   --splash-ink: #ffffff;
-  --splash-muted: rgba(255, 255, 255, 0.9);
+  --splash-muted: #ffffff;
   --bg: #ffffff;
   --surface: #ffffff;
   --surface-subtle: #f6f7f8;
@@ -20,7 +21,7 @@
   --muted: #5c6068;
   --border: #e5e7eb;
   --border-strong: #cdd2da;
-  --accent: #e63b34;
+  --accent: #c83224;
   --accent-soft: #fdecea;
   --ok: #15803d;
   --note-bg: #fef3c7;
@@ -70,8 +71,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-topbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .demo-brand { font-family: var(--font-mono); font-size: 1.02rem; font-weight: 700; letter-spacing: -0.02em; color: var(--splash-ink); text-decoration: none; }
 .demo-nav { display: flex; align-items: center; gap: 1.25rem; }
-.demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; opacity: 0.92; }
-.demo-nav a:hover { opacity: 1; text-decoration: underline; }
+.demo-nav a { color: var(--splash-ink); text-decoration: none; font-size: 0.92rem; font-weight: 500; }
+.demo-nav a:hover { text-decoration: underline; }
+.skip-link { position: fixed; inset-block-start: -100px; inset-inline-start: 0.75rem; z-index: 100; padding: 0.5rem 0.85rem; border-radius: var(--radius-sm); background: var(--bg); color: var(--text); border: 2px solid var(--accent); font-size: 0.9rem; font-weight: 600; text-decoration: none; }
+.skip-link:focus-visible { inset-block-start: 0.75rem; }
 .demo-hero { margin-top: clamp(1.4rem, 4vw, 2.2rem); }
 .demo-hero h1 { margin: 0 0 0.5rem; font-size: clamp(1.6rem, 4.6vw, 2.3rem); font-weight: 700; line-height: 1.12; letter-spacing: -0.028em; color: var(--splash-ink); }
 .demo-sub { margin: 0 0 1.15rem; max-width: 54ch; font-size: clamp(0.98rem, 2.4vw, 1.08rem); line-height: 1.55; color: var(--splash-muted); }
@@ -97,6 +100,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-controls button { padding: 0.35rem 0.7rem; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-weight: 500; cursor: pointer; }
 .demo-controls button:hover { color: var(--text); background: var(--surface-subtle); }
 .demo-controls button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.demo-controls button:disabled { opacity: 0.5; cursor: not-allowed; }
 .demo-statusbar { display: flex; align-items: center; gap: 0.5rem; min-block-size: 2.3rem; padding-inline: 0.95rem; background: var(--surface-subtle); border-block-end: 1px solid var(--border); }
 .demo-dot { flex: none; inline-size: 0.46rem; block-size: 0.46rem; border-radius: 999px; background: var(--border-strong); }
 .demo-status { font-family: var(--font-mono); font-size: 0.76rem; color: var(--muted); min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -107,7 +111,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .demo-log { margin: 0.5rem 0 0; padding: 0.7rem 0.9rem; min-height: 72px; max-height: 160px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--text); font-family: var(--font-mono); font-size: 0.76rem; line-height: 1.5; }
 
 /* Index */
-.demo-index-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0.9rem; }
+.demo-index-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 0.9rem; }
 .demo-index-item { display: flex; flex-direction: column; gap: 0.5rem; padding: 1rem 1.1rem; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .demo-index-item:hover { border-color: var(--border-strong); }
 .demo-index-link { color: var(--text); text-decoration: none; flex: 1; }
@@ -122,7 +126,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .lightbox-photo { width: 320px; height: 220px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #ec4899); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; will-change: transform; transition: opacity 0.2s; }
 .lightbox-viewport[data-dismissed="true"] .lightbox-photo { opacity: 0.35; }
 .lightbox-chrome { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: rgba(22, 24, 27, 0.78); color: #f8fafc; font-size: 0.86rem; font-weight: 500; pointer-events: none; transition: opacity 0.2s; }
-.lightbox-viewport[data-chrome="false"] .lightbox-chrome { opacity: 0; }
+.lightbox-viewport[data-chrome="false"] .lightbox-chrome { opacity: 0; visibility: hidden; }
 .demo-controls[data-chrome-hidden="true"] { opacity: 0; visibility: hidden; pointer-events: none; }
 .deck-stage { display: grid; place-items: center; height: 380px; background-color: var(--stage); background-image: radial-gradient(circle, var(--stage-dot) 1px, transparent 1px); background-size: 22px 22px; }
 .deck-card { position: absolute; width: 240px; height: 300px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1); display: flex; flex-direction: column; justify-content: space-between; padding: 18px; will-change: transform; }
@@ -152,12 +156,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .ptr-spinner[data-armed="true"]::after { background: var(--accent); }
 .ptr-spinner[data-loading="true"]::after { background: conic-gradient(var(--accent) 100deg, var(--border) 0); animation: ptr-spin 0.8s linear infinite; }
 @keyframes ptr-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } }
+@media (prefers-reduced-motion: reduce) { .ptr-spinner[data-loading="true"]::after { animation-duration: 2.4s; } .demo-source, .lightbox-photo, .lightbox-chrome { transition: none; } }
 .inbox-row-wrap { position: relative; overflow: hidden; border-bottom: 1px solid var(--border); background: var(--surface-subtle); }
-.inbox-actions { position: absolute; inset: 1px; display: flex; justify-content: space-between; background: linear-gradient(to right, #dc2626 50%, #15803d 50%); }
+.inbox-actions { position: absolute; inset: 1px; display: flex; justify-content: space-between; background: linear-gradient(to right, #dc2626 50%, #15803d 50%); visibility: hidden; }
+.inbox-row-wrap[data-open="true"] .inbox-actions { visibility: visible; }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
-.inbox-row[data-selected="true"] { background: var(--accent-soft); }
+.inbox-row[data-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #16181b; color: #e5e7eb; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
 .wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(var(--stage-dot) 1px, transparent 1px) 0 0 / 22px 22px var(--stage); overflow: hidden; }
@@ -182,6 +187,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#demo-main">Skip to demos</a>
 <div id="demo-root">
   <header class="demo-splash">
     <div class="demo-wide demo-topbar">
@@ -197,7 +203,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       <a class="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos" target="_blank" rel="noopener noreferrer">All source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
-  <main class="demo-wide demo-main">
+  <main class="demo-wide demo-main" id="demo-main">
     <ul class="demo-index-list"><li class="demo-index-item"><a class="demo-index-link" data-demo="01-photo-lightbox.html" href="01-photo-lightbox.html"><strong>01 · Photo Lightbox &amp; Cropper</strong><span class="demo-index-blurb">Pinch-to-zoom photo viewer with momentum, rubber-banded edges and a swipe to flip between photos.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/01-photo-lightbox.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="02-card-deck.html" href="02-card-deck.html"><strong>02 · Swipeable Card Deck</strong><span class="demo-index-blurb">A Tinder-style card deck: swipe the top card away to like or pass, with the next card revealing as you drag.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/02-card-deck.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="03-kanban-board.html" href="03-kanban-board.html"><strong>03 · Kanban Board (Scrollable Columns + Nested Reorder)</strong><span class="demo-index-blurb">A kanban board where cards can be dragged between columns without breaking scrolling.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/03-kanban-board.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="04-inking-canvas.html" href="04-inking-canvas.html"><strong>04 · Stylus Drawing &amp; Inking Canvas</strong><span class="demo-index-blurb">A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/04-inking-canvas.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="05-bottom-sheet-drawer.html" href="05-bottom-sheet-drawer.html"><strong>05 · Bottom Sheet &amp; Edge Navigation Drawer</strong><span class="demo-index-blurb">An app shell with a navigation drawer you pull out from the screen edge and a bottom sheet with three resting heights.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/05-bottom-sheet-drawer.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="06-inbox-list.html" href="06-inbox-list.html"><strong>06 · Inbox List (Swipe-to-Action, Pull-to-Refresh &amp; Multi-Select)</strong><span class="demo-index-blurb">An email-style inbox: swipe rows to reveal actions, pull the list down to refresh, and press-and-hold to select several.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/06-inbox-list.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="07-cad-viewport.html" href="07-cad-viewport.html"><strong>07 · 3D Turntable / CAD Viewport</strong><span class="demo-index-blurb">A 3D viewport where each mouse button and touch gesture controls the camera differently, like in CAD or Blender.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/07-cad-viewport.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="08-whiteboard-nodes.html" href="08-whiteboard-nodes.html"><strong>08 · Infinite Whiteboard &amp; Node Graph</strong><span class="demo-index-blurb">An infinite whiteboard with sticky notes: move the canvas and the notes independently, even with several fingers at once.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/08-whiteboard-nodes.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="09-video-timeline.html" href="09-video-timeline.html"><strong>09 · Video Timeline Scrubber &amp; Media Player</strong><span class="demo-index-blurb">A video player with a scrubbable timeline, plus tap shortcuts on the picture like YouTube.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/09-video-timeline.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li><li class="demo-index-item"><a class="demo-index-link" data-demo="10-audio-mixer.html" href="10-audio-mixer.html"><strong>10 · Multi-Touch Audio Mixer &amp; Dial Console</strong><span class="demo-index-blurb">A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout.</span></a><a class="demo-index-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/10-audio-mixer.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li></ul>
   </main>
 </div>
