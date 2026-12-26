@@ -106,7 +106,11 @@ function applyIndividualRotate(mat: DOMMatrix, rawRotate: string): void {
   }
 }
 
-function offsetToDocument(el: HTMLElement): readonly [number, number] {
+function offsetToDocument(
+  el: HTMLElement,
+  childPos?: string,
+  stopBeforeAnc?: Element,
+): readonly [number, number] {
   let x = 0;
   let y = 0;
   let cur: HTMLElement | null = el;
@@ -120,9 +124,11 @@ function offsetToDocument(el: HTMLElement): readonly [number, number] {
       cur = op;
       continue;
     }
-    const root = cur.getRootNode();
-    if (!('host' in root)) break;
-    const host = (root as ShadowRoot).host as HTMLElement;
+    const root: Node = cur.getRootNode();
+    // Guard nodeType === 11 (DOCUMENT_FRAGMENT_NODE) because HTMLAnchorElement/HTMLAreaElement also expose a string .host property.
+    const host: HTMLElement | undefined =
+      root.nodeType === 11 ? ((root as ShadowRoot).host as HTMLElement | undefined) : undefined;
+    if (!host || (cur === el && childPos === 'fixed' && host !== stopBeforeAnc)) break;
     x += host.clientLeft || 0;
     y += host.clientTop || 0;
     cur = host;
@@ -146,7 +152,7 @@ function layoutOffsetWithin(
     x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
     y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
   } else {
-    const [cx, cy] = offsetToDocument(ch);
+    const [cx, cy] = offsetToDocument(ch, childPos, anc);
     const [ax, ay] = offsetToDocument(anc);
     x = cx - ax;
     y = cy - ay;

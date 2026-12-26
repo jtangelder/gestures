@@ -680,6 +680,7 @@ export class GestureSession {
             this.#dispatchDepth > 0 ||
             this.#activeContacts.length > 0 ||
             this.#hasLive() ||
+            isPossible(this.#states[slot]) ||
             !this.#unlocked[slot] ||
             this.#isPeerBlocked(slot, 1, isPendingOrLive);
           this.#runReentrantSafe(() => {
@@ -1046,12 +1047,21 @@ export class GestureSession {
     }
   }
 
-  #claimWinner(winnerSlot: number, historical?: boolean): boolean {
+  #claimWinner(winnerSlot: number, queue: readonly QueuedEvent[], historical?: boolean): boolean {
     const generation = this.#generation;
     const winnerMinContacts = this.#minContactsOf(winnerSlot);
     let cancelledPossible = false;
     for (let peerSlot = 0; peerSlot < this.#leaves.length; peerSlot++) {
       if (this.#generation !== generation) return false;
+      if (
+        !this.#isSlotEnabled(winnerSlot) ||
+        !isPossible(this.#states[winnerSlot]) ||
+        this.#deferredQueues[winnerSlot] !== queue ||
+        this.#hasBlocker(winnerSlot, isPossible) ||
+        this.#hasBlocker(winnerSlot, isWinning)
+      ) {
+        return cancelledPossible;
+      }
       if (!isCompetingSlots(this.#simultaneousWith, this.#sequenceAncestors, winnerSlot, peerSlot)) continue;
       const peerState = this.#states[peerSlot];
       const peerQueue = this.#deferredQueues[peerSlot];
@@ -1077,7 +1087,7 @@ export class GestureSession {
     for (let i = 0; i < queue.length; i++) {
       const event = queue[i] as QueuedEvent;
       if (this.#generation !== generation || !this.#isSlotEnabled(slot)) return;
-      if (i === 0 ? isTerminal(this.#states[slot]) : !isLive(this.#states[slot])) break;
+      if (i === 0 ? isDone(this.#states[slot]) || isLive(this.#states[slot]) : !isLive(this.#states[slot])) break;
       this.#commit(slot, ...event);
       if (historicalEnd !== undefined && event[0] === 'ended' && this.#isStillCurrent(slot, generation, 'ended')) {
         (this.#leaves[slot] as Recognizer<unknown>).reset();
@@ -1100,33 +1110,31 @@ export class GestureSession {
         if (!queue || this.#hasBlocker(slot, isPossible)) continue;
         const historicalEnd = (this.#deferredEpoch[slot] as number) < this.#strokeEpoch && hasEnded(queue);
         if (onlyHistorical && !historicalEnd) continue;
-        this.#deferredQueues[slot] = undefined;
 
         if (!this.#isSlotEnabled(slot) || this.#hasBlocker(slot, isWinning)) {
           if (isPossible(this.#states[slot])) cancelledAny = true;
           this.#cancelSlot(slot, this.#isSlotEnabled(slot) ? 'arbitration-denied' : 'reconfigured');
         } else {
-          const cancelledPossible = this.#claimWinner(slot, historicalEnd);
-          // Flush already-completed historical ends before committing a new non-historical winner
-          if (!historicalEnd && cancelledPossible && this.#generation === generation) {
-            if (!this.#flushHistoricalAndCanCommit(slot, queue, generation)) continue;
+          const cancelledPossible = this.#claimWinner(slot, queue, historicalEnd);
+          if (this.#generation !== generation) return;
+          if (!this.#prepareCommit(slot, queue, generation, !historicalEnd && cancelledPossible)) {
+            if (cancelledPossible || isTerminal(this.#states[slot])) cancelledAny = true;
+            continue;
           }
-          if (this.#generation === generation) {
-            this.#commitQueue(slot, queue, generation, historicalEnd);
-          }
+          this.#commitQueue(slot, queue, generation, historicalEnd);
           if (cancelledPossible) cancelledAny = true;
         }
       }
     } while (cancelledAny && this.#generation === generation);
   }
 
-  #flushHistoricalAndCanCommit(slot: number, queue: QueuedEvent[], generation: number, setEpoch?: boolean): boolean {
-    this.#flushDeferred(true);
+  #prepareCommit(slot: number, queue: QueuedEvent[], generation: number, flushHistorical: boolean): boolean {
+    if (flushHistorical) this.#flushDeferred(true);
     if (
       this.#generation !== generation ||
       !this.#isSlotEnabled(slot) ||
-      isDone(this.#states[slot]) ||
-      isLive(this.#states[slot])
+      !isPossible(this.#states[slot]) ||
+      this.#deferredQueues[slot] !== queue
     ) {
       return false;
     }
@@ -1135,15 +1143,13 @@ export class GestureSession {
       return false;
     }
     if (this.#hasBlocker(slot, isPossible)) {
-      this.#deferredQueues[slot] = queue;
-      if (setEpoch) this.#deferredEpoch[slot] = this.#strokeEpoch;
       if (hasEnded(queue)) {
         this.#clearTimers(slot);
         this.#pendingCaptures[slot] = undefined;
       }
-      this.#states[slot] = 'possible';
       return false;
     }
+    this.#deferredQueues[slot] = undefined;
     return true;
   }
 
@@ -1191,19 +1197,24 @@ export class GestureSession {
         return;
       }
 
-      this.#deferredQueues[slot] = undefined;
       let cancelledPossible = false;
       const toCommit = queued ?? [event];
       if (!isLive(prevState) && (queued || nextState !== 'changed')) {
-        cancelledPossible = this.#claimWinner(slot);
-        // Flush already-completed historical ends (e.g. Stroke-1 singleTap behind cancelled doubleTap) before committing Stroke-2 began
-        if (cancelledPossible && this.#generation === generation) {
-          if (!this.#flushHistoricalAndCanCommit(slot, toCommit, generation, !queued)) return;
+        this.#states[slot] = 'possible';
+        if (!queued) {
+          this.#deferredQueues[slot] = toCommit;
+          this.#deferredEpoch[slot] = this.#strokeEpoch;
+        }
+        cancelledPossible = this.#claimWinner(slot, toCommit);
+        if (this.#generation !== generation) return;
+        if (!this.#prepareCommit(slot, toCommit, generation, cancelledPossible)) {
+          if ((cancelledPossible || isTerminal(this.#states[slot])) && this.#generation === generation) {
+            this.#flushDeferred();
+          }
+          return;
         }
       }
-      if (this.#generation === generation) {
-        this.#commitQueue(slot, toCommit, generation);
-      }
+      this.#commitQueue(slot, toCommit, generation);
       if (cancelledPossible && this.#generation === generation) {
         this.#flushDeferred();
       }

@@ -567,18 +567,19 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
   it('attach preserves updated touchActionMode manual across handle.adopt()', () => {
     const adoptEl = document.createElement('div');
     document.body.appendChild(adoptEl);
-    const hAdopt = attach(adoptEl, {
-      gestures: pan({ axis: 'x' }),
-      plugins: [surfacePolicyPlugin({ touchActionMode: 'pan-y' })],
-    });
+    let hAdopt: ReturnType<typeof attach> | undefined;
     try {
+      hAdopt = attach(adoptEl, {
+        gestures: pan({ axis: 'x' }),
+        plugins: [surfacePolicyPlugin({ touchActionMode: 'pan-y' })],
+      });
       expect(adoptEl.style.getPropertyValue('touch-action')).toBe('pan-y');
       hAdopt.update({ touchActionMode: 'manual' });
       expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
       hAdopt.adopt();
       expect(adoptEl.style.getPropertyValue('touch-action')).toBe('');
     } finally {
-      hAdopt.dispose();
+      hAdopt?.dispose();
       adoptEl.remove();
     }
   });
@@ -886,6 +887,106 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
       if (origInk === undefined) delete navAny['ink'];
       else Object.defineProperty(window.navigator, 'ink', { value: origInk, configurable: true });
       bridge.dispose();
+    }
+  });
+
+  it('planarHomographyProjector ignores HTMLAnchorElement.host on detached links and skips shadow host offset for position:fixed', () => {
+    // Detached <a> has getRootNode() === anchor itself, and anchor.host is a string (e.g. "example.com")
+    const anchor = document.createElement('a');
+    anchor.href = 'https://example.com/path';
+    const parent = document.createElement('div');
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    const fixedChild = document.createElement('div');
+    shadow.appendChild(fixedChild);
+    parent.appendChild(host);
+    document.body.appendChild(parent);
+
+    // Give parent perspective so layoutOffsetWithin() runs offsetToDocument(fixedChild, 'fixed', parent)
+    Object.defineProperty(parent, 'offsetWidth', { value: 400, configurable: true });
+    Object.defineProperty(parent, 'offsetHeight', { value: 400, configurable: true });
+    Object.defineProperty(host, 'offsetLeft', { value: 120, configurable: true });
+    Object.defineProperty(host, 'offsetTop', { value: 80, configurable: true });
+    Object.defineProperty(host, 'clientLeft', { value: 10, configurable: true });
+    Object.defineProperty(host, 'clientTop', { value: 10, configurable: true });
+    Object.defineProperty(fixedChild, 'offsetWidth', { value: 100, configurable: true });
+    Object.defineProperty(fixedChild, 'offsetHeight', { value: 100, configurable: true });
+    Object.defineProperty(fixedChild, 'offsetLeft', { value: 20, configurable: true });
+    Object.defineProperty(fixedChild, 'offsetTop', { value: 30, configurable: true });
+    Object.defineProperty(fixedChild, 'offsetParent', { value: null, configurable: true });
+
+    const pMat = new DOMMatrix();
+    pMat.m34 = -1 / 500;
+    const trueMat = new DOMMatrix()
+      .translate(200, 200, 0)
+      .multiply(pMat)
+      .translate(-200, -200, 0)
+      .translate(20, 30, 0)
+      .translate(50, 50, 0)
+      .rotateAxisAngle(0, 1, 0, 35)
+      .translate(-50, -50, 0);
+    const projectTrue = (u: number, v: number) => {
+      const w = trueMat.m14 * u + trueMat.m24 * v + trueMat.m44;
+      return {
+        x: (trueMat.m11 * u + trueMat.m21 * v + trueMat.m41) / w,
+        y: (trueMat.m12 * u + trueMat.m22 * v + trueMat.m42) / w,
+      };
+    };
+    const corners = [projectTrue(0, 0), projectTrue(100, 0), projectTrue(0, 100), projectTrue(100, 100)];
+    const minX = Math.min(...corners.map((c) => c.x));
+    const maxX = Math.max(...corners.map((c) => c.x));
+    const minY = Math.min(...corners.map((c) => c.y));
+    const maxY = Math.max(...corners.map((c) => c.y));
+    fixedChild.getBoundingClientRect = () =>
+      ({ left: minX, top: minY, right: maxX, bottom: maxY, width: maxX - minX, height: maxY - minY, x: minX, y: minY, toJSON() {} }) as DOMRect;
+
+    const origGCS = window.getComputedStyle.bind(window);
+    let spy: ReturnType<typeof vi.spyOn> | undefined;
+    try {
+      spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((node) => {
+        if (node === parent) {
+          return {
+            transform: 'none',
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            transformOrigin: '200px 200px',
+            transformStyle: 'preserve-3d',
+            perspective: '500px',
+            perspectiveOrigin: '200px 200px',
+          } as unknown as CSSStyleDeclaration;
+        }
+        if (node === host) {
+          return { display: 'contents' } as unknown as CSSStyleDeclaration;
+        }
+        if (node === fixedChild) {
+          return {
+            position: 'fixed',
+            transform: `matrix3d(${new DOMMatrix().rotateAxisAngle(0, 1, 0, 35).toFloat64Array().join(',')})`,
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            transformOrigin: '50px 50px',
+            transformStyle: 'flat',
+            perspective: 'none',
+            perspectiveOrigin: '50% 50%',
+          } as unknown as CSSStyleDeclaration;
+        }
+        return origGCS(node);
+      });
+
+      const anchorProj = planarHomographyProjector(anchor);
+      expect(anchorProj.projectPoint(10, 20)).toEqual({ x: 10, y: 20 });
+
+      const fixedProj = planarHomographyProjector(fixedChild);
+      const screenBR = projectTrue(100, 100);
+      const localBR = fixedProj.projectPoint(screenBR.x, screenBR.y);
+      expect(localBR).not.toBeNull();
+      expect(localBR?.x).toBeCloseTo(100, 1);
+      expect(localBR?.y).toBeCloseTo(100, 1);
+    } finally {
+      spy?.mockRestore();
+      parent.remove();
     }
   });
 });

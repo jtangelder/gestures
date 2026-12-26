@@ -3247,6 +3247,236 @@ describe('Algebra & GestureSession', () => {
     expect(activated).toEqual([50]);
     session.dispose();
   });
+
+  it('cancels outer race() winner when re-entrant historical onEnd lets rival win', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let reentered = false;
+    let dtTimer: TimerId | undefined;
+    const doubleTap = makeStubRecognizer('dt', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          if (dtTimer === undefined) dtTimer = ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        return dtTimer !== undefined && !reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const singleTap = makeStubRecognizer('st', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'up' && !reentered) return { state: 'ended', payload: 's1' };
+        return f.kind === 'direct' && f.phase === 'down' && !reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+      handlers: {
+        onEnd: () => {
+          reentered = true;
+          session.dispatch(makeDownFrame(35));
+          session.dispatch({ ...makeDownFrame(36), phase: 'move' });
+        },
+      },
+    });
+    const outerPan = makeStubRecognizer('outer', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move' && !reentered) return { state: 'began', payload: 'outer' };
+        return { state: 'idle' };
+      },
+    });
+    const rival = makeStubRecognizer('rival', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move' && f.timeStamp === 36) return { state: 'began', payload: 'rival' };
+        return reentered ? { state: 'unchanged' } : { state: 'idle' };
+      },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: race(exclusive(doubleTap, singleTap), outerPan, rival),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
+    session.dispatch(makeDownFrame(20));
+    session.dispatch({ ...makeDownFrame(30), phase: 'move' });
+    expect(events).toEqual(['st:ended', 'rival:began']);
+    session.dispose();
+  });
+
+  it('orders began before changed when re-entrant move fires inside historical onEnd', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let reentered = false;
+    let dtTimer: TimerId | undefined;
+    const doubleTap = makeStubRecognizer('dt', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          if (dtTimer === undefined) dtTimer = ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        return dtTimer !== undefined && !reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const singleTap = makeStubRecognizer('st', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'up' && !reentered) return { state: 'ended', payload: 's1' };
+        return f.kind === 'direct' && f.phase === 'down' && !reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+      handlers: {
+        onEnd: () => {
+          reentered = true;
+          session.dispatch(makeDownFrame(35, 20, 10));
+          session.dispatch({ ...makeDownFrame(36, 30, 10), phase: 'move' });
+        },
+      },
+    });
+    const outerPan = makeStubRecognizer('pan', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move') {
+          return reentered
+            ? { state: 'changed', payload: 's2-move' }
+            : { state: 'began', payload: 's2-began' };
+        }
+        return reentered ? { state: 'unchanged' } : { state: 'idle' };
+      },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: race(exclusive(doubleTap, singleTap), outerPan),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}:${String(ev.payload)}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
+    session.dispatch(makeDownFrame(20));
+    session.dispatch({ ...makeDownFrame(30, 20, 10), phase: 'move' });
+    expect(events).toEqual(['st:ended:s1', 'pan:began:s2-began', 'pan:changed:s2-move']);
+    session.dispose();
+  });
+
+  it('re-defers outer winner on blocker activation in historical onEnd while still flushing unblocked peers', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let reentered = false;
+    let releaseBlocker = false;
+    let dtTimer: TimerId | undefined;
+    const doubleTap = makeStubRecognizer('dt', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down' && !reentered) {
+          if (dtTimer === undefined) dtTimer = ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        return dtTimer !== undefined && !reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const singleTap = makeStubRecognizer('st', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'up' && !reentered) return { state: 'ended', payload: 's1' };
+        return f.kind === 'direct' && f.phase === 'down' && !reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+      handlers: {
+        onEnd: () => {
+          reentered = true;
+          session.dispatch(makeDownFrame(35));
+        },
+      },
+    });
+    const unblockedPeer = makeStubRecognizer('peer', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'up' && f.timeStamp === 10) return { state: 'ended', payload: 's1-peer' };
+        if (f.kind === 'direct' && f.phase === 'down' && f.timeStamp === 0) return { state: 'possible' };
+        return f.timeStamp >= 20 ? { state: 'unchanged' } : { state: 'idle' };
+      },
+    });
+    const blocker = makeStubRecognizer('blk', {
+      onFrame: () => {
+        if (releaseBlocker) return { state: 'failed' };
+        return reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+    });
+    const outer = makeStubRecognizer('outer', {
+      onFrame: (f) =>
+        f.kind === 'direct' && f.phase === 'move' && !reentered
+          ? { state: 'began', payload: 'outer' }
+          : reentered
+            ? { state: 'unchanged' }
+            : { state: 'idle' },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: race(exclusive(doubleTap, simultaneous(singleTap, unblockedPeer)), exclusive(blocker, outer)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
+    session.dispatch(makeDownFrame(20));
+    session.dispatch({ ...makeDownFrame(30), phase: 'move' });
+    expect(events).toEqual(['st:ended', 'peer:ended']);
+
+    releaseBlocker = true;
+    session.dispatch({ ...makeDownFrame(40), phase: 'move' });
+    expect(events).toEqual(['st:ended', 'peer:ended', 'outer:began']);
+    session.dispose();
+  });
+
+  it('re-defers outer winner when live peer onCancel activates an exclusive blocker', () => {
+    const events: string[] = [];
+    let reentered = false;
+    let releaseBlocker = false;
+    const livePeer = makeStubRecognizer('live', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'live' } : { state: 'unchanged' }),
+      handlers: {
+        onCancel: () => {
+          reentered = true;
+          session.dispatch({ ...makeDownFrame(15), phase: 'move' });
+        },
+      },
+    });
+    const blocker = makeStubRecognizer('blk', {
+      onFrame: () => {
+        if (releaseBlocker) return { state: 'failed' };
+        return reentered ? { state: 'possible' } : { state: 'idle' };
+      },
+    });
+    const outer = makeStubRecognizer('outer', {
+      policy: { minContacts: 2 },
+      onFrame: (f) =>
+        f.kind === 'direct' && f.phase === 'move' && f.active.length >= 2 && !reentered
+          ? { state: 'began', payload: 'outer' }
+          : reentered
+            ? { state: 'unchanged' }
+            : { state: 'idle' },
+    });
+
+    const session = new GestureSession({
+      gestures: race(livePeer, exclusive(blocker, outer)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    const c1 = makeDownFrame(0, 10, 10, 1).active[0] as DirectContactFrame['active'][number];
+    const c2 = makeDownFrame(10, 40, 10, 2).active[0] as DirectContactFrame['active'][number];
+    session.dispatch(makeDownFrame(0, 10, 10, 1));
+    session.dispatch({
+      ...makeDownFrame(10, 40, 10, 2),
+      phase: 'move',
+      active: [c1, c2],
+      changed: [c2],
+    });
+    expect(events).toEqual(['live:began', 'live:cancelled']);
+
+    releaseBlocker = true;
+    session.dispatch({
+      ...makeDownFrame(20, 50, 10, 2),
+      phase: 'move',
+      active: [c1, c2],
+      changed: [c2],
+    });
+    expect(events).toEqual(['live:began', 'live:cancelled', 'outer:began']);
+    session.dispose();
+  });
 });
-
-
