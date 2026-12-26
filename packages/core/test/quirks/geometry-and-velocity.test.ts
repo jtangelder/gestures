@@ -145,14 +145,14 @@ describe('Core geometry, velocity, and arbitration browser/OS quirks', () => {
     expect(Number.isFinite(out.vy)).toBe(true);
   });
 
-  it('projects horizontal and vertical writing-mode axes consistently for RTL and vertical-rl surfaces', () => {
-    const rtl = projectLogicalAxes(10, 5, 'horizontal-tb', 'rtl');
+  it('projects horizontal logical axes consistently for LTR and RTL surfaces', () => {
+    const ltr = projectLogicalAxes(10, 5, 'ltr');
+    expect(ltr.inlineHandle).toBe(10);
+    expect(ltr.blockHandle).toBe(5);
+
+    const rtl = projectLogicalAxes(10, 5, 'rtl');
     expect(rtl.inlineHandle).toBe(-10);
     expect(rtl.blockHandle).toBe(5);
-
-    const verticalRl = projectLogicalAxes(10, 20, 'vertical-rl', 'ltr');
-    expect(verticalRl.inlineHandle).toBe(20);
-    expect(verticalRl.blockHandle).toBe(-10);
   });
 
   it('defers exclusive lower-priority emissions while blocker is possible, flushing on blocker failure and dropping on blocker commit', () => {

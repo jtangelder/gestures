@@ -11,7 +11,6 @@ import {
   type GestureNode,
   type SurfacePolicyRequirements,
   type TextDirection,
-  type WritingMode,
 } from '@gestures/core';
 import { projectLogicalAxes } from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
@@ -613,23 +612,15 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
       fuzzOptions(100, { seedOffset: 22 }),
     );
 
-    // 4. projectLogicalAxes norm preservation & handle/advance negation across all 10 writingMode x direction combos
-    const arbMode = fc.constantFrom<WritingMode>(
-      'horizontal-tb',
-      'vertical-rl',
-      'vertical-lr',
-      'sideways-rl',
-      'sideways-lr',
-    );
+    // 4. projectLogicalAxes norm preservation & handle/advance negation across LTR and RTL
     const arbDir = fc.constantFrom<TextDirection>('ltr', 'rtl');
     fc.assert(
       fc.property(
         fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }),
-        arbMode,
         arbDir,
-        (dx, dy, mode, dir) => {
-          const l = projectLogicalAxes(dx, dy, mode, dir);
+        (dx, dy, dir) => {
+          const l = projectLogicalAxes(dx, dy, dir);
           expect(l.inlineAdvance).toBeCloseTo(-l.inlineHandle, 9);
           expect(l.blockAdvance).toBeCloseTo(-l.blockHandle, 9);
           expect(Math.hypot(l.inlineHandle, l.blockHandle)).toBeCloseTo(Math.hypot(dx, dy), 7);

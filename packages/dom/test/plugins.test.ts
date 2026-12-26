@@ -260,7 +260,7 @@ describe('AttachPlugins and hoverSensor', () => {
     }
   });
 
-  it('viewportMetricsPlugin tracks ResizeObserver, visualViewport, vertical-rl writing-mode projection, and avoids scroll-tick sync reflows', () => {
+  it('viewportMetricsPlugin tracks ResizeObserver, visualViewport, RTL direction projection, and avoids scroll-tick sync reflows', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -269,8 +269,7 @@ describe('AttachPlugins and hoverSensor', () => {
     let handle: ReturnType<typeof attach> | undefined;
     try {
       window.getComputedStyle = vi.fn().mockReturnValue({
-        writingMode: 'vertical-rl',
-        direction: 'ltr',
+        direction: 'rtl',
       });
 
       const roBox: { cb: ResizeObserverCallback | null } = { cb: null };
@@ -344,12 +343,12 @@ describe('AttachPlugins and hoverSensor', () => {
       document.dispatchEvent(new Event('scrollend'));
       expect(syncSpy).toHaveBeenCalledTimes(1);
 
-      // Under vertical-rl, downward physical Y maps to positive logical inline delta
+      // Under RTL, rightward physical X maps to negative logical inline delta
       el.dispatchEvent(pe('pointerdown', 0, 0, 0));
-      document.dispatchEvent(pe('pointermove', 0, 20, 16));
-      document.dispatchEvent(pe('pointermove', 0, 45, 32));
-      document.dispatchEvent(pe('pointerup', 0, 45, 48));
-      expect(inlineDeltas.some((d) => d > 0)).toBe(true);
+      document.dispatchEvent(pe('pointermove', 20, 0, 16));
+      document.dispatchEvent(pe('pointermove', 45, 0, 32));
+      document.dispatchEvent(pe('pointerup', 45, 0, 48));
+      expect(inlineDeltas.some((d) => d < 0)).toBe(true);
 
       handle.dispose();
       expect(disconnectSpy).toHaveBeenCalledTimes(1);

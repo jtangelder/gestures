@@ -8,7 +8,6 @@ import type {
   IndirectScrollFrame,
   SurfacePolicyRequirements,
   TextDirection,
-  WritingMode,
 } from '@gestures/core';
 
 // Bitmask flags matching @gestures/core MOD_SHIFT | MOD_CTRL | MOD_ALT | MOD_META
@@ -305,15 +304,6 @@ export function isTextEditableElement(target: EventTarget | null | undefined): b
     return !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(type);
   }
   return isEditableElement(el);
-}
-
-/** Normalizes legacy SVG/CSS writing-mode aliases into the 5 canonical CSS Writing Modes Level 4 keywords. */
-export function normalizeWritingMode(raw: string | null | undefined): WritingMode {
-  if (!raw) return 'horizontal-tb';
-  const mode = raw.toLowerCase();
-  if (/^(horizontal-tb|vertical-rl|vertical-lr|sideways-rl|sideways-lr)$/.test(mode)) return mode as WritingMode;
-  if (mode === 'tb' || mode === 'tb-rl') return 'vertical-rl';
-  return 'horizontal-tb';
 }
 
 /** Resolves effective text direction ('ltr' | 'rtl') across flat DOM / Shadow DOM [dir] attributes and computed CSS. */

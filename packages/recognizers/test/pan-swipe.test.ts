@@ -53,10 +53,10 @@ describe('pan recognizer', () => {
     expect(moves[2]?.totalX).toBeCloseTo(50, 5);
   });
 
-  it('supports sticky-rail axis lock with optional breakout and RTL/vertical-rl logical deltas', () => {
+  it('supports sticky-rail axis lock with optional breakout and RTL logical deltas', () => {
     const moves: PanPayload[] = [];
     const session = new GestureSession({
-      metrics: { writingMode: 'horizontal-tb', direction: 'rtl' },
+      metrics: { direction: 'rtl' },
       gestures: pan({
         axis: 'lock',
         slopPx: 10,

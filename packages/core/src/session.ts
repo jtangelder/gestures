@@ -29,7 +29,6 @@ import {
   type IndirectPinchFrame,
   type IndirectScrollFrame,
   type InputFrame,
-  type LogicalDeltas,
   type Recognizer,
   type RecognizerContext,
   type RecognizerId,
@@ -38,9 +37,7 @@ import {
   type SurfaceId,
   type SurfaceMetrics,
   type SurfacePolicyRequirements,
-  type TextDirection,
   type TimerId,
-  type WritingMode,
 } from './types.js';
 
 export type GestureSnapshot =
@@ -75,7 +72,6 @@ export interface GestureSessionOptions {
   readonly metrics?: Partial<SurfaceMetrics>;
   readonly invokeHandlers?: boolean;
   readonly deferChange?: ChangeDeferrer;
-  readonly projectLogical?: (dx: number, dy: number, writingMode: WritingMode, direction: TextDirection) => LogicalDeltas;
   readonly onEmit?: (snapshot: GestureSnapshot) => void;
   readonly onYieldBoundary?: (
     unconsumedDx: number,
@@ -90,7 +86,6 @@ export interface GestureSessionOptions {
 export interface GestureSessionUpdateOptions {
   readonly gestures?: GestureNode | readonly GestureNode[];
   readonly deferChange?: ChangeDeferrer | undefined;
-  readonly projectLogical?: GestureSessionOptions['projectLogical'] | undefined;
   readonly onEmit?: ((snapshot: GestureSnapshot) => void) | undefined;
   readonly onYieldBoundary?: GestureSessionOptions['onYieldBoundary'] | undefined;
   readonly onRequestCapture?: ((epoch: ContactEpoch) => void) | undefined;
@@ -99,7 +94,6 @@ export interface GestureSessionUpdateOptions {
 
 interface SessionCallbacks {
   deferChange?: ChangeDeferrer | undefined;
-  projectLogical?: GestureSessionOptions['projectLogical'] | undefined;
   onEmit?: GestureSessionOptions['onEmit'] | undefined;
   onYieldBoundary?: GestureSessionOptions['onYieldBoundary'] | undefined;
   onRequestCapture?: GestureSessionOptions['onRequestCapture'] | undefined;
@@ -110,7 +104,6 @@ type CallbackKey = keyof SessionCallbacks;
 
 const CALLBACK_KEYS: readonly CallbackKey[] = [
   'deferChange',
-  'projectLogical',
   'onEmit',
   'onYieldBoundary',
   'onRequestCapture',
@@ -190,7 +183,6 @@ export class GestureSession {
       visualScale: 1,
       safeInsets: { top: 0, right: 0, bottom: 0, left: 0 },
       reducedMotion: false,
-      writingMode: 'horizontal-tb',
       direction: 'ltr',
       ...options.metrics,
     };
@@ -217,23 +209,10 @@ export class GestureSession {
   updateMetrics(patch: Partial<SurfaceMetrics>): void {
     if (this.#isStopped()) return;
     const generation = this.#generation;
-    const prevWritingMode = this.#metrics.writingMode;
     this.#metrics = { ...this.#metrics, ...patch };
-    let notified = false;
     for (const leaf of this.#leaves) {
       if (this.#isStopped() || this.#generation !== generation) return;
-      if (leaf.onMetricsChange) {
-        leaf.onMetricsChange(this.#metrics);
-        notified = true;
-      }
-    }
-    if (
-      notified &&
-      !this.#isStopped() &&
-      this.#generation === generation &&
-      this.#metrics.writingMode !== prevWritingMode
-    ) {
-      this.#syncPolicy(true);
+      leaf.onMetricsChange?.(this.#metrics);
     }
   }
 
@@ -675,13 +654,7 @@ export class GestureSession {
           (this.#pendingCaptures[slot] ??= []).push(epoch);
         }
       },
-      projectLogical: (dx, dy) =>
-        (this.#callbacks.projectLogical ?? projectLogicalAxes)(
-          dx,
-          dy,
-          this.#metrics.writingMode,
-          this.#metrics.direction,
-        ),
+      projectLogical: (dx, dy) => projectLogicalAxes(dx, dy, this.#metrics.direction),
       emit: (payload, isTrusted = true) => {
         if (
           boundRecognizer &&

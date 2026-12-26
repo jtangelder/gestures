@@ -4,7 +4,6 @@ import {
   asRecognizerId,
   mergePolicies,
   type TextDirection,
-  type WritingMode,
 } from '../src/index.js';
 import { createRuntimeClock } from '../src/clock.js';
 import { projectLogicalAxes } from '../src/geometry.js';
@@ -61,30 +60,19 @@ describe('Branded helpers & mergePolicies', () => {
   });
 });
 
-describe('projectLogicalAxes across all 10 direction x writing-mode combinations', () => {
-  const cases: ReadonlyArray<
-    readonly [WritingMode, TextDirection, number, number, number, number]
-  > = [
-    ['horizontal-tb', 'ltr', 10, 20, 10, 20],
-    ['horizontal-tb', 'rtl', 10, 20, -10, 20],
-    ['vertical-rl', 'ltr', 10, 20, 20, -10],
-    ['vertical-rl', 'rtl', 10, 20, -20, -10],
-    ['vertical-lr', 'ltr', 10, 20, 20, 10], // Traditional Mongolian: block flows L->R
-    ['vertical-lr', 'rtl', 10, 20, -20, 10],
-    ['sideways-rl', 'ltr', 10, 20, 20, -10],
-    ['sideways-rl', 'rtl', 10, 20, -20, -10],
-    ['sideways-lr', 'ltr', 10, 20, -20, 10], // bottom-to-top inline
-    ['sideways-lr', 'rtl', 10, 20, 20, 10],
+describe('projectLogicalAxes for horizontal LTR and RTL', () => {
+  const cases: ReadonlyArray<readonly [TextDirection, number, number, number, number]> = [
+    ['ltr', 10, 20, 10, 20],
+    ['rtl', 10, 20, -10, 20],
   ];
 
-  for (const [wm, dir, dx, dy, expInline, expBlock] of cases) {
-    it(`projects ${wm} (${dir}) with inverse contentAdvance deltas`, () => {
-      const out = projectLogicalAxes(dx, dy, wm, dir);
+  for (const [dir, dx, dy, expInline, expBlock] of cases) {
+    it(`projects ${dir} with inverse contentAdvance deltas`, () => {
+      const out = projectLogicalAxes(dx, dy, dir);
       expect(out.inlineHandle).toBe(expInline);
       expect(out.blockHandle).toBe(expBlock);
       expect(out.inlineAdvance).toBe(-expInline);
       expect(out.blockAdvance).toBe(-expBlock);
-      expect(out.writingMode).toBe(wm);
       expect(out.direction).toBe(dir);
     });
   }

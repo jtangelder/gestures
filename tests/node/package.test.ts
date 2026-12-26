@@ -526,7 +526,7 @@ export function wireConsumer(el: HTMLElement): () => void {
   const velocity = new VelocityEngine();
   const sph = tiltToSpherical(15, -10);
   void sphericalToTilt(sph.altitudeAngle, sph.azimuthAngle);
-  void projectLogicalAxes(10, 5, 'vertical-rl', 'ltr');
+  void projectLogicalAxes(10, 5, 'ltr');
   const ac = new AbortController();
   const projector = contentRectProjector(el);
   void elementProjector(el);
@@ -678,7 +678,7 @@ export function runPure(): number {
   void normalizeStylusContact(createDirectContact({ x: pt.x, y: pt.y, timeStamp: 16 }));
   void new MultiTouchGeometry();
   void new VelocityEngine();
-  void projectLogicalAxes(pt.x, pt.y, 'horizontal-tb', 'ltr');
+  void projectLogicalAxes(pt.x, pt.y, 'ltr');
   const frames = parseTrace(serializeTrace([]));
   replayTrace(frames, s, clock, { flushMs: 20 });
   void analyzeAnomalies(parseDomTrace('').entries);

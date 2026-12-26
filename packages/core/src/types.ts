@@ -24,13 +24,6 @@ export const MOD_CTRL = 2;
 export const MOD_ALT = 4;
 export const MOD_META = 8;
 
-export type WritingMode =
-  | 'horizontal-tb'
-  | 'vertical-rl'
-  | 'vertical-lr'
-  | 'sideways-rl'
-  | 'sideways-lr';
-
 export type TextDirection = 'ltr' | 'rtl';
 
 export interface LogicalDeltas {
@@ -38,7 +31,6 @@ export interface LogicalDeltas {
   readonly blockHandle: number;
   readonly inlineAdvance: number;
   readonly blockAdvance: number;
-  readonly writingMode: WritingMode;
   readonly direction: TextDirection;
 }
 
@@ -59,7 +51,6 @@ export interface SurfaceMetrics {
   readonly visualScale: number;
   readonly safeInsets: SafeInsets;
   readonly reducedMotion: boolean;
-  readonly writingMode: WritingMode;
   readonly direction: TextDirection;
 }
 
@@ -352,7 +343,7 @@ export interface Recognizer<TPayload = unknown> {
    * required structural fields (such as `edge` or `classify`) if omitted by direct callers.
    */
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
-  /** Optional hook invoked when surface metrics initialize or change (e.g. writingMode updates before first touch). */
+  /** Optional hook invoked when surface metrics initialize or change (e.g. reducedMotion updates before first touch). */
   onMetricsChange?(metrics: SurfaceMetrics): void;
   onCancel(reason: CancelReason, ctx: RecognizerContext): void;
   reset(): void;

@@ -8,7 +8,6 @@ import {
   sequence,
   simultaneous,
   type IndirectScrollFrame,
-  type SurfacePolicyRequirements,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -269,7 +268,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     // 1. edge() rejects out-of-bounds cross-axis Y=-500 and latches resolvedEdge across mid-drag direction flip
     const edgeOut: EdgePayload[] = [];
     const sEdge = new GestureSession({
-      metrics: { width: 300, height: 300, direction: 'ltr', writingMode: 'horizontal-tb' },
+      metrics: { width: 300, height: 300, direction: 'ltr' },
       gestures: edge({ edge: 'inline-start', edgeWidthPx: 30, slopPx: 4, onChange: (p) => edgeOut.push(p) }),
     });
     sEdge.dispatch(df('down', 0, [pt(10, -500, 0, 1)]));
@@ -461,7 +460,6 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
         visualScale: 1,
         safeInsets: { top: 0, right: 0, bottom: 0, left: 0 },
         reducedMotion: false,
-        writingMode: 'horizontal-tb' as const,
         direction: 'ltr' as const,
       },
       scheduleTimer: () => 1 as never,
@@ -473,7 +471,6 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
         blockHandle: dy,
         inlineAdvance: dx,
         blockAdvance: dy,
-        writingMode: 'horizontal-tb' as const,
         direction: 'ltr' as const,
       }),
       emit: () => {},
@@ -483,25 +480,6 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     expect(h2.onFrame(df('move', 10, [c1m]), stubCtx).state).toBe('possible');
     expect(sw2.onFrame(df('down', 0, [c1]), stubCtx).state).toBe('possible');
     expect(sw2.onFrame(df('move', 10, [c1m]), stubCtx).state).toBe('possible');
-  });
-
-  it('logical edge recognizer computes initial and updated touch-action policy from session writingMode before first touch', () => {
-    const policyUpdates: SurfacePolicyRequirements[] = [];
-    const session = new GestureSession({
-      metrics: { width: 300, height: 300, writingMode: 'vertical-rl' },
-      gestures: edge({ edge: 'inline-start' }),
-      onPolicyChange: (p) => policyUpdates.push(p),
-    });
-    // In vertical-rl, inline-start is the TOP edge -> must claimPanY, not claimPanX, before any touch arrives
-    expect(session.policy.claimPanY).toBe(true);
-    expect(session.policy.claimPanX).toBeFalsy();
-
-    // Switching writingMode via updateMetrics must immediately re-sync policy
-    session.updateMetrics({ writingMode: 'horizontal-tb' });
-    expect(session.policy.claimPanX).toBe(true);
-    expect(session.policy.claimPanY).toBeFalsy();
-    expect(policyUpdates.at(-1)?.claimPanX).toBe(true);
-    session.dispose();
   });
 
   describe('pan, tap, and hold edge cases', () => {

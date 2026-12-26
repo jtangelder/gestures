@@ -89,15 +89,15 @@ describe('Edge-swipe safe-area, logical writing-mode, and RTL physical-axis quir
     sessionOptOut.dispose();
   });
 
-  it('resolves logical edge sides against RTL direction and vertical-rl writing-mode and updates surface policy axes', () => {
+  it('resolves logical edge sides against RTL direction and updates surface policy axes', () => {
     const clock = createManualClock();
 
-    // 1. RTL horizontal-tb: inline-start resolves to physical right, inline-end to physical left
+    // RTL horizontal: inline-start resolves to physical right, inline-end to physical left
     const rtlStartEvents: EdgePayload[] = [];
     const rtlEndEvents: EdgePayload[] = [];
     const rtlSession = new GestureSession({
       clock,
-      metrics: { width: 400, height: 800, direction: 'rtl', writingMode: 'horizontal-tb' },
+      metrics: { width: 400, height: 800, direction: 'rtl' },
       gestures: [
         edge({ edge: 'inline-start', edgeWidthPx: 24, onStart: (e) => rtlStartEvents.push(e) }),
         edge({ edge: 'inline-end', edgeWidthPx: 24, onStart: (e) => rtlEndEvents.push(e) }),
@@ -120,52 +120,11 @@ describe('Edge-swipe safe-area, logical writing-mode, and RTL physical-axis quir
     expect(rtlEndEvents[0]?.resolvedEdge).toBe('left');
     rtlSession.dispose();
 
-    // 2. vertical-rl: inline-start resolves to physical top, block-start to right, block-end to left
-    const inlineStartRec = edge({ edge: 'inline-start', edgeWidthPx: 24, onStart: (e) => vInlineStarts.push(e) });
-    const blockStartRec = edge({ edge: 'block-start', edgeWidthPx: 24, onStart: (e) => vBlockStarts.push(e) });
-    const blockEndRec = edge({ edge: 'block-end', edgeWidthPx: 24, onStart: (e) => vBlockEnds.push(e) });
-    const vInlineStarts: EdgePayload[] = [];
-    const vBlockStarts: EdgePayload[] = [];
-    const vBlockEnds: EdgePayload[] = [];
-
-    // Before vertical-rl metrics arrive, inline-start claims pan-x
-    expect(inlineStartRec.policy.claimPanX).toBe(true);
-    expect(inlineStartRec.policy.claimPanY).toBe(false);
-
-    const verticalSession = new GestureSession({
-      clock,
-      metrics: { width: 400, height: 800, direction: 'ltr', writingMode: 'vertical-rl' },
-      gestures: [inlineStartRec, blockStartRec, blockEndRec],
-    });
-
-    // After switching to vertical-rl, inline-start claims pan-y and resolves to physical top
-    verticalSession.dispatch(directFrame('down', 100, touch(3, 200, 10)));
-    verticalSession.dispatch(directFrame('move', 116, touch(3, 200, 90)));
-    verticalSession.dispatch(directFrame('up', 132, touch(3, 200, 90)));
-    expect(vInlineStarts).toHaveLength(1);
-    expect(vInlineStarts[0]?.resolvedEdge).toBe('top');
-    expect(inlineStartRec.policy.claimPanX).toBe(false);
-    expect(inlineStartRec.policy.claimPanY).toBe(true);
-
-    // block-start in vertical-rl is physical right
-    verticalSession.dispatch(directFrame('down', 150, touch(4, 390, 200)));
-    verticalSession.dispatch(directFrame('move', 166, touch(4, 310, 200)));
-    verticalSession.dispatch(directFrame('up', 182, touch(4, 310, 200)));
-    expect(vBlockStarts).toHaveLength(1);
-    expect(vBlockStarts[0]?.resolvedEdge).toBe('right');
-
-    // block-end in vertical-rl is physical left
-    verticalSession.dispatch(directFrame('down', 200, touch(5, 10, 200)));
-    verticalSession.dispatch(directFrame('move', 216, touch(5, 90, 200)));
-    verticalSession.dispatch(directFrame('up', 232, touch(5, 90, 200)));
-    expect(vBlockEnds).toHaveLength(1);
-    expect(vBlockEnds[0]?.resolvedEdge).toBe('left');
-
     // Semantic keyboard nudge inward also emits progress on logical edges
     const semanticChanges: EdgePayload[] = [];
     const semSession = new GestureSession({
       clock,
-      metrics: { width: 400, height: 800, direction: 'rtl', writingMode: 'horizontal-tb' },
+      metrics: { width: 400, height: 800, direction: 'rtl' },
       gestures: edge({ edge: 'inline-start', onChange: (e) => semanticChanges.push(e) }),
     });
     semSession.dispatch({
@@ -180,7 +139,6 @@ describe('Edge-swipe safe-area, logical writing-mode, and RTL physical-axis quir
     expect(semanticChanges[0]?.resolvedEdge).toBe('right');
     expect(semanticChanges[0]?.progress).toBeCloseTo(0.25, 3);
 
-    verticalSession.dispose();
     semSession.dispose();
   });
 
@@ -191,7 +149,7 @@ describe('Edge-swipe safe-area, logical writing-mode, and RTL physical-axis quir
 
     const logicalSession = new GestureSession({
       clock,
-      metrics: { width: 400, height: 200, direction: 'rtl', writingMode: 'horizontal-tb' },
+      metrics: { width: 400, height: 200, direction: 'rtl' },
       gestures: pan({
         axis: 'x',
         onChange: (e) => logicalEvents.push(e),
@@ -200,7 +158,7 @@ describe('Edge-swipe safe-area, logical writing-mode, and RTL physical-axis quir
 
     const physicalSession = new GestureSession({
       clock,
-      metrics: { width: 400, height: 200, direction: 'rtl', writingMode: 'horizontal-tb' },
+      metrics: { width: 400, height: 200, direction: 'rtl' },
       gestures: pan({
         axis: 'x',
         physical: true,

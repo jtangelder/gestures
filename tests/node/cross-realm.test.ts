@@ -259,7 +259,6 @@ function createVmDomRealm(name: string): MockRealm {
           };
           this.getComputedStyle = (el) => ({
             direction: 'ltr',
-            writingMode: 'horizontal-tb',
             touchAction: el.style.touchAction || 'auto',
           });
           this.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });

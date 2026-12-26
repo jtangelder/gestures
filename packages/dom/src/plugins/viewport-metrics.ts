@@ -1,13 +1,8 @@
-import type { TextDirection, WritingMode } from '@gestures/core';
-import { projectLogicalAxes } from '@gestures/core/geometry';
+import type { TextDirection } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { observeDevicePixelRatio } from '../motion.js';
 import { tagPlugin } from '../plugin-util.js';
-import {
-  getElementState,
-  normalizeWritingMode,
-  readTextDirection,
-} from '../sensor-state.js';
+import { getElementState, readTextDirection } from '../sensor-state.js';
 
 interface ResizeHub {
   readonly ro: ResizeObserver;
@@ -197,11 +192,10 @@ export function viewportMetricsPlugin(): AttachPlugin {
     const win = doc.defaultView;
     const elState = getElementState(ctx.target);
 
-    const readTypography = (): readonly [WritingMode, TextDirection] => {
+    const readDirection = (): TextDirection => {
       const cs = win && typeof win.getComputedStyle === 'function' ? win.getComputedStyle(ctx.target) : null;
-      return [normalizeWritingMode(cs?.writingMode), readTextDirection(ctx.target, cs)];
+      return readTextDirection(ctx.target, cs);
     };
-    let [writingMode, direction] = readTypography();
 
     const usesViewportCoords = () => !elState.projector || elState.projector.id === 'viewport';
     const syncBoundsOrigin = () => {
@@ -219,9 +213,8 @@ export function viewportMetricsPlugin(): AttachPlugin {
       }
     };
 
-    const refreshTypographyMetrics = () => {
-      [writingMode, direction] = readTypography();
-      ctx.session.updateMetrics({ writingMode, direction });
+    const refreshDirectionMetric = () => {
+      ctx.session.updateMetrics({ direction: readDirection() });
     };
 
     const initRect = typeof ctx.target.getBoundingClientRect === 'function' ? ctx.target.getBoundingClientRect() : null;
@@ -233,11 +226,8 @@ export function viewportMetricsPlugin(): AttachPlugin {
       originX: usesViewportCoords() ? (initRect?.left ?? 0) : 0,
       originY: usesViewportCoords() ? (initRect?.top ?? 0) : 0,
       visualScale: win?.visualViewport?.scale ?? 1,
-      writingMode,
-      direction,
+      direction: readDirection(),
     });
-    // Upgrade GestureSession from horizontal LTR/RTL default to full 10-combo CSS writing-mode projection
-    ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
 
     // Defer projector invalidation & sync while a gesture or pointer contact is active; scroll ticks only mark dirty (zero layout reads)
     let pendingSync = false;
@@ -263,7 +253,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
       pendingTypography = false;
       elState.projector?.invalidate();
       elState.projector?.sync?.();
-      if (refreshTypo) refreshTypographyMetrics();
+      if (refreshTypo) refreshDirectionMetric();
       syncBoundsOrigin();
     };
     const syncWhenIdle = (skipTypography = false) => {
@@ -315,12 +305,9 @@ export function viewportMetricsPlugin(): AttachPlugin {
         const border = Array.isArray(rawBorder) ? rawBorder[0] : rawBorder;
         const rect = entry.contentRect;
         const refreshed = !isStrokeBusy();
-        if (refreshed) refreshTypographyMetrics();
-        // Per CSS Box Sizing / ResizeObserver L1, `inlineSize` is physical HEIGHT and `blockSize` is physical WIDTH
-        // in vertical/sideways writing modes (`vertical-rl`, `vertical-lr`, `sideways-rl`, `sideways-lr`).
-        const isVertical = writingMode !== 'horizontal-tb';
-        const width = border ? (isVertical ? border.blockSize : border.inlineSize) : rect?.width;
-        const height = border ? (isVertical ? border.inlineSize : border.blockSize) : rect?.height;
+        if (refreshed) refreshDirectionMetric();
+        const width = border ? border.inlineSize : rect?.width;
+        const height = border ? border.blockSize : rect?.height;
         if (height !== undefined && height > 0) elState.cachedPageHeight = height;
         if (width !== undefined && height !== undefined) ctx.session.updateMetrics({ width, height });
         syncWhenIdle(refreshed);

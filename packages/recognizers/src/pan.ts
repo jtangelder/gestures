@@ -230,7 +230,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     if (p.modality === 'direct' && ((lockedAxis === 'x' && vx * lastDirX < 0) || (lockedAxis === 'y' && vy * lastDirY < 0))) {
       vx = vy = 0;
     }
-    const { writingMode, direction, reducedMotion } = p.ctx.metrics;
+    const { direction, reducedMotion } = p.ctx.metrics;
     return {
       state: p.state,
       payload: {
@@ -245,7 +245,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
         speed: Math.hypot(vx, vy),
         lockedAxis,
         logical: physical
-          ? { inlineHandle: p.deltaX, blockHandle: p.deltaY, inlineAdvance: -p.deltaX, blockAdvance: -p.deltaY, writingMode, direction }
+          ? { inlineHandle: p.deltaX, blockHandle: p.deltaY, inlineAdvance: -p.deltaX, blockAdvance: -p.deltaY, direction }
           : p.ctx.projectLogical(p.deltaX, p.deltaY),
         physical,
         reducedMotion,

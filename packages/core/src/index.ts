@@ -49,7 +49,6 @@ export {
   type TimerId,
   type VelocityEstimate,
   type VelocityStrategy,
-  type WritingMode,
 } from './types.js';
 
 export type { ClockScheduler } from './clock.js';

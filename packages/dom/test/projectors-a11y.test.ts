@@ -119,7 +119,7 @@ describe('Projectors', () => {
     expect(elProj.projectPoint(100, 50)).toEqual({ x: 90, y: 30 });
 
     // RTL logical projection maps positive physical X to negative inlineHandle
-    expect(projectLogicalAxes(10, 5, 'horizontal-tb', 'rtl').inlineHandle).toBe(-10);
+    expect(projectLogicalAxes(10, 5, 'rtl').inlineHandle).toBe(-10);
 
     el.remove();
   });

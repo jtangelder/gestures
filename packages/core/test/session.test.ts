@@ -447,7 +447,7 @@ describe('Algebra & GestureSession', () => {
     expect(bFired).toBe(true);
   });
 
-  it('propagates isTrusted=false through timers & cancels, handles semantic cancel, and supports vertical-rl default projectLogical', () => {
+  it('propagates isTrusted=false through timers & cancels, handles semantic cancel, and supports rtl default projectLogical', () => {
     const clock = createManualClock(0);
     const events: Array<{ state: string; isTrusted: boolean; timeStamp: number }> = [];
     let logicalOut: unknown;
@@ -464,7 +464,7 @@ describe('Algebra & GestureSession', () => {
     });
     const s = new GestureSession({
       clock,
-      metrics: { writingMode: 'vertical-rl', direction: 'ltr' },
+      metrics: { direction: 'rtl' },
       gestures: rec,
       onEmit: (ev) => events.push({ state: ev.state, isTrusted: ev.isTrusted, timeStamp: ev.timeStamp }),
     });
@@ -478,7 +478,7 @@ describe('Algebra & GestureSession', () => {
       changed: [{ ...c, isTrusted: false }],
     };
     s.dispatch(untrustedDown);
-    expect(logicalOut).toMatchObject({ inlineHandle: 20, blockHandle: 10, writingMode: 'vertical-rl', direction: 'ltr' });
+    expect(logicalOut).toMatchObject({ inlineHandle: 10, blockHandle: 20, direction: 'rtl' });
 
     clock.advance(100);
     expect(events[0]).toMatchObject({ state: 'began', isTrusted: false });

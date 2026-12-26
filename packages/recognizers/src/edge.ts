@@ -67,21 +67,13 @@ export interface EdgeOptions {
   readonly onSync?: (payload: EdgePayload, state: GestureEmitState) => void;
 }
 
-/** Resolves logical edge names (`inline-start`, `block-end`, etc.) against writing-mode and direction. */
-function resolvePhysicalEdge(side: EdgeSide, metrics: SurfaceMetrics): PhysicalEdgeSide {
+/** Resolves logical edge names (`inline-start`, `block-end`, etc.) against horizontal LTR/RTL direction. */
+function resolvePhysicalEdge(side: EdgeSide, direction: SurfaceMetrics['direction']): PhysicalEdgeSide {
   if (side === 'left' || side === 'right' || side === 'top' || side === 'bottom') return side;
-  const { writingMode, direction } = metrics;
   const rtl = direction === 'rtl';
-  if (writingMode === 'horizontal-tb') {
-    if (side === 'inline-start') return rtl ? 'right' : 'left';
-    if (side === 'inline-end') return rtl ? 'left' : 'right';
-    return side === 'block-start' ? 'top' : 'bottom';
-  }
-  const inlineTopToBottom = writingMode !== 'sideways-lr';
-  if (side === 'inline-start') return (inlineTopToBottom ? !rtl : rtl) ? 'top' : 'bottom';
-  if (side === 'inline-end') return (inlineTopToBottom ? !rtl : rtl) ? 'bottom' : 'top';
-  const blockRightToLeft = writingMode.endsWith('rl');
-  return side === 'block-start' ? (blockRightToLeft ? 'right' : 'left') : blockRightToLeft ? 'left' : 'right';
+  if (side === 'inline-start') return rtl ? 'right' : 'left';
+  if (side === 'inline-end') return rtl ? 'left' : 'right';
+  return side === 'block-start' ? 'top' : 'bottom';
 }
 
 /** Safe-area-aware edge-swipe recognizer supporting physical and logical edges. */
@@ -117,7 +109,6 @@ export function edge(
   let streamTrusted = true;
   let activePhys: PhysicalEdgeSide | null = null;
   let activeEdge: EdgeSide = cfg.edge;
-  let lastWritingMode: string = 'horizontal-tb';
 
   const reset = () => {
     phase = 'idle';
@@ -243,7 +234,7 @@ export function edge(
     }
     if (frame.active.length !== 1 || phase === 'active') return cancelOrFail();
     const pt = frame.active[0];
-    const downPhys = resolvePhysicalEdge(cfg.edge, ctx.metrics);
+    const downPhys = resolvePhysicalEdge(cfg.edge, ctx.metrics.direction);
     if (!pt || !inZone(pt.x, pt.y, downPhys, ctx)) {
       reset();
       return { state: 'failed' };
@@ -337,13 +328,8 @@ export function edge(
     kind: 'edge',
     get policy(): SurfacePolicyRequirements {
       const s = cfg.edge;
-      const isVerticalMode = lastWritingMode !== 'horizontal-tb';
-      const isLogicalInline = s === 'inline-start' || s === 'inline-end';
-      const isLogicalBlock = s === 'block-start' || s === 'block-end';
-      const horiz =
-        s === 'left' || s === 'right' || (isLogicalInline && !isVerticalMode) || (isLogicalBlock && isVerticalMode);
-      const vert =
-        s === 'top' || s === 'bottom' || (isLogicalBlock && !isVerticalMode) || (isLogicalInline && isVerticalMode);
+      const horiz = s === 'left' || s === 'right' || s === 'inline-start' || s === 'inline-end';
+      const vert = s === 'top' || s === 'bottom' || s === 'block-start' || s === 'block-end';
       return {
         claimPanX: horiz,
         claimPanY: vert,
@@ -365,17 +351,8 @@ export function edge(
       if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = createVelocityEngine(nextCfg.velocityStrategy);
       cfg = nextCfg;
     },
-    onMetricsChange(metrics: SurfaceMetrics) {
-      lastWritingMode = metrics.writingMode;
-    },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<EdgePayload> {
-      if (ctx.metrics.writingMode !== lastWritingMode) {
-        lastWritingMode = ctx.metrics.writingMode;
-        if (cfg.edge === 'inline-start' || cfg.edge === 'inline-end' || cfg.edge === 'block-start' || cfg.edge === 'block-end') {
-          ctx.syncPolicy?.();
-        }
-      }
-      const phys = activePhys ?? resolvePhysicalEdge(cfg.edge, ctx.metrics);
+      const phys = activePhys ?? resolvePhysicalEdge(cfg.edge, ctx.metrics.direction);
 
       if (frame.kind === 'semantic') return onSemanticEdge(frame, ctx, phys);
       if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();

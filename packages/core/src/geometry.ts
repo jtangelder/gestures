@@ -1,5 +1,5 @@
-import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode } from './types.js';
-export type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection, WritingMode };
+import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection } from './types.js';
+export type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection };
 
 const CROSS_EPS = 1e-6;
 const ANGLE_EPS = 1e-6;
@@ -8,22 +8,18 @@ export type ContactPosition = Pick<DirectContact, 'epoch' | 'x' | 'y'>;
 
 const byEpoch = (a: ContactPosition, b: ContactPosition) => (a.epoch as number) - (b.epoch as number);
 
-/** Projects physical CSS-px deltas into all 10 CSS direction x writing-mode logical axes. */
+/** Projects physical CSS-px deltas into logical LTR/RTL axes. */
 export function projectLogicalAxes(
   dx: number,
   dy: number,
-  writingMode: WritingMode,
-  direction: TextDirection,
+  direction: TextDirection = 'ltr',
 ): LogicalDeltas {
-  const v = writingMode[0] !== 'h';
-  const inlineHandle = (v ? (writingMode === 'sideways-lr' ? -dy : dy) : dx) * (direction === 'rtl' ? -1 : 1);
-  const blockHandle = v ? (writingMode.endsWith('rl') ? -dx : dx) : dy;
+  const inlineHandle = direction === 'rtl' ? -dx : dx;
   return {
     inlineHandle,
-    blockHandle,
+    blockHandle: dy,
     inlineAdvance: -inlineHandle,
-    blockAdvance: -blockHandle,
-    writingMode,
+    blockAdvance: -dy,
     direction,
   };
 }

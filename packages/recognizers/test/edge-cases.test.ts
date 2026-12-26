@@ -438,12 +438,12 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     // Direct unit check on idle up frame returning 'idle' (not 'possible')
     const dummyCtx = {
       surfaceId: 's' as never,
-      metrics: { width: 300, height: 300, dpr: 1, visualScale: 1, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const, reducedMotion: false, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 } },
+      metrics: { width: 300, height: 300, dpr: 1, visualScale: 1, direction: 'ltr' as const, reducedMotion: false, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 } },
       scheduleTimer: () => 0 as never,
       cancelTimer: () => {},
       yieldBoundary: () => false,
       requestCapture: () => {},
-      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: -dx, blockAdvance: -dy, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const }),
+      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: -dx, blockAdvance: -dy, direction: 'ltr' as const }),
       emit: () => {},
     };
     const up3to2 = df('up', 10, [c(0, 0, 10, 1), c(50, 0, 10, 2)], [c(100, 0, 10, 3)]);
@@ -795,12 +795,12 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     const guarded = withPalmGuard(custom);
     const stubWheelCtx = {
       surfaceId: 1 as never,
-      metrics: { width: 320, height: 240, visualScale: 1, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const },
+      metrics: { width: 320, height: 240, visualScale: 1, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, direction: 'ltr' as const },
       scheduleTimer: () => 1 as never,
       cancelTimer: () => {},
       yieldBoundary: () => false,
       requestCapture: () => {},
-      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: dx, blockAdvance: dy, writingMode: 'horizontal-tb' as const, direction: 'ltr' as const }),
+      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: dx, blockAdvance: dy, direction: 'ltr' as const }),
       emit: () => {},
       syncPolicy: () => {},
     };

@@ -60,7 +60,7 @@ import { dismissKeyboardWithoutJump, focusInputSynchronously, isPointInOrNearAct
 import { applySurfacePolicy } from '../src/policy.js';
 import { planarHomographyProjector } from '../src/projectors.js';
 import { getCaretPoint, isPointDirectlyOnTextGlyph } from '../src/selection.js';
-import { getElementState, normalizeWritingMode } from '../src/sensor-state.js';
+import { getElementState } from '../src/sensor-state.js';
 import { createViewportKeyboardStabilizer } from '../src/viewport-stabilizer.js';
 import { makePointer, pe, touchPe } from './dom-test-helpers.js';
 
@@ -501,11 +501,10 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       disconnect() {}
     }
     Object.defineProperty(window, 'ResizeObserver', { value: MockRO, configurable: true });
-    const vertEl = document.createElement('div');
-    vertEl.style.writingMode = 'vertical-rl';
-    document.body.appendChild(vertEl);
+    const boxEl = document.createElement('div');
+    document.body.appendChild(boxEl);
 
-    const vHandle = attach(vertEl, {
+    const vHandle = attach(boxEl, {
       sensors: [pointerSensor()],
       plugins: [viewportMetricsPlugin()],
       gestures: pan(),
@@ -516,18 +515,18 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     triggerRo(
       [
         {
-          target: vertEl,
+          target: boxEl,
           borderBoxSize: [{ inlineSize: 500, blockSize: 120 }],
           contentBoxSize: [{ inlineSize: 500, blockSize: 120 }],
           devicePixelContentBoxSize: [],
-          contentRect: { width: 120, height: 500, x: 0, y: 0, top: 0, left: 0, right: 120, bottom: 500, toJSON: () => ({}) },
+          contentRect: { width: 500, height: 120, x: 0, y: 0, top: 0, left: 0, right: 500, bottom: 120, toJSON: () => ({}) },
         },
       ],
       new MockRO(() => {}) as unknown as ResizeObserver,
     );
-    expect(metricsSpy).toHaveBeenCalledWith({ width: 120, height: 500 });
+    expect(metricsSpy).toHaveBeenCalledWith({ width: 500, height: 120 });
     vHandle.dispose();
-    vertEl.remove();
+    boxEl.remove();
     Object.defineProperty(window, 'ResizeObserver', { value: origRO, configurable: true });
 
     // 3. Dynamic post-mount touch-action mutation on WebKit schedules a coalesced rAF flush
@@ -1172,7 +1171,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     nonEdit.remove();
   });
 
-  it('standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin, coordinatorPlugin uses leaveEpoch, and normalizeWritingMode normalizes legacy SVG modes', async () => {
+  it('standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin and coordinatorPlugin uses leaveEpoch', async () => {
     const parent = document.createElement('div');
     const child = document.createElement('div');
     parent.appendChild(child);
@@ -1203,14 +1202,9 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 10, buttons: 0, timeStamp: 42 }));
     expect(coord.activeEpochCount).toBe(0);
 
-    // Legacy SVG writing-mode normalization
-    expect(normalizeWritingMode('tb-rl')).toBe('vertical-rl');
-
-    // standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin so writing-mode: tb-rl
-    // resolves inline-start edge to the vertical axis (claimPanY -> touch-action: pan-x) on mount
+    // standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin so inline-start claims pan-x
     const { edge } = await import('@gestures/recognizers');
     const host = document.createElement('div');
-    host.style.writingMode = 'tb-rl';
     document.body.appendChild(host);
     const hStd = attach(host, {
       sensors: [pointerSensor()],
@@ -1218,8 +1212,8 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       projector: planarHomographyProjector(host),
       gestures: edge({ edge: 'inline-start' }),
     });
-    expect(hStd.session.policy.claimPanY).toBe(true);
-    expect(hStd.session.policy.claimPanX).toBeFalsy();
+    expect(hStd.session.policy.claimPanX).toBe(true);
+    expect(hStd.session.policy.claimPanY).toBeFalsy();
 
     hStd.dispose();
     hParent.dispose();
