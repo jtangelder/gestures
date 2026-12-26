@@ -22,7 +22,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
 
   const wrap = el('div', { className: 'video-wrap', id: 'video-wrap' });
-  const screen = el('div', { className: 'video-screen', id: 'video-screen', tabindex: 0, 'aria-label': 'Video player' }, '00:00 / 02:00');
+  const screen = el('div', { className: 'video-screen', id: 'video-screen', role: 'region', tabindex: 0, 'aria-label': 'Video player' }, '00:00 / 02:00');
   const bar = el('div', { className: 'timeline-bar', id: 'timeline-bar' });
   const track = el('div', {
     className: 'timeline-track',

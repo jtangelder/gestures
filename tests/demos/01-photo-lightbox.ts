@@ -29,7 +29,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let chromeVisible = true;
   let dismissed = false;
 
-  const viewport = el('div', { className: 'lightbox-viewport', id: 'lightbox-viewport', tabindex: 0, 'aria-label': 'Photo viewer', 'data-chrome': 'true' });
+  const viewport = el('div', { className: 'lightbox-viewport', id: 'lightbox-viewport', role: 'region', tabindex: 0, 'aria-label': 'Photo viewer', 'data-chrome': 'true' });
   const photo = el('div', { className: 'lightbox-photo', id: 'lightbox-photo' }, PHOTOS[0]?.title ?? '');
   const caption = el('div', { className: 'lightbox-chrome', id: 'lightbox-chrome' });
   viewport.append(photo, caption);

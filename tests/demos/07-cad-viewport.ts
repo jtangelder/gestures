@@ -18,7 +18,7 @@ import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from '
 export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
 
-  const stage = el('div', { className: 'cad-stage', id: 'cad-stage', tabindex: 0, 'aria-label': '3D viewport' });
+  const stage = el('div', { className: 'cad-stage', id: 'cad-stage', role: 'region', tabindex: 0, 'aria-label': '3D viewport' });
   const cube = el('div', { className: 'cad-cube', id: 'cad-cube' }, 'CAD Mesh');
   stage.append(cube);
   root.append(stage);

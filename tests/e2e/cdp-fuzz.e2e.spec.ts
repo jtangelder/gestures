@@ -79,10 +79,10 @@ const HARNESS_STAGE_SCRIPT = `
       violations.push(label + ': expected isTrusted=true');
     }
     checkFinite(label, ev.payload);
-    if (baseKind === 'transform' && (ev.state === 'began' || ev.state === 'changed' || ev.state === 'ended')) {
+    if ((baseKind === 'transform' || baseKind === 'rotate') && (ev.state === 'began' || ev.state === 'changed' || ev.state === 'ended')) {
       const deg = Number(p.rotationDeg);
       const rad = Number(p.rotationRad);
-      if (!Number.isFinite(deg) || Math.abs(deg - rad * (180 / Math.PI)) > 1e-3) {
+      if (!Number.isFinite(deg) || !(Math.abs(deg - rad * (180 / Math.PI)) <= 1e-3)) {
         violations.push(label + ': rotationDeg mismatch (' + deg + ' vs ' + (rad * 180 / Math.PI) + ')');
       }
     }
@@ -156,31 +156,31 @@ const HARNESS_STAGE_SCRIPT = `
       violations.push(label + ': non-positive scale ' + p.scale);
     }
     if (baseKind === 'pan' || baseKind === 'edge') {
-      if (Math.abs(acc.dx - Number(p.totalX)) > 1e-2 || Math.abs(acc.dy - Number(p.totalY)) > 1e-2) {
+      if (!(Math.abs(acc.dx - Number(p.totalX)) <= 1e-2) || !(Math.abs(acc.dy - Number(p.totalY)) <= 1e-2)) {
         violations.push('delta-continuity (' + label + '): sum(delta)=(' + acc.dx.toFixed(3) + ',' + acc.dy.toFixed(3) + ') != total=(' + p.totalX + ',' + p.totalY + ')');
       }
     } else if (baseKind === 'pinch') {
       const s = Number(p.scale);
-      if (Math.abs(acc.scale - s) > 1e-2 * Math.max(1, s)) {
+      if (!(Math.abs(acc.scale - s) <= 1e-2 * Math.max(1, s))) {
         violations.push('delta-continuity (' + label + '): prod(deltaScale)=' + acc.scale.toFixed(4) + ' != scale=' + s.toFixed(4));
       }
     } else if (baseKind === 'rotate') {
       const r = Number(p.rotationRad);
-      if (Math.abs(acc.rot - r) > 1e-2) {
+      if (!(Math.abs(acc.rot - r) <= 1e-2)) {
         violations.push('delta-continuity (' + label + '): sum(deltaRot)=' + acc.rot.toFixed(4) + ' != rot=' + r.toFixed(4));
       }
     } else if (baseKind === 'quick-scale') {
       const s = Number(p.scale);
-      if (Math.abs(acc.dy - Number(p.totalY)) > 1e-2 || Math.abs(acc.scale - s) > 1e-2 * Math.max(1, s)) {
+      if (!(Math.abs(acc.dy - Number(p.totalY)) <= 1e-2) || !(Math.abs(acc.scale - s) <= 1e-2 * Math.max(1, s))) {
         violations.push('delta-continuity (' + label + '): quick-scale mismatch');
       }
     } else if (baseKind === 'transform') {
       const s = Number(p.scale);
       if (
-        Math.abs(acc.initX + acc.dx - Number(p.x)) > 1e-2 ||
-        Math.abs(acc.initY + acc.dy - Number(p.y)) > 1e-2 ||
-        Math.abs(acc.initScale * acc.scale - s) > 1e-2 * Math.max(1, s) ||
-        Math.abs(acc.initRot + acc.rot - Number(p.rotationRad)) > 1e-2
+        !(Math.abs(acc.initX + acc.dx - Number(p.x)) <= 1e-2) ||
+        !(Math.abs(acc.initY + acc.dy - Number(p.y)) <= 1e-2) ||
+        !(Math.abs(acc.initScale * acc.scale - s) <= 1e-2 * Math.max(1, s)) ||
+        !(Math.abs(acc.initRot + acc.rot - Number(p.rotationRad)) <= 1e-2)
       ) {
         violations.push('delta-continuity (' + label + '): transform delta mismatch');
       }

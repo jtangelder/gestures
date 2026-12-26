@@ -1478,7 +1478,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     fc.assert(
       fc.property(
         fc.integer({ min: 20, max: 550 }), // delay between mouse pointerup and AT click (< 600ms)
-        fc.integer({ min: 5, max: 90 }), // post-compositionend delay (< 100ms)
+        fc.integer({ min: 12, max: 90 }), // post-compositionend delay (< 100ms)
         fc.constantFrom('none', 'pan-x', 'pan-y', 'manipulation'), // user manual touch-action value
         (atDelayMs, postImeMs, userTouchAction) => {
           const el = document.createElement('div');

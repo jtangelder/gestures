@@ -102,7 +102,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     }
 
     const stamp = el('div', { className: 'deck-stamp', 'aria-hidden': 'true' }, 'LIKE');
-    const card = el('div', { className: 'deck-card', id: 'deck-top-card', tabindex: 0, 'aria-label': currentLabel }, stamp, el('strong', {}, currentLabel));
+    const card = el('div', { className: 'deck-card', id: 'deck-top-card', role: 'group', tabindex: 0, 'aria-label': currentLabel }, stamp, el('strong', {}, currentLabel));
     stage.append(card);
     if (hadStageFocus) card.focus();
 

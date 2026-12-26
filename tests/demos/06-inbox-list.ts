@@ -26,7 +26,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   frame.append(spinner, wrap);
   root.append(frame);
 
-  const rowEntries = new Map<number, { readonly handle: GestureHandle; readonly motion: MotionController; readonly setOpen: (open: boolean) => void }>();
+  const rowEntries = new Map<number, { readonly handle: GestureHandle; readonly motion: MotionController; readonly setOpen: (side: 'none' | 'archive' | 'delete') => void }>();
   let openRowIdx: number | null = null;
   let selectMode = false;
   const selected = new Set<number>();
@@ -263,11 +263,15 @@ export function mount(root: HTMLElement): DemoCleanup {
     const archiveBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-archive', id: `row-archive-${i}`, 'aria-label': `Archive ${title}`, tabindex: -1 }, 'Archive');
     const actions = el('div', { className: 'inbox-actions' }, deleteBtn, archiveBtn);
     const row = el('div', { className: 'inbox-row', id: `row-${i}`, role: 'button', 'aria-pressed': 'false', tabindex: 0 }, el('span', {}, title), el('small', {}, time));
-    const setOpen = (open: boolean) => {
-      if (open) rowWrap.dataset['open'] = 'true';
+    const setOpen = (side: 'none' | 'archive' | 'delete') => {
+      if (side !== 'none') rowWrap.dataset['open'] = 'true';
       else delete rowWrap.dataset['open'];
-      deleteBtn.tabIndex = open ? 0 : -1;
-      archiveBtn.tabIndex = open ? 0 : -1;
+      const showArchive = side === 'archive';
+      const showDelete = side === 'delete';
+      archiveBtn.tabIndex = showArchive ? 0 : -1;
+      archiveBtn.style.visibility = showArchive ? 'visible' : 'hidden';
+      deleteBtn.tabIndex = showDelete ? 0 : -1;
+      deleteBtn.style.visibility = showDelete ? 'visible' : 'hidden';
     };
     const setSelected = (isSelected: boolean) => {
       if (isSelected) {
@@ -293,7 +297,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       const nextRow = (rowWrap.nextElementSibling ?? rowWrap.previousElementSibling)?.querySelector<HTMLElement>('.inbox-row') ?? null;
       (action === 'archive' ? archived : deleted).add(i);
       setSelected(false);
-      setOpen(false);
+      setOpen('none');
       if (openRowIdx === i) openRowIdx = null;
       rowWrap.remove();
       rowEntries.delete(i);
@@ -307,41 +311,45 @@ export function mount(root: HTMLElement): DemoCleanup {
     archiveBtn.addEventListener('click', () => removeRow('archive'));
     deleteBtn.addEventListener('click', () => removeRow('delete'));
     const closeRow = () => {
-      setOpen(false);
+      setOpen('none');
       rowMotion.animateTo({ x: 0 });
       if (openRowIdx === i) openRowIdx = null;
       sync();
     };
-    const openAction = (targetBtn: HTMLButtonElement, detentX: number) => {
+    const openAction = (side: 'archive' | 'delete', targetBtn: HTMLButtonElement, detentX: number) => {
       if (openRowIdx !== null && openRowIdx !== i) {
         const prevEntry = rowEntries.get(openRowIdx);
-        prevEntry?.setOpen(false);
+        prevEntry?.setOpen('none');
         prevEntry?.motion.animateTo({ x: 0 });
       }
       openRowIdx = i;
-      setOpen(true);
+      setOpen(side);
       rowMotion.animateTo({ x: detentX });
       targetBtn.focus();
       sync();
     };
-    rowWrap.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && openRowIdx === i) {
-        e.preventDefault();
-        closeRow();
-        row.focus();
-      } else if (e.target === row && e.key === 'ArrowLeft') {
-        e.preventDefault();
-        openAction(archiveBtn, -80);
-      } else if (e.target === row && e.key === 'ArrowRight') {
-        e.preventDefault();
-        openAction(deleteBtn, 80);
-      } else if (e.target === row && (e.key === ' ' || e.key === 'Enter')) {
-        e.preventDefault();
-        selectMode = true;
-        setSelected(!selected.has(i));
-        sync();
-      }
-    });
+    rowWrap.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape' && openRowIdx === i) {
+          e.preventDefault();
+          closeRow();
+          row.focus();
+        } else if (e.target === row && e.key === 'ArrowLeft') {
+          e.preventDefault();
+          openAction('archive', archiveBtn, -80);
+        } else if (e.target === row && e.key === 'ArrowRight') {
+          e.preventDefault();
+          openAction('delete', deleteBtn, 80);
+        } else if (e.target === row && (e.key === ' ' || e.key === 'Enter')) {
+          e.preventDefault();
+          selectMode = true;
+          setSelected(!selected.has(i));
+          sync();
+        }
+      },
+      { capture: true },
+    );
 
     // --- Gestures: row swipe ---
     // Snap detents: -160 full-swipe archive, -80 reveal Archive, 0 closed, +80 reveal Delete, +160 full-swipe delete.
@@ -353,7 +361,9 @@ export function mount(root: HTMLElement): DemoCleanup {
       rubberBand: 45,
       onUpdate: (s) => {
         row.style.transform = `translate3d(${s.x.toFixed(1)}px, 0, 0)`;
-        if (Math.abs(s.x) > 10) setOpen(true);
+        if (Math.abs(s.x) > 10 && (s.phase === 'dragging' || openRowIdx === i)) {
+          setOpen(s.x < 0 ? 'archive' : 'delete');
+        }
       },
       // Commit side effects only once the spring has settled on a detent.
       onSettle: (s) => {
@@ -362,11 +372,11 @@ export function mount(root: HTMLElement): DemoCleanup {
         } else if (s.x >= 150) {
           removeRow('delete');
         } else if (Math.abs(s.x) > 10) {
-          setOpen(true);
+          setOpen(s.x < 0 ? 'archive' : 'delete');
           openRowIdx = i;
           sync();
         } else {
-          setOpen(false);
+          setOpen('none');
           if (openRowIdx === i) {
             openRowIdx = null;
             sync();
@@ -391,7 +401,7 @@ export function mount(root: HTMLElement): DemoCleanup {
             onStart: () => {
               if (openRowIdx !== null && openRowIdx !== i) {
                 const prevEntry = rowEntries.get(openRowIdx);
-                prevEntry?.setOpen(false);
+                prevEntry?.setOpen('none');
                 prevEntry?.motion.animateTo({ x: 0 });
                 openRowIdx = null;
               }

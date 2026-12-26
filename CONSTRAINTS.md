@@ -4,9 +4,9 @@ Last reviewed: 2026-12-25
 
 ## Floor (always enforced)
 
-- No new suppression comments: `@ts-ignore`, `@ts-expect-error` (outside negative type tests), `eslint-disable`, `v8 ignore`
+- No suppression comments: `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck`, `eslint-disable`, `v8`/`c8`/`istanbul ignore`
 - No unimplemented stubs: `throw new Error("Not implemented")`, empty `catch {}` without explicit guard comment
-- No skipped or deleted tests (`.skip`, `.only`, `.todo`, `.fixme`) without an explicit reason in the commit message
+- No skipped or focused tests (`.skip`, `.only`, `.todo`, `.fixme`, `.skipIf`, `.runIf`) or deleted tests without an explicit reason in the commit message
 - Preserve code clarity: never strip inline explanatory comments, inline named constants into magic numbers, or abbreviate descriptive identifiers under the guise of bundle-size optimization (minification strips comments and mangles local identifiers at build time)
 - No secrets in source
 - This file does not get weakened to make a change pass

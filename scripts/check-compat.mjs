@@ -15,16 +15,16 @@ export const COMPAT_BASELINE_TARGETS = ['chrome91', 'firefox90', 'safari15'];
 
 export const FORBIDDEN_RUNTIME_APIS = [
   ['Array/String/TypedArray.prototype.at()', /\.\s*at\s*\(/],
-  ['Object.hasOwn()', /\bObject\.hasOwn\b/],
+  ['Object.hasOwn()', /\bObject\??\.hasOwn\b/],
   ['structuredClone()', /\bstructuredClone\b/],
-  ['AbortSignal.any()/timeout()/throwIfAborted()', /\bAbortSignal\.(?:any|timeout)\b|\.\s*throwIfAborted\s*\(/],
-  ['Array.fromAsync()', /\bArray\.fromAsync\b/],
+  ['AbortSignal.any()/timeout()/throwIfAborted()', /\bAbortSignal\??\.(?:any|timeout)\b|\.\s*throwIfAborted\s*\(/],
+  ['Array.fromAsync()', /\bArray\??\.fromAsync\b/],
   ['Array.prototype.findLast/findLastIndex()', /\.\s*findLast(?:Index)?\s*\(/],
   ['Array.prototype.toSorted/toReversed/toSpliced()/with()', /\.\s*(?:toSorted|toReversed|toSpliced|with)\s*\(/],
   ['String.prototype.isWellFormed()/toWellFormed()', /\.\s*(?:isWellFormed|toWellFormed)\s*\(/],
-  ['Object/Map.groupBy()', /\b(?:Object|Map)\.groupBy\b/],
-  ['Promise.withResolvers()', /\bPromise\.withResolvers\b/],
-  ['URL.parse()/canParse()', /\bURL\.(?:parse|canParse)\b/],
+  ['Object/Map.groupBy()', /\b(?:Object|Map)\??\.groupBy\b/],
+  ['Promise.withResolvers()', /\bPromise\??\.withResolvers\b/],
+  ['URL.parse()/canParse()', /\bURL\??\.(?:parse|canParse)\b/],
   [
     'Set methods (union/intersection/difference/symmetricDifference/isSubsetOf/isSupersetOf/isDisjointFrom)',
     /\.\s*(?:union|intersection|difference|symmetricDifference|isSubsetOf|isSupersetOf|isDisjointFrom)\s*\(/,
