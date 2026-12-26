@@ -72,33 +72,34 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     target.appendChild(child);
     document.body.appendChild(target);
 
-    const handle = attach(target, {
-      gestures: [pan()],
-      sensors: [pointerSensor()],
-      plugins: [selectionArbiterPlugin({ handleSelector: '[[[invalid-selector' })],
-    });
-
-    expect(() => {
-      child.dispatchEvent(
-        new PointerEvent('pointerdown', {
-          bubbles: true,
-          pointerId: 1,
-          pointerType: 'mouse',
-          clientX: 10,
-          clientY: 10,
-          isPrimary: true,
-        }),
-      );
-    }).not.toThrow();
-
-    // Stub document.getSelection() with a range whose intersectsNode throws DOMException
     const origGetSel = document.getSelection;
     const fakeRange = {
       intersectsNode() {
         throw new DOMException('cross-document node', 'WrongDocumentError');
       },
     };
+    let handle: ReturnType<typeof attach> | undefined;
     try {
+      handle = attach(target, {
+        gestures: [pan()],
+        sensors: [pointerSensor()],
+        plugins: [selectionArbiterPlugin({ handleSelector: '[[[invalid-selector' })],
+      });
+
+      expect(() => {
+        child.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            bubbles: true,
+            pointerId: 1,
+            pointerType: 'mouse',
+            clientX: 10,
+            clientY: 10,
+            isPrimary: true,
+          }),
+        );
+      }).not.toThrow();
+
+      // Stub document.getSelection() with a range whose intersectsNode throws DOMException
       document.getSelection = (() => ({
         isCollapsed: false,
         anchorNode: child,
@@ -112,7 +113,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       }).not.toThrow();
     } finally {
       document.getSelection = origGetSel;
-      handle.dispose();
+      handle?.dispose();
       target.remove();
     }
   });
@@ -882,26 +883,29 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     el.appendChild(txt);
     document.body.appendChild(el);
 
-    const handle = attach(el, {
-      gestures: pan({ axis: 'x', slopPx: 5 }),
-      sensors: [pointerSensor()],
-      plugins: [selectionArbiterPlugin({ allowTouchSwipeOnText: true })],
-    });
-    const lease = applySurfacePolicy(el, { suppressNativeDrag: 'surface' });
-
-    // Programmatic selection inside target triggers selectionchange -> sets selectionYielded = true
     let collapsed = false;
-    const selSpy = vi.spyOn(window, 'getSelection').mockImplementation(
-      () =>
-        ({
-          get isCollapsed() { return collapsed; },
-          anchorNode: collapsed ? null : txt,
-          focusNode: collapsed ? null : txt,
-          rangeCount: collapsed ? 0 : 1,
-          getRangeAt: () => ({ intersectsNode: () => !collapsed }),
-        }) as unknown as Selection,
-    );
+    let handle: ReturnType<typeof attach> | undefined;
+    let lease: ReturnType<typeof applySurfacePolicy> | undefined;
+    let selSpy: ReturnType<typeof vi.spyOn> | undefined;
     try {
+      handle = attach(el, {
+        gestures: pan({ axis: 'x', slopPx: 5 }),
+        sensors: [pointerSensor()],
+        plugins: [selectionArbiterPlugin({ allowTouchSwipeOnText: true })],
+      });
+      lease = applySurfacePolicy(el, { suppressNativeDrag: 'surface' });
+
+      // Programmatic selection inside target triggers selectionchange -> sets selectionYielded = true
+      selSpy = vi.spyOn(window, 'getSelection').mockImplementation(
+        () =>
+          ({
+            get isCollapsed() { return collapsed; },
+            anchorNode: collapsed ? null : txt,
+            focusNode: collapsed ? null : txt,
+            rangeCount: collapsed ? 0 : 1,
+            getRangeAt: () => ({ intersectsNode: () => !collapsed }),
+          }) as unknown as Selection,
+      );
       document.dispatchEvent(new Event('selectionchange'));
       // While yielded, dragstart is not prevented (selection yielded)
       const dragWhileSelected = new Event('dragstart', { bubbles: true, cancelable: true });
@@ -915,9 +919,9 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       el.dispatchEvent(dragAfterCollapse);
       expect(dragAfterCollapse.defaultPrevented).toBe(true);
     } finally {
-      selSpy.mockRestore();
-      lease.release();
-      handle.dispose();
+      selSpy?.mockRestore();
+      lease?.release();
+      handle?.dispose();
       el.remove();
     }
   });
@@ -1030,10 +1034,11 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     const prevOnScrollEnd = Object.getOwnPropertyDescriptor(window, 'onscrollend');
     const prevVvDesc = Object.getOwnPropertyDescriptor(window, 'visualViewport');
     const mockVv = Object.assign(new EventTarget(), { scale: 1, width: 800, height: 600, offsetLeft: 0, offsetTop: 0 });
-    Object.defineProperty(window, 'onscrollend', { value: null, configurable: true });
-    Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
+    const el = document.createElement('div');
+    let handle: ReturnType<typeof attach> | undefined;
     try {
-      const el = document.createElement('div');
+      Object.defineProperty(window, 'onscrollend', { value: null, configurable: true });
+      Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
       document.body.appendChild(el);
       let syncCount = 0;
       const projector = {
@@ -1043,7 +1048,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
         projectPoint: (x: number, y: number) => ({ x, y }),
         projectDelta: (px: number, py: number, cx: number, cy: number) => ({ dx: cx - px, dy: cy - py }),
       };
-      const handle = attach(el, {
+      handle = attach(el, {
         gestures: pan(),
         projector,
         plugins: [viewportMetricsPlugin()],
@@ -1053,10 +1058,9 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       mockVv.dispatchEvent(new Event('scroll'));
       vi.advanceTimersByTime(150);
       expect(syncCount).toBeGreaterThan(before);
-
-      handle.dispose();
-      el.remove();
     } finally {
+      handle?.dispose();
+      el.remove();
       if (prevOnScrollEnd) Object.defineProperty(window, 'onscrollend', prevOnScrollEnd);
       else delete (window as unknown as Record<string, unknown>)['onscrollend'];
       if (prevVvDesc) Object.defineProperty(window, 'visualViewport', prevVvDesc);
@@ -1230,36 +1234,38 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.body.appendChild(el);
 
     let rafCb: FrameRequestCallback | null = null;
-    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
-      rafCb = cb;
-      return 1;
-    });
-
+    let rafSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let handle: ReturnType<typeof attach> | undefined;
     let pinchChanges = 0;
     let pinchCancels = 0;
-    const handle: ReturnType<typeof attach> = attach(el, {
-      sensors: [pointerSensor()],
-      plugins: [rafSchedulePlugin()],
-      gestures: simultaneous(
-        pan({
-          slopPx: 4,
-          onChange: (e) => {
-            if (e.totalX > 20) handle?.session.cancelAll('platform-cancel');
-          },
-        }),
-        pinch({
-          slopPx: 4,
-          onChange: () => {
-            pinchChanges++;
-          },
-          onCancel: () => {
-            pinchCancels++;
-          },
-        }),
-      ),
-    });
 
     try {
+      rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+        rafCb = cb;
+        return 1;
+      });
+      handle = attach(el, {
+        sensors: [pointerSensor()],
+        plugins: [rafSchedulePlugin()],
+        gestures: simultaneous(
+          pan({
+            slopPx: 4,
+            onChange: (e) => {
+              if (e.totalX > 20) handle?.session.cancelAll('platform-cancel');
+            },
+          }),
+          pinch({
+            slopPx: 4,
+            onChange: () => {
+              pinchChanges++;
+            },
+            onCancel: () => {
+              pinchCancels++;
+            },
+          }),
+        ),
+      });
+
       // 2F down + move past slop (both pan and pinch begin)
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 10 }));
       el.dispatchEvent(pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 100, clientY: 0, buttons: 1, timeStamp: 12 }));
@@ -1277,8 +1283,8 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
       expect(pinchCancels).toBe(1);
       expect(pinchChanges).toBe(changesAfterBegan);
     } finally {
-      handle.dispose();
-      rafSpy.mockRestore();
+      handle?.dispose();
+      rafSpy?.mockRestore();
       el.remove();
     }
   });

@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pan, tap } from '@gestures/recognizers';
 import { attachSurface, hoverSensor } from '../../src/index.js';
 import { recordDocumentTouchTime } from '../../src/sensor-state.js';
 import { pe } from '../dom-test-helpers.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('Desktop clicks, hover synthesis, and hybrid input quirks', () => {
   it('suppresses trailing trusted click after mouse drag, auto-disarms on off-target release so next mouse and keyboard clicks pass', () => {

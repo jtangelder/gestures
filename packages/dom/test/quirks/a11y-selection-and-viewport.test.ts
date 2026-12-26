@@ -108,23 +108,24 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     document.body.appendChild(el);
 
     const onChange = vi.fn();
-    const handle = attachSurface(el, {
-      plugins: [selectionArbiterPlugin()],
-      gestures: [pan({ axis: 'both', onChange })],
-    });
-
     const origGetSelection = window.getSelection;
-    window.getSelection = (() => ({
-      isCollapsed: false,
-      rangeCount: 1,
-      toString: () => 'card',
-      removeAllRanges: vi.fn(),
-      getRangeAt: () => ({
-        getClientRects: () => [{ left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40 }],
-      }),
-    })) as unknown as typeof window.getSelection;
+    let handle: ReturnType<typeof attachSurface> | undefined;
 
     try {
+      handle = attachSurface(el, {
+        plugins: [selectionArbiterPlugin()],
+        gestures: [pan({ axis: 'both', onChange })],
+      });
+      window.getSelection = (() => ({
+        isCollapsed: false,
+        rangeCount: 1,
+        toString: () => 'card',
+        removeAllRanges: vi.fn(),
+        getRangeAt: () => ({
+          getClientRects: () => [{ left: 0, top: 0, right: 100, bottom: 40, width: 100, height: 40 }],
+        }),
+      })) as unknown as typeof window.getSelection;
+
       // Touch 25 px outside selection box -> within 44 px iOS handle zone -> yields
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 125, clientY: 20, buttons: 1, timeStamp: 10 }));
       el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 165, clientY: 20, buttons: 1, timeStamp: 26 }));
@@ -137,7 +138,7 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
       expect(onChange).toHaveBeenCalled();
     } finally {
       window.getSelection = origGetSelection;
-      handle.dispose();
+      handle?.dispose();
       el.remove();
     }
   });
@@ -151,36 +152,37 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     document.body.appendChild(host);
 
     const onChange = vi.fn();
-    const handle = attachSurface(host, {
-      plugins: [selectionArbiterPlugin({ shadowRoots: [shadow] })],
-      gestures: [pan({ axis: 'both', onChange })],
-    });
-
     const textNode = span.firstChild;
     const origGetSelection = window.getSelection;
     const origCreateRange = document.createRange.bind(document);
-    window.getSelection = (() => ({
-      isCollapsed: true, // light-DOM reports collapsed for shadow-confined selection
-      rangeCount: 0,
-      getComposedRanges: () =>
-        textNode
-          ? [{ collapsed: false, startContainer: textNode, startOffset: 0, endContainer: textNode, endOffset: 6 }]
-          : [],
-    })) as unknown as typeof window.getSelection;
-    document.createRange = (() => {
-      const r = origCreateRange();
-      r.getClientRects = () => [{ left: 0, top: 0, right: 80, bottom: 20, width: 80, height: 20 }] as unknown as DOMRectList;
-      return r;
-    }) as typeof document.createRange;
+    let handle: ReturnType<typeof attachSurface> | undefined;
 
     try {
+      handle = attachSurface(host, {
+        plugins: [selectionArbiterPlugin({ shadowRoots: [shadow] })],
+        gestures: [pan({ axis: 'both', onChange })],
+      });
+      window.getSelection = (() => ({
+        isCollapsed: true, // light-DOM reports collapsed for shadow-confined selection
+        rangeCount: 0,
+        getComposedRanges: () =>
+          textNode
+            ? [{ collapsed: false, startContainer: textNode, startOffset: 0, endContainer: textNode, endOffset: 6 }]
+            : [],
+      })) as unknown as typeof window.getSelection;
+      document.createRange = (() => {
+        const r = origCreateRange();
+        r.getClientRects = () => [{ left: 0, top: 0, right: 80, bottom: 20, width: 80, height: 20 }] as unknown as DOMRectList;
+        return r;
+      }) as typeof document.createRange;
+
       host.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 20, clientY: 10, buttons: 1, timeStamp: 10 }));
       host.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 60, clientY: 10, buttons: 1, timeStamp: 26 }));
       expect(onChange).not.toHaveBeenCalled();
     } finally {
       window.getSelection = origGetSelection;
       document.createRange = origCreateRange;
-      handle.dispose();
+      handle?.dispose();
       host.remove();
     }
   });
@@ -190,24 +192,25 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     document.body.appendChild(el);
     const vv = createFakeVisualViewport({ width: 390, height: 844, scale: 1, offsetTop: 0 });
     const prevVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
-    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
-
     const seen: DirectContactFrame[] = [];
-    const handle = attachSurface(el, {
-      plugins: [
-        (ctx) => {
-          const next = ctx.dispatch;
-          ctx.dispatch = (frame) => {
-            if (frame.kind === 'direct') seen.push(frame);
-            return next(frame);
-          };
-        },
-        viewportStabilizerPlugin(),
-      ],
-      gestures: [pan({ axis: 'both' })],
-    });
+    let handle: ReturnType<typeof attachSurface> | undefined;
 
     try {
+      Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+      handle = attachSurface(el, {
+        plugins: [
+          (ctx) => {
+            const next = ctx.dispatch;
+            ctx.dispatch = (frame) => {
+              if (frame.kind === 'direct') seen.push(frame);
+              return next(frame);
+            };
+          },
+          viewportStabilizerPlugin(),
+        ],
+        gestures: [pan({ axis: 'both' })],
+      });
+
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 100, clientY: 200, buttons: 1, timeStamp: 10 }));
       // Mobile browser toolbar / keyboard shifts offsetTop by +80 px mid-drag
       vv.offsetTop = 80;
@@ -223,7 +226,7 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
       expect(moves[1]?.changed[0]?.y).toBe(215);
       expect(moves[1]?.suppressVelocity).toBeUndefined();
     } finally {
-      handle.dispose();
+      handle?.dispose();
       if (prevVv) Object.defineProperty(window, 'visualViewport', prevVv);
       else delete (window as unknown as Record<string, unknown>).visualViewport;
       el.remove();
@@ -268,14 +271,6 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
 
     const onChange = vi.fn();
     const onTap = vi.fn();
-    const handle = attachSurface(el, {
-      plugins: [selectionArbiterPlugin()],
-      gestures: [
-        pan({ axis: 'both', onChange }),
-        tap({ onRecognize: onTap }),
-      ],
-    });
-
     const docWithCaret = document as unknown as {
       caretPositionFromPoint?: ((x: number, y: number) => { offsetNode: Node | null; offset: number } | null) | undefined;
       caretRangeFromPoint?: ((x: number, y: number) => Range | null) | undefined;
@@ -284,14 +279,22 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     const origCaretRange = docWithCaret.caretRangeFromPoint;
     const origCreateRange = document.createRange.bind(document);
     const origGetSelection = window.getSelection;
-
-    document.createRange = (() => {
-      const r = origCreateRange();
-      r.getBoundingClientRect = () => ({ left: 10, top: 10, right: 20, bottom: 26, width: 10, height: 16, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
-      return r;
-    }) as typeof document.createRange;
+    let handle: ReturnType<typeof attachSurface> | undefined;
 
     try {
+      handle = attachSurface(el, {
+        plugins: [selectionArbiterPlugin()],
+        gestures: [
+          pan({ axis: 'both', onChange }),
+          tap({ onRecognize: onTap }),
+        ],
+      });
+      document.createRange = (() => {
+        const r = origCreateRange();
+        r.getBoundingClientRect = () => ({ left: 10, top: 10, right: 20, bottom: 26, width: 10, height: 16, x: 10, y: 10, toJSON: () => ({}) }) as DOMRect;
+        return r;
+      }) as typeof document.createRange;
+
       // 1. Standard caretPositionFromPoint hits glyph -> mouse drag yields
       docWithCaret.caretPositionFromPoint = () => (textNode ? { offsetNode: textNode, offset: 2 } : null);
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 15, clientY: 18, timeStamp: 10 }));
@@ -335,7 +338,7 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
       docWithCaret.caretRangeFromPoint = origCaretRange;
       document.createRange = origCreateRange;
       window.getSelection = origGetSelection;
-      handle.dispose();
+      handle?.dispose();
       el.remove();
     }
   });
@@ -383,27 +386,28 @@ describe('Assistive technology, text selection, and virtual keyboard browser qui
     document.body.appendChild(input);
     document.body.appendChild(button);
 
-    const focusSpy = vi.spyOn(input, 'focus');
-    focusInputSynchronously(input);
-    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
-
-    // Button is not text-editable -> must not be blurred
-    button.focus();
-    expect(dismissKeyboardWithoutJump(document)).toBe(false);
-
-    // Input inside open Shadow DOM -> must be blurred
     const host = document.createElement('div');
     const shadow = host.attachShadow({ mode: 'open' });
     const shadowInput = document.createElement('input');
     shadow.appendChild(shadowInput);
     document.body.appendChild(host);
-    const shadowBlur = vi.spyOn(shadowInput, 'blur');
     const prevActive = Object.getOwnPropertyDescriptor(document, 'activeElement');
     const prevShadowActive = Object.getOwnPropertyDescriptor(shadow, 'activeElement');
-    Object.defineProperty(document, 'activeElement', { value: host, configurable: true });
-    Object.defineProperty(shadow, 'activeElement', { value: shadowInput, configurable: true });
 
     try {
+      const focusSpy = vi.spyOn(input, 'focus');
+      focusInputSynchronously(input);
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+
+      // Button is not text-editable -> must not be blurred
+      button.focus();
+      expect(dismissKeyboardWithoutJump(document)).toBe(false);
+
+      // Input inside open Shadow DOM -> must be blurred
+      const shadowBlur = vi.spyOn(shadowInput, 'blur');
+      Object.defineProperty(document, 'activeElement', { value: host, configurable: true });
+      Object.defineProperty(shadow, 'activeElement', { value: shadowInput, configurable: true });
+
       expect(dismissKeyboardWithoutJump(document)).toBe(true);
       expect(shadowBlur).toHaveBeenCalledTimes(1);
     } finally {

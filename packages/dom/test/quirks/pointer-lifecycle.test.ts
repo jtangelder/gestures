@@ -55,8 +55,8 @@ describe('Pointer lifecycle browser quirks', () => {
 
       if (trigger === 'visibilitychange') {
         const prev = Object.getOwnPropertyDescriptor(document, 'visibilityState');
-        Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
         try {
+          Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
           document.dispatchEvent(new Event('visibilitychange'));
         } finally {
           if (prev) Object.defineProperty(document, 'visibilityState', prev);

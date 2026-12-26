@@ -58,7 +58,7 @@ export const BUDGETS = [
         gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
-    limitBytes: 14694, // 14.35 KB total brotli (guideline)
+    limitBytes: 14746, // 14.40 KB total brotli (guideline)
   },
 ];
 

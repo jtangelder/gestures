@@ -593,20 +593,20 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
 
   it('trackpadSensor and webkitGestureSensor apply key-tracked Shift modifiers and keep momentum wheel ticks default-prevented', () => {
     const origGE = Object.getOwnPropertyDescriptor(window, 'GestureEvent');
-    Object.defineProperty(window, 'GestureEvent', { value: function GestureEvent() {}, configurable: true });
-
-    // iPadOS Shift+Wheel with event.shiftKey === false (via window keydown) swaps vertical wheel to horizontal,
-    // quantized +1px tail [24, 18, 19, 14, 15] classifies momentum, and momentum ticks stay preventDefault()-ed after pan intercepts
     const wheelEl = document.createElement('div');
     document.body.appendChild(wheelEl);
     const wheelFrames: InputFrame[] = [];
-    const hWheel = attach(wheelEl, {
-      sensors: [trackpadSensor({ idleTimeoutMs: 200 }), webkitGestureSensor()],
-      gestures: [pan({ axis: 'x' }), pinch()],
-      onFrame: (f) => wheelFrames.push(f),
-    });
+    let hWheel: ReturnType<typeof attach> | undefined;
 
     try {
+      Object.defineProperty(window, 'GestureEvent', { value: function GestureEvent() {}, configurable: true });
+      // iPadOS Shift+Wheel with event.shiftKey === false (via window keydown) swaps vertical wheel to horizontal,
+      // quantized +1px tail [24, 18, 19, 14, 15] classifies momentum, and momentum ticks stay preventDefault()-ed after pan intercepts
+      hWheel = attach(wheelEl, {
+        sensors: [trackpadSensor({ idleTimeoutMs: 200 }), webkitGestureSensor()],
+        gestures: [pan({ axis: 'x' }), pinch()],
+        onFrame: (f) => wheelFrames.push(f),
+      });
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
       const shiftWheel = new WheelEvent('wheel', { deltaX: 0, deltaY: 24, deltaMode: 0, shiftKey: false, bubbles: true, cancelable: true });
       Object.defineProperty(shiftWheel, 'timeStamp', { value: 10 });
@@ -641,7 +641,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       wheelEl.dispatchEvent(gEnd);
     } finally {
       window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
-      hWheel.dispose();
+      hWheel?.dispose();
       wheelEl.remove();
       if (origGE) Object.defineProperty(window, 'GestureEvent', origGE);
       else delete (window as { GestureEvent?: unknown }).GestureEvent;
@@ -656,20 +656,21 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     getElementState(surface).lastPointerType = 'pen';
     let allowProject = false;
     const directFrames: DirectContactFrame[] = [];
-    const hPtr = attach(surface, {
-      projector: {
-        id: 'test-ptr-null',
-        projectPoint: (x, y) => (allowProject ? { x, y } : null),
-        projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
-        invalidate: () => {},
-      },
-      sensors: [pointerSensor()],
-      gestures: pinch(),
-      onFrame: (f) => {
-        if (f.kind === 'direct') directFrames.push(f);
-      },
-    });
+    let hPtr: ReturnType<typeof attach> | undefined;
     try {
+      hPtr = attach(surface, {
+        projector: {
+          id: 'test-ptr-null',
+          projectPoint: (x, y) => (allowProject ? { x, y } : null),
+          projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
+          invalidate: () => {},
+        },
+        sensors: [pointerSensor()],
+        gestures: pinch(),
+        onFrame: (f) => {
+          if (f.kind === 'direct') directFrames.push(f);
+        },
+      });
       surface.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 10 }));
       expect(getElementState(surface).lastPointerType).toBe('pen');
 
@@ -685,7 +686,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       expect(directFrames.at(-1)?.phase).toBe('cancel');
       expect(directFrames.at(-1)?.active).toHaveLength(0);
     } finally {
-      hPtr.dispose();
+      hPtr?.dispose();
       surface.remove();
     }
   });
@@ -694,12 +695,13 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const surface = document.createElement('div');
     document.body.appendChild(surface);
     const forceFrames: InputFrame[] = [];
-    const hForce = attach(surface, {
-      sensors: [forceTouchSensor()],
-      gestures: tap(),
-      onFrame: (f) => forceFrames.push(f),
-    });
+    let hForce: ReturnType<typeof attach> | undefined;
     try {
+      hForce = attach(surface, {
+        sensors: [forceTouchSensor()],
+        gestures: tap(),
+        onFrame: (f) => forceFrames.push(f),
+      });
       const fDown = new MouseEvent('webkitmouseforcedown', { bubbles: true, buttons: 1, clientX: 20, clientY: 20 });
       Object.defineProperty(fDown, 'webkitForce', { value: 2 });
       Object.defineProperty(fDown, 'isTrusted', { value: true });
@@ -713,7 +715,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       window.dispatchEvent(trustedUp);
       expect(forceFrames.at(-1)).toMatchObject({ kind: 'indirect', modality: 'force', phase: 'end' });
     } finally {
-      hForce.dispose();
+      hForce?.dispose();
       surface.remove();
     }
   });
@@ -726,33 +728,36 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const coord = getDocumentCoordinator(document);
     let innerStarts = 0;
     let innerChanges = 0;
-    const hOuter = attachSurface(outer, { gestures: pan({ slopPx: 50 }) });
-    const hInner = attachSurface(inner, {
-      gestures: pan({
-        slopPx: 4,
-        onStart: () => { innerStarts++; },
-        onChange: () => { innerChanges++; },
-      }),
-    });
+    let hOuter: ReturnType<typeof attachSurface> | undefined;
+    let hInner: ReturnType<typeof attachSurface> | undefined;
+    let hSpy: ReturnType<typeof attach> | undefined;
     let capturedEpoch: ContactEpoch | null = null;
-    const hSpy = attach(inner, {
-      sensors: [pointerSensor()],
-      gestures: tap(),
-      onFrame: (f) => {
-        if (f.kind === 'direct' && f.phase === 'down') capturedEpoch = f.changed[0]?.epoch ?? null;
-      },
-    });
     try {
+      hOuter = attachSurface(outer, { gestures: pan({ slopPx: 50 }) });
+      hInner = attachSurface(inner, {
+        gestures: pan({
+          slopPx: 4,
+          onStart: () => { innerStarts++; },
+          onChange: () => { innerChanges++; },
+        }),
+      });
+      hSpy = attach(inner, {
+        sensors: [pointerSensor()],
+        gestures: tap(),
+        onFrame: (f) => {
+          if (f.kind === 'direct' && f.phase === 'down') capturedEpoch = f.changed[0]?.epoch ?? null;
+        },
+      });
       inner.dispatchEvent(pe('pointerdown', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 50, clientY: 50, buttons: 1, timeStamp: 10 }));
       if (capturedEpoch !== null) coord.registerBarrier(capturedEpoch, hOuter.session.surfaceId);
       document.dispatchEvent(pe('pointermove', { pointerId: 9, pointerType: 'touch', isPrimary: true, clientX: 70, clientY: 50, buttons: 1, timeStamp: 26 }));
       expect(innerStarts).toBe(0);
       expect(innerChanges).toBe(0);
     } finally {
-      if (capturedEpoch !== null) coord.releaseBarrier(capturedEpoch, hOuter.session.surfaceId);
-      hSpy.dispose();
-      hInner.dispose();
-      hOuter.dispose();
+      if (capturedEpoch !== null && hOuter) coord.releaseBarrier(capturedEpoch, hOuter.session.surfaceId);
+      hSpy?.dispose();
+      hInner?.dispose();
+      hOuter?.dispose();
       outer.remove();
     }
   });
@@ -767,17 +772,18 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     shadowSlider.tabIndex = 0;
     sr.appendChild(shadowSlider);
     let logicalStep = 0;
-    const hShadow = attachSurface(shadowSlider, {
-      gestures: pan({
-        axis: 'x',
-        onChange: (p) => { logicalStep += p.logical.inlineHandle; },
-      }),
-    });
+    let hShadow: ReturnType<typeof attachSurface> | undefined;
     try {
+      hShadow = attachSurface(shadowSlider, {
+        gestures: pan({
+          axis: 'x',
+          onChange: (p) => { logicalStep += p.logical.inlineHandle; },
+        }),
+      });
       shadowSlider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
       expect(logicalStep).toBe(24);
     } finally {
-      hShadow.dispose();
+      hShadow?.dispose();
       host.remove();
     }
   });

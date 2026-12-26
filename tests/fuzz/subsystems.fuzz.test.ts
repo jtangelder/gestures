@@ -505,11 +505,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             transform({ minScale: 0.2, maxScale: 5 }),
           );
           const oracle = new GestureOracle(gestures);
-          const handle = attach(el, {
-            sensors: [pointerSensor(), trackpadSensor({ idleTimeoutMs: 120 }), webkitGestureSensor()],
-            gestures,
-            onEmit: oracle.onEmit,
-          });
+          let handle: ReturnType<typeof attach> | undefined;
 
           const dispatchSafari = (type: 'gesturestart' | 'gesturechange' | 'gestureend', scale: number, rotation: number) => {
             const ev = new Event(type, { bubbles: true, cancelable: true }) as Event & {
@@ -526,6 +522,11 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           };
 
           try {
+            handle = attach(el, {
+              sensors: [pointerSensor(), trackpadSensor({ idleTimeoutMs: 120 }), webkitGestureSensor()],
+              gestures,
+              onEmit: oracle.onEmit,
+            });
             for (const cmd of cmds) {
               if (cmd.kind === 'blur') {
                 window.dispatchEvent(new Event('blur'));
@@ -578,9 +579,9 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               }
             }
             vi.advanceTimersByTime(250);
-            oracle.assertAll({ checkQuiescence: true, session: handle.session });
+            oracle.assertAll({ checkQuiescence: true, session: handle?.session });
           } finally {
-            handle.dispose();
+            handle?.dispose();
             el.remove();
           }
         }),

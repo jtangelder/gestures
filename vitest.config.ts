@@ -23,6 +23,7 @@ export default defineConfig({
     },
   },
   test: {
+    restoreMocks: true,
     include: ['packages/**/test/**/*.test.{ts,tsx}', 'tests/fuzz/**/*.test.ts', 'tests/node/**/*.test.ts'],
     coverage: {
       provider: 'v8',

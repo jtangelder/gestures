@@ -221,14 +221,6 @@ describe('AttachPlugins and hoverSensor', () => {
 
     const listenerBox: { fn: ((ev: MediaQueryListEvent) => void) | null } = { fn: null };
     const origMatchMedia = window.matchMedia;
-    window.matchMedia = vi.fn().mockReturnValue({
-      matches: true,
-      addEventListener: (_type: string, fn: (ev: MediaQueryListEvent) => void) => {
-        listenerBox.fn = fn;
-      },
-      removeEventListener: vi.fn(),
-    });
-
     const seenReduced: boolean[] = [];
     const probe = {
       id: 'probe' as never,
@@ -241,13 +233,20 @@ describe('AttachPlugins and hoverSensor', () => {
         return { state: 'possible' as const };
       },
     };
-
-    const handle = attach(el, {
-      sensors: [],
-      plugins: [reducedMotionPlugin()],
-      gestures: [probe],
-    });
+    let handle: ReturnType<typeof attach> | undefined;
     try {
+      window.matchMedia = vi.fn().mockReturnValue({
+        matches: true,
+        addEventListener: (_type: string, fn: (ev: MediaQueryListEvent) => void) => {
+          listenerBox.fn = fn;
+        },
+        removeEventListener: vi.fn(),
+      });
+      handle = attach(el, {
+        sensors: [],
+        plugins: [reducedMotionPlugin()],
+        gestures: [probe],
+      });
       handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 1, isTrusted: false });
       expect(seenReduced).toEqual([true]);
 
@@ -255,7 +254,7 @@ describe('AttachPlugins and hoverSensor', () => {
       handle.trigger({ kind: 'semantic', action: 'tap', timeStamp: 2, isTrusted: false });
       expect(seenReduced).toEqual([true, false]);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       window.matchMedia = origMatchMedia;
       el.remove();
     }
@@ -506,26 +505,27 @@ describe('AttachPlugins and hoverSensor', () => {
     const rafQueue: FrameRequestCallback[] = [];
     const origRaf = window.requestAnimationFrame;
     const origCaf = window.cancelAnimationFrame;
-    window.requestAnimationFrame = (cb) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
-    };
-    window.cancelAnimationFrame = () => {
-      rafQueue.length = 0;
-    };
-
-    const timestamps: number[] = [];
-    const handle = attach(el, {
-      sensors: [pointerSensor()],
-      plugins: [rafSchedulePlugin()],
-      gestures: pan({
-        axis: 'both',
-        slopPx: 4,
-        onChange: (p) => timestamps.push(p.timeStamp),
-      }),
-    });
-
+    let handle: ReturnType<typeof attach> | undefined;
     try {
+      window.requestAnimationFrame = (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      };
+      window.cancelAnimationFrame = () => {
+        rafQueue.length = 0;
+      };
+
+      const timestamps: number[] = [];
+      handle = attach(el, {
+        sensors: [pointerSensor()],
+        plugins: [rafSchedulePlugin()],
+        gestures: pan({
+          axis: 'both',
+          slopPx: 4,
+          onChange: (p) => timestamps.push(p.timeStamp),
+        }),
+      });
+
       el.dispatchEvent(pe('pointerdown', 100, 100, 10));
       document.dispatchEvent(pe('pointermove', 112, 100, 20)); // began synchronously
       document.dispatchEvent(pe('pointermove', 120, 100, 30)); // queued in rAF
@@ -533,7 +533,7 @@ describe('AttachPlugins and hoverSensor', () => {
       for (const cb of rafQueue.splice(0)) cb(50);
       expect(timestamps).toEqual([20, 30, 40]);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
       el.remove();
@@ -547,11 +547,12 @@ describe('AttachPlugins and hoverSensor', () => {
       ({ left: 200, top: 100, right: 600, bottom: 500, width: 400, height: 400, x: 200, y: 100, toJSON: () => ({}) }) as DOMRect;
 
     const deltas: number[] = [];
-    const handle = attachSurface(el, {
-      gestures: edge({ edge: 'left', edgeWidthPx: 30, slopPx: 8, onChange: (p) => deltas.push(p.totalX) }),
-    });
+    let handle: ReturnType<typeof attachSurface> | undefined;
 
     try {
+      handle = attachSurface(el, {
+        gestures: edge({ edge: 'left', edgeWidthPx: 30, slopPx: 8, onChange: (p) => deltas.push(p.totalX) }),
+      });
       // Without projector (viewport clientX): left edge of el is at x=200..230
       el.dispatchEvent(pe('pointerdown', 210, 180, 0));
       document.dispatchEvent(pe('pointermove', 260, 180, 16));
@@ -567,7 +568,7 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(deltas.length).toBe(2);
       expect(deltas[1]).toBeCloseTo(42, 3);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       el.remove();
     }
   });
@@ -588,19 +589,21 @@ describe('AttachPlugins and hoverSensor', () => {
         roDisconnects++;
       }
     };
-    window.ResizeObserver = mockRO as unknown as typeof ResizeObserver;
-    window.matchMedia = ((q: string) => {
-      mqCount++;
-      return origMatchMedia.call(window, q);
-    }) as typeof window.matchMedia;
-
-    const els = Array.from({ length: 10 }, () => {
-      const d = document.createElement('div');
-      document.body.appendChild(d);
-      return d;
-    });
-    const handles = els.map((d) => attachSurface(d, { gestures: [pan({ axis: 'x' }), tap()] }));
+    const els: HTMLDivElement[] = [];
+    const handles: ReturnType<typeof attachSurface>[] = [];
     try {
+      window.ResizeObserver = mockRO as unknown as typeof ResizeObserver;
+      window.matchMedia = ((q: string) => {
+        mqCount++;
+        return origMatchMedia.call(window, q);
+      }) as typeof window.matchMedia;
+
+      for (let i = 0; i < 10; i++) {
+        const d = document.createElement('div');
+        document.body.appendChild(d);
+        els.push(d);
+        handles.push(attachSurface(d, { gestures: [pan({ axis: 'x' }), tap()] }));
+      }
       expect(roCount).toBe(1);
       expect(mqCount).toBeLessThanOrEqual(3);
       expect(roDisconnects).toBe(0);
@@ -661,61 +664,66 @@ describe('AttachPlugins and hoverSensor', () => {
     document.body.appendChild(elOuter);
     let outerEnded = false;
     let outerCancelled = false;
-    const hInner = attachSurface(elInner, {
-      pluginOptions: { coordinator: false },
-      gestures: [
-        pan({
-          slopPx: 2,
-          onEnd: () => {
-            throw new Error('inner pointerup boom');
-          },
-          onCancel: () => {
-            throw new Error('inner blur boom');
-          },
-        }),
-      ],
-    });
-    const hOuter = attachSurface(elOuter, {
-      pluginOptions: { coordinator: false },
-      gestures: [
-        pan({
-          slopPx: 2,
-          onEnd: () => {
-            outerEnded = true;
-          },
-          onCancel: () => {
-            outerCancelled = true;
-          },
-        }),
-      ],
-    });
-    // Shared pointerId 1 bubbles from elInner to elOuter; both start tracking it
-    elInner.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
-    document.dispatchEvent(pe('pointermove', 20, 0, 16, { pointerId: 1 }));
-    // Single pointerup(pointerId: 1) triggers inner's throw; outer must still receive the same pointerup
-    let upErr: unknown;
+    let hInner: ReturnType<typeof attachSurface> | undefined;
+    let hOuter: ReturnType<typeof attachSurface> | undefined;
     try {
-      document.dispatchEvent(pe('pointerup', 20, 0, 32, { pointerId: 1 }));
-    } catch (err) {
-      upErr = err;
-    }
-    expect(upErr).toBeInstanceOf(Error);
-    expect(outerEnded).toBe(true);
+      hInner = attachSurface(elInner, {
+        pluginOptions: { coordinator: false },
+        gestures: [
+          pan({
+            slopPx: 2,
+            onEnd: () => {
+              throw new Error('inner pointerup boom');
+            },
+            onCancel: () => {
+              throw new Error('inner blur boom');
+            },
+          }),
+        ],
+      });
+      hOuter = attachSurface(elOuter, {
+        pluginOptions: { coordinator: false },
+        gestures: [
+          pan({
+            slopPx: 2,
+            onEnd: () => {
+              outerEnded = true;
+            },
+            onCancel: () => {
+              outerCancelled = true;
+            },
+          }),
+        ],
+      });
+      // Shared pointerId 1 bubbles from elInner to elOuter; both start tracking it
+      elInner.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
+      document.dispatchEvent(pe('pointermove', 20, 0, 16, { pointerId: 1 }));
+      // Single pointerup(pointerId: 1) triggers inner's throw; outer must still receive the same pointerup
+      let upErr: unknown;
+      try {
+        document.dispatchEvent(pe('pointerup', 20, 0, 32, { pointerId: 1 }));
+      } catch (err) {
+        upErr = err;
+      }
+      expect(upErr).toBeInstanceOf(Error);
+      expect(outerEnded).toBe(true);
 
-    // Start a second drag and dispatch window blur -> broadcastCancel must notify outer even though inner throws
-    elInner.dispatchEvent(pe('pointerdown', 0, 0, 48, { pointerId: 2 }));
-    document.dispatchEvent(pe('pointermove', 20, 0, 64, { pointerId: 2 }));
-    let blurErr: unknown;
-    try {
-      window.dispatchEvent(new Event('blur'));
-    } catch (err) {
-      blurErr = err;
+      // Start a second drag and dispatch window blur -> broadcastCancel must notify outer even though inner throws
+      elInner.dispatchEvent(pe('pointerdown', 0, 0, 48, { pointerId: 2 }));
+      document.dispatchEvent(pe('pointermove', 20, 0, 64, { pointerId: 2 }));
+      let blurErr: unknown;
+      try {
+        window.dispatchEvent(new Event('blur'));
+      } catch (err) {
+        blurErr = err;
+      }
+      expect(blurErr).toBeInstanceOf(Error);
+      expect(outerCancelled).toBe(true);
+    } finally {
+      hInner?.dispose();
+      hOuter?.dispose();
+      elOuter.remove();
     }
-    expect(blurErr).toBeInstanceOf(Error);
-    expect(outerCancelled).toBe(true);
-    hInner.dispose();
-    hOuter.dispose();
-    elOuter.remove();
 
     // 4. DocumentCoordinator.registerSurface cleanup is idempotent and never purges a superseded registration's claims
     const coord = getDocumentCoordinator(document);
@@ -740,29 +748,33 @@ describe('AttachPlugins and hoverSensor', () => {
     let starts = 0;
     let cancels = 0;
     const emits: string[] = [];
-    const h1 = attachSurface(el1, {
-      gestures: [
-        pan({
-          slopPx: 2,
-          onStart: () => { starts++; },
-          onCancel: () => { cancels++; },
-        }),
-      ],
-      onEmit: (snap) => emits.push(snap.state),
-    });
     const coord = getDocumentCoordinator(document);
     const otherId = 'barrier-holder' as unknown as SurfaceId;
-    const unregOther = coord.registerSurface(document.body, otherId, { onPreempt: () => {}, onDeny: () => {}, onYieldReceive: () => {} });
+    let h1: ReturnType<typeof attachSurface> | undefined;
+    let unregOther: (() => void) | undefined;
+    let spy: ReturnType<typeof vi.spyOn> | undefined;
     let blockedEpoch: ContactEpoch | undefined;
-    const origClaim = coord.claim.bind(coord);
-    const spy = vi.spyOn(coord, 'claim').mockImplementation((ep, sId, opts) => {
-      if (sId === h1.session.surfaceId) {
-        blockedEpoch = ep;
-        coord.registerBarrier(ep, otherId);
-      }
-      return origClaim(ep, sId, opts);
-    });
     try {
+      h1 = attachSurface(el1, {
+        gestures: [
+          pan({
+            slopPx: 2,
+            onStart: () => { starts++; },
+            onCancel: () => { cancels++; },
+          }),
+        ],
+        onEmit: (snap) => emits.push(snap.state),
+      });
+      unregOther = coord.registerSurface(document.body, otherId, { onPreempt: () => {}, onDeny: () => {}, onYieldReceive: () => {} });
+      const origClaim = coord.claim.bind(coord);
+      const surfaceId = h1.session.surfaceId;
+      spy = vi.spyOn(coord, 'claim').mockImplementation((ep, sId, opts) => {
+        if (sId === surfaceId) {
+          blockedEpoch = ep;
+          coord.registerBarrier(ep, otherId);
+        }
+        return origClaim(ep, sId, opts);
+      });
       el1.dispatchEvent(pe('pointerdown', 0, 0, 0, { pointerId: 1 }));
       document.dispatchEvent(pe('pointermove', 25, 0, 16, { pointerId: 1 }));
       expect(blockedEpoch).toBeDefined();
@@ -770,10 +782,10 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(cancels).toBe(0);
       expect(emits).toEqual([]);
     } finally {
-      spy.mockRestore();
+      spy?.mockRestore();
       if (blockedEpoch !== undefined) coord.releaseBarrier(blockedEpoch, otherId);
-      unregOther();
-      h1.dispose();
+      unregOther?.();
+      h1?.dispose();
       el1.remove();
     }
   });
@@ -782,26 +794,28 @@ describe('AttachPlugins and hoverSensor', () => {
     const el2 = document.createElement('div');
     document.body.appendChild(el2);
     let panWheelDeltas = 0;
-    const hPinch = attachSurface(el2, { gestures: [pinch()] });
-    const hPan = attachSurface(el2, {
-      gestures: [
-        pan({
-          axis: 'y',
-          acceptWheel: true,
-          onChange: (p) => {
-            panWheelDeltas += p.deltaY;
-          },
-        }),
-      ],
-    });
+    let hPinch: ReturnType<typeof attachSurface> | undefined;
+    let hPan: ReturnType<typeof attachSurface> | undefined;
     try {
+      hPinch = attachSurface(el2, { gestures: [pinch()] });
+      hPan = attachSurface(el2, {
+        gestures: [
+          pan({
+            axis: 'y',
+            acceptWheel: true,
+            onChange: (p) => {
+              panWheelDeltas += p.deltaY;
+            },
+          }),
+        ],
+      });
       const wEv = new WheelEvent('wheel', { deltaX: 0, deltaY: 50, bubbles: true, cancelable: true });
       el2.dispatchEvent(wEv);
       expect(wEv.defaultPrevented).toBe(true);
       expect(panWheelDeltas).not.toBe(0);
     } finally {
-      hPinch.dispose();
-      hPan.dispose();
+      hPinch?.dispose();
+      hPan?.dispose();
       el2.remove();
     }
   });
@@ -819,21 +833,22 @@ describe('AttachPlugins and hoverSensor', () => {
         },
         ...(onCancelCb ? { onCancel: onCancelCb } : {}),
       });
-    const h3 = attachSurface(el3, {
-      gestures: [
-        makeReenablingPan(() => {
-          h3.session.updateOptions({ gestures: [makeReenablingPan()] });
-        }),
-      ],
-    });
+    let h3: ReturnType<typeof attachSurface> | undefined;
     try {
+      h3 = attachSurface(el3, {
+        gestures: [
+          makeReenablingPan(() => {
+            h3?.session.updateOptions({ gestures: [makeReenablingPan()] });
+          }),
+        ],
+      });
       el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
       const beforeReconfig = wheelAfterReenable;
       h3.session.updateOptions({ gestures: [tap()] });
       el3.dispatchEvent(new WheelEvent('wheel', { deltaX: 0, deltaY: 20, bubbles: true, cancelable: true }));
       expect(wheelAfterReenable).toBeGreaterThan(beforeReconfig);
     } finally {
-      h3.dispose();
+      h3?.dispose();
       el3.remove();
     }
   });
@@ -856,13 +871,15 @@ describe('AttachPlugins and hoverSensor', () => {
         return { state: 'unchanged' as const };
       },
     };
-    const hParent = attachSurface(parent, {
-      gestures: [simultaneous(hoverLive, pan({ axis: 'x', slopPx: 10 }))],
-    });
-    const hChild = attachSurface(child, {
-      gestures: [tap({ onRecognize: () => { childTaps++; } })],
-    });
+    let hParent: ReturnType<typeof attachSurface> | undefined;
+    let hChild: ReturnType<typeof attachSurface> | undefined;
     try {
+      hParent = attachSurface(parent, {
+        gestures: [simultaneous(hoverLive, pan({ axis: 'x', slopPx: 10 }))],
+      });
+      hChild = attachSurface(child, {
+        gestures: [tap({ onRecognize: () => { childTaps++; } })],
+      });
       // Hover on parent makes hoverLive active (session.isActive === true)
       const hoverEv1 = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 5, clientY: 5, bubbles: true });
       Object.defineProperty(hoverEv1, 'timeStamp', { value: 100_000 });
@@ -873,8 +890,8 @@ describe('AttachPlugins and hoverSensor', () => {
       document.dispatchEvent(pe('pointerup', 10, 10, 100_030));
       expect(childTaps).toBe(1);
     } finally {
-      hParent.dispose();
-      hChild.dispose();
+      hParent?.dispose();
+      hChild?.dispose();
       parent.remove();
     }
   });
@@ -885,7 +902,6 @@ describe('AttachPlugins and hoverSensor', () => {
     document.body.appendChild(selEl);
     const removeAllRanges = vi.fn();
     const origGetSel = document.getSelection;
-    document.getSelection = (() => ({ isCollapsed: false, removeAllRanges })) as unknown as typeof document.getSelection;
     const hoverLive = {
       id: 'hover-live' as never,
       kind: 'move',
@@ -897,10 +913,12 @@ describe('AttachPlugins and hoverSensor', () => {
         return { state: 'unchanged' as const };
       },
     };
-    const hSel = attachSurface(selEl, {
-      gestures: [simultaneous(hoverLive, pan({ axis: 'both', acceptWheel: true }))],
-    });
+    let hSel: ReturnType<typeof attachSurface> | undefined;
     try {
+      document.getSelection = (() => ({ isCollapsed: false, removeAllRanges })) as unknown as typeof document.getSelection;
+      hSel = attachSurface(selEl, {
+        gestures: [simultaneous(hoverLive, pan({ axis: 'both', acceptWheel: true }))],
+      });
       const hoverEv2 = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 5, clientY: 5, bubbles: true });
       Object.defineProperty(hoverEv2, 'timeStamp', { value: 200_000 });
       selEl.dispatchEvent(hoverEv2);
@@ -909,7 +927,7 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(document.documentElement.style.getPropertyValue('user-select')).toBe('');
     } finally {
       document.getSelection = origGetSel;
-      hSel.dispose();
+      hSel?.dispose();
       selEl.remove();
     }
   });
@@ -956,54 +974,57 @@ describe('AttachPlugins and hoverSensor', () => {
     const sibEl = document.createElement('div');
     document.body.appendChild(sibEl);
     const origGestureEvent = (window as unknown as Record<string, unknown>)['GestureEvent'];
-    (window as unknown as Record<string, unknown>)['GestureEvent'] = function GestureEvent() {};
-    let sibPinches = 0;
-    let sibTapsA = 0;
-    let sibTapsB = 0;
-    let sibForcesA = 0;
-    let sibForcesB = 0;
-    const hSibA = attachSurface(sibEl, {
-      sensors: [webkitGestureSensor(), forceTouchSensor()],
-      gestures: [
-        tap({ onRecognize: () => { sibTapsA++; } }),
-        {
-          id: 'fA' as never,
-          kind: 'force',
-          policy: {},
-          reset() {},
-          onCancel() {},
-          onFrame(f: InputFrame) {
-            if (f.kind === 'indirect' && f.modality === 'force') {
-              sibForcesA++;
-              return { state: 'began' as const, payload: f.stageProgress };
-            }
-            return { state: 'idle' as const };
-          },
-        },
-      ],
-    });
-    const hSibB = attachSurface(sibEl, {
-      sensors: [webkitGestureSensor(), forceTouchSensor()],
-      gestures: [
-        pinch({ scaleSlop: 0.01, onChange: () => { sibPinches++; } }),
-        tap({ onRecognize: () => { sibTapsB++; } }),
-        {
-          id: 'fB' as never,
-          kind: 'force',
-          policy: {},
-          reset() {},
-          onCancel() {},
-          onFrame(f: InputFrame) {
-            if (f.kind === 'indirect' && f.modality === 'force') {
-              sibForcesB++;
-              return { state: 'began' as const, payload: f.stageProgress };
-            }
-            return { state: 'idle' as const };
-          },
-        },
-      ],
-    });
+    let hSibA: ReturnType<typeof attachSurface> | undefined;
+    let hSibB: ReturnType<typeof attachSurface> | undefined;
     try {
+      (window as unknown as Record<string, unknown>)['GestureEvent'] = function GestureEvent() {};
+      let sibPinches = 0;
+      let sibTapsA = 0;
+      let sibTapsB = 0;
+      let sibForcesA = 0;
+      let sibForcesB = 0;
+      hSibA = attachSurface(sibEl, {
+        sensors: [webkitGestureSensor(), forceTouchSensor()],
+        gestures: [
+          tap({ onRecognize: () => { sibTapsA++; } }),
+          {
+            id: 'fA' as never,
+            kind: 'force',
+            policy: {},
+            reset() {},
+            onCancel() {},
+            onFrame(f: InputFrame) {
+              if (f.kind === 'indirect' && f.modality === 'force') {
+                sibForcesA++;
+                return { state: 'began' as const, payload: f.stageProgress };
+              }
+              return { state: 'idle' as const };
+            },
+          },
+        ],
+      });
+      hSibB = attachSurface(sibEl, {
+        sensors: [webkitGestureSensor(), forceTouchSensor()],
+        gestures: [
+          pinch({ scaleSlop: 0.01, onChange: () => { sibPinches++; } }),
+          tap({ onRecognize: () => { sibTapsB++; } }),
+          {
+            id: 'fB' as never,
+            kind: 'force',
+            policy: {},
+            reset() {},
+            onCancel() {},
+            onFrame(f: InputFrame) {
+              if (f.kind === 'indirect' && f.modality === 'force') {
+                sibForcesB++;
+                return { state: 'began' as const, payload: f.stageProgress };
+              }
+              return { state: 'idle' as const };
+            },
+          },
+        ],
+      });
+
       const gs = new Event('gesturestart', { bubbles: true, cancelable: true });
       Object.assign(gs, { scale: 1, rotation: 0, clientX: 50, clientY: 50 });
       const gc = new Event('gesturechange', { bubbles: true, cancelable: true });
@@ -1028,8 +1049,8 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(sibForcesA).toBeGreaterThan(0);
       expect(sibForcesB).toBeGreaterThan(0);
     } finally {
-      hSibA.dispose();
-      hSibB.dispose();
+      hSibA?.dispose();
+      hSibB?.dispose();
       if (origGestureEvent === undefined) delete (window as unknown as Record<string, unknown>)['GestureEvent'];
       else (window as unknown as Record<string, unknown>)['GestureEvent'] = origGestureEvent;
       sibEl.remove();
@@ -1043,9 +1064,11 @@ describe('AttachPlugins and hoverSensor', () => {
     document.body.appendChild(parent);
     let parentDrags = 0;
     let childDrags = 0;
-    const parentHandle = attachSurface(parent, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { parentDrags++; } })] });
-    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { childDrags++; } })] });
+    let parentHandle: ReturnType<typeof attachSurface> | undefined;
+    let childHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      parentHandle = attachSurface(parent, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { parentDrags++; } })] });
+      childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4, onChange: () => { childDrags++; } })] });
       childHandle.trigger({ action: 'nudge', deltaX: 10, deltaY: 0 });
       childDrags = parentDrags = 0;
       child.dispatchEvent(pe('pointerdown', 0, 0, 10));
@@ -1055,8 +1078,8 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
       document.dispatchEvent(pe('pointerup', 30, 0, 40));
     } finally {
-      parentHandle.dispose();
-      childHandle.dispose();
+      parentHandle?.dispose();
+      childHandle?.dispose();
       parent.remove();
     }
   });
@@ -1068,17 +1091,19 @@ describe('AttachPlugins and hoverSensor', () => {
     parent.appendChild(child);
     document.body.appendChild(parent);
     let parentPinches = 0;
-    const parentHandle = attachSurface(parent, { gestures: [pinch({ scaleSlop: 0.01, onChange: () => { parentPinches++; } })] });
-    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4 }), rotate({ arcSlopPx: 50 })] });
+    let parentHandle: ReturnType<typeof attachSurface> | undefined;
+    let childHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      parentHandle = attachSurface(parent, { gestures: [pinch({ scaleSlop: 0.01, onChange: () => { parentPinches++; } })] });
+      childHandle = attachSurface(child, { gestures: [pan({ axis: 'x', slopPx: 4 }), rotate({ arcSlopPx: 50 })] });
       child.dispatchEvent(pe('pointerdown', 0, 0, 100, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
       document.dispatchEvent(pe('pointermove', 20, 0, 116, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
       child.dispatchEvent(pe('pointerdown', 100, 0, 120, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
       document.dispatchEvent(pe('pointermove', 160, 0, 136, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
       expect(parentPinches).toBeGreaterThan(0);
     } finally {
-      parentHandle.dispose();
-      childHandle.dispose();
+      parentHandle?.dispose();
+      childHandle?.dispose();
       parent.remove();
     }
   });
@@ -1100,14 +1125,17 @@ describe('AttachPlugins and hoverSensor', () => {
     const img = document.createElement('img');
     document.body.appendChild(img);
     const proj = contentRectProjector(img, { fit: 'contain' });
-    const syncSpy = vi.spyOn(proj, 'sync');
-    const handle = attachSurface(img, { gestures: [pinch()], projector: proj });
+    let syncSpy: ReturnType<typeof vi.spyOn> | undefined;
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      syncSpy = vi.spyOn(proj, 'sync');
+      handle = attachSurface(img, { gestures: [pinch()], projector: proj });
       syncSpy.mockClear();
       img.dispatchEvent(new Event('load'));
       expect(syncSpy).toHaveBeenCalled();
     } finally {
-      handle.dispose();
+      handle?.dispose();
+      syncSpy?.mockRestore();
       img.remove();
     }
   });
@@ -1116,14 +1144,16 @@ describe('AttachPlugins and hoverSensor', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     let panCount = 0;
-    const pinchHandle = attachSurface(el, { gestures: [pinch()] });
-    const panHandle = attachSurface(el, { gestures: [pan({ axis: 'x', onChange: () => { panCount++; } })] });
+    let pinchHandle: ReturnType<typeof attachSurface> | undefined;
+    let panHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      pinchHandle = attachSurface(el, { gestures: [pinch()] });
+      panHandle = attachSurface(el, { gestures: [pan({ axis: 'x', onChange: () => { panCount++; } })] });
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
       expect(panCount).toBe(1);
     } finally {
-      pinchHandle.dispose();
-      panHandle.dispose();
+      pinchHandle?.dispose();
+      panHandle?.dispose();
       el.remove();
     }
   });
@@ -1144,13 +1174,14 @@ describe('AttachPlugins and hoverSensor', () => {
         return f.kind === 'direct' && f.phase === 'hover' ? { state: 'began' as const, payload: {} } : { state: 'unchanged' as const };
       },
     };
-    const handle = attachSurface(el, {
-      plugins: [selectionArbiterPlugin()],
-      gestures: [simultaneous(hoverRec, pan({ axis: 'x', slopPx: 10, onStart: () => { dragStarted = true; } }))],
-    });
     const origGetSel = document.getSelection;
     const removeAllRanges = vi.fn();
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      handle = attachSurface(el, {
+        plugins: [selectionArbiterPlugin()],
+        gestures: [simultaneous(hoverRec, pan({ axis: 'x', slopPx: 10, onStart: () => { dragStarted = true; } }))],
+      });
       const hv = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 2, clientY: 2, bubbles: true });
       Object.defineProperty(hv, 'timeStamp', { value: 300_000 });
       el.dispatchEvent(hv);
@@ -1169,7 +1200,7 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(removeAllRanges).not.toHaveBeenCalled();
     } finally {
       document.getSelection = origGetSel;
-      handle.dispose();
+      handle?.dispose();
       el.remove();
     }
   });
@@ -1181,9 +1212,11 @@ describe('AttachPlugins and hoverSensor', () => {
     ancestor.appendChild(child);
     document.body.appendChild(ancestor);
     let ancestorTaps = 0;
-    const ancestorHandle = attachSurface(ancestor, { gestures: [tap({ onRecognize: () => { ancestorTaps++; } })] });
-    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x' })] });
+    let ancestorHandle: ReturnType<typeof attachSurface> | undefined;
+    let childHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      ancestorHandle = attachSurface(ancestor, { gestures: [tap({ onRecognize: () => { ancestorTaps++; } })] });
+      childHandle = attachSurface(child, { gestures: [pan({ axis: 'x' })] });
       const spaceWithAncestor = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
       child.dispatchEvent(spaceWithAncestor);
       expect(ancestorTaps).toBe(1);
@@ -1195,8 +1228,8 @@ describe('AttachPlugins and hoverSensor', () => {
       child.dispatchEvent(spaceAlone);
       expect(spaceAlone.defaultPrevented).toBe(false);
     } finally {
-      ancestorHandle.dispose();
-      childHandle.dispose();
+      ancestorHandle?.dispose();
+      childHandle?.dispose();
       ancestor.remove();
     }
   });
@@ -1207,9 +1240,11 @@ describe('AttachPlugins and hoverSensor', () => {
     parent.appendChild(child);
     document.body.appendChild(parent);
     let childPans = 0;
-    const parentHandle = attachSurface(parent, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
-    const childHandle = attachSurface(child, { gestures: [pan({ pointers: 2, axis: 'x', slopPx: 4, onChange: () => { childPans++; } })] });
+    let parentHandle: ReturnType<typeof attachSurface> | undefined;
+    let childHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      parentHandle = attachSurface(parent, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
+      childHandle = attachSurface(child, { gestures: [pan({ pointers: 2, axis: 'x', slopPx: 4, onChange: () => { childPans++; } })] });
       child.dispatchEvent(pe('pointerdown', 0, 0, 500, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
       document.dispatchEvent(pe('pointermove', 20, 0, 516, { pointerId: 1, pointerType: 'touch', isPrimary: true }));
       child.dispatchEvent(pe('pointerdown', 80, 0, 520, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
@@ -1217,8 +1252,8 @@ describe('AttachPlugins and hoverSensor', () => {
       document.dispatchEvent(pe('pointermove', 110, 0, 548, { pointerId: 2, pointerType: 'touch', isPrimary: false }));
       expect(childPans).toBeGreaterThan(0);
     } finally {
-      parentHandle.dispose();
-      childHandle.dispose();
+      parentHandle?.dispose();
+      childHandle?.dispose();
       parent.remove();
     }
   });
@@ -1230,11 +1265,13 @@ describe('AttachPlugins and hoverSensor', () => {
     ancestor.appendChild(child);
     document.body.appendChild(ancestor);
     let ancestorCancelled = false;
-    const ancestorHandle = attachSurface(ancestor, {
-      gestures: [pan({ axis: 'x', slopPx: 4, onCancel: () => { ancestorCancelled = true; } })],
-    });
-    const childHandle = attachSurface(child, { gestures: [pan({ axis: 'x' })] });
+    let ancestorHandle: ReturnType<typeof attachSurface> | undefined;
+    let childHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      ancestorHandle = attachSurface(ancestor, {
+        gestures: [pan({ axis: 'x', slopPx: 4, onCancel: () => { ancestorCancelled = true; } })],
+      });
+      childHandle = attachSurface(child, { gestures: [pan({ axis: 'x' })] });
       const idleEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
       child.dispatchEvent(idleEsc);
       expect(idleEsc.defaultPrevented).toBe(false);
@@ -1246,8 +1283,8 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(ancestorCancelled).toBe(true);
       expect(activeEsc.defaultPrevented).toBe(true);
     } finally {
-      ancestorHandle.dispose();
-      childHandle.dispose();
+      ancestorHandle?.dispose();
+      childHandle?.dispose();
       ancestor.remove();
     }
   });
@@ -1260,31 +1297,34 @@ describe('AttachPlugins and hoverSensor', () => {
     ancestor.appendChild(child);
     document.body.appendChild(ancestor);
     let ancestorRotates = 0;
-    const ancestorHandle = attachSurface(ancestor, {
-      gestures: [rotate({ onChange: () => { ancestorRotates++; } })],
-    });
-    const childHandle = attachSurface(child, { gestures: [pinch({})] });
+    let ancestorHandle: ReturnType<typeof attachSurface> | undefined;
+    let childHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      ancestorHandle = attachSurface(ancestor, {
+        gestures: [rotate({ onChange: () => { ancestorRotates++; } })],
+      });
+      childHandle = attachSurface(child, { gestures: [pinch({})] });
       const rotKeyEv = new KeyboardEvent('keydown', { key: ']', bubbles: true, cancelable: true });
       child.dispatchEvent(rotKeyEv);
       expect(ancestorRotates).toBe(1);
       expect(rotKeyEv.defaultPrevented).toBe(true);
     } finally {
-      ancestorHandle.dispose();
-      childHandle.dispose();
+      ancestorHandle?.dispose();
+      childHandle?.dispose();
       ancestor.remove();
     }
 
     const noSemanticEl = document.createElement('div');
     noSemanticEl.tabIndex = 0;
     document.body.appendChild(noSemanticEl);
-    const noSemanticHandle = attachSurface(noSemanticEl, { gestures: [pan({ axis: 'x', acceptSemantic: false })] });
+    let noSemanticHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      noSemanticHandle = attachSurface(noSemanticEl, { gestures: [pan({ axis: 'x', acceptSemantic: false })] });
       const arrowEv = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
       noSemanticEl.dispatchEvent(arrowEv);
       expect(arrowEv.defaultPrevented).toBe(false);
     } finally {
-      noSemanticHandle.dispose();
+      noSemanticHandle?.dispose();
       noSemanticEl.remove();
     }
   });
@@ -1298,9 +1338,11 @@ describe('AttachPlugins and hoverSensor', () => {
     parent.setPointerCapture = () => { parentCaptures++; };
     child.setPointerCapture = () => {};
     let childPinchChanges = 0;
-    const parentHandle = attachSurface(parent, { gestures: [pinch({ scaleSlop: 0.05 })] });
-    const childHandle = attachSurface(child, { gestures: [pinch({ scaleSlop: 0.05, onChange: () => { childPinchChanges++; } })] });
+    let parentHandle: ReturnType<typeof attachSurface> | undefined;
+    let childHandle: ReturnType<typeof attachSurface> | undefined;
     try {
+      parentHandle = attachSurface(parent, { gestures: [pinch({ scaleSlop: 0.05 })] });
+      childHandle = attachSurface(child, { gestures: [pinch({ scaleSlop: 0.05, onChange: () => { childPinchChanges++; } })] });
       child.dispatchEvent(pe('pointerdown', 0, 0, 700, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
       child.dispatchEvent(pe('pointerdown', 100, 0, 704, { pointerId: 11, pointerType: 'touch', isPrimary: false }));
       document.dispatchEvent(pe('pointermove', 0, 0, 716, { pointerId: 10, pointerType: 'touch', isPrimary: true }));
@@ -1310,8 +1352,8 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(childPinchChanges).toBeGreaterThan(0);
       expect(parentCaptures).toBe(0);
     } finally {
-      parentHandle.dispose();
-      childHandle.dispose();
+      parentHandle?.dispose();
+      childHandle?.dispose();
       parent.remove();
     }
   });
@@ -1319,8 +1361,9 @@ describe('AttachPlugins and hoverSensor', () => {
   it('skips getBoundingClientRect reflows when handle.update() passes an unchanged projector mid-drag', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
-    const handle = attachSurface(el, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      handle = attachSurface(el, { gestures: [pan({ axis: 'x', slopPx: 4 })] });
       el.dispatchEvent(pe('pointerdown', 0, 0, 800, { pointerId: 20 }));
       document.dispatchEvent(pe('pointermove', 20, 0, 816, { pointerId: 20 }));
       const rectSpy = vi.spyOn(el, 'getBoundingClientRect');
@@ -1328,7 +1371,7 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(rectSpy).not.toHaveBeenCalled();
       document.dispatchEvent(pe('pointerup', 20, 0, 832, { pointerId: 20 }));
     } finally {
-      handle.dispose();
+      handle?.dispose();
       el.remove();
     }
   });
@@ -1357,10 +1400,11 @@ describe('AttachPlugins and hoverSensor', () => {
       onCancel() { directLive = false; },
       reset() { directLive = false; },
     };
-    const handle = attachSurface(el, {
-      gestures: simultaneous(directCancelsOnIndirect, pinch({})),
-    });
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      handle = attachSurface(el, {
+        gestures: simultaneous(directCancelsOnIndirect, pinch({})),
+      });
       el.dispatchEvent(pe('pointerdown', 0, 0, 900, { pointerId: 30, pointerType: 'mouse' }));
       document.dispatchEvent(pe('pointermove', 20, 0, 916, { pointerId: 30, pointerType: 'mouse' }));
       expect(document.documentElement.style.userSelect).toBe('none');
@@ -1379,7 +1423,7 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(document.documentElement.style.userSelect).toBe('');
       document.dispatchEvent(pe('pointerup', 20, 0, 948, { pointerId: 30, pointerType: 'mouse' }));
     } finally {
-      handle.dispose();
+      handle?.dispose();
       el.remove();
     }
   });
@@ -1388,24 +1432,26 @@ describe('AttachPlugins and hoverSensor', () => {
     const policyMod = await import('../src/policy.js');
     const origApply = policyMod.applySurfacePolicy;
     const updateCalls: Array<{ readonly mode: string | undefined }> = [];
-    const applySpy = vi.spyOn(policyMod, 'applySurfacePolicy').mockImplementation((target, req, opts) => {
-      const lease = origApply(target, req, opts);
-      return {
-        update(nextReq, nextOpts) {
-          updateCalls.push({ mode: nextOpts?.touchActionMode });
-          lease.update(nextReq, nextOpts);
-        },
-        setActive: (active) => lease.setActive(active),
-        release: () => lease.release(),
-      };
-    });
     const el = document.createElement('div');
     document.body.appendChild(el);
-    const handle = attachSurface(el, {
-      gestures: [tap()],
-      touchActionMode: 'auto',
-    });
+    let applySpy: ReturnType<typeof vi.spyOn> | undefined;
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      applySpy = vi.spyOn(policyMod, 'applySurfacePolicy').mockImplementation((target, req, opts) => {
+        const lease = origApply(target, req, opts);
+        return {
+          update(nextReq, nextOpts) {
+            updateCalls.push({ mode: nextOpts?.touchActionMode });
+            lease.update(nextReq, nextOpts);
+          },
+          setActive: (active) => lease.setActive(active),
+          release: () => lease.release(),
+        };
+      });
+      handle = attachSurface(el, {
+        gestures: [tap()],
+        touchActionMode: 'auto',
+      });
       updateCalls.length = 0;
       // Changing policy via gestures triggers onPolicyChange once — trailing lease.update must be skipped
       handle.update({ gestures: [pan({ axis: 'x' })] });
@@ -1418,9 +1464,9 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(updateCalls).toHaveLength(1);
       expect(updateCalls[0]?.mode).toBe('manual');
     } finally {
-      handle.dispose();
+      handle?.dispose();
       el.remove();
-      applySpy.mockRestore();
+      applySpy?.mockRestore();
     }
   });
 
@@ -1428,11 +1474,12 @@ describe('AttachPlugins and hoverSensor', () => {
     vi.useFakeTimers();
     const el = document.createElement('div');
     document.body.appendChild(el);
-    const handle = attachSurface(el, {
-      gestures: [pan({ buttons: [2], slopPx: 4 })],
-      pluginOptions: { surfacePolicy: { suppressRightDragContextMenu: true } },
-    });
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      handle = attachSurface(el, {
+        gestures: [pan({ buttons: [2], slopPx: 4 })],
+        pluginOptions: { surfacePolicy: { suppressRightDragContextMenu: true } },
+      });
       el.dispatchEvent(pe('pointerdown', 0, 0, 100, { pointerId: 1, pointerType: 'mouse', button: 2, buttons: 2 }));
       document.dispatchEvent(pe('pointermove', 30, 0, 116, { pointerId: 1, pointerType: 'mouse', button: -1, buttons: 2 }));
       document.dispatchEvent(pe('pointerup', 30, 0, 132, { pointerId: 1, pointerType: 'mouse', button: 2, buttons: 0 }));
@@ -1448,7 +1495,7 @@ describe('AttachPlugins and hoverSensor', () => {
       el.dispatchEvent(mouseCtx);
       expect(mouseCtx.defaultPrevented).toBe(true);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       el.remove();
       vi.useRealTimers();
     }
@@ -1474,8 +1521,6 @@ describe('AttachPlugins and hoverSensor', () => {
         listeners.get(type)?.delete(fn);
       },
     };
-    Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
-
     const video = document.createElement('video');
     Object.defineProperty(video, 'videoWidth', { value: 1920 });
     Object.defineProperty(video, 'videoHeight', { value: 1080 });
@@ -1485,18 +1530,20 @@ describe('AttachPlugins and hoverSensor', () => {
 
     const seenY: number[] = [];
     const proj = contentRectProjector(video, { fit: 'contain' });
-    const handle = attachSurface(video, {
-      projector: proj,
-      plugins: [viewportStabilizerPlugin()],
-      gestures: [pan({ axis: 'both', slopPx: 0 })],
-      onFrame(f) {
-        if (f.kind === 'direct') {
-          const pt = f.active[0] ?? f.changed[0];
-          if (pt) seenY.push(pt.y);
-        }
-      },
-    });
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
+      handle = attachSurface(video, {
+        projector: proj,
+        plugins: [viewportStabilizerPlugin()],
+        gestures: [pan({ axis: 'both', slopPx: 0 })],
+        onFrame(f) {
+          if (f.kind === 'direct') {
+            const pt = f.active[0] ?? f.changed[0];
+            if (pt) seenY.push(pt.y);
+          }
+        },
+      });
       video.dispatchEvent(pe('pointerdown', 100, 100, 10, { pointerId: 1, pointerType: 'touch' }));
       mockVv.offsetTop = 20;
       for (const fn of listeners.get('scroll') ?? []) fn();
@@ -1511,7 +1558,7 @@ describe('AttachPlugins and hoverSensor', () => {
       window.dispatchEvent(new Event('blur'));
       expect(seenY[3]).toBeCloseTo(1080, 2);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       video.remove();
       if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
       else delete (window as unknown as Record<string, unknown>)['visualViewport'];
@@ -1537,25 +1584,27 @@ describe('AttachPlugins and hoverSensor', () => {
         listeners.get(type)?.delete(fn);
       },
     };
-    Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
     const el = document.createElement('div');
     document.body.appendChild(el);
     const stabY: number[] = [];
     const plainY: number[] = [];
-    const hStab = attachSurface(el, {
-      plugins: [viewportStabilizerPlugin()],
-      gestures: [pan({ axis: 'both', slopPx: 0 })],
-      onFrame(f) {
-        if (f.kind === 'direct' && f.active[0]) stabY.push(f.active[0].y);
-      },
-    });
-    const hPlain = attachSurface(el, {
-      gestures: [pan({ axis: 'both', slopPx: 0 })],
-      onFrame(f) {
-        if (f.kind === 'direct' && f.active[0]) plainY.push(f.active[0].y);
-      },
-    });
+    let hStab: ReturnType<typeof attachSurface> | undefined;
+    let hPlain: ReturnType<typeof attachSurface> | undefined;
     try {
+      Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
+      hStab = attachSurface(el, {
+        plugins: [viewportStabilizerPlugin()],
+        gestures: [pan({ axis: 'both', slopPx: 0 })],
+        onFrame(f) {
+          if (f.kind === 'direct' && f.active[0]) stabY.push(f.active[0].y);
+        },
+      });
+      hPlain = attachSurface(el, {
+        gestures: [pan({ axis: 'both', slopPx: 0 })],
+        onFrame(f) {
+          if (f.kind === 'direct' && f.active[0]) plainY.push(f.active[0].y);
+        },
+      });
       el.dispatchEvent(pe('pointerdown', 100, 100, 10, { pointerId: 1, pointerType: 'touch' }));
       mockVv.offsetTop = 80;
       for (const fn of listeners.get('scroll') ?? []) fn();
@@ -1564,8 +1613,8 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(plainY.at(-1)).toBeCloseTo(180, 2);
       document.dispatchEvent(pe('pointerup', 100, 180, 42, { pointerId: 1, pointerType: 'touch' }));
     } finally {
-      hStab.dispose();
-      hPlain.dispose();
+      hStab?.dispose();
+      hPlain?.dispose();
       el.remove();
       if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
       else delete (window as unknown as Record<string, unknown>)['visualViewport'];
@@ -1594,18 +1643,19 @@ describe('AttachPlugins and hoverSensor', () => {
     const origRaf = window.requestAnimationFrame;
     const origCancel = window.cancelAnimationFrame;
     let cancelled = 0;
-    window.requestAnimationFrame = () => 77;
-    window.cancelAnimationFrame = (id) => {
-      if (id === 77) cancelled++;
-    };
     const el = document.createElement('div');
     document.body.appendChild(el);
     const changes: number[] = [];
-    const handle = attachSurface(el, {
-      plugins: [rafSchedulePlugin()],
-      gestures: [pan({ axis: 'both', slopPx: 0, onChange: (p) => changes.push(p.deltaX) })],
-    });
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      window.requestAnimationFrame = () => 77;
+      window.cancelAnimationFrame = (id) => {
+        if (id === 77) cancelled++;
+      };
+      handle = attachSurface(el, {
+        plugins: [rafSchedulePlugin()],
+        gestures: [pan({ axis: 'both', slopPx: 0, onChange: (p) => changes.push(p.deltaX) })],
+      });
       el.dispatchEvent(pe('pointerdown', 20, 20, 10, { pointerId: 1 }));
       document.dispatchEvent(pe('pointermove', 40, 20, 20, { pointerId: 1 }));
       document.dispatchEvent(pe('pointermove', 60, 20, 30, { pointerId: 1 }));
@@ -1613,7 +1663,7 @@ describe('AttachPlugins and hoverSensor', () => {
       expect(cancelled).toBeGreaterThanOrEqual(1);
       expect(changes.length).toBeGreaterThanOrEqual(2);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       el.remove();
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCancel;
@@ -1635,11 +1685,12 @@ describe('AttachPlugins and hoverSensor', () => {
     expect(seen.length).toBeGreaterThan(0);
     ac.abort();
 
-    const handle = attachSurface(el, {
-      touchActionMode: 'pan-y',
-      gestures: [quickScale()],
-    });
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      handle = attachSurface(el, {
+        touchActionMode: 'pan-y',
+        gestures: [quickScale()],
+      });
       const mkTouchEv = (type: string, target: EventTarget, timeStamp: number, count = 1) => {
         const touch = { clientX: 50, clientY: 50, identifier: 1, target };
         const ev = new Event(type, { bubbles: true, cancelable: true });
@@ -1656,7 +1707,7 @@ describe('AttachPlugins and hoverSensor', () => {
       el.dispatchEvent(moveEv);
       expect(moveEv.defaultPrevented).toBe(false);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       el.remove();
     }
   });

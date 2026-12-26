@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   asContactEpoch,
   asRecognizerId,
@@ -9,6 +9,10 @@ import {
 import { createRuntimeClock } from '../src/clock.js';
 import { projectLogicalAxes } from '../src/geometry.js';
 import { asSurfaceId, asTimerId, createDirectContact, createManualClock } from '../src/testing.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('Branded helpers & mergePolicies', () => {
   it('constructs branded nominal identifiers without runtime mutation', () => {

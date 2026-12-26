@@ -200,15 +200,15 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
   it('binds webkitGestureSensor lazily only when pinch/rotate gestures need GestureEvent (avoids synchronous iOS IPC)', () => {
     const s = createSurface();
     const origGestureEvent = (window as unknown as Record<string, unknown>).GestureEvent;
-    (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
-    const added: string[] = [];
-    const origAdd = s.el.addEventListener.bind(s.el);
-    s.el.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) => {
-      added.push(type);
-      return origAdd(type, listener, opts);
-    }) as typeof s.el.addEventListener;
-
     try {
+      (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
+      const added: string[] = [];
+      const origAdd = s.el.addEventListener.bind(s.el);
+      s.el.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, opts?: boolean | AddEventListenerOptions) => {
+        added.push(type);
+        return origAdd(type, listener, opts);
+      }) as typeof s.el.addEventListener;
+
       const handle = attachSurface(s.el, { gestures: [tap()] });
       expect(added.filter((t) => t === 'gesturestart')).toHaveLength(0);
 
@@ -225,36 +225,39 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
   it('feature-detects macOS Safari GestureEvent via "GestureEvent" in window even when "ongesturestart" is absent', () => {
     const s = createSurface();
     const origGestureEvent = (window as unknown as Record<string, unknown>).GestureEvent;
-    (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
-    const pinchFrames: IndirectPinchFrame[] = [];
-    const ac = new AbortController();
-
     try {
-      expect('ongesturestart' in window).toBe(false);
-      webkitGestureSensor().connect(s.el, (frame) => {
-        if (frame.kind === 'indirect' && frame.modality === 'pinch') pinchFrames.push(frame);
-      }, ac.signal);
+      (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
+      const pinchFrames: IndirectPinchFrame[] = [];
+      const ac = new AbortController();
 
-      const start = Object.assign(new Event('gesturestart', { bubbles: true, cancelable: true }), {
-        scale: 1,
-        rotation: 0,
-        clientX: 100,
-        clientY: 100,
-      });
-      const change = Object.assign(new Event('gesturechange', { bubbles: true, cancelable: true }), {
-        scale: 1.5,
-        rotation: 12,
-        clientX: 100,
-        clientY: 100,
-      });
-      s.el.dispatchEvent(start);
-      s.el.dispatchEvent(change);
+      try {
+        expect('ongesturestart' in window).toBe(false);
+        webkitGestureSensor().connect(s.el, (frame) => {
+          if (frame.kind === 'indirect' && frame.modality === 'pinch') pinchFrames.push(frame);
+        }, ac.signal);
 
-      expect(start.defaultPrevented).toBe(true);
-      expect(pinchFrames.length).toBeGreaterThanOrEqual(2);
-      expect(pinchFrames.at(-1)?.scale).toBeCloseTo(1.5, 5);
+        const start = Object.assign(new Event('gesturestart', { bubbles: true, cancelable: true }), {
+          scale: 1,
+          rotation: 0,
+          clientX: 100,
+          clientY: 100,
+        });
+        const change = Object.assign(new Event('gesturechange', { bubbles: true, cancelable: true }), {
+          scale: 1.5,
+          rotation: 12,
+          clientX: 100,
+          clientY: 100,
+        });
+        s.el.dispatchEvent(start);
+        s.el.dispatchEvent(change);
+
+        expect(start.defaultPrevented).toBe(true);
+        expect(pinchFrames.length).toBeGreaterThanOrEqual(2);
+        expect(pinchFrames.at(-1)?.scale).toBeCloseTo(1.5, 5);
+      } finally {
+        ac.abort();
+      }
     } finally {
-      ac.abort();
       if (origGestureEvent === undefined) delete (window as unknown as Record<string, unknown>).GestureEvent;
       else (window as unknown as Record<string, unknown>).GestureEvent = origGestureEvent;
       s.cleanup();
@@ -264,16 +267,17 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
   it('ignores Safari GestureEvent while document touch contacts are active to avoid 3+ finger NSSet pair swaps', () => {
     const s = createSurface();
     const origGestureEvent = (window as unknown as Record<string, unknown>).GestureEvent;
-    (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
-    const pinchFrames: IndirectPinchFrame[] = [];
-    const handle = attachSurface(s.el, {
-      gestures: [pinch()],
-      onFrame: (f) => {
-        if (f.kind === 'indirect' && f.modality === 'pinch') pinchFrames.push(f);
-      },
-    });
-
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
+      (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
+      const pinchFrames: IndirectPinchFrame[] = [];
+      handle = attachSurface(s.el, {
+        gestures: [pinch()],
+        onFrame: (f) => {
+          if (f.kind === 'indirect' && f.modality === 'pinch') pinchFrames.push(f);
+        },
+      });
+
       s.el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, buttons: 1, clientX: 10, clientY: 10, timeStamp: 10 }));
       const start = Object.assign(new Event('gesturestart', { bubbles: true, cancelable: true }), {
         scale: 1,
@@ -285,7 +289,7 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
       expect(pinchFrames).toHaveLength(0);
       expect(start.defaultPrevented).toBe(false);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       if (origGestureEvent === undefined) delete (window as unknown as Record<string, unknown>).GestureEvent;
       else (window as unknown as Record<string, unknown>).GestureEvent = origGestureEvent;
       s.cleanup();
@@ -372,14 +376,15 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
   it('suppresses paired synthetic ctrl+wheel during GestureEvent and for 200 ms after gestureend without blocking later wheel zoom', () => {
     const s = createSurface();
     const origGestureEvent = (window as unknown as Record<string, unknown>).GestureEvent;
-    (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
     const onChange = vi.fn();
-    const handle = attach(s.el, {
-      sensors: [webkitGestureSensor(), trackpadSensor()],
-      gestures: [pinch({ onChange })],
-    });
+    let handle: ReturnType<typeof attach> | undefined;
 
     try {
+      (window as unknown as Record<string, unknown>).GestureEvent = function GestureEvent() {};
+      handle = attach(s.el, {
+        sensors: [webkitGestureSensor(), trackpadSensor()],
+        gestures: [pinch({ onChange })],
+      });
       const makeG = (type: string, scale: number, timeStamp: number) => {
         const ev = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { scale, rotation: 0, clientX: 50, clientY: 50 });
         Object.defineProperty(ev, 'timeStamp', { value: timeStamp, configurable: true });
@@ -407,7 +412,7 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
       s.el.dispatchEvent(laterWheel);
       expect(onChange.mock.calls.length).toBeGreaterThan(callsAfterGesture);
     } finally {
-      handle.dispose();
+      handle?.dispose();
       if (origGestureEvent === undefined) delete (window as unknown as Record<string, unknown>).GestureEvent;
       else (window as unknown as Record<string, unknown>).GestureEvent = origGestureEvent;
       s.cleanup();

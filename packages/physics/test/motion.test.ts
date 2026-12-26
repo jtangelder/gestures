@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   asContactEpoch,
   exclusive,
@@ -17,6 +17,10 @@ import {
   type MotionState,
   type MotionTicker,
 } from '../src/motion.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 interface TestTicker extends MotionTicker {
   readonly pendingCount: number;

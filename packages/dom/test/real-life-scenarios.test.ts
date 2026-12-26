@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hold, pan, pinch, rotate, tap, withPalmGuard } from '@gestures/recognizers';
 import { attachSurface, simultaneous } from '../src/index.js';
 import { elementProjector } from '../src/projectors.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function pe(type: string, opts: Record<string, unknown> = {}): Event {
   const ev = new Event(type, { bubbles: true, cancelable: true });

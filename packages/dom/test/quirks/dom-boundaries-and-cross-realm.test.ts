@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hold, pan, tap } from '@gestures/recognizers';
 import { attachSurface } from '../../src/index.js';
 import { requestSmartPointerLock } from '../../src/helpers.js';
 import { flatParent } from '../../src/sensor-state.js';
 import { pe } from '../dom-test-helpers.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('DOM boundaries, Pointer Lock, and cross-realm lifecycle quirks', () => {
   it('snapshots Shadow DOM composedPath()[0] synchronously to skip editable shadow inputs and complete async holds after dispatch ends', () => {
@@ -70,9 +74,10 @@ describe('DOM boundaries, Pointer Lock, and cross-realm lifecycle quirks', () =>
     el.setPointerCapture = captureSpy;
 
     const prev = Object.getOwnPropertyDescriptor(document, 'pointerLockElement');
-    Object.defineProperty(document, 'pointerLockElement', { value: el, configurable: true });
+    let handle: ReturnType<typeof attachSurface> | undefined;
     try {
-      const handle = attachSurface(el, {
+      Object.defineProperty(document, 'pointerLockElement', { value: el, configurable: true });
+      handle = attachSurface(el, {
         gestures: [pan({ axis: 'both' })],
       });
       const down = pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, clientX: 0, clientY: 0, timeStamp: 1 });
@@ -83,8 +88,8 @@ describe('DOM boundaries, Pointer Lock, and cross-realm lifecycle quirks', () =>
       el.dispatchEvent(down);
       expect(() => el.dispatchEvent(move)).not.toThrow();
       expect(captureSpy).toHaveBeenCalledTimes(1);
-      handle.dispose();
     } finally {
+      handle?.dispose();
       if (prev) Object.defineProperty(document, 'pointerLockElement', prev);
       else delete (document as unknown as Record<string, unknown>).pointerLockElement;
       el.remove();

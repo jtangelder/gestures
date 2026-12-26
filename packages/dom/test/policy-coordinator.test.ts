@@ -337,120 +337,135 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     parent.appendChild(child);
     document.body.appendChild(parent);
 
-    // semantic/indirect gesture on parent must not be denied by a held touch claimed by child
-    let semanticTaps = 0;
-    const hParent = attach(parent, {
-      gestures: tap({ onRecognize: () => { semanticTaps++; } }),
-      sensors: [pointerSensor(), a11ySensor()],
-      plugins: [coordinatorPlugin()],
-    });
-    const hChild = attach(child, {
-      gestures: pan({ slopPx: 0 }),
-      sensors: [pointerSensor()],
-      plugins: [coordinatorPlugin()],
-    });
-    child.dispatchEvent(makePointer('pointerdown', { pointerType: 'touch', clientX: 0, clientY: 0, timeStamp: 10 }));
-    document.dispatchEvent(makePointer('pointermove', { pointerType: 'touch', clientX: 20, clientY: 0, timeStamp: 20 }));
-    // Child now owns the touch epoch; trigger semantic keyboard tap on parent
-    parent.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    expect(semanticTaps).toBe(1);
-    document.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', clientX: 20, clientY: 0, timeStamp: 30 }));
-    hChild.dispose();
-    hParent.dispose();
-
-    // same-timestamp pointerdown + yielding pointermove re-anchors without double-counting
-    const parentPanDeltas: number[] = [];
-    const hAnc = attach(parent, {
-      gestures: pan({ axis: 'x', slopPx: 0, catchUpDistancePx: 0, onChange: (p) => parentPanDeltas.push(p.deltaX) }),
-      sensors: [pointerSensor()],
-      plugins: [coordinatorPlugin()],
-    });
-    const yieldingChild = {
-      id: 'yield-child' as never,
-      kind: 'yield-child',
-      policy: {},
-      reset() {},
-      onCancel() {},
-      onFrame(frame: InputFrame, ctx: { yieldBoundary(dx: number, dy: number, t?: number, trusted?: boolean): boolean }) {
-        if (frame.kind === 'direct' && frame.phase === 'move') {
-          const c = frame.active[0];
-          if (c) ctx.yieldBoundary(c.x, c.y, frame.timeStamp, frame.isTrusted);
-          return { state: 'failed' as const };
-        }
-        return { state: 'possible' as const };
-      },
-    };
-    const hDesc = attach(child, {
-      gestures: yieldingChild,
-      sensors: [pointerSensor()],
-      plugins: [coordinatorPlugin()],
-    });
-    child.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', clientX: 0, clientY: 0, timeStamp: 100 }));
-    // Move with IDENTICAL timestamp 100ms triggers boundary yield from child -> ancestor
-    document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 30, clientY: 0, timeStamp: 100 }));
-    // Total accumulated delta on ancestor should be 30 (from the semantic yield), not 60 (double-counted)
-    expect(parentPanDeltas.reduce((a, b) => a + b, 0)).toBe(30);
-    // Subsequent move to x=45 should add only +15 (total 45)
-    document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 45, clientY: 0, timeStamp: 110 }));
-    expect(parentPanDeltas.reduce((a, b) => a + b, 0)).toBe(45);
-    document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', clientX: 45, clientY: 0, timeStamp: 120 }));
-    hDesc.dispose();
-    hAnc.dispose();
-
-    // denied discrete swipe must not suppress trailing mouse click
-    let swipeRecognized = false;
-    const hSwipe = attach(child, {
-      gestures: swipe({
-        directions: ['right'],
-        minDistancePx: 10,
-        minVelocityPxPerSec: 50,
-        onRecognize: () => {
-          swipeRecognized = true;
-        },
-      }),
-      sensors: [pointerSensor()],
-      plugins: [coordinatorPlugin(), surfacePolicyPlugin()],
-    });
-    // Register a barrier on the stroke's epoch so hSwipe's discrete swipe on pointerup actually emits 'ended'
-    // and gets denied by coordinatorPlugin (setting elState.emitDenied = true so surfacePolicyPlugin skips armClickSuppress).
-    const coord = getDocumentCoordinator(document);
-    const blockerId = 9999 as typeof hSwipe.session.surfaceId;
-    const unsubBlocker = coord.registerSurface(parent, blockerId, {
-      onDeny: () => {},
-      onPreempt: () => {},
-      onYieldReceive: () => {},
-    });
+    let hParent: ReturnType<typeof attach> | undefined;
+    let hChild: ReturnType<typeof attach> | undefined;
+    let hAnc: ReturnType<typeof attach> | undefined;
+    let hDesc: ReturnType<typeof attach> | undefined;
+    let hSwipe: ReturnType<typeof attach> | undefined;
+    let unsubBlocker: (() => void) | undefined;
+    let claimSpy: ReturnType<typeof vi.spyOn> | undefined;
     let observedEpoch: ContactEpoch | undefined;
-    const origClaim = coord.claim.bind(coord);
-    const claimSpy = vi.spyOn(coord, 'claim').mockImplementation((ep, sId, opts) => {
-      if (sId === hSwipe.session.surfaceId) {
-        observedEpoch = ep;
-        coord.registerBarrier(ep, blockerId);
-      }
-      return origClaim(ep, sId, opts);
-    });
+    const coord = getDocumentCoordinator(document);
+    let blockerId: SurfaceId | undefined;
     try {
+      // semantic/indirect gesture on parent must not be denied by a held touch claimed by child
+      let semanticTaps = 0;
+      hParent = attach(parent, {
+        gestures: tap({ onRecognize: () => { semanticTaps++; } }),
+        sensors: [pointerSensor(), a11ySensor()],
+        plugins: [coordinatorPlugin()],
+      });
+      hChild = attach(child, {
+        gestures: pan({ slopPx: 0 }),
+        sensors: [pointerSensor()],
+        plugins: [coordinatorPlugin()],
+      });
+      child.dispatchEvent(makePointer('pointerdown', { pointerType: 'touch', clientX: 0, clientY: 0, timeStamp: 10 }));
+      document.dispatchEvent(makePointer('pointermove', { pointerType: 'touch', clientX: 20, clientY: 0, timeStamp: 20 }));
+      // Child now owns the touch epoch; trigger semantic keyboard tap on parent
+      parent.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      expect(semanticTaps).toBe(1);
+      document.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', clientX: 20, clientY: 0, timeStamp: 30 }));
+      hChild.dispose();
+      hParent.dispose();
+
+      // same-timestamp pointerdown + yielding pointermove re-anchors without double-counting
+      const parentPanDeltas: number[] = [];
+      hAnc = attach(parent, {
+        gestures: pan({ axis: 'x', slopPx: 0, catchUpDistancePx: 0, onChange: (p) => parentPanDeltas.push(p.deltaX) }),
+        sensors: [pointerSensor()],
+        plugins: [coordinatorPlugin()],
+      });
+      const yieldingChild = {
+        id: 'yield-child' as never,
+        kind: 'yield-child',
+        policy: {},
+        reset() {},
+        onCancel() {},
+        onFrame(frame: InputFrame, ctx: { yieldBoundary(dx: number, dy: number, t?: number, trusted?: boolean): boolean }) {
+          if (frame.kind === 'direct' && frame.phase === 'move') {
+            const c = frame.active[0];
+            if (c) ctx.yieldBoundary(c.x, c.y, frame.timeStamp, frame.isTrusted);
+            return { state: 'failed' as const };
+          }
+          return { state: 'possible' as const };
+        },
+      };
+      hDesc = attach(child, {
+        gestures: yieldingChild,
+        sensors: [pointerSensor()],
+        plugins: [coordinatorPlugin()],
+      });
+      child.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', clientX: 0, clientY: 0, timeStamp: 100 }));
+      // Move with IDENTICAL timestamp 100ms triggers boundary yield from child -> ancestor
+      document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 30, clientY: 0, timeStamp: 100 }));
+      // Total accumulated delta on ancestor should be 30 (from the semantic yield), not 60 (double-counted)
+      expect(parentPanDeltas.reduce((a, b) => a + b, 0)).toBe(30);
+      // Subsequent move to x=45 should add only +15 (total 45)
+      document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 45, clientY: 0, timeStamp: 110 }));
+      expect(parentPanDeltas.reduce((a, b) => a + b, 0)).toBe(45);
+      document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', clientX: 45, clientY: 0, timeStamp: 120 }));
+      hDesc.dispose();
+      hAnc.dispose();
+
+      // denied discrete swipe must not suppress trailing mouse click
+      let swipeRecognized = false;
+      hSwipe = attach(child, {
+        gestures: swipe({
+          directions: ['right'],
+          minDistancePx: 10,
+          minVelocityPxPerSec: 50,
+          onRecognize: () => {
+            swipeRecognized = true;
+          },
+        }),
+        sensors: [pointerSensor()],
+        plugins: [coordinatorPlugin(), surfacePolicyPlugin()],
+      });
+      // Register a barrier on the stroke's epoch so hSwipe's discrete swipe on pointerup actually emits 'ended'
+      // and gets denied by coordinatorPlugin (setting elState.emitDenied = true so surfacePolicyPlugin skips armClickSuppress).
+      const swipeSurfaceId = hSwipe.session.surfaceId;
+      blockerId = 9999 as typeof swipeSurfaceId;
+      unsubBlocker = coord.registerSurface(parent, blockerId, {
+        onDeny: () => {},
+        onPreempt: () => {},
+        onYieldReceive: () => {},
+      });
+      const origClaim = coord.claim.bind(coord);
+      const activeBlockerId = blockerId;
+      claimSpy = vi.spyOn(coord, 'claim').mockImplementation((ep, sId, opts) => {
+        if (sId === swipeSurfaceId) {
+          observedEpoch = ep;
+          coord.registerBarrier(ep, activeBlockerId);
+        }
+        return origClaim(ep, sId, opts);
+      });
       child.dispatchEvent(makePointer('pointerdown', { pointerType: 'mouse', clientX: 0, clientY: 0, timeStamp: 300 }));
       document.dispatchEvent(makePointer('pointermove', { pointerType: 'mouse', clientX: 50, clientY: 0, timeStamp: 320 }));
       document.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', clientX: 80, clientY: 0, timeStamp: 340 }));
-    } finally {
       claimSpy.mockRestore();
+      expect(observedEpoch).toBeDefined();
+      expect(swipeRecognized).toBe(false);
+      // Click on child should not be suppressed by hSwipe (whose discrete swipe was denied by the barrier)
+      let clickSawDefaultPrevented = false;
+      const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+      parent.addEventListener('click', (e) => {
+        clickSawDefaultPrevented = e.defaultPrevented;
+      });
+      child.dispatchEvent(clickEv);
+      expect(clickSawDefaultPrevented).toBe(false);
+      expect(clickEv.defaultPrevented).toBe(false);
+    } finally {
+      claimSpy?.mockRestore();
+      if (observedEpoch !== undefined && blockerId !== undefined) coord.releaseBarrier(observedEpoch, blockerId);
+      unsubBlocker?.();
+      hSwipe?.dispose();
+      hDesc?.dispose();
+      hAnc?.dispose();
+      hChild?.dispose();
+      hParent?.dispose();
+      parent.remove();
     }
-    expect(observedEpoch).toBeDefined();
-    expect(swipeRecognized).toBe(false);
-    // Click on child should not be suppressed by hSwipe (whose discrete swipe was denied by the barrier)
-    let clickSawDefaultPrevented = false;
-    const clickEv = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
-    parent.addEventListener('click', (e) => {
-      clickSawDefaultPrevented = e.defaultPrevented;
-    });
-    child.dispatchEvent(clickEv);
-    expect(clickSawDefaultPrevented).toBe(false);
-    expect(clickEv.defaultPrevented).toBe(false);
-    if (observedEpoch !== undefined) coord.releaseBarrier(observedEpoch, blockerId);
-    unsubBlocker();
-    hSwipe.dispose();
-    parent.remove();
   });
 
   it('DocumentCoordinator handles re-entrant onPreempt disposal safely and resets ownerMinContacts on yieldBoundary', () => {

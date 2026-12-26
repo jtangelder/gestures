@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hold, pan, quickScale, tap } from '@gestures/recognizers';
 import {
   attach,
@@ -11,6 +11,10 @@ import {
   type AttachPlugin,
 } from '../src/index.js';
 import { regrabAnimation, releaseAnimation, scrubAnimation } from '../src/helpers.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 function pe(type: string, x: number, y: number, t: number, id = 1): PointerEvent {
   const ev = new PointerEvent(type, {
@@ -200,30 +204,31 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     const rafQueue: FrameRequestCallback[] = [];
     const origRaf = window.requestAnimationFrame;
     const origCaf = window.cancelAnimationFrame;
-    window.requestAnimationFrame = (cb) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
-    };
-    window.cancelAnimationFrame = () => {};
-
-    const events: string[] = [];
-    const handle = attach(el, {
-      sensors: [pointerSensor()],
-      plugins: [rafSchedulePlugin()],
-      gestures: [
-        pan({
-          axis: 'x',
-          slopPx: 5,
-          catchUpDistancePx: 0,
-          onSync: (_p, s) => events.push(`sync:${s}`),
-          onStart: () => events.push('start'),
-          onChange: (p) => events.push(`change:${Math.round(p.totalX)}`),
-          onEnd: () => events.push('end'),
-        }),
-      ],
-    });
-
+    let handle: ReturnType<typeof attach> | undefined;
     try {
+      window.requestAnimationFrame = (cb) => {
+        rafQueue.push(cb);
+        return rafQueue.length;
+      };
+      window.cancelAnimationFrame = () => {};
+
+      const events: string[] = [];
+      handle = attach(el, {
+        sensors: [pointerSensor()],
+        plugins: [rafSchedulePlugin()],
+        gestures: [
+          pan({
+            axis: 'x',
+            slopPx: 5,
+            catchUpDistancePx: 0,
+            onSync: (_p, s) => events.push(`sync:${s}`),
+            onStart: () => events.push('start'),
+            onChange: (p) => events.push(`change:${Math.round(p.totalX)}`),
+            onEnd: () => events.push('end'),
+          }),
+        ],
+      });
+
       el.dispatchEvent(pe('pointerdown', 0, 0, 0));
       document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync onSync, onStart, AND initial onChange!
       expect(events).toEqual(['sync:began', 'start', 'change:10']);
@@ -243,7 +248,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
       document.dispatchEvent(pe('pointerup', 50, 0, 40));
       expect(events.at(-1)).toBe('end');
     } finally {
-      handle.dispose();
+      handle?.dispose();
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
       el.remove();

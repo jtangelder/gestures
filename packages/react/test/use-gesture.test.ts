@@ -224,34 +224,35 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       return createElement('div', { ...bind(), 'data-testid': 'hover-box' });
     }
 
-    const tree = mountReact(createElement(HoverBox));
-    const el = tree.container.querySelector('[data-testid="hover-box"]') as HTMLDivElement;
-
-    // Touch pointerenter is ignored by default (and suppresses synthetic mouse hover within 500ms)
-    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'touch', clientX: 10, clientY: 10, timeStamp: 5 }));
-    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 10, clientY: 10, timeStamp: 10 }));
-    expect(states).toHaveLength(0);
-
-    // Real mouse enter after the 500ms post-touch window -> hovering: true
-    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 600 }));
-    expect(states).toHaveLength(1);
-    expect(states[0]?.hovering).toBe(true);
-    expect(states[0]?.active).toBe(true);
-    expect(states[0]?.first).toBe(true);
-    expect(states[0]?.xy).toEqual([12, 18]);
-
-    // Mouse leave -> hovering: false
-    el.dispatchEvent(makePointer('pointerleave', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 650 }));
-    expect(states).toHaveLength(2);
-    expect(states[1]?.hovering).toBe(false);
-    expect(states[1]?.active).toBe(false);
-    expect(states[1]?.last).toBe(true);
-
-    // Touch on an unrelated sibling element suppresses synthetic mouse hover on el for 500ms,
-    // and an older out-of-order touch timestamp does not shorten that suppression window.
+    let tree: ReturnType<typeof mountReact> | undefined;
     const sibling = document.createElement('button');
-    document.body.appendChild(sibling);
     try {
+      tree = mountReact(createElement(HoverBox));
+      const el = tree.container.querySelector('[data-testid="hover-box"]') as HTMLDivElement;
+
+      // Touch pointerenter is ignored by default (and suppresses synthetic mouse hover within 500ms)
+      el.dispatchEvent(makePointer('pointerenter', { pointerType: 'touch', clientX: 10, clientY: 10, timeStamp: 5 }));
+      el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 10, clientY: 10, timeStamp: 10 }));
+      expect(states).toHaveLength(0);
+
+      // Real mouse enter after the 500ms post-touch window -> hovering: true
+      el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 600 }));
+      expect(states).toHaveLength(1);
+      expect(states[0]?.hovering).toBe(true);
+      expect(states[0]?.active).toBe(true);
+      expect(states[0]?.first).toBe(true);
+      expect(states[0]?.xy).toEqual([12, 18]);
+
+      // Mouse leave -> hovering: false
+      el.dispatchEvent(makePointer('pointerleave', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 650 }));
+      expect(states).toHaveLength(2);
+      expect(states[1]?.hovering).toBe(false);
+      expect(states[1]?.active).toBe(false);
+      expect(states[1]?.last).toBe(true);
+
+      // Touch on an unrelated sibling element suppresses synthetic mouse hover on el for 500ms,
+      // and an older out-of-order touch timestamp does not shorten that suppression window.
+      document.body.appendChild(sibling);
       sibling.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', clientX: 0, clientY: 0, timeStamp: 1000 }));
       sibling.dispatchEvent(makePointer('pointerdown', { pointerType: 'touch', clientX: 0, clientY: 0, timeStamp: 700 }));
       el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 1400 }));
@@ -260,9 +261,8 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       expect(states).toHaveLength(3);
     } finally {
       sibling.remove();
+      tree?.unmount();
     }
-
-    tree.unmount();
   });
 
   it('useScroll tracks scroll position, deltas, and end state', () => {
@@ -280,36 +280,41 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       return createElement('div', { ref, 'data-testid': 'scroll-box' });
     }
 
-    const tree = mountReact(createElement(ScrollBox));
-    const el = tree.container.querySelector('[data-testid="scroll-box"]') as HTMLDivElement;
+    let tree: ReturnType<typeof mountReact> | undefined;
+    try {
+      tree = mountReact(createElement(ScrollBox));
+      const el = tree.container.querySelector('[data-testid="scroll-box"]') as HTMLDivElement;
 
-    Object.defineProperty(el, 'scrollLeft', { value: 0, writable: true, configurable: true });
-    Object.defineProperty(el, 'scrollTop', { value: 40, writable: true, configurable: true });
-    el.dispatchEvent(new Event('scroll'));
+      Object.defineProperty(el, 'scrollLeft', { value: 0, writable: true, configurable: true });
+      Object.defineProperty(el, 'scrollTop', { value: 40, writable: true, configurable: true });
+      el.dispatchEvent(new Event('scroll'));
 
-    el.scrollTop = 100;
-    el.dispatchEvent(new Event('scroll'));
+      el.scrollTop = 100;
+      el.dispatchEvent(new Event('scroll'));
 
-    expect(states.length).toBeGreaterThanOrEqual(2);
-    expect(states[0]?.first).toBe(true);
-    expect(states[0]?.scrolling).toBe(true);
-    expect(states[1]?.xy).toEqual([0, 100]);
-    expect(states[1]?.delta).toEqual([0, 60]);
+      expect(states.length).toBeGreaterThanOrEqual(2);
+      expect(states[0]?.first).toBe(true);
+      expect(states[0]?.scrolling).toBe(true);
+      expect(states[1]?.xy).toEqual([0, 100]);
+      expect(states[1]?.delta).toEqual([0, 60]);
 
-    // happy-dom exposes window.onscrollend, so native scrollend drives end state (no premature timer)
-    vi.advanceTimersByTime(250);
-    expect(states[states.length - 1]?.scrolling).toBe(true);
-    el.dispatchEvent(new Event('scrollend'));
-    expect(states[states.length - 1]?.last).toBe(true);
-    expect(states[states.length - 1]?.scrolling).toBe(false);
-    tree.unmount();
+      // happy-dom exposes window.onscrollend, so native scrollend drives end state (no premature timer)
+      vi.advanceTimersByTime(250);
+      expect(states[states.length - 1]?.scrolling).toBe(true);
+      el.dispatchEvent(new Event('scrollend'));
+      expect(states[states.length - 1]?.last).toBe(true);
+      expect(states[states.length - 1]?.scrolling).toBe(false);
+    } finally {
+      tree?.unmount();
+    }
 
     // Without window.onscrollend, onScrollEnd() falls back to the debounced idle timer
     const origDesc = Object.getOwnPropertyDescriptor(window, 'onscrollend');
-    delete (window as unknown as Record<string, unknown>)['onscrollend'];
+    let fallbackTree: ReturnType<typeof mountReact> | undefined;
     try {
+      delete (window as unknown as Record<string, unknown>)['onscrollend'];
       states.length = 0;
-      const fallbackTree = mountReact(createElement(ScrollBox));
+      fallbackTree = mountReact(createElement(ScrollBox));
       const fbEl = fallbackTree.container.querySelector('[data-testid="scroll-box"]') as HTMLDivElement;
       Object.defineProperty(fbEl, 'scrollLeft', { value: 0, writable: true, configurable: true });
       Object.defineProperty(fbEl, 'scrollTop', { value: 25, writable: true, configurable: true });
@@ -318,8 +323,8 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       vi.advanceTimersByTime(200);
       expect(states[states.length - 1]?.last).toBe(true);
       expect(states[states.length - 1]?.scrolling).toBe(false);
-      fallbackTree.unmount();
     } finally {
+      fallbackTree?.unmount();
       if (origDesc) Object.defineProperty(window, 'onscrollend', origDesc);
     }
   });
@@ -965,8 +970,9 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       return null;
     }
 
-    const tree = mountReact(createElement(Host, { dragEnabled: false }));
+    let tree: ReturnType<typeof mountReact> | undefined;
     try {
+      tree = mountReact(createElement(Host, { dragEnabled: false }));
       // Disabled drag must ignore pointer pan even while hold/edge remain active on the same surface
       el.dispatchEvent(makePointer('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 5, clientY: 50, timeStamp: 10 }));
       document.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 60, clientY: 50, timeStamp: 26 }));
@@ -982,7 +988,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       expect(drags.length).toBeGreaterThan(0);
       document.dispatchEvent(makePointer('pointerup', { pointerId: 2, pointerType: 'mouse', buttons: 0, clientX: 40, clientY: 0, timeStamp: 132 }));
     } finally {
-      tree.unmount();
+      tree?.unmount();
       el.remove();
     }
   });
@@ -1002,13 +1008,17 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       return createElement('div', { ...bind(), 'data-testid': 'hs-box' });
     }
 
-    const tree = mountReact(createElement(Host));
-    const el = tree.container.querySelector('[data-testid="hs-box"]') as HTMLDivElement;
-    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 4, clientY: 4, timeStamp: 1 }));
-    hoverStates[0]?.cancel();
-    expect(hoverStates.at(-1)?.canceled).toBe(true);
-    expect(hoverStates.at(-1)?.hovering).toBe(false);
-    tree.unmount();
+    let tree: ReturnType<typeof mountReact> | undefined;
+    try {
+      tree = mountReact(createElement(Host));
+      const el = tree.container.querySelector('[data-testid="hs-box"]') as HTMLDivElement;
+      el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 4, clientY: 4, timeStamp: 1 }));
+      hoverStates[0]?.cancel();
+      expect(hoverStates.at(-1)?.canceled).toBe(true);
+      expect(hoverStates.at(-1)?.hovering).toBe(false);
+    } finally {
+      tree?.unmount();
+    }
 
     // Dedicated native scrollend check on an element exposing onscrollend before mount
     const scrollEl = document.createElement('div');
@@ -1025,8 +1035,9 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       );
       return null;
     }
-    const nativeTree = mountReact(createElement(NativeScrollHost));
+    let nativeTree: ReturnType<typeof mountReact> | undefined;
     try {
+      nativeTree = mountReact(createElement(NativeScrollHost));
       scrollEl.dispatchEvent(new Event('scroll'));
       vi.advanceTimersByTime(500);
       // Native scrollend has not fired yet, so scroll must still be active
@@ -1054,7 +1065,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       expect(nativeStates.at(-1)?.last).toBe(true);
       expect(nativeStates.at(-1)?.timeStamp).toBe(500);
     } finally {
-      nativeTree.unmount();
+      nativeTree?.unmount();
       scrollEl.remove();
     }
 
@@ -1073,8 +1084,9 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       );
       return null;
     }
-    const iwTree = mountReact(createElement(IdleNoWheel, { idleMs: 300 }));
+    let iwTree: ReturnType<typeof mountReact> | undefined;
     try {
+      iwTree = mountReact(createElement(IdleNoWheel, { idleMs: 300 }));
       boxEl.dispatchEvent(makePointer('pointerdown', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 10 }));
       document.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 40, clientY: 0, timeStamp: 26 }));
       expect(drags.at(-1)?.active).toBe(true);
@@ -1088,7 +1100,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       boxEl.dispatchEvent(makePointer('pointerenter', { pointerType: '', clientX: 4, clientY: 4, timeStamp: 70 }));
       expect(seenHoverKinds).toEqual(['unknown']);
     } finally {
-      iwTree.unmount();
+      iwTree?.unmount();
       boxEl.remove();
     }
   });
@@ -1111,14 +1123,15 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
       );
       return null;
     }
-    const tree = mountReact(createElement(Host));
+    let tree: ReturnType<typeof mountReact> | undefined;
     try {
+      tree = mountReact(createElement(Host));
       boxEl.dispatchEvent(makePointer('pointerdown', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 0, clientY: 0, timeStamp: 10 }));
       document.dispatchEvent(makePointer('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 1, clientX: 30, clientY: 0, timeStamp: 26 }));
       document.dispatchEvent(makePointer('pointerup', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 30, clientY: 0, timeStamp: 42 }));
       expect(ends).toHaveLength(1);
     } finally {
-      tree.unmount();
+      tree?.unmount();
       boxEl.remove();
     }
   });
