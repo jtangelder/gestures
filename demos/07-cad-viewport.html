@@ -151,6 +151,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .inbox-frame { position: relative; height: 380px; overflow: hidden; background: var(--surface-subtle); }
 .inbox-wrap { height: 100%; overflow-y: auto; position: relative; overscroll-behavior-y: contain; }
 .inbox-list { will-change: transform; background: var(--surface); }
+#inbox-empty { position: relative; z-index: 1; background: var(--surface); padding: 24px 14px; text-align: center; color: var(--muted); will-change: transform; }
 .ptr-spinner { position: absolute; top: 0; left: 50%; margin-left: -18px; width: 36px; height: 36px; opacity: 0; pointer-events: none; z-index: 0; }
 .ptr-spinner::after { content: ''; display: block; width: 100%; height: 100%; border-radius: 50%; background: conic-gradient(var(--accent) var(--ptr-progress, 0deg), var(--border) 0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px)); }
 .ptr-spinner[data-armed="true"]::after { background: var(--accent); }
@@ -162,7 +163,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .inbox-row-wrap[data-open="true"] .inbox-actions { visibility: visible; }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
 .inbox-action:focus-visible { outline-color: #ffffff; outline-offset: -3px; }
-.lightbox-viewport:focus-visible, .cad-stage:focus-visible, .wb-viewport:focus-visible, .video-screen:focus-visible, .shell-sheet:focus-visible, .inbox-row:focus-visible { outline-offset: -2px; }
+.lightbox-viewport:focus-visible, .cad-stage:focus-visible, .wb-viewport:focus-visible, .video-screen:focus-visible, .shell-sheet:focus-visible, .inbox-row:focus-visible, #inbox-empty:focus-visible { outline-offset: -2px; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .lightbox-viewport, .video-screen, .cad-stage, .timeline-bar, .mixer-grid { --accent: #ff6b63; --accent-soft: rgba(255, 107, 99, 0.16); }
@@ -1180,7 +1181,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         emit: (payload, isTrusted = true) => {
           if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPendingOrLive)) {
             const generation = this.#generation;
-            const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
+            const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || isPossible(this.#states[slot]) || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
             this.#runReentrantSafe(() => {
               if (outOfBand) {
                 this.#callbacks.onEmit?.({
@@ -1486,12 +1487,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#commit(slot, "cancelled", { reason }, this.#currentTime(), !this.#untrusted[slot]);
       }
     }
-    #claimWinner(winnerSlot, historical) {
+    #claimWinner(winnerSlot, queue, historical) {
       const generation = this.#generation;
       const winnerMinContacts = this.#minContactsOf(winnerSlot);
       let cancelledPossible = false;
       for (let peerSlot = 0; peerSlot < this.#leaves.length; peerSlot++) {
         if (this.#generation !== generation) return false;
+        if (!this.#isSlotEnabled(winnerSlot) || !isPossible(this.#states[winnerSlot]) || this.#deferredQueues[winnerSlot] !== queue || this.#hasBlocker(winnerSlot, isPossible) || this.#hasBlocker(winnerSlot, isWinning)) {
+          return cancelledPossible;
+        }
         if (!isCompetingSlots(this.#simultaneousWith, this.#sequenceAncestors, winnerSlot, peerSlot)) continue;
         const peerState = this.#states[peerSlot];
         const peerQueue = this.#deferredQueues[peerSlot];
@@ -1510,7 +1514,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       for (let i = 0; i < queue.length; i++) {
         const event = queue[i];
         if (this.#generation !== generation || !this.#isSlotEnabled(slot)) return;
-        if (i === 0 ? isTerminal(this.#states[slot]) : !isLive(this.#states[slot])) break;
+        if (i === 0 ? isDone(this.#states[slot]) || isLive(this.#states[slot]) : !isLive(this.#states[slot])) break;
         this.#commit(slot, ...event);
         if (historicalEnd !== void 0 && event[0] === "ended" && this.#isStillCurrent(slot, generation, "ended")) {
           this.#leaves[slot].reset();
@@ -1532,26 +1536,25 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (!queue || this.#hasBlocker(slot, isPossible)) continue;
           const historicalEnd = this.#deferredEpoch[slot] < this.#strokeEpoch && hasEnded(queue);
           if (onlyHistorical && !historicalEnd) continue;
-          this.#deferredQueues[slot] = void 0;
           if (!this.#isSlotEnabled(slot) || this.#hasBlocker(slot, isWinning)) {
             if (isPossible(this.#states[slot])) cancelledAny = true;
             this.#cancelSlot(slot, this.#isSlotEnabled(slot) ? "arbitration-denied" : "reconfigured");
           } else {
-            const cancelledPossible = this.#claimWinner(slot, historicalEnd);
-            if (!historicalEnd && cancelledPossible && this.#generation === generation) {
-              if (!this.#flushHistoricalAndCanCommit(slot, queue, generation)) continue;
+            const cancelledPossible = this.#claimWinner(slot, queue, historicalEnd);
+            if (this.#generation !== generation) return;
+            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd && cancelledPossible)) {
+              if (cancelledPossible || isTerminal(this.#states[slot])) cancelledAny = true;
+              continue;
             }
-            if (this.#generation === generation) {
-              this.#commitQueue(slot, queue, generation, historicalEnd);
-            }
+            this.#commitQueue(slot, queue, generation, historicalEnd);
             if (cancelledPossible) cancelledAny = true;
           }
         }
       } while (cancelledAny && this.#generation === generation);
     }
-    #flushHistoricalAndCanCommit(slot, queue, generation, setEpoch) {
-      this.#flushDeferred(true);
-      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || isDone(this.#states[slot]) || isLive(this.#states[slot])) {
+    #prepareCommit(slot, queue, generation, flushHistorical) {
+      if (flushHistorical) this.#flushDeferred(true);
+      if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isPossible(this.#states[slot]) || this.#deferredQueues[slot] !== queue) {
         return false;
       }
       if (this.#hasBlocker(slot, isWinning)) {
@@ -1559,15 +1562,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return false;
       }
       if (this.#hasBlocker(slot, isPossible)) {
-        this.#deferredQueues[slot] = queue;
-        if (setEpoch) this.#deferredEpoch[slot] = this.#strokeEpoch;
         if (hasEnded(queue)) {
           this.#clearTimers(slot);
           this.#pendingCaptures[slot] = void 0;
         }
-        this.#states[slot] = "possible";
         return false;
       }
+      this.#deferredQueues[slot] = void 0;
       return true;
     }
     #applyResult(slot, result, timeStamp, isTrusted, frameCancelReason) {
@@ -1602,18 +1603,24 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           return;
         }
-        this.#deferredQueues[slot] = void 0;
         let cancelledPossible = false;
         const toCommit = queued ?? [event];
         if (!isLive(prevState) && (queued || nextState !== "changed")) {
-          cancelledPossible = this.#claimWinner(slot);
-          if (cancelledPossible && this.#generation === generation) {
-            if (!this.#flushHistoricalAndCanCommit(slot, toCommit, generation, !queued)) return;
+          this.#states[slot] = "possible";
+          if (!queued) {
+            this.#deferredQueues[slot] = toCommit;
+            this.#deferredEpoch[slot] = this.#strokeEpoch;
+          }
+          cancelledPossible = this.#claimWinner(slot, toCommit);
+          if (this.#generation !== generation) return;
+          if (!this.#prepareCommit(slot, toCommit, generation, cancelledPossible)) {
+            if ((cancelledPossible || isTerminal(this.#states[slot])) && this.#generation === generation) {
+              this.#flushDeferred();
+            }
+            return;
           }
         }
-        if (this.#generation === generation) {
-          this.#commitQueue(slot, toCommit, generation);
-        }
+        this.#commitQueue(slot, toCommit, generation);
         if (cancelledPossible && this.#generation === generation) {
           this.#flushDeferred();
         }
@@ -6034,7 +6041,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       mat.rotateAxisAngleSelf(ax, ay, az, parseAngleDeg(tokens[3]));
     }
   }
-  function offsetToDocument(el2) {
+  function offsetToDocument(el2, childPos, stopBeforeAnc) {
     let x = 0;
     let y = 0;
     let cur = el2;
@@ -6049,8 +6056,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         continue;
       }
       const root = cur.getRootNode();
-      if (!("host" in root)) break;
-      const host = root.host;
+      const host = root.nodeType === 11 ? root.host : void 0;
+      if (!host || cur === el2 && childPos === "fixed" && host !== stopBeforeAnc) break;
       x += host.clientLeft || 0;
       y += host.clientTop || 0;
       cur = host;
@@ -6069,7 +6076,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
       y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
     } else {
-      const [cx, cy] = offsetToDocument(ch);
+      const [cx, cy] = offsetToDocument(ch, childPos, anc);
       const [ax, ay] = offsetToDocument(anc);
       x = cx - ax;
       y = cy - ay;
