@@ -6064,19 +6064,41 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return [x, y];
   }
-  function layoutOffsetWithin(child, ancestor, childPos) {
+  var FIXED_CB_CONTAIN_RE = /\b(?:layout|paint|strict|content)\b/;
+  var FIXED_CB_WILL_CHANGE_RE = /\b(?:transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/;
+  function establishesFixedContainingBlock(cs, hasTransform) {
+    if (hasTransform || cs.perspective && cs.perspective !== "none" || cs.transformStyle === "preserve-3d") {
+      return true;
+    }
+    if (cs.filter && cs.filter !== "none") return true;
+    const ext = cs;
+    if (ext.backdropFilter && ext.backdropFilter !== "none") return true;
+    if (ext.contain && FIXED_CB_CONTAIN_RE.test(ext.contain)) return true;
+    if (cs.willChange && FIXED_CB_WILL_CHANGE_RE.test(cs.willChange)) return true;
+    return false;
+  }
+  function layoutOffsetWithin(child, ancestor, childPos, fixedCb) {
     const ch = child;
     const anc = ancestor;
     let x = 0;
     let y = 0;
-    if (ch.offsetParent === anc || childPos === "fixed" && !ch.offsetParent) {
+    const effectiveOp = ch.offsetParent ?? (childPos === "fixed" ? fixedCb : null);
+    if (effectiveOp === anc) {
       x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
       y = (ch.offsetTop || 0) + (anc.clientTop || 0);
-    } else if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
+    } else if (effectiveOp && effectiveOp === anc.offsetParent) {
       x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
       y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
     } else {
-      const [cx, cy] = offsetToDocument(ch);
+      let cx;
+      let cy;
+      if (!ch.offsetParent && effectiveOp) {
+        const [fx, fy] = offsetToDocument(effectiveOp);
+        cx = fx + (effectiveOp.clientLeft || 0) + (ch.offsetLeft || 0);
+        cy = fy + (effectiveOp.clientTop || 0) + (ch.offsetTop || 0);
+      } else {
+        [cx, cy] = offsetToDocument(ch);
+      }
       const [ax, ay] = offsetToDocument(anc);
       x = cx - ax;
       y = cy - ay;
@@ -6129,7 +6151,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const [ox, oy, oz] = parseOrigin(cs.transformOrigin, nodeW, nodeH);
     return new DOMMat().translate(ox, oy, oz).multiply(localTransform).translate(-ox, -oy, -oz);
   }
-  function applyAncestorPerspective(DOMMat, acc, cs, node, nextChild, nextChildPos, nodeW, nodeH) {
+  function applyAncestorPerspective(DOMMat, acc, cs, node, nextChild, nextChildPos, fixedCb, nodeW, nodeH) {
     if (cs.transformStyle && cs.transformStyle !== "preserve-3d") {
       acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
       acc.m33 = 1;
@@ -6145,7 +6167,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
     }
     if (nextChild && (out.m14 !== 0 || out.m24 !== 0 || out.m34 !== 0)) {
-      const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos);
+      const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos, fixedCb);
       if (lx !== 0 || ly !== 0) out = out.multiply(new DOMMat().translate(lx, ly, 0));
     }
     return out;
@@ -6216,6 +6238,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       chain.push({ node: cur, cs });
     }
     let acc = new DOMMat();
+    let fixedCb = null;
     for (let i = chain.length - 1; i >= 0; i--) {
       const entry = chain[i];
       if (!entry) continue;
@@ -6225,8 +6248,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const local = composeNodeTransform(DOMMat, cs, nodeW, nodeH);
       if (local) acc = acc.multiply(local);
       if (i > 0) {
+        if (establishesFixedContainingBlock(cs, local !== null)) fixedCb = node;
         const next = chain[i - 1];
-        acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, nodeW, nodeH);
+        acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, fixedCb, nodeW, nodeH);
       }
     }
     return anchorMatrixToBoundingRect(el2, acc, rect, rectZoomDivisor, rLeft, rTop);
