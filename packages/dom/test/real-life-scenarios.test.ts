@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hold, pan, pinch, rotate, tap, withPalmGuard } from '@gestures/recognizers';
-import { attachSurface, simultaneous } from '../src/index.js';
-import { elementProjector } from '../src/projectors.js';
+import { attachSurface, elementProjector, simultaneous } from '../src/index.js';
 
 afterEach(() => {
   vi.useRealTimers();

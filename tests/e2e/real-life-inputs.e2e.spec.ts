@@ -28,7 +28,7 @@ test('self-transforming element with elementProjector stays jump-free across 1F 
     };
 
     g['dom']?.['attachSurface']?.(card, {
-      projector: g['domProjectors']?.['elementProjector']?.(card),
+      projector: g['dom']?.['elementProjector']?.(card),
       gestures: [
         g['dom']?.['simultaneous']?.(
           g['recognizers']?.['pan']?.({

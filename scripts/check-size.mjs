@@ -13,8 +13,6 @@ export const alias = {
   '@gestures/core': resolve(root, 'packages/core/dist/index.mjs'),
   '@gestures/physics': resolve(root, 'packages/physics/dist/index.mjs'),
   '@gestures/recognizers': resolve(root, 'packages/recognizers/dist/index.mjs'),
-  '@gestures/dom/projectors': resolve(root, 'packages/dom/dist/projectors.mjs'),
-  '@gestures/dom/helpers': resolve(root, 'packages/dom/dist/helpers.mjs'),
   '@gestures/dom': resolve(root, 'packages/dom/dist/index.mjs'),
   '@gestures/devtools/trace': resolve(root, 'packages/devtools/dist/trace.mjs'),
   '@gestures/devtools': resolve(root, 'packages/devtools/dist/index.mjs'),

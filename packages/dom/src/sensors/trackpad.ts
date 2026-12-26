@@ -290,8 +290,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
         const clientX = event.clientX || 0;
         const clientY = event.clientY || 0;
-        // Reject out-of-content-rect wheel starts before preventDefault(); clamp/retain while active
-        const projected = elState.projector?.projectPoint(clientX, clientY, activeMode !== null);
+        const projected = elState.projector?.projectPoint(clientX, clientY);
         if (projected === null && activeMode === null) return;
         if (projected) ({ x: lastX, y: lastY } = projected);
         else if (!elState.projector) {

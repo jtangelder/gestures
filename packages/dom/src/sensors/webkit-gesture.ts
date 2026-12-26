@@ -127,7 +127,7 @@ export function webkitGestureSensor(): Sensor<Element> {
         // Reject out-of-content-rect starts before claiming/preventing native GestureEvent
         const clientX = event.clientX || 0;
         const clientY = event.clientY || 0;
-        const projected = elState.projector?.projectPoint(clientX, clientY, !isStart);
+        const projected = elState.projector?.projectPoint(clientX, clientY);
         if (isStart && projected === null) return;
         if (isStart && active) {
           cancelActive(event.timeStamp);

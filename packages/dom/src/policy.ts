@@ -165,7 +165,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
   el.addEventListener(
     'dragstart',
     (ev) => {
-      if (stack.dragMode === 'none' || !ev.cancelable || elState.selectionYielded) return;
+      if (stack.dragMode === 'none' || !ev.cancelable) return;
       if (stack.dragMode === 'surface' && isEditableElement(eventOrigin(ev))) return;
       ev.preventDefault();
     },
@@ -182,7 +182,7 @@ function bindPolicyListeners(el: StyleableElement, stack: PolicyStack): void {
         ev.preventDefault();
         return;
       }
-      if (stack.suppressDblClick && ev.button === 0 && ev.detail > 1 && !elState.selectionYielded) {
+      if (stack.suppressDblClick && ev.button === 0 && ev.detail > 1) {
         ev.preventDefault();
       }
     },
@@ -431,7 +431,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout && !editable ? 'none' : '');
 
   // Hold per-Document root selection lock on the exact Document where acquired
-  const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el.ownerDocument : null;
+  const targetDoc = anyActive && suppressSel ? el.ownerDocument : null;
   if (targetDoc !== stack.rootLockDoc) {
     if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, stack, false);
     stack.rootLockDoc = targetDoc;

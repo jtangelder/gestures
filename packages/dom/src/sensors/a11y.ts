@@ -26,10 +26,6 @@ type ClickEventLike = MouseEvent & {
   readonly mozInputSource?: number;
 };
 
-interface CloseWatcherLike extends EventTarget {
-  destroy?: () => void;
-}
-
 const DEG_TO_RAD = Math.PI / 180;
 const IME_POST_MS = 100;
 
@@ -53,53 +49,6 @@ function hasNativeActivatableAncestor(origin: EventTarget | null, stopAt: Elemen
     cur = flatParent(cur);
   }
   return false;
-}
-
-/**
- * Progressive dismiss bridge using CloseWatcher (Chrome 126+, Firefox 149+, and Safari where supported) for
- * Android TalkBack L-gesture Back + iOS VoiceOver Z-scrub, with Escape keydown fallback.
- */
-export function bindDismiss(
-  win: Window | null | undefined,
-  onDismiss: () => void,
-  options: { readonly signal?: AbortSignalLike } = {},
-): () => void {
-  const signal = options.signal;
-  if (!win || signal?.aborted) return () => {};
-  const ac = new AbortController();
-  const CW = (win as Window & { CloseWatcher?: new (opts?: { signal?: AbortSignal }) => CloseWatcherLike }).CloseWatcher;
-  let watcher: CloseWatcherLike | null = null;
-
-  if (typeof CW === 'function') {
-    try {
-      watcher = new CW({ signal: ac.signal });
-      watcher.addEventListener('close', () => onDismiss(), { signal: ac.signal });
-    } catch {
-      watcher = null;
-    }
-  }
-  if (!watcher && typeof win.addEventListener === 'function') {
-    win.addEventListener(
-      'keydown',
-      (raw) => {
-        const ev = raw as KeyboardEvent;
-        if (!ev.defaultPrevented && ev.key === 'Escape') onDismiss();
-      },
-      { passive: true, signal: ac.signal },
-    );
-  }
-
-  let disposed = false;
-  const cleanup = () => {
-    if (disposed) return;
-    disposed = true;
-    signal?.removeEventListener('abort', cleanup);
-    watcher?.destroy?.();
-    watcher = null;
-    ac.abort();
-  };
-  signal?.addEventListener('abort', cleanup, { once: true });
-  return cleanup;
 }
 
 const positiveFinite = (v: number | undefined, fallback: number): number =>

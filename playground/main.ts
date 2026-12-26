@@ -11,11 +11,11 @@ import { auditSurface, DomTraceRecorder, serializeTrace } from '@gestures/devtoo
 import {
   a11ySensor,
   attach,
+  elementProjector,
   exclusive,
   hoverSensor,
   pointerSensor,
   race,
-  rafSchedulePlugin,
   sequence,
   simultaneous,
   standardPlugins,
@@ -24,8 +24,6 @@ import {
   type GestureHandle,
   type SemanticActionInput,
 } from '@gestures/dom';
-import { observeReducedMotion } from '@gestures/dom/helpers';
-import { elementProjector } from '@gestures/dom/projectors';
 import {
   hold,
   pan,
@@ -116,7 +114,11 @@ function boot(): void {
   const auditWarnings = byId<HTMLElement>('auditWarnings');
 
   const stageCtrl = new TransformStageController(transformCard, cardTransformMeta);
-  const unsubMotion = observeReducedMotion(window, (reduced) => stageCtrl.setReducedMotion(reduced));
+  const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  stageCtrl.setReducedMotion(motionMq.matches);
+  const onMotionChange = (ev: MediaQueryListEvent) => stageCtrl.setReducedMotion(ev.matches);
+  motionMq.addEventListener('change', onMotionChange);
+  const unsubMotion = () => motionMq.removeEventListener('change', onMotionChange);
 
   let activeContacts: readonly DirectContact[] = [];
   const projector = elementProjector(stage);
@@ -358,7 +360,7 @@ function boot(): void {
           pushLog('lifecycle', 'Pan:start', `axis=${p.lockedAxis ?? cfg.panAxis} modality=${p.modality}`);
         },
         onChange: (p: PanPayload) => {
-          if (p.modality === 'wheel' || p.modality === 'semantic' || p.modality === 'delta') {
+          if (p.modality === 'wheel' || p.modality === 'semantic') {
             stageCtrl.apply({ tx: stageCtrl.current.tx + p.deltaX, ty: stageCtrl.current.ty + p.deltaY });
           } else {
             stageCtrl.apply({ tx: originTx + p.totalX, ty: originTy + p.totalY });
@@ -690,10 +692,7 @@ function boot(): void {
 
     const sensors = buildSensors(config);
     const gestures = buildGestures(config);
-    const plugins = [
-      ...standardPlugins(),
-      ...(config.schedule === 'raf' ? [rafSchedulePlugin()] : []),
-    ];
+    const plugins = [...standardPlugins()];
 
     handle = attach(stage, {
       sensors,
@@ -728,7 +727,7 @@ function boot(): void {
 
     const applied = stage.style.getPropertyValue('touch-action') || '(unset)';
     appliedTouchAction.textContent = applied;
-    activeEngineMeta.textContent = `sensors: ${sensors.map((s) => s.id).join(', ')} · schedule: ${config.schedule}`;
+    activeEngineMeta.textContent = `sensors: ${sensors.map((s) => s.id).join(', ')}`;
     activePresetTag.textContent = config.preset;
 
     const presetObj = PRESETS.find((p) => p.id === config.preset);

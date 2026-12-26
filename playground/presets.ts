@@ -11,7 +11,6 @@ export interface PlaygroundConfig {
   enableWebKitGesture: boolean;
   enableA11y: boolean;
   enablePalmGuard: boolean;
-  schedule: 'sync' | 'raf';
   touchActionMode: TouchActionMode;
   preservePinchZoom: boolean;
   // Tap
@@ -55,7 +54,6 @@ export const BASE_CONFIG: PlaygroundConfig = {
   enableWebKitGesture: true,
   enableA11y: true,
   enablePalmGuard: false,
-  schedule: 'sync',
   touchActionMode: 'auto',
   preservePinchZoom: false,
   enableSingleTap: true,
@@ -167,7 +165,6 @@ export const PRESETS: readonly PresetDef[] = [
       enableRotate: false,
       enableQuickScale: false,
       enableHold: false,
-      schedule: 'raf',
     },
   },
   {
@@ -179,7 +176,6 @@ export const PRESETS: readonly PresetDef[] = [
       panSimultaneousMulti: true,
       enableTwoFingerTap: true,
       enableHold: false,
-      schedule: 'raf',
     },
   },
   {

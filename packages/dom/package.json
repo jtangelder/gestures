@@ -35,16 +35,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
       "default": "./dist/index.mjs"
-    },
-    "./projectors": {
-      "types": "./dist/projectors.d.ts",
-      "import": "./dist/projectors.mjs",
-      "default": "./dist/projectors.mjs"
-    },
-    "./helpers": {
-      "types": "./dist/helpers.d.ts",
-      "import": "./dist/helpers.mjs",
-      "default": "./dist/helpers.mjs"
     }
   },
   "files": [

@@ -158,41 +158,6 @@ export function observeDevicePixelRatio(
   return cleanup;
 }
 
-function durationOf(anim: Animation): number {
-  const dur = anim.effect?.getTiming().duration;
-  return typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? dur : 0;
-}
-
-/** Pauses a WAAPI animation and scrubs it to normalized progress in [0, 1]. */
-export function scrubAnimation(anim: Animation, progress: number): void {
-  anim.pause();
-  const dur = durationOf(anim);
-  if (dur > 0 && Number.isFinite(progress)) anim.currentTime = Math.min(1, Math.max(0, progress)) * dur;
-}
-
-/** Resumes a scrubbed WAAPI animation at the specified playbackRate without triggering WAAPI boundary auto-rewind. */
-export function releaseAnimation(anim: Animation, playbackRate = 1): void {
-  const rate = Number.isFinite(playbackRate) ? playbackRate : 1;
-  anim.playbackRate = rate;
-  const dur = durationOf(anim);
-  const ct = typeof anim.currentTime === 'number' && Number.isFinite(anim.currentTime) ? anim.currentTime : null;
-  // Per WAAPI §4.4.9, calling play() when currentTime >= duration (rate > 0) or currentTime <= 0 (rate < 0)
-  // auto-rewinds the animation to the opposite end; keep it settled at the boundary instead.
-  if (dur > 0 && ct !== null && ((rate > 0 && ct >= dur) || (rate < 0 && ct <= 0))) {
-    anim.pause();
-    return;
-  }
-  anim.play();
-}
-
-/** Pauses an in-flight WAAPI animation on pointer re-grab and returns current normalized progress [0, 1]. */
-export function regrabAnimation(anim: Animation): number {
-  anim.pause();
-  const dur = durationOf(anim);
-  const ct = typeof anim.currentTime === 'number' && Number.isFinite(anim.currentTime) ? anim.currentTime : 0;
-  return dur > 0 ? Math.min(1, Math.max(0, ct / dur)) : 0;
-}
-
 /** Progressive `scrollend` listener with per-target `visualViewport` check (some browsers expose `window.onscrollend` without `VisualViewport.prototype.onscrollend`) and debounced fallback. */
 export function onScrollEnd(
   target: EventTarget,
@@ -245,64 +210,5 @@ export function onScrollEnd(
   };
   options.signal?.addEventListener('abort', cleanup, { once: true });
   return cleanup;
-}
-
-const RAD_TO_DEG = 180 / Math.PI;
-const finiteOr = (value: number | undefined, fallback: number): number =>
-  value !== undefined && Number.isFinite(value) ? value : fallback;
-
-/** Structural pose shape matching `MotionPose`, `TransformState`, and partial deltas without importing `@gestures/physics`. */
-export interface CssPoseLike {
-  readonly x?: number;
-  readonly y?: number;
-  readonly scale?: number;
-  readonly rotationRad?: number;
-}
-
-export interface FormatTransformOptions {
-  readonly translatePrecision?: number;
-  readonly scalePrecision?: number;
-  readonly rotatePrecision?: number;
-}
-
-export type TransformTarget = ElementCSSInlineStyle | { readonly current: ElementCSSInlineStyle | null };
-
-/** Formats a pose into a GPU-composited CSS `transform` string, omitting identity `scale` and `rotate` terms. */
-export function formatTransform(pose: CssPoseLike, options: FormatTransformOptions = {}): string {
-  const x = finiteOr(pose.x, 0);
-  const y = finiteOr(pose.y, 0);
-  const scale = finiteOr(pose.scale, 1);
-  const rotDeg = finiteOr(pose.rotationRad, 0) * RAD_TO_DEG;
-  const tp = options.translatePrecision ?? 1;
-  const sp = options.scalePrecision ?? 3;
-  const rp = options.rotatePrecision ?? 1;
-  const scaleEps = 0.5 * 10 ** -sp;
-  const rotEps = 0.5 * 10 ** -rp;
-  let out = `translate3d(${x.toFixed(tp)}px, ${y.toFixed(tp)}px, 0)`;
-  if (Math.abs(scale - 1) >= scaleEps) out += ` scale(${scale.toFixed(sp)})`;
-  if (Math.abs(rotDeg) >= rotEps) out += ` rotate(${rotDeg.toFixed(rp)}deg)`;
-  return out;
-}
-
-/** Applies a formatted GPU-composited CSS `transform` to an HTML or SVG element and returns the transform string. */
-export function applyTransform(
-  el: ElementCSSInlineStyle,
-  pose: CssPoseLike,
-  options?: FormatTransformOptions,
-): string {
-  const value = formatTransform(pose, options);
-  el.style.transform = value;
-  return value;
-}
-
-/** Returns an `onUpdate` callback that writes formatted transforms directly to an element or ref-like object. */
-export function bindTransform(
-  target: TransformTarget,
-  options?: FormatTransformOptions,
-): (pose: CssPoseLike) => void {
-  return (pose) => {
-    const el = 'current' in target ? target.current : target;
-    if (el) applyTransform(el, pose, options);
-  };
 }
 

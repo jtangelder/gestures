@@ -10,8 +10,7 @@
  * - `exclusive(doubleTap, singleTap)` priority so a double-tap doesn't also fire a single tap.
  * - `elementProjector` + `transform({ origin, getState })` for a `transform-origin: 0 0` camera.
  */
-import { attachSurface, exclusive, simultaneous, standardPlugins, type GestureHandle } from '@gestures/dom';
-import { elementProjector } from '@gestures/dom/projectors';
+import { attachSurface, elementProjector, exclusive, simultaneous, standardPlugins, type GestureHandle } from '@gestures/dom';
 import { pan, rotate, tap, transform } from '@gestures/recognizers';
 import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 

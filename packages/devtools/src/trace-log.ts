@@ -41,7 +41,7 @@ export class TraceParseError extends Error {
 
 const VALID_FRAME_KINDS = new Set(['direct', 'indirect', 'semantic']);
 const VALID_DIRECT_PHASES = new Set(['hover', 'down', 'move', 'chord', 'up', 'cancel']);
-const VALID_INDIRECT_MODALITIES = new Set(['scroll', 'pinch', 'rotate', 'delta']);
+const VALID_INDIRECT_MODALITIES = new Set(['scroll', 'pinch', 'rotate']);
 const VALID_INDIRECT_PHASES = new Set(['start', 'move', 'end', 'cancel']);
 const VALID_SEMANTIC_ACTIONS = new Set(['tap', 'nudge', 'zoom', 'rotate', 'cancel']);
 const BLOCKED_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -150,9 +150,6 @@ function validateInputFrame(value: unknown): string | null {
       (!isFiniteNum(f['rotationRad']) || !isFiniteNum(f['deltaRotationRad']) || !isFiniteNum(f['x']) || !isFiniteNum(f['y']))
     ) {
       return 'indirect rotate frame requires finite rotationRad, deltaRotationRad, x, and y';
-    }
-    if (modality === 'delta' && (!isFiniteNum(f['deltaX']) || !isFiniteNum(f['deltaY']))) {
-      return 'indirect delta frame requires finite deltaX and deltaY';
     }
   } else if (kind === 'semantic') {
     const action = f['action'];

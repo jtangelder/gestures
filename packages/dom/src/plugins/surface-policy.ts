@@ -99,7 +99,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     const syncActiveState = () => {
       const active = direct.hasActiveDirect();
       // Clear accidental slop-window micro-selection upon direct gesture commit if no selection existed before down
-      if (active && !wasActive && !hadSelectionAtDown && !elState.selectionYielded) {
+      if (active && !wasActive && !hadSelectionAtDown) {
         const doc = target.ownerDocument;
         const sel = getDocSelection(doc);
         if (sel && !sel.isCollapsed && !isEditableElement(doc.activeElement)) {

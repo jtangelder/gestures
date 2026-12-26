@@ -8,11 +8,9 @@
  *   + `'ios'` decay, so a fling lands on the nearest detent.
  * - `canConsume` for scroll-to-sheet handoff with the sheet's inner scrollable list.
  * - `touchActionMode: 'pan-y'` so the inner list keeps native compositor scrolling.
- * - `bindDismiss()` (CloseWatcher / Escape) as the non-gesture dismiss path.
+ * - Escape keydown listener as the non-gesture dismiss path.
  */
-import { attachSurface } from '@gestures/dom';
-import { bindDismiss } from '@gestures/dom/helpers';
-import { elementProjector } from '@gestures/dom/projectors';
+import { attachSurface, elementProjector } from '@gestures/dom';
 import { createMotion, withPhysics } from '@gestures/physics';
 import { pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
@@ -48,7 +46,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   const syncDismiss = () => {
     const wantsDismiss = drawerOpen || sheetMotion.state.y < 250;
     if (wantsDismiss && !unbindDismiss) {
-      unbindDismiss = bindDismiss(window, () => {
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.defaultPrevented || ev.key !== 'Escape') return;
         unbindDismiss?.();
         unbindDismiss = null;
         if (drawerOpen) {
@@ -61,7 +60,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           log('dismiss -> collapsed sheet');
         }
         syncDismiss();
-      });
+      };
+      window.addEventListener('keydown', onKey, { passive: true });
+      unbindDismiss = () => window.removeEventListener('keydown', onKey);
     } else if (!wantsDismiss && unbindDismiss) {
       unbindDismiss();
       unbindDismiss = null;

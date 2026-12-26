@@ -6,11 +6,9 @@ import {
   attachSurface,
   exclusive,
   pointerSensor,
-  rafSchedulePlugin,
   sequence,
   type AttachPlugin,
 } from '../src/index.js';
-import { regrabAnimation, releaseAnimation, scrubAnimation } from '../src/helpers.js';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -193,85 +191,6 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     expect(connectCount).toBe(1);
     expect(el.style.getPropertyValue('touch-action')).toBe('auto');
     el.remove();
-  });
-
-  it('coalesces ONLY continuous changed onChange under rafSchedulePlugin while keeping began/start/end/sync synchronous', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-
-    const rafQueue: FrameRequestCallback[] = [];
-    const origRaf = window.requestAnimationFrame;
-    const origCaf = window.cancelAnimationFrame;
-    let handle: ReturnType<typeof attach> | undefined;
-    try {
-      window.requestAnimationFrame = (cb) => {
-        rafQueue.push(cb);
-        return rafQueue.length;
-      };
-      window.cancelAnimationFrame = () => {};
-
-      const events: string[] = [];
-      handle = attach(el, {
-        sensors: [pointerSensor()],
-        plugins: [rafSchedulePlugin()],
-        gestures: [
-          pan({
-            axis: 'x',
-            slopPx: 5,
-            onSync: (_p, s) => events.push(`sync:${s}`),
-            onStart: () => events.push('start'),
-            onChange: (p) => events.push(`change:${Math.round(p.totalX)}`),
-            onEnd: () => events.push('end'),
-          }),
-        ],
-      });
-
-      el.dispatchEvent(pe('pointerdown', 0, 0, 0));
-      document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync onSync, onStart, AND initial onChange!
-      expect(events).toEqual(['sync:began', 'start', 'change:11']);
-
-      // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onChange
-      document.dispatchEvent(pe('pointermove', 25, 0, 20));
-      document.dispatchEvent(pe('pointermove', 35, 0, 24));
-      document.dispatchEvent(pe('pointermove', 50, 0, 28));
-      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:11']);
-      expect(rafQueue).toHaveLength(1);
-
-      // Flush rAF -> delivers ONLY latest coalesced change (catch-up reaches full 50px past 32+5px)
-      rafQueue[0]?.(32);
-      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:11', 'change:50']);
-
-      // End fires synchronously
-      document.dispatchEvent(pe('pointerup', 50, 0, 40));
-      expect(events.at(-1)).toBe('end');
-    } finally {
-      handle?.dispose();
-      window.requestAnimationFrame = origRaf;
-      window.cancelAnimationFrame = origCaf;
-      el.remove();
-    }
-  });
-
-  it('scrubs, releases, and re-grabs WAAPI animations cleanly', () => {
-    const fakeAnim = {
-      currentTime: 0,
-      playbackRate: 1,
-      pause: vi.fn(),
-      play: vi.fn(),
-      effect: { getTiming: () => ({ duration: 400 }) },
-    } as unknown as Animation;
-
-    scrubAnimation(fakeAnim, 0.5);
-    expect(fakeAnim.pause).toHaveBeenCalledTimes(1);
-    expect(fakeAnim.currentTime).toBe(200);
-
-    releaseAnimation(fakeAnim, -1);
-    expect(fakeAnim.playbackRate).toBe(-1);
-    expect(fakeAnim.play).toHaveBeenCalledTimes(1);
-
-    const prog = regrabAnimation(fakeAnim);
-    expect(prog).toBeCloseTo(0.5, 5);
-    expect(fakeAnim.pause).toHaveBeenCalledTimes(2);
   });
 
   it('dynamically narrows touch-action after quickScale Tap #1 lift and relaxes on timeout or Tap #2 lift in both attach() and attachSurface()', () => {

@@ -36,15 +36,12 @@ import {
   hoverSensor,
   inputGuardsPlugin,
   pointerSensor,
-  rafSchedulePlugin,
-  selectionArbiterPlugin,
   trackpadSensor,
   webkitGestureSensor,
   type TouchActionMode,
 } from '@gestures/dom';
 import { DocumentCoordinator } from '../../packages/dom/src/coordinator.js';
 import { applySurfacePolicy, type PolicyLease } from '../../packages/dom/src/policy.js';
-import { computeContentRect, contentRectProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics';
 import {
   hold,
@@ -327,69 +324,9 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // 3. DOM PROJECTORS: contentRectProjector
+  // 3. Dom sensors & multi-lease surface policy
 
-  it('fuzzes contentRectProjector contain/cover/fill edge & clamp accuracy', () => {
-    // 3b. contentRectProjector & computeContentRect: realistic media boxes, exact border hits, gutter hits, & clamping
-    fc.assert(
-      fc.property(
-        fc.constantFrom<'contain' | 'cover' | 'fill'>('contain', 'cover', 'fill'),
-        fc.integer({ min: 40, max: 1200 }),
-        fc.integer({ min: 40, max: 900 }),
-        fc.integer({ min: 40, max: 1920 }),
-        fc.integer({ min: 40, max: 1080 }),
-        fc.double({ min: 0, max: 1, noNaN: true, noDefaultInfinity: true }),
-        fc.double({ min: 0, max: 1, noNaN: true, noDefaultInfinity: true }),
-        (fit, bw, bh, iw, ih, fracX, fracY) => {
-          const el = document.createElement('div');
-          el.getBoundingClientRect = () =>
-            ({ left: 20, top: 30, width: bw, height: bh, right: 20 + bw, bottom: 30 + bh, x: 20, y: 30, toJSON: () => ({}) }) as DOMRect;
-          const proj = contentRectProjector(el, { fit, intrinsicWidth: iw, intrinsicHeight: ih });
-          const rect = computeContentRect(bw, bh, iw, ih, fit);
-
-          // Exact forward -> inverse mapping inside the VISIBLE rendered content rect (intersected with container for fit:cover)
-          const visLeft = Math.max(20, 20 + rect.x);
-          const visTop = Math.max(30, 30 + rect.y);
-          const visRight = Math.min(20 + bw, 20 + rect.x + rect.width);
-          const visBottom = Math.min(30 + bh, 30 + rect.y + rect.height);
-          const clientX = visLeft + fracX * (visRight - visLeft);
-          const clientY = visTop + fracY * (visBottom - visTop);
-          const expectedIx = (clientX - (20 + rect.x)) / rect.scaleX;
-          const expectedIy = (clientY - (30 + rect.y)) / rect.scaleY;
-          const p = proj.projectPoint(clientX, clientY, false);
-          expect(p).not.toBeNull();
-          expect(p?.x).toBeCloseTo(expectedIx, 4);
-          expect(p?.y).toBeCloseTo(expectedIy, 4);
-
-          // Exact outer corners of the visible content rect must never be rejected due to ULP rounding
-          expect(proj.projectPoint(visLeft, visTop, false)).not.toBeNull();
-          expect(proj.projectPoint(visRight, visBottom, false)).not.toBeNull();
-
-          // Out-of-bounds clamped projection stays strictly within visible container intrinsic bounds
-          const clampedMin = proj.projectPoint(20 + rect.x - 200, 30 + rect.y - 200, true);
-          const clampedMax = proj.projectPoint(20 + rect.x + rect.width + 200, 30 + rect.y + rect.height + 200, true);
-          const expMinX = Math.max(0, -rect.x / rect.scaleX);
-          const expMaxX = Math.min(iw, (bw - rect.x) / rect.scaleX);
-          const expMinY = Math.max(0, -rect.y / rect.scaleY);
-          const expMaxY = Math.min(ih, (bh - rect.y) / rect.scaleY);
-          expect(clampedMin?.x).toBeCloseTo(expMinX, 5);
-          expect(clampedMin?.y).toBeCloseTo(expMinY, 5);
-          expect(clampedMax?.x).toBeCloseTo(expMaxX, 5);
-          expect(clampedMax?.y).toBeCloseTo(expMaxY, 5);
-
-          // Letterbox gutter rejection in contain mode when box has visible gutter
-          if (fit === 'contain' && rect.x > 5) {
-            expect(proj.projectPoint(20 + rect.x * 0.5, 30 + bh * 0.5, false)).toBeNull();
-          }
-        },
-      ),
-      fuzzOptions(120, { seedOffset: 67 }),
-    );
-  });
-
-  // 4. Dom sensors, raf schedule plugin, & multi-lease surface policy
-
-  describe('DOM sensors, rafSchedulePlugin, and multi-lease SurfacePolicy fuzzing', () => {
+  describe('DOM sensors and multi-lease SurfacePolicy fuzzing', () => {
     beforeEach(() => {
       vi.useFakeTimers();
       vi.setSystemTime(1000);
@@ -528,158 +465,6 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           }
         }),
         fuzzOptions(100, { seedOffset: 68 }),
-      );
-    });
-
-  it('fuzzes rafSchedulePlugin() delta coalescing across rapid multi-move bursts, interleaved semantic nudges, and pre-rAF ended/cancelled', () => {
-      type BurstStep =
-        | { readonly kind: 'move'; readonly dx: number; readonly dy: number }
-        | { readonly kind: 'semantic'; readonly dx: number; readonly dy: number }
-        | { readonly kind: 'flush_raf' };
-
-      fc.assert(
-        fc.property(
-          fc.array(
-            fc.oneof(
-              { weight: 5, arbitrary: fc.record({ kind: fc.constant('move' as const), dx: fc.integer({ min: -25, max: 25 }), dy: fc.integer({ min: -25, max: 25 }) }) },
-              { weight: 2, arbitrary: fc.record({ kind: fc.constant('semantic' as const), dx: fc.integer({ min: -15, max: 15 }).filter((n) => n !== 0), dy: fc.integer({ min: -15, max: 15 }) }) },
-              { weight: 2, arbitrary: fc.constant<BurstStep>({ kind: 'flush_raf' }) },
-            ),
-            { minLength: 3, maxLength: 18 },
-          ),
-          fc.boolean(),
-          (steps, endByCancel) => {
-            const el = document.createElement('div');
-            document.body.appendChild(el);
-            const rafQueue: FrameRequestCallback[] = [];
-            const origRaf = window.requestAnimationFrame;
-            const origCaf = window.cancelAnimationFrame;
-            const flushRaf = () => {
-              const batch = rafQueue.splice(0);
-              for (const cb of batch) cb(performance.now());
-            };
-
-            let sumDx = 0;
-            let sumDy = 0;
-            let lastTotalX = 0;
-            let lastTotalY = 0;
-            let endSeen = false;
-            const changeOrder: number[] = [];
-            let handle: ReturnType<typeof attach> | undefined;
-
-            try {
-              window.requestAnimationFrame = (cb) => {
-                rafQueue.push(cb);
-                return rafQueue.length;
-              };
-              window.cancelAnimationFrame = () => {
-                rafQueue.length = 0;
-              };
-              handle = attach(el, {
-                sensors: [],
-                plugins: [rafSchedulePlugin()],
-                gestures: pan({
-                  id: 'raf-pan',
-                  axis: 'both',
-                  slopPx: 4,
-                  onChange: (p) => {
-                    expect(endSeen).toBe(false);
-                    sumDx += p.deltaX;
-                    sumDy += p.deltaY;
-                    lastTotalX = p.totalX;
-                    lastTotalY = p.totalY;
-                    changeOrder.push(p.timeStamp);
-                  },
-                  onEnd: (p) => {
-                    endSeen = true;
-                    sumDx += p.deltaX;
-                    sumDy += p.deltaY;
-                    lastTotalX = p.totalX;
-                    lastTotalY = p.totalY;
-                  },
-                  onCancel: () => {
-                    endSeen = true;
-                  },
-                }),
-              });
-              let x = 100;
-              let y = 100;
-              let t = 10;
-              const sendDirect = (phase: DirectContactFrame['phase']) => {
-                t += 8;
-                const pt: DirectContact = {
-                  epoch: asContactEpoch(1),
-                  pointerId: 1,
-                  deviceKind: 'touch',
-                  isPrimary: true,
-                  x,
-                  y,
-                  width: 10,
-                  height: 10,
-                  pressure: 0.5,
-                  hasPressure: false,
-                  altitudeAngle: Math.PI / 2,
-                  azimuthAngle: 0,
-                  tiltX: 0,
-                  tiltY: 0,
-                  twist: 0,
-                  tangentialPressure: 0,
-                  button: 0,
-                  buttons: phase === 'up' || phase === 'cancel' ? 0 : 1,
-                  isEraser: false,
-                  timeStamp: t,
-                  isTrusted: true,
-                };
-                handle?.session.dispatch({
-                  kind: 'direct',
-                  phase,
-                  timeStamp: t,
-                  active: phase === 'up' || phase === 'cancel' ? [] : [pt],
-                  changed: [pt],
-                  coalesced: [pt],
-                  predicted: [],
-                  isTrusted: true,
-                  modifiers: 0,
-                });
-              };
-
-              sendDirect('down');
-              x += 12;
-              sendDirect('move');
-
-              for (const s of steps) {
-                if (s.kind === 'flush_raf') {
-                  flushRaf();
-                } else if (s.kind === 'move') {
-                  x += s.dx;
-                  y += s.dy;
-                  sendDirect('move');
-                } else {
-                  t += 8;
-                  handle.trigger({ action: 'nudge', deltaX: s.dx, deltaY: s.dy }, { timeStamp: t, isTrusted: true });
-                }
-              }
-
-              sendDirect(endByCancel ? 'cancel' : 'up');
-              flushRaf();
-
-              // Timestamps delivered to onChange must be monotonically non-decreasing (no semantic overtaking queued direct)
-              for (let i = 1; i < changeOrder.length; i++) {
-                expect(changeOrder[i] as number).toBeGreaterThanOrEqual(changeOrder[i - 1] as number);
-              }
-              if (!endByCancel) {
-                expect(sumDx).toBeCloseTo(lastTotalX, 4);
-                expect(sumDy).toBeCloseTo(lastTotalY, 4);
-              }
-            } finally {
-              handle?.dispose();
-              window.requestAnimationFrame = origRaf;
-              window.cancelAnimationFrame = origCaf;
-              el.remove();
-            }
-          },
-        ),
-        fuzzOptions(100, { seedOffset: 69 }),
       );
     });
 
@@ -1287,7 +1072,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             handle = attachSurface(el, {
               touchActionMode: 'manual',
               sensors: [pointerSensor(), hoverSensor(), a11ySensor()],
-              plugins: [inputGuardsPlugin(), selectionArbiterPlugin()],
+              plugins: [inputGuardsPlugin()],
               onFrame: (f) => {
                 if (f.kind === 'direct') seenFrames.push(f.phase);
               },
@@ -1405,39 +1190,6 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
         },
       ),
       fuzzOptions(60, { seedOffset: 80 }),
-    );
-
-    // 10d. contentRectProjector under contain/cover/fill rejects NaN even with clamp=true and enforces container bounds on cover
-    fc.assert(
-      fc.property(
-        fc.constantFrom<'contain' | 'cover' | 'fill'>('contain', 'cover', 'fill'),
-        fc.integer({ min: 50, max: 400 }),
-        fc.integer({ min: 50, max: 400 }),
-        fc.integer({ min: 50, max: 400 }),
-        fc.integer({ min: 50, max: 400 }),
-        arbScreenCoord,
-        arbScreenCoord,
-        (fit, bw, bh, iw, ih, cx, cy) => {
-          const el = document.createElement('div');
-          el.getBoundingClientRect = () =>
-            ({ left: 100, top: 100, width: bw, height: bh, right: 100 + bw, bottom: 100 + bh, x: 100, y: 100, toJSON() {} }) as DOMRect;
-          const proj = contentRectProjector(el, { fit, intrinsicWidth: iw, intrinsicHeight: ih });
-          expect(proj.projectPoint(Number.NaN, cy, true)).toBeNull();
-          expect(proj.projectPoint(cx, Number.POSITIVE_INFINITY, true)).toBeNull();
-          const pt = proj.projectPoint(cx, cy, false);
-          if (pt !== null) {
-            expect(cx).toBeGreaterThanOrEqual(100 - 1e-6);
-            expect(cx).toBeLessThanOrEqual(100 + bw + 1e-6);
-            expect(cy).toBeGreaterThanOrEqual(100 - 1e-6);
-            expect(cy).toBeLessThanOrEqual(100 + bh + 1e-6);
-            expect(pt.x).toBeGreaterThanOrEqual(0);
-            expect(pt.x).toBeLessThanOrEqual(iw);
-            expect(pt.y).toBeGreaterThanOrEqual(0);
-            expect(pt.y).toBeLessThanOrEqual(ih);
-          }
-        },
-      ),
-      fuzzOptions(80, { seedOffset: 81 }),
     );
 
     // 10e. DocumentCoordinator re-entrant onPreempt/onDeny/yieldBoundary sequences never resurrect disposed owners

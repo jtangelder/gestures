@@ -2,7 +2,6 @@
 import { createElement, createRef, StrictMode, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GestureHandle } from '@gestures/dom';
-import { bindTransform } from '@gestures/dom/helpers';
 import { withPhysics, type MotionController, type MotionTicker } from '@gestures/physics';
 import { pan, tap } from '@gestures/recognizers';
 import { GestureSurface, useMotion, useSurface } from '@gestures/react';
@@ -582,7 +581,7 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
         rubberBand: false,
         onUpdate: (s) => {
           updates.push(`${label}:${Math.round(s.x)}`);
-          bindTransform(boxRef)(s);
+          if (boxRef.current) boxRef.current.style.transform = `translate3d(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px, 0)`;
         },
       });
       captured = motion;

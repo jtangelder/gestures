@@ -57,20 +57,12 @@ export type GestureSnapshot =
       readonly isTrusted: boolean;
     };
 
-/** Optional hook allowing scheduling plugins (e.g., rAF coalescing) to defer continuous onChange calls. */
-export type ChangeDeferrer = (
-  recognizerId: RecognizerId,
-  payload: unknown,
-  invoke: (payload: unknown) => void,
-) => boolean;
-
 export interface GestureSessionOptions {
   readonly gestures: GestureNode | readonly GestureNode[];
   readonly clock?: ClockScheduler;
   readonly surfaceId?: SurfaceId;
   readonly metrics?: Partial<SurfaceMetrics>;
   readonly invokeHandlers?: boolean;
-  readonly deferChange?: ChangeDeferrer;
   readonly onEmit?: (snapshot: GestureSnapshot) => void;
   readonly onYieldBoundary?: (
     unconsumedDx: number,
@@ -84,7 +76,6 @@ export interface GestureSessionOptions {
 
 export interface GestureSessionUpdateOptions {
   readonly gestures?: GestureNode | readonly GestureNode[];
-  readonly deferChange?: ChangeDeferrer | undefined;
   readonly onEmit?: ((snapshot: GestureSnapshot) => void) | undefined;
   readonly onYieldBoundary?: GestureSessionOptions['onYieldBoundary'] | undefined;
   readonly onRequestCapture?: ((epoch: ContactEpoch) => void) | undefined;
@@ -92,7 +83,6 @@ export interface GestureSessionUpdateOptions {
 }
 
 interface SessionCallbacks {
-  deferChange?: ChangeDeferrer | undefined;
   onEmit?: GestureSessionOptions['onEmit'] | undefined;
   onYieldBoundary?: GestureSessionOptions['onYieldBoundary'] | undefined;
   onRequestCapture?: GestureSessionOptions['onRequestCapture'] | undefined;
@@ -102,7 +92,6 @@ interface SessionCallbacks {
 type CallbackKey = keyof SessionCallbacks;
 
 const CALLBACK_KEYS: readonly CallbackKey[] = [
-  'deferChange',
   'onEmit',
   'onYieldBoundary',
   'onRequestCapture',
@@ -897,16 +886,7 @@ export class GestureSession {
       if (this.#isStillCurrent(slot, generation, state)) {
         if (isLive(state)) {
           if (state === 'began') handlers.onStart?.(payload);
-          const onChange = handlers.onChange;
-          if (
-            this.#isStillCurrent(slot, generation, state) &&
-            onChange &&
-            (state === 'began' ||
-              this.#semanticDispatch ||
-              !this.#callbacks.deferChange?.(recognizer.id, payload, onChange))
-          ) {
-            onChange(payload);
-          }
+          if (this.#isStillCurrent(slot, generation, state)) handlers.onChange?.(payload);
         } else if (state === 'ended') {
           handlers.onEnd?.(payload);
           if (this.#isStillCurrent(slot, generation, state)) handlers.onRecognize?.(payload);

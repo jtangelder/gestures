@@ -171,16 +171,6 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
     makeGroup(
       'Engine & Touch-Action Policy',
       makeGrid(
-        makeSelect<'sync' | 'raf'>(
-          'cfg-schedule',
-          'Schedule',
-          cfg.schedule,
-          [
-            ['sync', 'sync (immediate)'],
-            ['raf', 'raf (coalesce onChange)'],
-          ],
-          (v) => onPatch({ schedule: v }),
-        ),
         makeSelect<TouchActionMode>(
           'cfg-touch-action-mode',
           'touchActionMode',

@@ -53,7 +53,7 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
           // Suppress iPadOS Pencil split-pipeline hover events while a pen contact is active on this surface
           return;
         }
-        const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY, false) : undefined;
+        const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY) : undefined;
         if (projected === null) return;
         const rawDevId = event.persistentDeviceId;
         const contact: DirectContact = {

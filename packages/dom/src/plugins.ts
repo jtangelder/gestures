@@ -3,18 +3,14 @@ import { observeReducedMotion } from './motion.js';
 import { tagPlugin } from './plugin-util.js';
 import { coordinatorPlugin } from './plugins/coordinator-plugin.js';
 import { bindInputGuards, inputGuardsPlugin } from './plugins/input-guards.js';
-import { rafSchedulePlugin } from './plugins/raf-schedule.js';
 import { surfacePolicyPlugin } from './plugins/surface-policy.js';
 import { viewportMetricsPlugin } from './plugins/viewport-metrics.js';
 import type { SurfacePolicyOptions } from './policy.js';
-import { selectionArbiterPlugin, type SelectionArbiterOptions } from './selection.js';
-import { viewportStabilizerPlugin, type ViewportStabilizerOptions } from './viewport-stabilizer.js';
 
 export {
   bindInputGuards,
   coordinatorPlugin,
   inputGuardsPlugin,
-  rafSchedulePlugin,
   surfacePolicyPlugin,
   viewportMetricsPlugin,
 };
@@ -35,9 +31,6 @@ export interface StandardPluginsOptions {
   readonly surfacePolicy?: boolean | SurfacePolicyOptions;
   readonly reducedMotion?: boolean;
   readonly inputGuards?: boolean;
-  readonly selectionArbiter?: boolean | SelectionArbiterOptions;
-  readonly viewportStabilizer?: boolean | ViewportStabilizerOptions;
-  readonly rafSchedule?: boolean;
 }
 
 /**
@@ -53,12 +46,5 @@ export function standardPlugins(options: StandardPluginsOptions = {}): readonly 
   }
   if (options.reducedMotion !== false) list.push(reducedMotionPlugin());
   if (options.inputGuards !== false) list.push(inputGuardsPlugin());
-  if (options.selectionArbiter) {
-    list.push(selectionArbiterPlugin(typeof options.selectionArbiter === 'object' ? options.selectionArbiter : undefined));
-  }
-  if (options.viewportStabilizer) {
-    list.push(viewportStabilizerPlugin(typeof options.viewportStabilizer === 'object' ? options.viewportStabilizer : undefined));
-  }
-  if (options.rafSchedule) list.push(rafSchedulePlugin());
   return list;
 }

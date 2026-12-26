@@ -530,10 +530,6 @@ describe('Algebra & GestureSession', () => {
     };
     const s = new GestureSession({
       gestures: [rec],
-      deferChange: (_id, payload) => {
-        deferred.push(payload);
-        return true;
-      },
     });
     expect(s.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 5, isTrusted: true })).toBe(true);
     expect(log).toEqual(['change:nudge']);
@@ -542,11 +538,11 @@ describe('Algebra & GestureSession', () => {
     s.dispatch(makeDownFrame(10));
     expect(log).toEqual(['change:nudge', 'start:p1', 'change:p1']);
     s.dispatch({ ...makeDownFrame(26), phase: 'move' });
-    expect(deferred).toEqual(['p2']);
+    expect(log).toEqual(['change:nudge', 'start:p1', 'change:p1', 'change:p2']);
 
     // Mid-drag dispose must fire onCancel({ reason: 'disposed' })
     s.dispose();
-    expect(log).toEqual(['change:nudge', 'start:p1', 'change:p1', 'cancel:disposed']);
+    expect(log).toEqual(['change:nudge', 'start:p1', 'change:p1', 'change:p2', 'cancel:disposed']);
   });
 
   it('checks frame.changed trust on up, cancels with reconfigured on topology swap, and locks completed discrete sequence predecessor', () => {
@@ -1089,17 +1085,13 @@ describe('Algebra & GestureSession', () => {
     const s2 = new GestureSession({
       clock,
       gestures: [timerRec],
-      deferChange: (_id, payload) => {
-        deferred.push(payload);
-        return true;
-      },
     });
     s2.dispatch(makeDownFrame(0));
     expect(() =>
       s2.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 5, deltaY: 0, timeStamp: 10, isTrusted: true }),
     ).toThrow('handler boom');
     clock.advance(50);
-    expect(deferred).toEqual(['from-timer']);
+    expect(deferred).toEqual([]);
     s2.dispose();
   });
 

@@ -94,10 +94,6 @@ export function feedVelocity(
   offsetX = 0,
   offsetY = 0,
 ): void {
-  if (frame.suppressVelocity) {
-    vel.reset();
-    return;
-  }
   const coal = frame.coalesced;
   const len = coal.length;
   if (frame.active.length === 1 && len > 0) {

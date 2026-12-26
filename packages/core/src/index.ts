@@ -21,7 +21,6 @@ export {
   type GestureEmitState,
   type GestureHandlers,
   type GestureNode,
-  type IndirectDeltaFrame,
   type IndirectManipulationFrame,
   type IndirectPinchFrame,
   type IndirectRotateFrame,
@@ -60,7 +59,6 @@ export {
 
 export {
   GestureSession,
-  type ChangeDeferrer,
   type GestureSessionOptions,
   type GestureSessionUpdateOptions,
   type GestureSnapshot,

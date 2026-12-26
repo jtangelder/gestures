@@ -11,8 +11,7 @@
  * - `hoverSensor()` adds `phase: 'hover'` frames for a pen/mouse cursor preview.
  * - `handle.update({ gestures })` to swap the gesture tree at runtime (Pen-Only toggle).
  */
-import { attachSurface, hoverSensor, simultaneous } from '@gestures/dom';
-import { elementProjector } from '@gestures/dom/projectors';
+import { attachSurface, elementProjector, hoverSensor, simultaneous } from '@gestures/dom';
 import { tap, transform, withPalmGuard } from '@gestures/recognizers';
 import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 

@@ -10,10 +10,30 @@
  * - Buttons commit the same decisions, giving non-gesture (a11y) parity.
  */
 import { attachSurface, simultaneous, type GestureHandle } from '@gestures/dom';
-import { regrabAnimation, releaseAnimation, scrubAnimation } from '@gestures/dom/helpers';
 import { createMotion, withPhysics, type MotionController } from '@gestures/physics';
 import { pan, swipe, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
+
+const animDuration = (anim: Animation): number => {
+  const dur = anim.effect?.getTiming().duration;
+  return typeof dur === 'number' && Number.isFinite(dur) && dur > 0 ? dur : 0;
+};
+const scrubAnimation = (anim: Animation, progress: number) => {
+  anim.pause();
+  const dur = animDuration(anim);
+  if (dur > 0) anim.currentTime = clamp(progress, 0, 1) * dur;
+};
+const releaseAnimation = (anim: Animation, playbackRate = 1) => {
+  anim.playbackRate = playbackRate;
+  const dur = animDuration(anim);
+  const ct = typeof anim.currentTime === 'number' ? anim.currentTime : null;
+  if (dur > 0 && ct !== null && ((playbackRate > 0 && ct >= dur) || (playbackRate < 0 && ct <= 0))) {
+    anim.pause();
+    return;
+  }
+  anim.play();
+};
+const regrabAnimation = (anim: Animation) => anim.pause();
 
 const ITEMS = ['Card A · Alpine', 'Card B · Canyon', 'Card C · Fjord', 'Card D · Glacier', 'Card E · Oasis'];
 

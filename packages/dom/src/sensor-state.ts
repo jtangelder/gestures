@@ -46,7 +46,6 @@ export interface ElementSensorState {
   lastPointerUpTime?: number;
   lastPointerUpX?: number;
   lastPointerUpY?: number;
-  selectionYielded?: boolean;
   emitDenied?: boolean;
   lastFrameCommitted?: boolean;
   captureCallbacks?: Set<((epoch: ContactEpoch) => void) & { owner?: GestureSession | null }>;
@@ -62,8 +61,6 @@ export interface ElementSensorState {
   ];
   /** Cached element height updated by viewportMetricsPlugin's shared ResizeObserver for trackpad DOM_DELTA_PAGE scaling. */
   cachedPageHeight?: number;
-  /** Per-session visualViewport/keyboard offset shift applied before projector.projectPoint() by pointerSensor. */
-  viewportShifts?: WeakMap<GestureSession, { readonly x: number; readonly y: number }>;
 }
 
 const ELEMENT_STATES = /* @__PURE__ */ new WeakMap<Element, ElementSensorState>();

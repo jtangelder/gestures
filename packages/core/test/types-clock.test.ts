@@ -34,7 +34,6 @@ describe('Branded helpers & mergePolicies', () => {
         requireTick1Wheel: true,
         requireSafariGesture: true,
         requireHoverFrames: true,
-        requirePointerLock: true,
         minContacts: 2,
       },
       { suppressSelection: 'none', suppressNativeDrag: 'none', minContacts: 1 },
@@ -52,7 +51,6 @@ describe('Branded helpers & mergePolicies', () => {
       requireTick1Wheel: true,
       requireSafariGesture: true,
       requireHoverFrames: true,
-      requirePointerLock: true,
       minContacts: 2,
     });
   });

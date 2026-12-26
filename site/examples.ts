@@ -1,4 +1,4 @@
-import { attach, pointerSensor, selectionArbiterPlugin } from '@gestures/dom';
+import { attach, pointerSensor } from '@gestures/dom';
 import { swipe } from '@gestures/recognizers';
 import { createPoliteAnnouncer } from '../playground/overlay.js';
 
@@ -443,10 +443,9 @@ export function mountCodeTabs(root: HTMLElement): () => void {
 
   root.append(tablist, panelsHost, statusSlotA, statusSlotB);
 
-  // Touch/pen swipe between example tabs while preserving active text selection
+  // Touch/pen swipe between example tabs
   const swipeHandle = attach(panelsHost, {
     sensors: [pointerSensor({ allowedDeviceKinds: ['touch', 'pen'] })],
-    plugins: [selectionArbiterPlugin({ allowTouchSwipeOnText: true })],
     touchActionMode: 'manual',
     gestures: [
       swipe({

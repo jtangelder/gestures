@@ -1,16 +1,14 @@
 import type { DirectContact, GestureNode } from '@gestures/core';
 import {
   attachSurface,
+  elementProjector,
   exclusive,
   race,
-  rafSchedulePlugin,
   sequence,
   simultaneous,
   type GestureHandle,
   type SemanticActionInput,
 } from '@gestures/dom';
-import { observeReducedMotion } from '@gestures/dom/helpers';
-import { elementProjector } from '@gestures/dom/projectors';
 import { IOS_DECEL_NORMAL, projectDecay, Spring } from '@gestures/physics';
 import { createMotion, withPhysics, type MotionController, type MotionState } from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
@@ -188,10 +186,14 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
   };
   window.addEventListener('resize', onResize, { passive: true, signal: showcaseAc.signal });
 
-  const unsubMotion = observeReducedMotion(window, (rm) => {
-    reducedMotion = rm;
-    flingMotion?.updateOptions({ reducedMotion: rm });
-  });
+  const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  reducedMotion = motionMq.matches;
+  const onMotionChange = (ev: MediaQueryListEvent) => {
+    reducedMotion = ev.matches;
+    flingMotion?.updateOptions({ reducedMotion: ev.matches });
+  };
+  motionMq.addEventListener('change', onMotionChange);
+  const unsubMotion = () => motionMq.removeEventListener('change', onMotionChange);
 
   const setHud = (label: string, badge: string, state: HudState, announce = state === 'recognized') => {
     els.hud.dataset['state'] = state;
@@ -591,7 +593,6 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
       setHud(copy.idleHud, 'idle', 'idle');
 
       flingHandle = attachSurface(els.flingTrack, {
-        plugins: [rafSchedulePlugin()],
         projector: trackProjector,
         gestures: [
           withPhysics(
@@ -628,7 +629,6 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
     stageWidth = els.stage.clientWidth;
     stageHeight = els.stage.clientHeight;
     stageHandle = attachSurface(els.stage, {
-      plugins: [rafSchedulePlugin()],
       projector: stageProjector,
       gestures: buildStageGestures(nextMode),
       onFrame: (frame) => {

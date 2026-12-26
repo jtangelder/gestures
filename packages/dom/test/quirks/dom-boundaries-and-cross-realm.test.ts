@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { hold, pan, tap } from '@gestures/recognizers';
 import { attachSurface } from '../../src/index.js';
-import { requestSmartPointerLock } from '../../src/helpers.js';
 import { flatParent } from '../../src/sensor-state.js';
 import { pe } from '../dom-test-helpers.js';
 
@@ -94,24 +93,6 @@ describe('DOM boundaries, Pointer Lock, and cross-realm lifecycle quirks', () =>
       else delete (document as unknown as Record<string, unknown>).pointerLockElement;
       el.remove();
     }
-  });
-
-  it('falls back to plain requestPointerLock() when unadjustedMovement throws NotSupportedError (macOS built-in trackpad)', async () => {
-    const el = document.createElement('div');
-    const calls: unknown[] = [];
-    el.requestPointerLock = vi.fn(async (opts?: unknown) => {
-      calls.push(opts);
-      if (opts && typeof opts === 'object' && 'unadjustedMovement' in opts) {
-        const err = new Error('unadjustedMovement unsupported');
-        err.name = 'NotSupportedError';
-        throw err;
-      }
-    }) as unknown as typeof el.requestPointerLock;
-
-    await requestSmartPointerLock(el);
-    expect(calls).toHaveLength(2);
-    expect(calls[0]).toEqual({ unadjustedMovement: true });
-    expect(calls[1]).toBeUndefined();
   });
 
   it('cancels active contacts, detaches old document listeners, and resumes recognition in the new Document after adopt()', () => {

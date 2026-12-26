@@ -87,8 +87,6 @@ export interface DirectContactFrame {
   readonly predicted: readonly DirectContact[];
   readonly isTrusted: boolean;
   readonly modifiers: ModifierMask;
-  /** True during mid-drag viewport/keyboard shifts so velocity engines flush instead of spiking. */
-  readonly suppressVelocity?: boolean;
   readonly cancelReason?: CancelReason;
   readonly nativeEvent?: unknown;
 }
@@ -139,23 +137,10 @@ export interface IndirectRotateFrame {
   readonly nativeEvent?: unknown;
 }
 
-export interface IndirectDeltaFrame {
-  readonly kind: 'indirect';
-  readonly modality: 'delta';
-  readonly phase: 'start' | 'move' | 'end' | 'cancel';
-  readonly timeStamp: number;
-  readonly deltaX: number;
-  readonly deltaY: number;
-  readonly isTrusted: boolean;
-  readonly modifiers: ModifierMask;
-  readonly nativeEvent?: unknown;
-}
-
 export type IndirectManipulationFrame =
   | IndirectScrollFrame
   | IndirectPinchFrame
-  | IndirectRotateFrame
-  | IndirectDeltaFrame;
+  | IndirectRotateFrame;
 
 export type SemanticActionFrame =
   | {
@@ -245,7 +230,6 @@ export interface SurfacePolicyRequirements {
   readonly requireTick1Wheel?: boolean;
   readonly requireSafariGesture?: boolean;
   readonly requireHoverFrames?: boolean;
-  readonly requirePointerLock?: boolean;
   readonly minContacts?: number;
 }
 
@@ -395,7 +379,7 @@ export interface CoordinateProjector {
   readonly id: string;
   invalidate(): void;
   sync?(): void;
-  projectPoint(clientX: number, clientY: number, clamp?: boolean): ProjectedPoint | null;
+  projectPoint(clientX: number, clientY: number): ProjectedPoint | null;
   projectDelta(
     prevClientX: number,
     prevClientY: number,

@@ -130,8 +130,7 @@ describe('Pan, swipe, tap, and hold cases', () => {
     expect(transforms[0]?.deviceKind).toBe('mouse');
   });
 
-  it('suppressVelocity resets velocity, slopPx:0 ignores dist===0, semantic zero-delta skipped, chord updates async/tap/hold, hold supports per-device delay & suppressSelection', async () => {
-    // 1. suppressVelocity: true flushes VelocityEngine so mid-drag viewport shift produces speed === 0
+  it('slopPx:0 ignores dist===0, semantic zero-delta skipped, chord updates async/tap/hold, hold supports per-device delay & suppressSelection', async () => {
     const panMoves: PanPayload[] = [];
     const sPan = new GestureSession({
       gestures: pan({ axis: 'lock', slopPx: 0, onChange: (p) => panMoves.push(p) }),
@@ -142,9 +141,6 @@ describe('Pan, swipe, tap, and hold cases', () => {
     expect(panMoves).toHaveLength(0);
     sPan.dispatch(df('move', 16, [pt(100, 105, 16, 1)]));
     expect(panMoves[0]?.lockedAxis).toBe('y');
-    sPan.dispatch(df('move', 32, [pt(100, 150, 32, 1)]));
-    sPan.dispatch(df('move', 48, [pt(100, 260, 48, 1)], undefined, { suppressVelocity: true }));
-    expect(panMoves.at(-1)?.speed).toBe(0);
 
     // orthogonal semantic nudge on axis: 'x' pan emits 0 events (no bogus 0,0 onChange)
     const semMoves: PanPayload[] = [];

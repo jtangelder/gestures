@@ -634,7 +634,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks)).toBe(3);
   });
 
-  test('RootSelectionLock blocks sibling text selection during drag and selectionArbiterPlugin yields on active selection', async ({ page, browserName }) => {
+  test('RootSelectionLock blocks sibling text selection during drag', async ({ page }) => {
     await page.setViewportSize({ width: 500, height: 420 });
     await page.setContent(`
       <p id="sibling-text" style="margin:16px;font-size:16px;">Sibling selectable paragraph outside drag surface.</p>
@@ -652,7 +652,7 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
       w.__rootLockedDuringMove = false;
       dom['attach']?.(surface, {
         sensors: [dom['pointerSensor']?.()],
-        plugins: [...(dom['standardPlugins']?.() as unknown[]), dom['selectionArbiterPlugin']?.()],
+        plugins: [...(dom['standardPlugins']?.() as unknown[])],
         gestures: [
           recognizers['pan']?.({
             axis: 'x',
@@ -671,12 +671,10 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
 
     const sBox = await page.locator('#sel-surface').boundingBox();
     const pBox = await page.locator('#sibling-text').boundingBox();
-    const tBox = await page.locator('#inner-text').boundingBox();
     expect(sBox).not.toBeNull();
     expect(pBox).not.toBeNull();
-    expect(tBox).not.toBeNull();
 
-    // 1. Drag from empty surface whitespace sweeping across sibling text -> RootSelectionLock engages & prevents sibling text highlight, then restores
+    // Drag from empty surface whitespace sweeping across sibling text -> RootSelectionLock engages & prevents sibling text highlight, then restores
     await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
     await page.mouse.down();
     await page.mouse.move((sBox?.x ?? 20) + 140, (sBox?.y ?? 80) + 110, { steps: 6 });
@@ -693,63 +691,6 @@ test.describe('Real Chromium Browser-Quirk E2E Matrix', () => {
     expect(lockRes.rootLockedDuringMove).toBe(true);
     expect(lockRes.rootUserSelectAfter).toBe('');
     expect(lockRes.selectedText).toBe('');
-
-    // 2. Dragging directly on rendered text glyphs yields to native text selection (real caretPositionFromPoint / caretRangeFromPoint)
-    const tx = (tBox?.x ?? 32) + 8;
-    const ty = (tBox?.y ?? 96) + (tBox?.height ?? 16) / 2;
-    await page.mouse.move(tx, ty);
-    await page.mouse.down();
-    await page.mouse.move(tx + 120, ty, { steps: 6 });
-    await page.mouse.up();
-    const afterGlyphDrag = await page.evaluate(() => ({
-      panStarts: (window as unknown as { __panStarts: number }).__panStarts,
-      selectedText: window.getSelection()?.toString() ?? '',
-    }));
-    expect(afterGlyphDrag.panStarts).toBe(1);
-    expect(afterGlyphDrag.selectedText.length).toBeGreaterThan(2);
-
-    // 3. Touch within the 44px selection-handle zone around an active selection yields (Chromium CDP), and mouse inside the selected rect yields
-    if (browserName === 'chromium') {
-      const cdp = await page.context().newCDPSession(page);
-      try {
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchStart',
-          touchPoints: [{ x: Math.round(tx + 20), y: Math.round(ty + 20), id: 1 }],
-        });
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchMove',
-          touchPoints: [{ x: Math.round(tx + 140), y: Math.round(ty + 20), id: 1 }],
-        });
-        await cdp.send('Input.dispatchTouchEvent', {
-          type: 'touchEnd',
-          touchPoints: [],
-        });
-      } finally {
-        await cdp.detach().catch(() => {});
-      }
-    }
-    await page.mouse.move(tx + 20, ty);
-    await page.mouse.down();
-    await page.mouse.move(tx + 140, ty, { steps: 6 });
-    await page.mouse.up();
-    expect(await page.evaluate(() => (window as unknown as { __panStarts: number }).__panStarts)).toBe(1);
-
-    // 4. Collapsing selection and dragging empty surface whitespace resumes normal panning
-    await page.evaluate(() => {
-      window.getSelection()?.removeAllRanges();
-      document.dispatchEvent(new Event('selectionchange'));
-    });
-    if (browserName === 'webkit') {
-      // WebKit's native text-drag swallows the preceding mouseup; send a no-op release on whitespace to resync button state
-      await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
-      await page.mouse.down();
-      await page.mouse.up();
-    }
-    await page.mouse.move((sBox?.x ?? 20) + 40, (sBox?.y ?? 80) + 110);
-    await page.mouse.down();
-    await page.mouse.move((sBox?.x ?? 20) + 180, (sBox?.y ?? 80) + 110, { steps: 6 });
-    await page.mouse.up();
-    expect(await page.evaluate(() => (window as unknown as { __panStarts: number }).__panStarts)).toBe(2);
   });
 
   test('same-origin <iframe> adoptNode() + handle.adopt() cancels active drag and resumes recognition inside iframe', async ({ page, browserName }) => {

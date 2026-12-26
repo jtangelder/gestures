@@ -43,8 +43,8 @@ export interface PanPayload {
   readonly direction: TextDirection;
   readonly reducedMotion: boolean;
   readonly pointers: number;
-  readonly modality: 'direct' | 'wheel' | 'delta' | 'semantic';
-  readonly deviceKind: DeviceKind | 'wheel' | 'delta' | 'semantic';
+  readonly modality: 'direct' | 'wheel' | 'semantic';
+  readonly deviceKind: DeviceKind | 'wheel' | 'semantic';
   readonly modifiers: ModifierMask;
   readonly boundary?: 'min' | 'max';
   readonly timeStamp: number;
@@ -65,7 +65,6 @@ export interface PanOptions {
   readonly allowCtrlPrimary?: boolean;
   readonly acceptWheel?: boolean;
   readonly acceptMomentum?: boolean;
-  readonly acceptDelta?: boolean;
   readonly acceptSemantic?: boolean;
   readonly canConsume?: (dx: number, dy: number) => { readonly consumedX: number; readonly consumedY: number };
   readonly onStart?: (payload: PanPayload) => void;
@@ -115,7 +114,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   let prevTargetY = 0;
   let totalX = 0;
   let totalY = 0;
-  let activeModality: 'direct' | 'wheel' | 'delta' | null = null;
+  let activeModality: 'direct' | 'wheel' | null = null;
   let lastWheelTime = 0;
   let slopBypassed = false;
   let deviceKind: DeviceKind = 'touch';
@@ -301,33 +300,26 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   ): RecognizerResult<PanPayload> => {
     const isClosing = frame.phase === 'cancel' || frame.phase === 'end';
     const isWheel = frame.modality === 'scroll' && (cfg.acceptWheel !== false || (isClosing && activeModality === 'wheel'));
-    const isDelta = frame.modality === 'delta' && (cfg.acceptDelta !== false || (isClosing && activeModality === 'delta'));
-    if (!isWheel && !isDelta) return holdState();
-    const mode = isWheel ? 'wheel' : 'delta';
-    if (activeModality && activeModality !== mode) return { state: 'unchanged' };
+    if (!isWheel) return holdState();
+    if (activeModality && activeModality !== 'wheel') return { state: 'unchanged' };
     if (activeModality === null && phase === 'possible') return holdState();
 
-    const isActive = activeModality === mode;
-    const px = isWheel ? frame.x : 0;
-    const py = isWheel ? frame.y : 0;
-    const ptrs = isWheel ? 0 : 1;
-
-    const isMomentumStop = isWheel && frame.isMomentum && !cfg.acceptMomentum;
+    const isActive = activeModality === 'wheel';
+    const isMomentumStop = frame.isMomentum && !cfg.acceptMomentum;
     if (isClosing || isMomentumStop) {
       if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
       if (frame.phase === 'cancel') return cancelOrFail(true);
-      const velAt = isWheel ? lastWheelTime : frame.timeStamp;
       const result = buildResult({
         state: 'ended',
         ctx,
         frame,
-        x: px,
-        y: py,
+        x: frame.x,
+        y: frame.y,
         deltaX: 0,
         deltaY: 0,
-        vel: velocity.compute(velAt),
-        pointers: ptrs,
-        modality: mode,
+        vel: velocity.compute(lastWheelTime),
+        pointers: 0,
+        modality: 'wheel',
         isTrusted: streamTrusted && frame.isTrusted,
         boundary: undefined,
       });
@@ -335,8 +327,8 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       return result;
     }
 
-    const inDx = isWheel ? -frame.deltaX : frame.deltaX;
-    const inDy = isWheel ? -frame.deltaY : frame.deltaY;
+    const inDx = -frame.deltaX;
+    const inDy = -frame.deltaY;
 
     if (!isActive) {
       if (!inDx && !inDy) return { state: 'idle' };
@@ -349,35 +341,29 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
 
     streamTrusted = streamTrusted && frame.isTrusted;
     projectAxis(inDx, inDy);
-    const axisDx = projX;
-    const axisDy = projY;
-    let dx = axisDx;
-    let dy = axisDy;
-    if (isWheel) {
-      if (!tryConsumeOrYield(ctx, axisDx, axisDy)) {
-        reset();
-        return { state: 'cancelled', cancelReason: 'yielded' };
-      }
-      dx = consX;
-      dy = consY;
+    if (!tryConsumeOrYield(ctx, projX, projY)) {
+      reset();
+      return { state: 'cancelled', cancelReason: 'yielded' };
     }
+    const dx = consX;
+    const dy = consY;
     totalX += dx;
     totalY += dy;
-    if (isWheel) lastWheelTime = frame.timeStamp;
+    lastWheelTime = frame.timeStamp;
     velocity.addSample(frame.timeStamp, totalX, totalY);
-    activeModality = mode;
+    activeModality = 'wheel';
     phase = 'active';
     return buildResult({
       state: isActive ? 'changed' : 'began',
       ctx,
       frame,
-      x: px,
-      y: py,
+      x: frame.x,
+      y: frame.y,
       deltaX: dx,
       deltaY: dy,
       vel: velocity.compute(frame.timeStamp),
-      pointers: ptrs,
-      modality: mode,
+      pointers: 0,
+      modality: 'wheel',
       isTrusted: streamTrusted,
       boundary: undefined,
     });

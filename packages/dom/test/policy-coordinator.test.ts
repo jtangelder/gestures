@@ -21,12 +21,10 @@ import {
   coordinatorPlugin,
   inputGuardsPlugin,
   pointerSensor,
-  selectionArbiterPlugin,
   standardPlugins,
   standardSensors,
   surfacePolicyPlugin,
   trackpadSensor,
-  viewportStabilizerPlugin,
 } from '../src/index.js';
 import { DocumentCoordinator, getDocumentCoordinator } from '../src/coordinator.js';
 import { applySurfacePolicy } from '../src/policy.js';
@@ -118,7 +116,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
 
     const handle = attach(el, {
       sensors: standardSensors(),
-      plugins: [...standardPlugins(), selectionArbiterPlugin(), viewportStabilizerPlugin()],
+      plugins: [...standardPlugins()],
       gestures: [pan(), tap(), hold()],
     });
 

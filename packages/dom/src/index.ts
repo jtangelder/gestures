@@ -17,7 +17,6 @@ export {
 export {
   coordinatorPlugin,
   inputGuardsPlugin,
-  rafSchedulePlugin,
   reducedMotionPlugin,
   standardPlugins,
   surfacePolicyPlugin,
@@ -25,16 +24,11 @@ export {
   type StandardPluginsOptions,
 } from './plugins.js';
 export type { SurfacePolicyOptions } from './policy.js';
+export { elementProjector } from './projectors/element.js';
+export { viewportProjector } from './projectors/viewport.js';
 export { computeTouchAction, type TouchActionMode } from './touch-action.js';
-export { selectionArbiterPlugin, type SelectionArbiterOptions } from './selection.js';
 export { a11ySensor, type A11ySensorOptions } from './sensors/a11y.js';
 export { hoverSensor, type HoverSensorOptions } from './sensors/hover.js';
-export { pointerLockSensor } from './sensors/pointer-lock.js';
 export { pointerSensor, type PointerSensorOptions } from './sensors/pointer.js';
 export { trackpadSensor, type TrackpadSensorOptions } from './sensors/trackpad.js';
 export { webkitGestureSensor } from './sensors/webkit-gesture.js';
-export {
-  viewportStabilizerPlugin,
-  type ViewportKeyboardState,
-  type ViewportStabilizerOptions,
-} from './viewport-stabilizer.js';

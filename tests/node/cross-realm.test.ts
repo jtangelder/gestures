@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   attach,
   pointerSensor,
-  rafSchedulePlugin,
   surfacePolicyPlugin,
   trackpadSensor,
 } from '@gestures/dom';
@@ -12,8 +11,6 @@ import { pan, tap } from '@gestures/recognizers';
 interface MockRealm {
   readonly name: string;
   readonly window: Window & {
-    readonly __rafCalls: number;
-    readonly __flushRaf: () => void;
     readonly __listenerCount: () => number;
   };
   readonly document: Document & {
@@ -240,23 +237,6 @@ function createVmDomRealm(name: string): MockRealm {
         constructor() {
           super();
           this.devicePixelRatio = 2;
-          this.__rafCalls = 0;
-          this._rafQueue = new Map();
-          this._nextRafId = 1;
-          this.requestAnimationFrame = (cb) => {
-            this.__rafCalls++;
-            const id = this._nextRafId++;
-            this._rafQueue.set(id, cb);
-            return id;
-          };
-          this.cancelAnimationFrame = (id) => {
-            this._rafQueue.delete(id);
-          };
-          this.__flushRaf = () => {
-            const entries = [...this._rafQueue.entries()];
-            this._rafQueue.clear();
-            for (const [, cb] of entries) cb(performance.now());
-          };
           this.getComputedStyle = (el) => ({
             direction: 'ltr',
             touchAction: el.style.touchAction || 'auto',
@@ -309,12 +289,12 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     const moves: number[] = [];
     const handle = attach(el, {
       sensors: [pointerSensor(), trackpadSensor()],
-      plugins: [surfacePolicyPlugin(), rafSchedulePlugin()],
+      plugins: [surfacePolicyPlugin()],
       gestures: [pan({ axis: 'both', slopPx: 6, onChange: (p) => moves.push(p.totalX) }), tap()],
       onEmit: (ev) => events.push(`${ev.kind}:${ev.state}`),
     });
 
-    // 1. Start a drag in realmA (opener window) and trigger a deferred onChange in realmA's rAF
+    // 1. Start a drag in realmA (opener window)
     el.dispatchEvent(
       realmA.createPointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 40, clientY: 80, buttons: 1, timeStamp: 10 }),
     );
@@ -324,8 +304,6 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     realmA.document.dispatchEvent(
       realmA.createPointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 115, clientY: 80, buttons: 1, timeStamp: 42 }),
     );
-    expect(realmA.window.__rafCalls).toBeGreaterThan(0);
-    realmA.window.__flushRaf();
     expect(events).toContain('pan:began');
     expect(moves.length).toBeGreaterThan(0);
     // RootSelectionLock active on realmA documentElement
@@ -342,10 +320,9 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     expect(realmA.document.__listenerCount()).toBe(0);
     expect(realmA.window.__listenerCount()).toBe(0);
 
-    // 3. New drag in realmB works cleanly and uses realmB's rAF + realmB's RootSelectionLock
+    // 3. New drag in realmB works cleanly and uses realmB's RootSelectionLock
     events.length = 0;
     moves.length = 0;
-    const rafBeforeB = realmB.window.__rafCalls;
     el.dispatchEvent(
       realmB.createPointerEvent('pointerdown', { pointerId: 2, pointerType: 'mouse', clientX: 50, clientY: 100, buttons: 1, timeStamp: 100 }),
     );
@@ -355,22 +332,18 @@ describe('Cross-Realm node:vm Isolation & adoptNode() Verification', () => {
     realmB.document.dispatchEvent(
       realmB.createPointerEvent('pointermove', { pointerId: 2, pointerType: 'mouse', clientX: 150, clientY: 100, buttons: 1, timeStamp: 132 }),
     );
-    expect(realmB.window.__rafCalls).toBeGreaterThan(rafBeforeB);
-    realmB.window.__flushRaf();
     expect(moves.length).toBeGreaterThan(0);
     expect(realmB.document.documentElement.style.getPropertyValue('user-select')).toBe('none');
 
     realmB.document.dispatchEvent(
       realmB.createPointerEvent('pointerup', { pointerId: 2, pointerType: 'mouse', clientX: 150, clientY: 100, buttons: 0, timeStamp: 148 }),
     );
-    realmB.window.__flushRaf();
     expect(events).toEqual(['pan:began', 'pan:changed', 'pan:ended']);
     expect(realmB.document.documentElement.style.getPropertyValue('user-select')).toBe('');
 
     // 4. Wheel event from realmB works without cross-realm instanceof failure
     events.length = 0;
     el.dispatchEvent(realmB.createWheelEvent({ clientX: 100, clientY: 100, deltaX: 30, deltaY: 0, timeStamp: 200 }));
-    realmB.window.__flushRaf();
     expect(events).toContain('pan:began');
 
     // 5. Dispose leaves zero listeners in either realm

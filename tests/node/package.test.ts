@@ -178,8 +178,6 @@ const coreVelocity = await import('@gestures/core/velocity');
 const physics = await import('@gestures/physics');
 const recognizers = await import('@gestures/recognizers');
 const dom = await import('@gestures/dom');
-const domProjectors = await import('@gestures/dom/projectors');
-const domHelpers = await import('@gestures/dom/helpers');
 const reactAdapter = await import('@gestures/react');
 const devtools = await import('@gestures/devtools');
 const devtoolsTrace = await import('@gestures/devtools/trace');
@@ -224,18 +222,10 @@ const checks = [
   ['dom.race', typeof dom.race === 'function'],
   ['dom.standardSensors', typeof dom.standardSensors === 'function'],
   ['dom.standardPlugins', typeof dom.standardPlugins === 'function'],
-  ['dom.rafSchedulePlugin', typeof dom.rafSchedulePlugin === 'function'],
   ['dom.hoverSensor', typeof dom.hoverSensor === 'function'],
   ['dom.pointerSensor', typeof dom.pointerSensor === 'function'],
-  ['dom.selectionArbiterPlugin', typeof dom.selectionArbiterPlugin === 'function'],
-  ['dom.viewportStabilizerPlugin', typeof dom.viewportStabilizerPlugin === 'function'],
-  ['dom/projectors.elementProjector', typeof domProjectors.elementProjector === 'function'],
-  ['dom/projectors.contentRectProjector', typeof domProjectors.contentRectProjector === 'function'],
-  ['dom/helpers.applyTransform', typeof domHelpers.applyTransform === 'function'],
-  ['dom/helpers.bindTransform', typeof domHelpers.bindTransform === 'function'],
-  ['dom/helpers.bindDismiss', typeof domHelpers.bindDismiss === 'function'],
-  ['dom/helpers.formatTransform', typeof domHelpers.formatTransform === 'function'],
-  ['dom/helpers.observeDevicePixelRatio', typeof domHelpers.observeDevicePixelRatio === 'function'],
+  ['dom.elementProjector', typeof dom.elementProjector === 'function'],
+  ['dom.viewportProjector', typeof dom.viewportProjector === 'function'],
   ['react.useSurface', typeof reactAdapter.useSurface === 'function'],
   ['react.useMotion', typeof reactAdapter.useMotion === 'function'],
   ['react.GestureSurface', typeof reactAdapter.GestureSurface === 'object'],
@@ -432,26 +422,13 @@ import {
 import {
   attach,
   attachSurface,
+  elementProjector,
   exclusive,
   hoverSensor,
   race,
-  rafSchedulePlugin,
-  selectionArbiterPlugin,
   sequence,
   simultaneous,
-  viewportStabilizerPlugin,
 } from '@gestures/dom';
-import {
-  contentRectProjector,
-  elementProjector,
-} from '@gestures/dom/projectors';
-import {
-  applyTransform,
-  bindDismiss,
-  bindTransform,
-  formatTransform,
-  observeDevicePixelRatio,
-} from '@gestures/dom/helpers';
 import {
   GestureSurface,
   useMotion,
@@ -479,18 +456,13 @@ export function wireConsumer(el: HTMLElement): () => void {
   const geometry = new MultiTouchGeometry();
   const velocity = new VelocityEngine();
   const ac = new AbortController();
-  const projector = contentRectProjector(el);
-  void elementProjector(el);
-  const stopDpr = observeDevicePixelRatio(el.ownerDocument.defaultView, () => {});
-  const stopDismiss = bindDismiss(el.ownerDocument.defaultView, () => {}, { signal: ac.signal });
+  const projector = elementProjector(el);
   const motion = createMotion({
     bounds: { x: [-120, 120], scale: [0.5, 3] },
     snap: { x: [-120, 0, 120] },
     signal: ac.signal,
     onUpdate: (s: MotionState) => {
-      void formatTransform(s);
-      applyTransform(el, s);
-      bindTransform(el)(s);
+      void s.x;
     },
   });
   const shortA = attach(el, { gestures: pan(() => {}) });
@@ -505,11 +477,6 @@ export function wireConsumer(el: HTMLElement): () => void {
     signal: ac.signal,
     projector,
     sensors: [hoverSensor()],
-    plugins: [
-      rafSchedulePlugin(),
-      selectionArbiterPlugin({ allowTouchSwipeOnText: true }),
-      viewportStabilizerPlugin(),
-    ],
     onEmit: (snap: GestureSnapshot) => {
       if (snap.state === 'cancelled') void snap.payload.reason;
     },
@@ -577,8 +544,6 @@ export function wireConsumer(el: HTMLElement): () => void {
   handle.adopt();
   return () => {
     stopRec();
-    stopDpr();
-    stopDismiss();
     motion.dispose();
     session.dispose();
     ac.abort();

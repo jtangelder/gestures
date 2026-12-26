@@ -448,16 +448,6 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       isTrusted: true,
       modifiers: 0,
     });
-    session.dispatch({
-      kind: 'indirect',
-      modality: 'delta',
-      phase: 'cancel',
-      timeStamp: 12,
-      deltaX: 0,
-      deltaY: 0,
-      isTrusted: true,
-      modifiers: 0,
-    });
     expect(log).toEqual(['start']);
     expect(session.isActive).toBe(true);
 

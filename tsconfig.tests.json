@@ -16,8 +16,6 @@
       "@gestures/recognizers": ["./packages/recognizers/src/index.ts"],
       "@gestures/physics": ["./packages/physics/src/index.ts"],
       "@gestures/dom": ["./packages/dom/src/index.ts"],
-      "@gestures/dom/projectors": ["./packages/dom/src/projectors.ts"],
-      "@gestures/dom/helpers": ["./packages/dom/src/helpers.ts"],
       "@gestures/react": ["./packages/react/src/index.ts"],
       "@gestures/devtools": ["./packages/devtools/src/index.ts"],
       "@gestures/devtools/trace": ["./packages/devtools/src/trace.ts"]

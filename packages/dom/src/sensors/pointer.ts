@@ -87,12 +87,9 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         trustedOverride = event.isTrusted,
         forceEraser?: boolean,
       ): DirectContact | null => {
-        const shift = ownerSession ? elState.viewportShifts?.get(ownerSession) : undefined;
-        const cx = shift ? event.clientX + shift.x : event.clientX;
-        const cy = shift ? event.clientY + shift.y : event.clientY;
-        // pass clamp=true on move/up so active drags stay clamped inside letterboxed content rects
-        const projected = elState.projector?.projectPoint(cx, cy, !!prev);
-        // Guard null projection (e.g. out-of-content-rect): retain previous coords on move/up or drop down
+        const cx = event.clientX;
+        const cy = event.clientY;
+        const projected = elState.projector?.projectPoint(cx, cy);
         if (projected === null && !prev) return null;
         const pt = projected === null ? prev : projected;
         const rawPressure = Number.isFinite(event.pressure) ? Math.max(0, Math.min(1, event.pressure)) : 0;

@@ -4,14 +4,12 @@
  * Key API concepts:
  * - `buttons`: three `pan` recognizers split by mouse button (L = orbit, M = truck, R = roll).
  * - `simultaneous(...)` so each button's pan (and trackpad `pinch`) runs independently.
- * - Opt-in **Sensors**: `pointerLockSensor()` (relative deltas) and `hoverSensor()` (hover frames).
+ * - Opt-in **Sensors**: `hoverSensor()` (hover frames).
  * - **Surface Policy** options via `standardPlugins({ surfacePolicy })` to tame middle/right/side buttons.
- * - `acceptWheel` / `acceptDelta`: routing **Indirect Manipulation** frames to the orbit pan only.
+ * - `acceptWheel`: routing **Indirect Manipulation** frames to the orbit pan only.
  * - `elementProjector` for hit-testing the transformed cube face in its local plane.
  */
-import { attachSurface, hoverSensor, pointerLockSensor, simultaneous, standardPlugins, standardSensors } from '@gestures/dom';
-import { requestSmartPointerLock } from '@gestures/dom/helpers';
-import { elementProjector } from '@gestures/dom/projectors';
+import { attachSurface, elementProjector, hoverSensor, simultaneous, standardPlugins, standardSensors } from '@gestures/dom';
 import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
@@ -67,9 +65,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   // --- Gestures ---
   const handle = attachSurface(stage, {
-    // attachSurface already includes standardSensors(); same-ID entries merge, and the two opt-in
-    // sensors are added: relative mouse deltas while pointer-locked, and hover (no button) frames.
-    sensors: [...standardSensors(), pointerLockSensor(), hoverSensor()],
+    // attachSurface already includes standardSensors(); same-ID entries merge, enabling eager hover frames.
+    sensors: [...standardSensors(), hoverSensor()],
     // Overrides the default surface-policy plugin so non-primary buttons don't trigger browser UI.
     plugins: standardPlugins({
       surfacePolicy: { suppressMiddleClickAutoscroll: true, suppressRightDragContextMenu: true, suppressSideButtonNavigation: true },
@@ -81,9 +78,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         buttons: [0],
         // Cap at 1 pointer so a 2-finger touch gesture (pan/pinch/twist) doesn't also orbit.
         maxPointers: 1,
-        // Orbit is also the target for trackpad two-finger scroll (wheel) and pointer-lock deltas.
+        // Orbit is also the target for trackpad two-finger scroll (wheel).
         acceptWheel: true,
-        acceptDelta: true,
         // `deltaX/deltaY` are per-frame increments, so they map directly onto angle accumulators.
         onChange: (p) => {
           yaw += p.deltaX * 0.6;
@@ -94,9 +90,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       pan({
         id: 'truck',
         buttons: [1],
-        // Opt out of indirect and semantic input so wheel/lock/arrow deltas only drive orbit.
+        // Opt out of indirect and semantic input so wheel/arrow deltas only drive orbit.
         acceptWheel: false,
-        acceptDelta: false,
         acceptSemantic: false,
         onChange: (p) => {
           // `buttons` filters mouse buttons only; guard deviceKind so touch uses 2-finger truck instead.
@@ -110,7 +105,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         id: 'roll',
         buttons: [2],
         acceptWheel: false,
-        acceptDelta: false,
         acceptSemantic: false,
         onChange: (p) => {
           if (p.deviceKind !== 'mouse') return;
@@ -123,7 +117,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         id: 'truck-touch',
         pointers: 2,
         acceptWheel: false,
-        acceptDelta: false,
         acceptSemantic: false,
         onChange: (p) => {
           tx += p.deltaX;
@@ -173,14 +166,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   });
 
   // --- Controls ---
-  const lockBtn = el('button', { id: 'btn-lock' }, 'Pointer Lock Fly');
   const resetBtn = el('button', { id: 'btn-reset' }, 'Reset View');
-  // Pointer Lock must be requested from a user gesture; the helper handles browser quirks/fallbacks.
-  lockBtn.addEventListener('click', () => {
-    void requestSmartPointerLock(stage).catch(() => log('pointerLock rejected'));
-  });
   resetBtn.addEventListener('click', resetView);
-  controls.append(lockBtn, resetBtn);
+  controls.append(resetBtn);
   render();
 
   return () => {

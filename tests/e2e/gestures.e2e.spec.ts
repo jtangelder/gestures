@@ -120,7 +120,7 @@ test('Shadow DOM elementProjector projects element-local coordinates and deltas'
     inner.style.cssText = 'width:100px;height:100px;';
     sr.appendChild(inner);
     const rect = inner.getBoundingClientRect();
-    const proj = g['domProjectors']?.['elementProjector']?.(inner) as {
+    const proj = g['dom']?.['elementProjector']?.(inner) as {
       projectPoint(x: number, y: number): { x: number; y: number } | null;
       projectDelta(a: number, b: number, c: number, d: number): { dx: number; dy: number };
     };

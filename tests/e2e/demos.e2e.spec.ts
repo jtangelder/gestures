@@ -309,7 +309,7 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     const s1 = await getDemoState<{ drawerOpen: boolean }>(page);
     expect(s1.drawerOpen).toBe(true);
 
-    // Escape closes drawer via bindDismiss
+    // Escape closes drawer via Escape keydown
     await page.keyboard.press('Escape');
     const s2 = await getDemoState<{ drawerOpen: boolean }>(page);
     expect(s2.drawerOpen).toBe(false);

@@ -16,7 +16,6 @@ import {
   type ContactEpoch,
   type CoordinateProjector,
   type DirectContactFrame,
-  type IndirectDeltaFrame,
   type IndirectManipulationFrame,
   type IndirectScrollFrame,
   type InputFrame,
@@ -28,14 +27,12 @@ import {
   attach,
   attachSurface,
   hoverSensor,
-  pointerLockSensor,
   pointerSensor,
   trackpadSensor,
   webkitGestureSensor,
 } from '../src/index.js';
 import { getDocumentCoordinator } from '../src/coordinator.js';
 import { getDocumentDispatcher } from '../src/dispatcher.js';
-import { bindDismiss, requestSmartPointerLock } from '../src/helpers.js';
 import {
   acquireKeyModifiers,
   getElementState,
@@ -188,13 +185,9 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
   it('pointerSensor: >=4ms coalesced downsampling, stylus telemetry/eraser/pressure, chord release, projection clamp, LRU cancel', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
-    const clampArgs: Array<boolean | undefined> = [];
     const projector: CoordinateProjector = {
       id: 'test-ptr-clamp',
-      projectPoint: (x, y, clamp) => {
-        clampArgs.push(clamp);
-        return { x, y };
-      },
+      projectPoint: (x, y) => ({ x, y }),
       projectDelta: (x1, y1, x2, y2) => ({ dx: x2 - x1, dy: y2 - y1 }),
       invalidate: () => {},
     };
@@ -227,7 +220,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
         timeStamp: 100,
       }),
     );
-    expect(clampArgs[0]).toBe(false);
     expect(getElementState(el).activePenCount).toBe(1);
     const downContact = frames[0]?.changed[0];
     expect(downContact?.pressure).toBe(0.5);
@@ -272,7 +264,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
         timeStamp: 120.5,
       }),
     );
-    expect(clampArgs[1]).toBe(true);
     const moveFrame = frames[1];
     expect(moveFrame).toBeDefined();
     expect(moveFrame?.coalesced.length).toBeLessThanOrEqual(32);
@@ -402,62 +393,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el2.remove();
   });
 
-  it('pointerLockSensor: NaN/(0,0) guard, moveBefore lock check, blur cancel', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    let lockedEl: Element | null = el;
-    Object.defineProperty(document, 'pointerLockElement', {
-      get: () => lockedEl,
-      configurable: true,
-    });
-
-    const deltaFrames: IndirectDeltaFrame[] = [];
-    const hLock = attach(el, {
-      sensors: [pointerLockSensor()],
-      gestures: pan({ acceptDelta: true }),
-      onFrame: (f) => {
-        if (f.kind === 'indirect' && f.modality === 'delta') deltaFrames.push(f);
-      },
-    });
-
-    // Drop NaN and initial (0, 0) ping before seenFirstMove
-    const zeroEv = pe('pointermove', { timeStamp: 10 });
-    Object.defineProperty(zeroEv, 'movementX', { value: 0 });
-    Object.defineProperty(zeroEv, 'movementY', { value: 0 });
-    document.dispatchEvent(zeroEv);
-    const nanEv = pe('pointermove', { timeStamp: 12 });
-    Object.defineProperty(nanEv, 'movementX', { value: Number.NaN });
-    Object.defineProperty(nanEv, 'movementY', { value: 5 });
-    document.dispatchEvent(nanEv);
-    expect(deltaFrames.length).toBe(0);
-
-    // Real small move passes
-    const goodEv = pe('pointermove', { timeStamp: 20 });
-    Object.defineProperty(goodEv, 'movementX', { value: 12 });
-    Object.defineProperty(goodEv, 'movementY', { value: -4 });
-    document.dispatchEvent(goodEv);
-    expect(deltaFrames.length).toBe(1);
-
-    // window blur cancels active pointer-lock session
-    window.dispatchEvent(new Event('blur'));
-    expect(deltaFrames.at(-1)?.phase).toBe('cancel');
-
-    // Re-lock and verify synchronous lock drop detection
-    lockedEl = el;
-    document.dispatchEvent(new Event('pointerlockchange'));
-    lockedEl = null;
-    const afterDrop = pe('pointermove', { timeStamp: 40 });
-    Object.defineProperty(afterDrop, 'movementX', { value: 5 });
-    Object.defineProperty(afterDrop, 'movementY', { value: 0 });
-    document.dispatchEvent(afterDrop);
-    expect(deltaFrames.at(-1)?.phase).toBe('end');
-
-    hLock.dispose();
-    el.remove();
-    delete (document as { pointerLockElement?: Element | null }).pointerLockElement;
-  });
-
-  it('a11ySensor & bindDismiss: nested button check + AT click dedup, slider RTL/Page/Home/End + CloseWatcher', () => {
+  it('a11ySensor: nested button check + AT click dedup, slider RTL/Page/Home/End', () => {
     const el = document.createElement('div');
     el.setAttribute('role', 'slider');
     el.setAttribute('aria-orientation', 'horizontal');
@@ -514,16 +450,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const countBefore = semanticFrames.length;
     el.dispatchEvent(prevented);
     expect(semanticFrames.length).toBe(countBefore);
-
-    // bindDismiss falls back to Escape when CloseWatcher is unavailable and removes signal listener on cleanup
-    const dismissed = vi.fn();
-    const ac = new AbortController();
-    const dismissRemoveSpy = vi.spyOn(ac.signal, 'removeEventListener');
-    const stopDismiss = bindDismiss(window, dismissed, { signal: ac.signal });
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    expect(dismissed).toHaveBeenCalledTimes(1);
-    stopDismiss();
-    expect(dismissRemoveSpy).toHaveBeenCalledWith('abort', expect.any(Function));
 
     handle.dispose();
     el.remove();
@@ -1105,37 +1031,11 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     slider.remove();
   });
 
-  it('pointerLockSensor uses capture move and checks lock on pointerlockerror; dispatcher skips deactivated listeners', () => {
+  it('dispatcher skips listeners deactivated mid-dispatch', () => {
     const el = document.createElement('div');
     const child = document.createElement('div');
     el.appendChild(child);
     document.body.appendChild(el);
-    const thirdPartyHalt = Event.prototype.stopPropagation;
-
-    // pointerLockSensor capture-phase move & pointerlockerror while still locked
-    const plFrames: IndirectManipulationFrame[] = [];
-    const plAc = new AbortController();
-    el.addEventListener('pointermove', (e) => thirdPartyHalt.call(e));
-    pointerLockSensor().connect(
-      el,
-      (f) => {
-        if (f.kind === 'indirect') plFrames.push(f);
-      },
-      plAc.signal,
-    );
-    Object.defineProperty(document, 'pointerLockElement', { value: el, configurable: true });
-    document.dispatchEvent(new Event('pointerlockchange'));
-    // Rejected duplicate requestPointerLock fires pointerlockerror while still locked -> must not cancel
-    document.dispatchEvent(new Event('pointerlockerror'));
-    // Child stops propagation of pointermove -> capture listener on document still receives delta
-    const mv = new MouseEvent('pointermove', { bubbles: true });
-    Object.defineProperties(mv, { movementX: { value: 15 }, movementY: { value: -5 } });
-    el.dispatchEvent(mv);
-    expect(plFrames).toHaveLength(1);
-    expect(plFrames[0]?.modality === 'delta' && plFrames[0].deltaX).toBe(15);
-    Object.defineProperty(document, 'pointerLockElement', { value: null, configurable: true });
-    document.dispatchEvent(new Event('pointerlockchange'));
-    plAc.abort();
 
     // DocumentDispatcher skips listeners deactivated mid-dispatch
     const disp = getDocumentDispatcher(document);
@@ -1507,34 +1407,17 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el.remove();
   });
 
-  it('hoverSensor excludes touch by default and pointerLockSensor drops late first warp & handles void requestPointerLock', async () => {
+  it('hoverSensor excludes touch by default', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
 
-    // 1. hoverSensor excludes touch by default
     const hoverFrames: InputFrame[] = [];
     hoverSensor().connect(el, (f) => hoverFrames.push(f), ac.signal);
     el.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', buttons: 0, clientX: 10, clientY: 10, timeStamp: 10 }));
     el.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'mouse', buttons: 0, clientX: 20, clientY: 20, timeStamp: 20 }));
     expect(hoverFrames).toHaveLength(1);
     expect(hoverFrames[0]?.kind === 'direct' && hoverFrames[0].changed[0]?.deviceKind).toBe('mouse');
-
-    // 2. requestSmartPointerLock handles Safari void return cleanly
-    (el as unknown as { requestPointerLock: () => void }).requestPointerLock = vi.fn(() => undefined);
-    await expect(requestSmartPointerLock(el)).resolves.toBeUndefined();
-
-    // 4. pointerLockSensor drops first-move warp even if >50ms elapsed after lock
-    const plFrames: InputFrame[] = [];
-    pointerLockSensor().connect(el, (f) => plFrames.push(f), ac.signal);
-    Object.defineProperty(document, 'pointerLockElement', { value: el, configurable: true });
-    document.dispatchEvent(new Event('pointerlockchange'));
-    const lateWarp = new MouseEvent('pointermove', { bubbles: true });
-    Object.defineProperties(lateWarp, { movementX: { value: 600 }, movementY: { value: 0 }, timeStamp: { value: 500 } });
-    document.dispatchEvent(lateWarp);
-    expect(plFrames).toHaveLength(0);
-    Object.defineProperty(document, 'pointerLockElement', { value: null, configurable: true });
-    document.dispatchEvent(new Event('pointerlockchange'));
 
     ac.abort();
     el.remove();

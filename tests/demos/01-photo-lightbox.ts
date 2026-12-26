@@ -10,8 +10,7 @@
  * - `swipe({ mode: 'fling' })` composed `simultaneous`ly with pan for navigate / dismiss.
  * - An `elementProjector` so recognizers receive element-local coordinates.
  */
-import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
-import { elementProjector } from '@gestures/dom/projectors';
+import { attachSurface, elementProjector, exclusive, simultaneous } from '@gestures/dom';
 import { createMotion, withPhysics, type MotionState } from '@gestures/physics';
 import { quickScale, swipe, tap, transform } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';

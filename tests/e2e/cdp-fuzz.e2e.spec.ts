@@ -198,7 +198,7 @@ const HARNESS_STAGE_SCRIPT = `
 
       const el = document.querySelector(cfg.selector || '#box');
       if (el) el.dir = cfg.dir || 'ltr';
-      const { core, recognizers, dom, domProjectors } = window.__G;
+      const { core, recognizers, dom } = window.__G;
 
       if (cfg.preset === 'transformCard') {
         xCard = document.querySelector('#card');
@@ -240,8 +240,7 @@ const HARNESS_STAGE_SCRIPT = `
           });
         }
         handle = dom.attachSurface(el, {
-          projector: domProjectors.elementProjector(el),
-          plugins: [dom.rafSchedulePlugin()],
+          projector: dom.elementProjector(el),
           gestures,
           onEmit: recordEmit,
         });
@@ -277,7 +276,7 @@ const HARNESS_STAGE_SCRIPT = `
           );
         }
         handle = dom.attachSurface(el, {
-          projector: domProjectors.elementProjector(el),
+          projector: dom.elementProjector(el),
           gestures: compGestures,
           onEmit: recordEmit,
         });

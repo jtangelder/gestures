@@ -7,11 +7,9 @@
  * - Inner cards: `sequence(hold(), pan())` — the drag only unlocks after a short hold, so quick
  *   horizontal swipes over a card still scroll the board.
  * - `touchActionMode: 'pan-y'` keeps native vertical page/column scrolling on both Surfaces.
- * - `selectionArbiterPlugin({ handleSelector })` lets the inline `<input>` keep native text editing
- *   while the drag handle always starts gestures; `viewportStabilizerPlugin()` absorbs keyboard shifts.
  * - `handle.adopt()` after reparenting a card into a new column.
  */
-import { attachSurface, selectionArbiterPlugin, sequence, viewportStabilizerPlugin, type GestureHandle } from '@gestures/dom';
+import { attachSurface, sequence, type GestureHandle } from '@gestures/dom';
 import { createMotion, withPhysics } from '@gestures/physics';
 import { hold, pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
@@ -156,13 +154,6 @@ export function mount(root: HTMLElement): DemoCleanup {
       // While idle, sequence() keeps native scrolling unlocked; once the drag is live an element-scoped
       // touchmove guard stops the page from scrolling under the card.
       touchActionMode: 'pan-y',
-      // attachSurface already installs standardPlugins() (incl. the Coordinator); these are opt-in extras.
-      plugins: [
-        // Yield to native text selection/caret inside the <input>, but always allow drags from the handle.
-        selectionArbiterPlugin({ handleSelector: '.kanban-handle' }),
-        // Compensates visualViewport shifts (e.g. on-screen keyboard) mid-drag without velocity spikes.
-        viewportStabilizerPlugin(),
-      ],
       // sequence: pan stays locked until hold begins, so a plain swipe over a card is not a card drag
       // and the board pan can win arbitration instead.
       gestures: sequence(

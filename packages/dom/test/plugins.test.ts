@@ -21,7 +21,6 @@ import {
   hoverSensor,
   inputGuardsPlugin,
   pointerSensor,
-  rafSchedulePlugin,
   reducedMotionPlugin,
   standardPlugins,
   surfacePolicyPlugin,
@@ -490,47 +489,6 @@ describe('AttachPlugins and hoverSensor', () => {
     el.dispatchEvent(pe('pointermove', 30, 50, 40, { pointerType: 'pen', buttons: 0 }));
     expect(frames).toHaveLength(1);
     el.remove();
-  });
-
-  it('rafSchedulePlugin flushes queued direct onChange before synchronous semantic nudges to preserve chronological order', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    const rafQueue: FrameRequestCallback[] = [];
-    const origRaf = window.requestAnimationFrame;
-    const origCaf = window.cancelAnimationFrame;
-    let handle: ReturnType<typeof attach> | undefined;
-    try {
-      window.requestAnimationFrame = (cb) => {
-        rafQueue.push(cb);
-        return rafQueue.length;
-      };
-      window.cancelAnimationFrame = () => {
-        rafQueue.length = 0;
-      };
-
-      const timestamps: number[] = [];
-      handle = attach(el, {
-        sensors: [pointerSensor()],
-        plugins: [rafSchedulePlugin()],
-        gestures: pan({
-          axis: 'both',
-          slopPx: 4,
-          onChange: (p) => timestamps.push(p.timeStamp),
-        }),
-      });
-
-      el.dispatchEvent(pe('pointerdown', 100, 100, 10));
-      document.dispatchEvent(pe('pointermove', 112, 100, 20)); // began synchronously
-      document.dispatchEvent(pe('pointermove', 120, 100, 30)); // queued in rAF
-      handle.trigger({ action: 'nudge', deltaX: 5, deltaY: 0 }, { timeStamp: 40, isTrusted: true });
-      for (const cb of rafQueue.splice(0)) cb(50);
-      expect(timestamps).toEqual([20, 30, 40]);
-    } finally {
-      handle?.dispose();
-      window.requestAnimationFrame = origRaf;
-      window.cancelAnimationFrame = origCaf;
-      el.remove();
-    }
   });
 
   it('shares ResizeObserver, matchMedia, and global viewport listeners in O(1) across multiple attachSurface instances', () => {
@@ -1041,26 +999,6 @@ describe('AttachPlugins and hoverSensor', () => {
     }
   });
 
-  it('re-syncs contentRectProjector when an img finishes loading', async () => {
-    const { contentRectProjector } = await import('../src/projectors.js');
-    const img = document.createElement('img');
-    document.body.appendChild(img);
-    const proj = contentRectProjector(img, { fit: 'contain' });
-    let syncSpy: ReturnType<typeof vi.spyOn> | undefined;
-    let handle: ReturnType<typeof attachSurface> | undefined;
-    try {
-      syncSpy = vi.spyOn(proj, 'sync');
-      handle = attachSurface(img, { gestures: [pinch()], projector: proj });
-      syncSpy.mockClear();
-      img.dispatchEvent(new Event('load'));
-      expect(syncSpy).toHaveBeenCalled();
-    } finally {
-      handle?.dispose();
-      syncSpy?.mockRestore();
-      img.remove();
-    }
-  });
-
   it('shares a11ySensor keydown events across sibling handles on the same element', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
@@ -1075,53 +1013,6 @@ describe('AttachPlugins and hoverSensor', () => {
     } finally {
       pinchHandle?.dispose();
       panHandle?.dispose();
-      el.remove();
-    }
-  });
-
-  it('yields selection during selectionchange even while a hover recognizer is live', async () => {
-    const { selectionArbiterPlugin, simultaneous } = await import('../src/index.js');
-    const el = document.createElement('div');
-    el.textContent = 'selectable text';
-    document.body.appendChild(el);
-    let dragStarted = false;
-    const hoverRec = {
-      id: 'sel-hover' as never,
-      kind: 'move',
-      policy: { requireHoverFrames: true },
-      reset() {},
-      onCancel() {},
-      onFrame(f: InputFrame) {
-        return f.kind === 'direct' && f.phase === 'hover' ? { state: 'began' as const, payload: {} } : { state: 'unchanged' as const };
-      },
-    };
-    const origGetSel = document.getSelection;
-    const removeAllRanges = vi.fn();
-    let handle: ReturnType<typeof attachSurface> | undefined;
-    try {
-      handle = attachSurface(el, {
-        plugins: [selectionArbiterPlugin()],
-        gestures: [simultaneous(hoverRec, pan({ axis: 'x', slopPx: 10, onStart: () => { dragStarted = true; } }))],
-      });
-      const hv = new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 2, clientY: 2, bubbles: true });
-      Object.defineProperty(hv, 'timeStamp', { value: 300_000 });
-      el.dispatchEvent(hv);
-      expect(handle.session.isActive).toBe(true);
-      el.dispatchEvent(pe('pointerdown', 0, 0, 300_010));
-      document.getSelection = (() => ({
-        isCollapsed: false,
-        anchorNode: el.firstChild,
-        focusNode: el.firstChild,
-        rangeCount: 0,
-        removeAllRanges,
-      })) as unknown as typeof document.getSelection;
-      document.dispatchEvent(new Event('selectionchange'));
-      document.dispatchEvent(pe('pointermove', 40, 0, 300_026));
-      expect(dragStarted).toBe(false);
-      expect(removeAllRanges).not.toHaveBeenCalled();
-    } finally {
-      document.getSelection = origGetSel;
-      handle?.dispose();
       el.remove();
     }
   });
@@ -1422,126 +1313,6 @@ describe('AttachPlugins and hoverSensor', () => {
     }
   });
 
-  it('scales visualViewport offset shifts through non-identity projectors in viewportStabilizerPlugin', async () => {
-    const { viewportStabilizerPlugin } = await import('../src/viewport-stabilizer.js');
-    const { contentRectProjector } = await import('../src/projectors.js');
-    const origVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
-    const listeners = new Map<string, Set<() => void>>();
-    const mockVv = {
-      width: 480,
-      height: 800,
-      scale: 1,
-      offsetTop: 0,
-      offsetLeft: 0,
-      addEventListener(type: string, fn: () => void) {
-        let set = listeners.get(type);
-        if (!set) listeners.set(type, (set = new Set()));
-        set.add(fn);
-      },
-      removeEventListener(type: string, fn: () => void) {
-        listeners.get(type)?.delete(fn);
-      },
-    };
-    const video = document.createElement('video');
-    Object.defineProperty(video, 'videoWidth', { value: 1920 });
-    Object.defineProperty(video, 'videoHeight', { value: 1080 });
-    video.getBoundingClientRect = () =>
-      ({ x: 0, y: 0, left: 0, top: 0, right: 480, bottom: 270, width: 480, height: 270, toJSON() {} }) as DOMRect;
-    document.body.appendChild(video);
-
-    const seenY: number[] = [];
-    const proj = contentRectProjector(video, { fit: 'contain' });
-    let handle: ReturnType<typeof attachSurface> | undefined;
-    try {
-      Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
-      handle = attachSurface(video, {
-        projector: proj,
-        plugins: [viewportStabilizerPlugin()],
-        gestures: [pan({ axis: 'both', slopPx: 0 })],
-        onFrame(f) {
-          if (f.kind === 'direct') {
-            const pt = f.active[0] ?? f.changed[0];
-            if (pt) seenY.push(pt.y);
-          }
-        },
-      });
-      video.dispatchEvent(pe('pointerdown', 100, 100, 10, { pointerId: 1, pointerType: 'touch' }));
-      mockVv.offsetTop = 20;
-      for (const fn of listeners.get('scroll') ?? []) fn();
-      document.dispatchEvent(pe('pointermove', 100, 120, 26, { pointerId: 1, pointerType: 'touch' }));
-      // Letterbox gutter check: clientY 300 - offsetTop 20 = visual 280 > 270 -> must clamp to 1080 (not 1000)
-      document.dispatchEvent(pe('pointermove', 100, 300, 34, { pointerId: 1, pointerType: 'touch' }));
-      // scaleY = 0.25 -> 120/0.25 - 20/0.25 = 400 intrinsic units (same as initial 100/0.25)
-      expect(seenY[0]).toBeCloseTo(400, 2);
-      expect(seenY[1]).toBeCloseTo(400, 2);
-      expect(seenY[2]).toBeCloseTo(1080, 2);
-      // Global cancel (window blur -> pointerSensor emits cancel with nativeEvent=undefined) must NOT double-shift
-      window.dispatchEvent(new Event('blur'));
-      expect(seenY[3]).toBeCloseTo(1080, 2);
-    } finally {
-      handle?.dispose();
-      video.remove();
-      if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
-      else delete (window as unknown as Record<string, unknown>)['visualViewport'];
-    }
-  });
-
-  it('scopes viewportStabilizerPlugin shift per session so sibling handles without it stay unshifted', async () => {
-    const { viewportStabilizerPlugin } = await import('../src/viewport-stabilizer.js');
-    const origVv = Object.getOwnPropertyDescriptor(window, 'visualViewport');
-    const listeners = new Map<string, Set<() => void>>();
-    const mockVv = {
-      width: 480,
-      height: 800,
-      scale: 1,
-      offsetTop: 0,
-      offsetLeft: 0,
-      addEventListener(type: string, fn: () => void) {
-        let set = listeners.get(type);
-        if (!set) listeners.set(type, (set = new Set()));
-        set.add(fn);
-      },
-      removeEventListener(type: string, fn: () => void) {
-        listeners.get(type)?.delete(fn);
-      },
-    };
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    const stabY: number[] = [];
-    const plainY: number[] = [];
-    let hStab: ReturnType<typeof attachSurface> | undefined;
-    let hPlain: ReturnType<typeof attachSurface> | undefined;
-    try {
-      Object.defineProperty(window, 'visualViewport', { value: mockVv, configurable: true });
-      hStab = attachSurface(el, {
-        plugins: [viewportStabilizerPlugin()],
-        gestures: [pan({ axis: 'both', slopPx: 0 })],
-        onFrame(f) {
-          if (f.kind === 'direct' && f.active[0]) stabY.push(f.active[0].y);
-        },
-      });
-      hPlain = attachSurface(el, {
-        gestures: [pan({ axis: 'both', slopPx: 0 })],
-        onFrame(f) {
-          if (f.kind === 'direct' && f.active[0]) plainY.push(f.active[0].y);
-        },
-      });
-      el.dispatchEvent(pe('pointerdown', 100, 100, 10, { pointerId: 1, pointerType: 'touch' }));
-      mockVv.offsetTop = 80;
-      for (const fn of listeners.get('scroll') ?? []) fn();
-      document.dispatchEvent(pe('pointermove', 100, 180, 26, { pointerId: 1, pointerType: 'touch' }));
-      expect(stabY.at(-1)).toBeCloseTo(100, 2);
-      expect(plainY.at(-1)).toBeCloseTo(180, 2);
-      document.dispatchEvent(pe('pointerup', 100, 180, 42, { pointerId: 1, pointerType: 'touch' }));
-    } finally {
-      hStab?.dispose();
-      hPlain?.dispose();
-      el.remove();
-      if (origVv) Object.defineProperty(window, 'visualViewport', origVv);
-      else delete (window as unknown as Record<string, unknown>)['visualViewport'];
-    }
-  });
-
   it('shares touch-action baseline across attach() and attachSurface() with out-of-order dispose', () => {
     const el = document.createElement('div');
     el.style.setProperty('touch-action', 'manipulation', 'important');
@@ -1558,37 +1329,6 @@ describe('AttachPlugins and hoverSensor', () => {
     expect(el.style.getPropertyValue('touch-action')).toBe('manipulation');
     expect(el.style.getPropertyPriority('touch-action')).toBe('important');
     el.remove();
-  });
-
-  it('cancels pending rAF when rafSchedulePlugin flushes synchronously on a semantic frame', () => {
-    const origRaf = window.requestAnimationFrame;
-    const origCancel = window.cancelAnimationFrame;
-    let cancelled = 0;
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    const changes: number[] = [];
-    let handle: ReturnType<typeof attachSurface> | undefined;
-    try {
-      window.requestAnimationFrame = () => 77;
-      window.cancelAnimationFrame = (id) => {
-        if (id === 77) cancelled++;
-      };
-      handle = attachSurface(el, {
-        plugins: [rafSchedulePlugin()],
-        gestures: [pan({ axis: 'both', slopPx: 0, onChange: (p) => changes.push(p.deltaX) })],
-      });
-      el.dispatchEvent(pe('pointerdown', 20, 20, 10, { pointerId: 1 }));
-      document.dispatchEvent(pe('pointermove', 40, 20, 20, { pointerId: 1 }));
-      document.dispatchEvent(pe('pointermove', 60, 20, 30, { pointerId: 1 }));
-      handle.trigger({ action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 35 });
-      expect(cancelled).toBeGreaterThanOrEqual(1);
-      expect(changes.length).toBeGreaterThanOrEqual(2);
-    } finally {
-      handle?.dispose();
-      el.remove();
-      window.requestAnimationFrame = origRaf;
-      window.cancelAnimationFrame = origCancel;
-    }
   });
 
   it('guards touch-guard and Safari wheel suppression against negative timestamp deltas', async () => {

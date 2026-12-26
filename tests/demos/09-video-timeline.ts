@@ -7,16 +7,12 @@
  * - `role="slider"` + the a11y **Sensor** (in `standardSensors()`): arrow keys become
  *   **Semantic Action** nudges that the same `pan` consumes.
  * - **Algebra**: `race(exclusive(doubleTap, singleTap), hold)` on the video screen.
- * - `contentRectProjector` for a letterboxed 16:9 video surface.
+ * - `elementProjector` for the video screen surface.
  */
-import { attachSurface, exclusive, race, simultaneous } from '@gestures/dom';
-import { contentRectProjector } from '@gestures/dom/projectors';
+import { attachSurface, elementProjector, exclusive, race, simultaneous } from '@gestures/dom';
 import { createMotion, withPhysics } from '@gestures/physics';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
-
-/** Intrinsic video width (content px) the screen projector maps pointer coordinates into. */
-const VIDEO_W = 640;
 
 export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
@@ -120,10 +116,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   // Video screen: double-tap left/right to seek ±10s, single-tap to play/pause, hold for 2x speed
   // Below, `jumpTo({ x: state.x })` re-emits the unchanged pose to repaint after play/speed changes.
   const screenHandle = attachSurface(screen, {
-    // Maps pointer coordinates into 640×360 video space. `fill` because this mock screen stretches the "video"
-    // over the whole element; with a real letterboxed <video>, `contain` would map the visible frame and
-    // reject taps in the black gutters (projectPoint returns null there).
-    projector: contentRectProjector(screen, { fit: 'fill', intrinsicWidth: VIDEO_W, intrinsicHeight: 360 }),
+    projector: elementProjector(screen),
     // `race`: once hold activates for 2× speed, tap/double-tap are cancelled so release never toggles play/pause.
     gestures: race(
       // Priority order: the single tap waits for the double-tap to fail, so seeking never toggles play.
@@ -132,8 +125,7 @@ export function mount(root: HTMLElement): DemoCleanup {
           taps: 2,
           // Seek direction from which half of the screen was double-tapped.
           onRecognize: (p) => {
-            // `p.x` is in projected 640-wide content space, so split at the content centre (not the element's width).
-            const half = VIDEO_W / 2;
+            const half = screen.clientWidth / 2;
             seekBy(p.x < half ? -10 : 10);
           },
         }),

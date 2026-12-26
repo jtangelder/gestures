@@ -331,15 +331,6 @@ export function viewportMetricsPlugin(): AttachPlugin {
       ctx.signal,
     );
 
-    // Re-sync content-rect projectors when `<video>` or `<img>` intrinsic dimensions arrive or change
-    if (ctx.target.tagName === 'VIDEO') {
-      const onVideoSync = () => syncWhenIdle(true);
-      ctx.target.addEventListener('resize', onVideoSync, { passive: true, signal: ctx.signal });
-      ctx.target.addEventListener('loadedmetadata', onVideoSync, { passive: true, signal: ctx.signal });
-    } else if (ctx.target.tagName === 'IMG') {
-      ctx.target.addEventListener('load', () => syncWhenIdle(true), { passive: true, signal: ctx.signal });
-    }
-
     // Re-sync cached projector & origin ONLY on cold stroke start when an earlier scroll/resize marked metrics dirty
     // (`pendingSync === true`) before the deferred rAF flush ran; clean pointerdowns incur zero style/layout reads.
     ctx.target.addEventListener(

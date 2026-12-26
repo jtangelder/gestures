@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IndirectManipulationFrame, InputFrame } from '@gestures/core';
 import { getElementState } from '../src/sensor-state.js';
-import { pointerLockSensor, requestSmartPointerLock } from '../src/sensors/pointer-lock.js';
 import { trackpadSensor } from '../src/sensors/trackpad.js';
 import { webkitGestureSensor } from '../src/sensors/webkit-gesture.js';
 import { makeWheel } from './dom-test-helpers.js';
@@ -141,48 +140,6 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     ac.abort();
     if (prevGesture === undefined) delete win['GestureEvent'];
     else win['GestureEvent'] = prevGesture;
-    el.remove();
-  });
-
-  it('PointerLockSensor falls back on NotSupportedError for unadjustedMovement and clamps first-50ms warp spikes >300px', async () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    const ac = new AbortController();
-    const frames: IndirectManipulationFrame[] = [];
-
-    // Fallback test: first call with unadjustedMovement throws NotSupportedError -> retries plain
-    const reqMock = vi.fn((opts?: { unadjustedMovement?: boolean }) => {
-      if (opts?.unadjustedMovement) return Promise.reject(Object.assign(new Error('unsupported'), { name: 'NotSupportedError' }));
-      return Promise.resolve();
-    });
-    (el as unknown as { requestPointerLock: typeof reqMock }).requestPointerLock = reqMock;
-    await requestSmartPointerLock(el);
-    expect(reqMock).toHaveBeenCalledTimes(2);
-
-    // Warp spike guard test
-    pointerLockSensor().connect(el, (f) => {
-      if (f.kind === 'indirect') frames.push(f);
-    }, ac.signal);
-
-    Object.defineProperty(document, 'pointerLockElement', { value: el, configurable: true });
-    document.dispatchEvent(new Event('pointerlockchange'));
-
-    // Huge 900px warp within 50ms of lock -> dropped
-    const warp = new MouseEvent('pointermove', { bubbles: true });
-    Object.defineProperties(warp, { movementX: { value: 900 }, movementY: { value: 0 } });
-    document.dispatchEvent(warp);
-    expect(frames).toHaveLength(0);
-
-    // Normal 12px relative movement -> emitted
-    const normal = new MouseEvent('pointermove', { bubbles: true });
-    Object.defineProperties(normal, { movementX: { value: 12 }, movementY: { value: -4 } });
-    document.dispatchEvent(normal);
-    expect(frames).toHaveLength(1);
-    expect(frames[0]?.modality === 'delta' && frames[0].deltaX).toBe(12);
-
-    Object.defineProperty(document, 'pointerLockElement', { value: null, configurable: true });
-    document.dispatchEvent(new Event('pointerlockchange'));
-    ac.abort();
     el.remove();
   });
 });

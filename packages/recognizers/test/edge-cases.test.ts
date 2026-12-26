@@ -5,7 +5,6 @@ import {
   sequence,
   simultaneous,
   type DirectContact,
-  type IndirectDeltaFrame,
   type IndirectScrollFrame,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
@@ -57,10 +56,6 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     s.dispatch({ ...wheel, phase: 'move', timeStamp: 20 });
     s.dispatch({ ...wheel, phase: 'end', timeStamp: 40 });
 
-    const delta: IndirectDeltaFrame = { kind: 'indirect', modality: 'delta', phase: 'move', timeStamp: 60, deltaX: 5, deltaY: -5, isTrusted: true, modifiers: 0 };
-    s.dispatch(delta);
-    s.dispatch({ ...delta, phase: 'end', timeStamp: 80 });
-
     // Direct pan with 2->1 finger lift and cancel
     s.dispatch(df('down', 100, [c(0, 0, 100, 1), c(20, 0, 100, 2)]));
     s.dispatch(df('move', 116, [c(30, 0, 116, 1), c(50, 0, 116, 2)]));
@@ -75,8 +70,6 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
 
     expect(log).toContain('start:wheel:ltr');
     expect(log).toContain('end:wheel');
-    expect(log).toContain('start:delta:ltr');
-    expect(log).toContain('end:delta');
     expect(log).toContain('cancel:platform-cancel');
     expect(log).toContain('updated-y');
   });
