@@ -9,7 +9,7 @@
  * - `@gestures/devtools`: a passive `DomTraceRecorder` (**Trace Log**) and `auditSurface()` warnings.
  */
 import { MOD_SHIFT } from '@gestures/core';
-import { auditSurface, DomTraceRecorder } from '@gestures/devtools';
+import { DomTraceRecorder } from '@gestures/devtools';
 import { attachSurface, simultaneous, type GestureHandle } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
@@ -18,12 +18,11 @@ export function mount(root: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
 
   const grid = el('div', { className: 'mixer-grid', id: 'mixer-grid' });
-  const diag = el('div', { className: 'mixer-diag', id: 'mixer-diag' }, 'Devtools: ready');
+  const diag = el('div', { className: 'mixer-diag', id: 'mixer-diag' }, 'Trace: ready');
   root.append(grid, diag);
 
   // --- Devtools ---
-  // Passively records canonical Input Frames under `grid` (zero observer effect on recognition);
-  // `analyze()` then flags anomalies such as unmatched pointer-downs or non-monotonic timestamps.
+  // Passively records zero-PII DOM events under `grid` (zero observer effect on recognition).
   const recorder = new DomTraceRecorder();
   recorder.start(grid);
 
@@ -32,23 +31,14 @@ export function mount(root: HTMLElement): DemoCleanup {
   const pans = channels.map(() => 0);
   const handles: GestureHandle[] = [];
 
-  let anomalies: ReturnType<DomTraceRecorder['analyze']> = [];
-  let warnings: ReturnType<typeof auditSurface> = [];
-
-  // Cheap render: safe to call from pan onChange (i.e. every pointermove).
   const sync = () => {
-    diag.textContent = `Devtools · anomalies=${anomalies.length} · auditWarnings=${warnings.length} · faders=[${faders.map((v) => Math.round(v * 100)).join(', ')}]`;
-    setStatus(`Active mixer · anomalies=${anomalies.length}`);
-    report({ faders: [...faders], pans: [...pans], anomalies: anomalies.map((a) => a.code), warnings: warnings.map((w) => w.code) });
+    const traceEntries = recorder.entries().length;
+    diag.textContent = `Trace · entries=${traceEntries} · faders=[${faders.map((v) => Math.round(v * 100)).join(', ')}]`;
+    setStatus(`Active mixer · entries=${traceEntries}`);
+    report({ faders: [...faders], pans: [...pans], traceEntries });
   };
 
-  // Expensive diagnostics: auditSurface() reads computed styles and analyze() walks the whole trace, so
-  // they run only on discrete events (gesture end, taps, mount) - never inside the pointermove hot path.
   const runDiagnostics = () => {
-    // `includeOpenContacts: false` ignores Contacts still down mid-drag, so they aren't reported as leaks.
-    anomalies = recorder.analyze({ includeOpenContacts: false });
-    // Static Surface audit across the actual attached interactive surfaces (not the non-surface grid wrapper).
-    warnings = handles.flatMap((h) => auditSurface(h.element));
     sync();
   };
 

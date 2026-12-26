@@ -54,8 +54,8 @@ module.exports = {
       name: 'devtools-trace-pure',
       severity: 'error',
       comment: '@gestures/devtools/trace must stay pure ES2022 with zero DOM module imports.',
-      from: { path: '^packages/devtools/src/(?:trace|trace-log|analysis)\\.ts$' },
-      to: { path: '^packages/devtools/src/(?!(?:trace|trace-log|analysis)\\.ts$)' },
+      from: { path: '^packages/devtools/src/(?:trace|trace-log)\\.ts$' },
+      to: { path: '^packages/devtools/src/(?!(?:trace|trace-log)\\.ts$)' },
     },
     {
       name: 'no-node-builtins',

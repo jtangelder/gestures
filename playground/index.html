@@ -170,13 +170,12 @@
             <header class="panel-header">
               <div class="panel-title-group">
                 <h2>Event Log (<span id="logCount">0</span>)</h2>
-                <span class="meta-chip" id="anomalyBadge">0 anomalies</span>
+                <span class="meta-chip" id="traceBadge">0 trace entries</span>
               </div>
               <div class="inline-row">
                 <label class="check-label"><input id="filterLifecycle" type="checkbox" checked />Lifecycle</label>
                 <label class="check-label"><input id="filterMove" type="checkbox" />Move</label>
                 <label class="check-label"><input id="filterFrame" type="checkbox" />InputFrame</label>
-                <label class="check-label"><input id="filterAnomaly" type="checkbox" checked />Anomalies</label>
                 <button id="copyTraceBtn" type="button" class="btn btn-secondary">Copy JSONL</button>
                 <button id="clearLogBtn" type="button" class="btn btn-secondary">Clear</button>
               </div>
@@ -195,12 +194,11 @@
             <div id="configPanelBody" class="config-stack"></div>
 
             <details class="config-section">
-              <summary>Device Capabilities &amp; Surface Audit</summary>
+              <summary>Device Capabilities</summary>
               <div class="section-body">
                 <table class="env-table">
                   <tbody id="envTableBody"></tbody>
                 </table>
-                <div id="auditWarnings" class="audit-list"></div>
               </div>
             </details>
           </article>

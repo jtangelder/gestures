@@ -26,7 +26,7 @@ export interface ReplayTraceOptions {
   readonly flushMs?: number;
 }
 
-/** Error raised by `parseTrace()` and `parseDomTrace()` in `'strict'` mode when a trace line fails schema validation. */
+/** Error raised by `parseTrace()` in `'strict'` mode when a trace line fails schema validation. */
 export class TraceParseError extends Error {
   readonly line: number;
   readonly reason: string;
@@ -81,7 +81,7 @@ function isValidContactArray(value: unknown): boolean {
 }
 
 /** Formats untrusted JSON values safely for error messages (avoids TypeError on `{ "toString": 1 }`). */
-export function safeDescribe(value: unknown): string {
+function safeDescribe(value: unknown): string {
   return typeof value === 'object' && value !== null ? '[object]' : String(value);
 }
 
@@ -203,8 +203,8 @@ function mayContainBlockedKey(line: string): boolean {
   );
 }
 
-/** Internal JSONL line parser shared by `parseTrace` and `parseDomTrace`; returning `false` from `visit` stops early. */
-export function forEachJsonlObject(
+/** Internal JSONL line parser used by `parseTrace`; returning `false` from `visit` stops early. */
+function forEachJsonlObject(
   jsonl: string,
   strict: boolean,
   nonObjectMessage: string,

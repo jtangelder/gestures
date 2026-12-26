@@ -21,13 +21,10 @@ import {
 import { createManualClock } from '@gestures/core/testing';
 import { impulse, lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
 import {
-  analyzeAnomalies,
-  parseDomTrace,
   parseTrace,
   replayTrace,
   serializeTrace,
   TraceParseError,
-  type DomTraceEntry,
 } from '@gestures/devtools';
 import {
   a11ySensor,
@@ -720,46 +717,15 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       fc.property(fc.array(arbLogLine, { minLength: 1, maxLength: 8 }), (lines) => {
         const text = lines.join('\n');
         expect(Array.isArray(parseTrace(text, { mode: 'lenient' }))).toBe(true);
-        expect(Array.isArray(parseDomTrace(text, { mode: 'lenient' }).entries)).toBe(true);
         expect(({} as Record<string, unknown>)['polluted']).toBeUndefined();
 
-        for (const runStrict of [() => parseTrace(text, { mode: 'strict' }), () => parseDomTrace(text, { mode: 'strict' })]) {
-          try {
-            runStrict();
-          } catch (err) {
-            expect(err).toBeInstanceOf(TraceParseError);
-          }
+        try {
+          parseTrace(text, { mode: 'strict' });
+        } catch (err) {
+          expect(err).toBeInstanceOf(TraceParseError);
         }
       }),
       fuzzOptions(100, { seedOffset: 73 }),
-    );
-
-    // 6c. analyzeAnomalies() on realistic broken/quirky DOM trace logs (stuck pointers, missing up, timestamp jitter)
-    const arbDomEntry: fc.Arbitrary<DomTraceEntry> = fc.record({
-      type: fc.constantFrom('pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'wheel', 'gesturestart', 'gestureend', 'dragstart', 'selectstart'),
-      timeStamp: fc.double({ min: 0, max: 10000, noNaN: true, noDefaultInfinity: true }),
-      pointerId: fc.option(fc.integer({ min: 1, max: 4 }), { nil: undefined }),
-      pointerType: fc.option(fc.constantFrom('touch', 'mouse', 'pen'), { nil: undefined }),
-      clientX: fc.option(arbScreenCoord, { nil: undefined }),
-      clientY: fc.option(arbScreenCoord, { nil: undefined }),
-      pressure: fc.option(fc.constantFrom(0, 0.5, 1), { nil: undefined }),
-      coalescedCount: fc.option(fc.integer({ min: 0, max: 16 }), { nil: undefined }),
-      ctrlKey: fc.option(fc.boolean(), { nil: undefined }),
-      isTrusted: fc.boolean(),
-      defaultPrevented: fc.boolean(),
-    }) as fc.Arbitrary<DomTraceEntry>;
-
-    fc.assert(
-      fc.property(fc.array(arbDomEntry, { minLength: 1, maxLength: 30 }), fc.boolean(), (entries, includeOpen) => {
-        const anomalies = analyzeAnomalies(entries, { includeOpenContacts: includeOpen });
-        expect(Array.isArray(anomalies)).toBe(true);
-        for (const a of anomalies) {
-          expect(typeof a.code).toBe('string');
-          expect(a.severity === 'warn' || a.severity === 'error').toBe(true);
-          expect(typeof a.message).toBe('string');
-        }
-      }),
-      fuzzOptions(100, { seedOffset: 74 }),
     );
   });
 

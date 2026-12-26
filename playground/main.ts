@@ -7,7 +7,7 @@ import type {
   RecognizerState,
   Sensor,
 } from '@gestures/core';
-import { auditSurface, DomTraceRecorder, serializeTrace } from '@gestures/devtools';
+import { DomTraceRecorder, serializeTrace } from '@gestures/devtools';
 import {
   a11ySensor,
   attach,
@@ -100,18 +100,16 @@ function boot(): void {
   const copyPayloadBtn = byId<HTMLButtonElement>('copyPayloadBtn');
 
   const logCount = byId<HTMLElement>('logCount');
-  const anomalyBadge = byId<HTMLElement>('anomalyBadge');
+  const traceBadge = byId<HTMLElement>('traceBadge');
   const filterLifecycle = byId<HTMLInputElement>('filterLifecycle');
   const filterMove = byId<HTMLInputElement>('filterMove');
   const filterFrame = byId<HTMLInputElement>('filterFrame');
-  const filterAnomaly = byId<HTMLInputElement>('filterAnomaly');
   const copyTraceBtn = byId<HTMLButtonElement>('copyTraceBtn');
   const clearLogBtn = byId<HTMLButtonElement>('clearLogBtn');
   const eventLogCode = byId<HTMLElement>('eventLogCode');
 
   const configPanelBody = byId<HTMLElement>('configPanelBody');
   const envTableBody = byId<HTMLElement>('envTableBody');
-  const auditWarnings = byId<HTMLElement>('auditWarnings');
 
   const stageCtrl = new TransformStageController(transformCard, cardTransformMeta);
   const motionMq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -157,7 +155,6 @@ function boot(): void {
   const recordedFrames: InputFrame[] = [];
   let lastPayloadJson = '';
   let lastPayloadMeta = 'No events yet';
-  const seenAnomalies = new Set<string>();
 
   // Baseline transform for non-cumulative gestures
   let originTx = 0;
@@ -186,8 +183,7 @@ function boot(): void {
       .filter((item) => {
         if (item.category === 'lifecycle') return filterLifecycle.checked;
         if (item.category === 'move') return filterMove.checked;
-        if (item.category === 'frame') return filterFrame.checked;
-        return filterAnomaly.checked;
+        return filterFrame.checked;
       })
       .slice(-150)
       .reverse()
@@ -262,24 +258,12 @@ function boot(): void {
     }
   };
 
-  const syncAnomalies = () => {
-    const anomalies = recorder.analyze();
-    anomalyBadge.textContent = `${anomalies.length} ${anomalies.length === 1 ? 'anomaly' : 'anomalies'}`;
-    anomalyBadge.dataset['warn'] = anomalies.length > 0 ? 'true' : 'false';
-    for (const a of anomalies) {
-      const key = `${a.timeStamp}:${a.code}:${a.message}`;
-      if (!seenAnomalies.has(key)) {
-        seenAnomalies.add(key);
-        if (seenAnomalies.size > 1000) {
-          const oldest = seenAnomalies.values().next().value;
-          if (oldest !== undefined) seenAnomalies.delete(oldest);
-        }
-        pushLog('anomaly', a.code, a.message);
-      }
-    }
+  const syncTraceCount = () => {
+    const count = recorder.entries().length;
+    traceBadge.textContent = `${count} ${count === 1 ? 'trace entry' : 'trace entries'}`;
   };
 
-  const renderEnvAndAudit = () => {
+  const renderEnv = () => {
     envTableBody.replaceChildren();
     for (const [k, v] of readEnvRows()) {
       const tr = document.createElement('tr');
@@ -290,21 +274,6 @@ function boot(): void {
       td.textContent = v;
       tr.append(th, td);
       envTableBody.appendChild(tr);
-    }
-    const warns = auditSurface(stage);
-    auditWarnings.replaceChildren();
-    if (warns.length === 0) {
-      const ok = document.createElement('div');
-      ok.className = 'audit-ok';
-      ok.textContent = 'auditSurface(): 0 WCAG / touch-action warnings.';
-      auditWarnings.appendChild(ok);
-    } else {
-      for (const w of warns) {
-        const div = document.createElement('div');
-        div.className = 'audit-item';
-        div.textContent = `${w.code}: ${w.message}`;
-        auditWarnings.appendChild(div);
-      }
     }
   };
 
@@ -720,7 +689,7 @@ function boot(): void {
           (frame.kind === 'direct' && (frame.phase === 'up' || frame.phase === 'cancel') && activeContacts.length === 0) ||
           (frame.kind === 'indirect' && frame.phase === 'end')
         ) {
-          syncAnomalies();
+          syncTraceCount();
         }
       },
     });
@@ -737,7 +706,7 @@ function boot(): void {
 
     syncPresetUi();
     if (rebuildPanel) renderConfigPanel(configPanelBody, config, patchConfig);
-    renderEnvAndAudit();
+    renderEnv();
   };
 
   const syncPresetUi = () => {
@@ -840,8 +809,7 @@ function boot(): void {
       telVelocity.textContent = '0 px/s';
       telScaleRot.textContent = '1.00× · 0.0°';
       recorder.clear();
-      seenAnomalies.clear();
-      syncAnomalies();
+      syncTraceCount();
       renderLogs();
       mountEngine();
     },
@@ -914,7 +882,6 @@ function boot(): void {
   filterLifecycle.addEventListener('change', renderLogs, { signal: pageAc.signal });
   filterMove.addEventListener('change', renderLogs, { signal: pageAc.signal });
   filterFrame.addEventListener('change', renderLogs, { signal: pageAc.signal });
-  filterAnomaly.addEventListener('change', renderLogs, { signal: pageAc.signal });
   clearLogBtn.addEventListener(
     'click',
     () => {
@@ -925,8 +892,7 @@ function boot(): void {
       logs.length = 0;
       recordedFrames.length = 0;
       recorder.clear();
-      seenAnomalies.clear();
-      syncAnomalies();
+      syncTraceCount();
       renderLogs();
     },
     { signal: pageAc.signal },

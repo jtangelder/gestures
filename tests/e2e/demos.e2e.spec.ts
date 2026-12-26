@@ -669,11 +669,11 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
       await cdp.detach().catch(() => {});
     }
 
-    const s = await getDemoState<{ faders: number[]; anomalies: string[] }>(page);
+    const s = await getDemoState<{ faders: number[]; traceEntries: number }>(page);
     // Fader 0 dragged UP -> > 0.5; Fader 1 dragged DOWN -> < 0.5
     expect(s.faders[0]).toBeGreaterThan(0.65);
     expect(s.faders[1]).toBeLessThan(0.35);
-    expect(s.anomalies).toEqual([]);
+    expect(s.traceEntries).toBeGreaterThan(0);
 
     // Narrow mobile viewport: mixer-grid overflows horizontally and can scroll across all 6 channels
     await page.setViewportSize({ width: 412, height: 1400 });

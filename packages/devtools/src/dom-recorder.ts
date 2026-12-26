@@ -1,12 +1,28 @@
-import {
-  analyzeAnomalies,
-  type AnalyzeAnomaliesOptions,
-  type DomTraceEntry,
-  type TraceAnomaly,
-} from './analysis.js';
 import { TRACE_SCHEMA_VERSION } from './trace-log.js';
 
 const DEFAULT_MAX_TRACE_ENTRIES = 4096;
+
+export interface DomTraceEntry {
+  readonly type: string;
+  readonly timeStamp: number;
+  readonly pointerId?: number;
+  readonly pointerType?: string;
+  readonly isPrimary?: boolean;
+  readonly clientX?: number;
+  readonly clientY?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly pressure?: number;
+  readonly button?: number;
+  readonly buttons?: number;
+  readonly tiltX?: number;
+  readonly tiltY?: number;
+  readonly persistentDeviceId?: number;
+  readonly coalescedCount?: number;
+  readonly ctrlKey?: boolean;
+  readonly isTrusted: boolean;
+  readonly defaultPrevented: boolean;
+}
 
 export interface DomTraceRecorderOptions {
   /** Maximum ring buffer capacity before oldest entries are evicted (default: 4096). */
@@ -184,10 +200,6 @@ export class DomTraceRecorder {
       if (item) out.push(item);
     }
     return out;
-  }
-
-  analyze(options?: AnalyzeAnomaliesOptions): TraceAnomaly[] {
-    return analyzeAnomalies(this.entries(), options);
   }
 
   /** Exports recorded zero-PII DOM events as versioned JSONL (always prefixed with a schema header line). */

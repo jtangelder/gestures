@@ -11,22 +11,8 @@ export {
   type TraceRecord,
 } from './trace-log.js';
 export {
-  analyzeAnomalies,
-  parseDomTrace,
-  type AnalyzeAnomaliesOptions,
-  type AnomalyCode,
-  type DomTraceEntry,
-  type ParsedDomTrace,
-  type TraceAnomaly,
-} from './analysis.js';
-export {
   DomTraceRecorder,
+  type DomTraceEntry,
   type DomTraceRecorderOptions,
   type DomTraceRecordOptions,
 } from './dom-recorder.js';
-export {
-  auditSurface,
-  type SurfaceWarning,
-  type SurfaceWarningCode,
-  type SurfaceWarningSeverity,
-} from './warnings.js';

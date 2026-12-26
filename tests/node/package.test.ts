@@ -231,9 +231,8 @@ const checks = [
   ['react.GestureSurface', typeof reactAdapter.GestureSurface === 'object'],
   ['devtools.serializeTrace', typeof devtools.serializeTrace === 'function'],
   ['devtools.DomTraceRecorder', typeof devtools.DomTraceRecorder === 'function'],
-  ['devtools.auditSurface', typeof devtools.auditSurface === 'function'],
   ['devtools/trace.parseTrace', typeof devtoolsTrace.parseTrace === 'function'],
-  ['devtools/trace.analyzeAnomalies', typeof devtoolsTrace.analyzeAnomalies === 'function'],
+  ['devtools/trace.replayTrace', typeof devtoolsTrace.replayTrace === 'function'],
 ];
 const missing = checks.filter(([, ok]) => !ok).map(([name]) => name);
 if (missing.length > 0) {
@@ -436,12 +435,11 @@ import {
 } from '@gestures/react';
 import {
   DomTraceRecorder,
-  auditSurface,
   parseTrace,
   replayTrace,
   serializeTrace,
 } from '@gestures/devtools';
-import { analyzeAnomalies, parseDomTrace } from '@gestures/devtools/trace';
+import { replayTrace as traceSubpathReplay } from '@gestures/devtools/trace';
 
 export function wireReactTypes(): void {
   void GestureSurface;
@@ -533,14 +531,13 @@ export function wireConsumer(el: HTMLElement): () => void {
   const session = new GestureSession({ clock, gestures: [tap()] });
   const frames: readonly InputFrame[] = parseTrace(serializeTrace([]));
   replayTrace(frames, session, clock, { flushMs: 50 });
+  void traceSubpathReplay;
   void guard;
   void geometry;
   void velocity;
   const recorder = new DomTraceRecorder({ maxEntries: 128 });
   const stopRec = recorder.start(el, { signal: ac.signal });
-  void auditSurface(el);
   void isCombinatorNode(mapGestureTree(sequence(hold(), pan()), (r) => r));
-  void analyzeAnomalies(parseDomTrace('').entries);
   handle.adopt();
   return () => {
     stopRec();
@@ -562,7 +559,7 @@ import { isCombinatorNode, mapGestureTree } from '@gestures/core/algebra';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
-import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
+import { parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
 import { createMotion, projectDecay, withPhysics } from '@gestures/physics';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
 
@@ -579,7 +576,6 @@ export function runPure(): number {
   void new VelocityEngine();
   const frames = parseTrace(serializeTrace([]));
   replayTrace(frames, s, clock, { flushMs: 20 });
-  void analyzeAnomalies(parseDomTrace('').entries);
   motion.dispose();
   s.dispose();
   return projectDecay(10, 250);

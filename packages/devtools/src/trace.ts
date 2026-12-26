@@ -10,12 +10,3 @@ export {
   type ReplayTraceOptions,
   type TraceRecord,
 } from './trace-log.js';
-export {
-  analyzeAnomalies,
-  parseDomTrace,
-  type AnalyzeAnomaliesOptions,
-  type AnomalyCode,
-  type DomTraceEntry,
-  type ParsedDomTrace,
-  type TraceAnomaly,
-} from './analysis.js';

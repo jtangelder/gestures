@@ -1,7 +1,7 @@
 {
   "name": "@gestures/devtools",
   "version": "0.0.2",
-  "description": "JSONL TraceLog serialization and replay, passive DomTraceRecorder, and WCAG/touch-action auditSurface() diagnostics for @gestures.",
+  "description": "Zero-PII JSONL trace recording and deterministic replay for @gestures.",
   "author": "J. Tangelder",
   "license": "MIT",
   "homepage": "https://jorik.dev/gestures/",
@@ -16,10 +16,9 @@
   "keywords": [
     "gestures",
     "devtools",
-    "diagnostics",
     "trace",
     "replay",
-    "accessibility",
+    "recording",
     "typescript"
   ],
   "type": "module",
