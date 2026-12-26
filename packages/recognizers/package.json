@@ -1,6 +1,6 @@
 {
   "name": "@gestures/recognizers",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Zero-DOM built-in gesture recognizers: tap, hold, pan, swipe, pinch, rotate, transform, quickScale, edge, PalmGuard, and async adapters.",
   "author": "J. Tangelder",
   "license": "MIT",

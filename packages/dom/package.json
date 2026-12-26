@@ -1,6 +1,6 @@
 {
   "name": "@gestures/dom",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Browser ingestion, attach() / attachSurface() host, cross-surface coordinator, SurfacePolicy, and touch/trackpad/Safari/pen/A11y sensors.",
   "author": "J. Tangelder",
   "license": "MIT",

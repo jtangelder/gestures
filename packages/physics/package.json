@@ -1,6 +1,6 @@
 {
   "name": "@gestures/physics",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Zero-DOM closed-form gesture physics: iOS decay, Android OverScroller spline, rubber-band clamping, WWDC23 springs, 1-Euro filter, and focal camera.",
   "author": "J. Tangelder",
   "license": "MIT",

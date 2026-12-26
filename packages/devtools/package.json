@@ -1,6 +1,6 @@
 {
   "name": "@gestures/devtools",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "JSONL TraceLog serialization and replay, passive DomTraceRecorder, and WCAG/touch-action auditSurface() diagnostics for @gestures.",
   "author": "J. Tangelder",
   "license": "MIT",
