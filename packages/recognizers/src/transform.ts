@@ -565,7 +565,12 @@ export function transform(options: TransformOptions = {}): Recognizer<TransformP
     // Gate 'possible' -> 'began' on pan/pinch/rotate slop so sub-slop touch jitter never steals sibling tap()/hold(),
     // then emit full accumulated delta from down on 'began' (no permanent pose subtraction) so deltas stay continuous across activation.
     if (slopBypassed || cfg.slopPx === 0) {
-      return !(snap.totalX === 0 && snap.totalY === 0 && snap.span === startSpan && snap.rotationRad === 0);
+      return !(
+        snap.totalX === 0 &&
+        snap.totalY === 0 &&
+        snap.span === startSpan &&
+        (cfg.allowRotate === false || snap.rotationRad === 0)
+      );
     }
     const vis = Math.max(1, ctx.metrics.visualScale);
     const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);

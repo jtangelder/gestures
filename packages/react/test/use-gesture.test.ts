@@ -247,6 +247,18 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(states[1]?.active).toBe(false);
     expect(states[1]?.last).toBe(true);
 
+    // Touch on an unrelated sibling element suppresses synthetic mouse hover on el for 500ms,
+    // and an older out-of-order touch timestamp does not shorten that suppression window.
+    const sibling = document.createElement('button');
+    document.body.appendChild(sibling);
+    sibling.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', clientX: 0, clientY: 0, timeStamp: 1000 }));
+    sibling.dispatchEvent(makePointer('pointerdown', { pointerType: 'touch', clientX: 0, clientY: 0, timeStamp: 700 }));
+    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 1400 }));
+    expect(states).toHaveLength(2);
+    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 1550 }));
+    expect(states).toHaveLength(3);
+    sibling.remove();
+
     tree.unmount();
   });
 

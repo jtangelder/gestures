@@ -81,11 +81,49 @@ export function unbindScrollListener(tracker: ScrollTracker): void {
 }
 
 const POST_TOUCH_HOVER_SUPPRESS_MS = 500;
-const lastDocTouchTimes = new WeakMap<Document, number>();
+interface DocTouchTracker {
+  count: number;
+  lastTouch: number;
+  abort: AbortController;
+}
+const docTouchTrackers = new WeakMap<Document, DocTouchTracker>();
+
+function retainDocTouchTracker(doc: Document, signal: AbortSignal): DocTouchTracker {
+  let entry = docTouchTrackers.get(doc);
+  if (!entry) {
+    const abort = new AbortController();
+    const created: DocTouchTracker = { count: 0, lastTouch: -Infinity, abort };
+    const record = (raw: Event) => {
+      const ev = raw as PointerEvent;
+      if (ev.pointerType === 'touch' && ev.timeStamp > created.lastTouch) {
+        created.lastTouch = ev.timeStamp;
+      }
+    };
+    doc.addEventListener('pointerdown', record, { capture: true, passive: true, signal: abort.signal });
+    doc.addEventListener('pointerup', record, { capture: true, passive: true, signal: abort.signal });
+    docTouchTrackers.set(doc, created);
+    entry = created;
+  }
+  entry.count++;
+  const retained = entry;
+  signal.addEventListener(
+    'abort',
+    () => {
+      if (--retained.count === 0) {
+        retained.abort.abort();
+        docTouchTrackers.delete(doc);
+      }
+    },
+    { once: true },
+  );
+  return retained;
+}
 
 export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): void {
   tracker.abort = new AbortController();
   const signal = tracker.abort.signal;
+  const doc = ctx.element.ownerDocument;
+  const touchTracker = doc ? retainDocTouchTracker(doc, signal) : null;
 
   const cancelHover = () => {
     if (!tracker.active) return;
@@ -115,16 +153,14 @@ export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): v
 
   const handlePointer = (entering: boolean) => (raw: Event) => {
     const ev = raw as PointerEvent;
-    const doc = ctx.element.ownerDocument;
     const snapshot = ctx.getSnapshot();
     const mouseOnly = snapshot.config.hover?.mouseOnly !== false;
     const deviceKind = (ev.pointerType || 'unknown') as DeviceKind;
     if (deviceKind === 'touch') {
-      if (doc) lastDocTouchTimes.set(doc, ev.timeStamp);
+      if (touchTracker && ev.timeStamp > touchTracker.lastTouch) touchTracker.lastTouch = ev.timeStamp;
       if (mouseOnly) return;
     } else if (mouseOnly && entering && deviceKind === 'mouse') {
-      const lastTouch = doc ? (lastDocTouchTimes.get(doc) ?? -Infinity) : -Infinity;
-      const dt = ev.timeStamp - lastTouch;
+      const dt = ev.timeStamp - (touchTracker?.lastTouch ?? -Infinity);
       if (dt >= 0 && dt < POST_TOUCH_HOVER_SUPPRESS_MS) return;
     }
     if (entering === tracker.active) return;

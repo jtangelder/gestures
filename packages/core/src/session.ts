@@ -1025,7 +1025,10 @@ export class GestureSession {
       }
     }
 
-    if (this.#generation === generation && isWinning(this.#states[slot]) && (state === 'began' || state === 'ended')) {
+    if (
+      this.#generation === generation &&
+      ((state === 'began' && isLive(this.#states[slot])) || (state === 'ended' && this.#states[slot] === 'ended'))
+    ) {
       this.#unlockSuccessors(slot, timeStamp, state === 'ended');
     }
   }

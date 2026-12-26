@@ -106,35 +106,65 @@ function applyIndividualRotate(mat: DOMMatrix, rawRotate: string): void {
   }
 }
 
-function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number, number] {
-  const ch = child as HTMLElement;
-  const anc = ancestor as HTMLElement;
-  if (ch.offsetParent === anc) {
-    return [
-      (ch.offsetLeft || 0) + (anc.clientLeft || 0) - (anc.scrollLeft || 0),
-      (ch.offsetTop || 0) + (anc.clientTop || 0) - (anc.scrollTop || 0),
-    ];
-  }
-  if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
-    return [
-      (ch.offsetLeft || 0) - (anc.offsetLeft || 0) - (anc.scrollLeft || 0),
-      (ch.offsetTop || 0) - (anc.offsetTop || 0) - (anc.scrollTop || 0),
-    ];
-  }
+function offsetFromRoot(el: HTMLElement): readonly [number, number] {
   let x = 0;
   let y = 0;
-  let cur: HTMLElement | null = ch;
-  while (cur && cur !== anc) {
+  let cur: HTMLElement | null = el;
+  while (cur) {
     x += cur.offsetLeft || 0;
     y += cur.offsetTop || 0;
     const op = cur.offsetParent as HTMLElement | null;
     if (!op) break;
-    if (op === anc) {
-      return [x + (anc.clientLeft || 0) - (anc.scrollLeft || 0), y + (anc.clientTop || 0) - (anc.scrollTop || 0)];
-    }
-    x += (op.clientLeft || 0) - (op.scrollLeft || 0);
-    y += (op.clientTop || 0) - (op.scrollTop || 0);
+    x += op.clientLeft || 0;
+    y += op.clientTop || 0;
     cur = op;
+  }
+  return [x, y];
+}
+
+function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number, number] {
+  const ch = child as HTMLElement;
+  const anc = ancestor as HTMLElement;
+  let x = 0;
+  let y = 0;
+  if (ch.offsetParent === anc) {
+    x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
+    y = (ch.offsetTop || 0) + (anc.clientTop || 0);
+  } else if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
+    x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
+    y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
+  } else {
+    let cur: HTMLElement | null = ch;
+    let foundAnc = false;
+    while (cur && cur !== anc) {
+      x += cur.offsetLeft || 0;
+      y += cur.offsetTop || 0;
+      const op = cur.offsetParent as HTMLElement | null;
+      if (!op) break;
+      x += op.clientLeft || 0;
+      y += op.clientTop || 0;
+      if (op === anc) {
+        foundAnc = true;
+        break;
+      }
+      cur = op;
+    }
+    if (!foundAnc) {
+      if (ch.getRootNode() === anc.getRootNode()) {
+        const [ax, ay] = offsetFromRoot(anc);
+        x -= ax;
+        y -= ay;
+      } else {
+        x += anc.clientLeft || 0;
+        y += anc.clientTop || 0;
+      }
+    }
+  }
+  // Subtract scroll offsets via flatParent walk so position:static and Shadow DOM scroll containers are accounted for.
+  for (let s: Element | null = flatParent(ch); s; s = flatParent(s)) {
+    x -= s.scrollLeft || 0;
+    y -= s.scrollTop || 0;
+    if (s === anc) break;
   }
   return [x, y];
 }

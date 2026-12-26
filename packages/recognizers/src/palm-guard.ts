@@ -358,11 +358,12 @@ function wrapPalmGuardLeaf<TPayload>(
     const survivors = frame.active.filter((c) => !guard.isPalm(c, frame.timeStamp, validCount));
     if (survivors.length > 0) {
       const rejectedPassed = frame.changed.filter((c) => passedEpochs.has(c.epoch));
-      if (rejectedPassed.length > 0) {
+      if (rejectedPassed.length === 0) return preemptTimerRes ?? holdCurrentState();
+      const survivingPassed = survivors.filter((c) => passedEpochs.has(c.epoch));
+      if (survivingPassed.length > 0) {
         for (const c of rejectedPassed) passedEpochs.delete(c.epoch);
-        return track(inner.onFrame(makeCancelFrame(frame, survivors, rejectedPassed), ctx));
+        return track(inner.onFrame(makeCancelFrame(frame, survivingPassed, rejectedPassed), ctx));
       }
-      return preemptTimerRes ?? holdCurrentState();
     }
 
     const touchedKnown =

@@ -3095,11 +3095,9 @@ describe('Algebra & GestureSession', () => {
     const clock = createManualClock(0);
     const events: string[] = [];
     const policySnapshots: Array<{ claimPanX: boolean; claimPanY: boolean }> = [];
-    let dStroke = 0;
     const recD = makeStubRecognizer('D', {
       onFrame: (frame, ctx) => {
         if (frame.kind === 'direct' && frame.phase === 'down') {
-          dStroke++;
           ctx.scheduleTimer(300);
           return { state: 'possible' };
         }
@@ -3113,7 +3111,7 @@ describe('Algebra & GestureSession', () => {
       policy: { claimPanX: true },
       onFrame: (frame) => {
         if (frame.kind === 'direct' && frame.phase === 'down') {
-          return { state: 'ended', payload: dStroke };
+          return { state: 'ended', payload: 'a' };
         }
         return { state: 'idle' };
       },
@@ -3215,6 +3213,38 @@ describe('Algebra & GestureSession', () => {
     expect(session.isActive).toBe(true);
     session.dispatch({ ...makeDownFrame(320), phase: 'move' });
     expect(events).toEqual(['A:ended:stroke-1', 'A:began:stroke-2', 'A:changed:stroke-2-move']);
+    session.dispose();
+  });
+
+  it('does not unlock sequence successors with stale ended after onEnd starts a new stroke', () => {
+    const activated: number[] = [];
+    let reentered = false;
+    const recA = makeStubRecognizer('A', {
+      onFrame: (frame) => {
+        if (frame.kind === 'direct' && frame.phase === 'down') {
+          return { state: reentered ? 'began' : 'ended', payload: reentered ? 's2' : 's1' };
+        }
+        return { state: 'idle' };
+      },
+      handlers: {
+        onEnd: () => {
+          if (!reentered) {
+            reentered = true;
+            session.dispatch(makeDownFrame(50));
+          }
+        },
+      },
+    });
+    const recB: Recognizer<unknown> = {
+      ...makeStubRecognizer('B', { onFrame: () => ({ state: 'idle' }) }),
+      onActivate: (info) => {
+        activated.push(info.timeStamp);
+      },
+    };
+    const session = new GestureSession({ gestures: sequence(recA, recB) });
+    session.dispatch(makeDownFrame(10));
+    // Re-entrant began at t=50 unlocked B with discreteEnd=false at t=50; the superseded ended at t=10 must not call onActivate again.
+    expect(activated).toEqual([50]);
     session.dispose();
   });
 });
