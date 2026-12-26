@@ -361,7 +361,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       rubberBand: 45,
       onUpdate: (s) => {
         row.style.transform = `translate3d(${s.x.toFixed(1)}px, 0, 0)`;
-        if (Math.abs(s.x) > 10 && (s.phase === 'dragging' || openRowIdx === i)) {
+        if (s.phase === 'dragging' && Math.abs(s.x) > 10) {
           setOpen(s.x < 0 ? 'archive' : 'delete');
         }
       },

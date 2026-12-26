@@ -87,6 +87,7 @@ export const DEMOS = [
       { name: 'Pull down at the top of the list', how: 'refresh, like in Twitter or Instagram: release past the ring to load new messages' },
       { name: 'Press and hold a row', how: 'start multi-select; then tap rows to add or remove them' },
       { name: 'Scroll', how: 'drag up or down to move through the list' },
+      { name: 'Keyboard', how: 'focus a row, then press ArrowLeft/ArrowRight to reveal Archive/Delete, Escape to close, or Enter/Space to toggle selection' },
     ],
   },
   {

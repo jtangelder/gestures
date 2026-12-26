@@ -1004,6 +1004,7 @@ a {
   border-block-end: 1px solid #2b2e34;
   background: #1d1f23;
   color-scheme: dark;
+  --accent: #ff6b63;
   font-size: 0.79rem;
 }
 
@@ -1039,6 +1040,7 @@ a {
 /* Fixed height prevents any vertical jump when switching or swiping between code tabs */
 .code-pre {
   color-scheme: dark;
+  --accent: #ff6b63;
   margin: 0;
   padding: 1rem 1.05rem;
   block-size: 27.5rem;

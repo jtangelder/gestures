@@ -65,13 +65,13 @@ export function autoMount(mountFn: (stage: HTMLElement, controls: HTMLElement) =
     stage.replaceChildren();
     controls.replaceChildren();
     const cleanup = mountFn(stage, controls);
-    window.addEventListener(
-      'pagehide',
-      (ev) => {
-        if (!ev.persisted) cleanup();
-      },
-      { once: true },
-    );
+    const onPageHide = (ev: PageTransitionEvent) => {
+      if (!ev.persisted) {
+        window.removeEventListener('pagehide', onPageHide);
+        cleanup();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
   };
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', boot, { once: true });

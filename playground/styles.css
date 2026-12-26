@@ -802,6 +802,7 @@ summary:focus-visible {
   background: #161614;
   color: #e6e4de;
   color-scheme: dark;
+  --accent: #ff6b63;
   accent-color: #ff6b63;
   font-variant-numeric: tabular-nums;
   font-size: 0.78rem;
