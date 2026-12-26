@@ -727,6 +727,7 @@ function mountHeroInstallCopy(announcePolite: (msg: string) => void): () => void
   if (!btn || !tag) return () => {};
   const ac = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
   btn.addEventListener(
     'click',
     () => {
@@ -745,8 +746,12 @@ function mountHeroInstallCopy(announcePolite: (msg: string) => void): () => void
       };
       if (navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(cmd).then(
-          () => setStatusLabel('Copied', true, 'Copied install command'),
-          () => setStatusLabel('Copy failed', false, 'Failed to copy install command'),
+          () => {
+            if (!disposed) setStatusLabel('Copied', true, 'Copied install command');
+          },
+          () => {
+            if (!disposed) setStatusLabel('Copy failed', false, 'Failed to copy install command');
+          },
         );
       } else {
         setStatusLabel('Unavailable', false, 'Clipboard unavailable');
@@ -755,6 +760,7 @@ function mountHeroInstallCopy(announcePolite: (msg: string) => void): () => void
     { signal: ac.signal },
   );
   return () => {
+    disposed = true;
     ac.abort();
     if (timer) {
       clearTimeout(timer);

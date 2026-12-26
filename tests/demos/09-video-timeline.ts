@@ -161,7 +161,8 @@ export function mount(root: HTMLElement): DemoCleanup {
           log('release -> 1x speed');
           timelineMotion.jumpTo({ x: timelineMotion.state.x });
         },
-        onCancel: () => {
+        onCancel: ({ reason }) => {
+          if (reason === 'disposed') return;
           speed = 1;
           timelineMotion.jumpTo({ x: timelineMotion.state.x });
         },

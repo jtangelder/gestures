@@ -405,8 +405,12 @@ export function mountCodeTabs(root: HTMLElement): () => void {
         void navigator.clipboard
           .writeText(text)
           .then(
-            () => setCopyFeedback('Copied', `Copied ${example.label} code example`),
-            () => setCopyFeedback('Copy failed', 'Clipboard permission denied'),
+            () => {
+              if (!disposed) setCopyFeedback('Copied', `Copied ${example.label} code example`);
+            },
+            () => {
+              if (!disposed) setCopyFeedback('Copy failed', 'Clipboard permission denied');
+            },
           );
       } else {
         setCopyFeedback('Unavailable', 'Clipboard unavailable');
@@ -454,7 +458,9 @@ export function mountCodeTabs(root: HTMLElement): () => void {
     ],
   });
 
+  let disposed = false;
   return () => {
+    disposed = true;
     for (const timer of copyTimers) clearTimeout(timer);
     copyTimers.clear();
     swipeHandle.dispose();

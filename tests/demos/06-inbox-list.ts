@@ -306,6 +306,42 @@ export function mount(root: HTMLElement): DemoCleanup {
     };
     archiveBtn.addEventListener('click', () => removeRow('archive'));
     deleteBtn.addEventListener('click', () => removeRow('delete'));
+    const closeRow = () => {
+      setOpen(false);
+      rowMotion.animateTo({ x: 0 });
+      if (openRowIdx === i) openRowIdx = null;
+      sync();
+    };
+    const openAction = (targetBtn: HTMLButtonElement, detentX: number) => {
+      if (openRowIdx !== null && openRowIdx !== i) {
+        const prevEntry = rowEntries.get(openRowIdx);
+        prevEntry?.setOpen(false);
+        prevEntry?.motion.animateTo({ x: 0 });
+      }
+      openRowIdx = i;
+      setOpen(true);
+      rowMotion.animateTo({ x: detentX });
+      targetBtn.focus();
+      sync();
+    };
+    rowWrap.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && openRowIdx === i) {
+        e.preventDefault();
+        closeRow();
+        row.focus();
+      } else if (e.target === row && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        openAction(archiveBtn, -80);
+      } else if (e.target === row && e.key === 'ArrowRight') {
+        e.preventDefault();
+        openAction(deleteBtn, 80);
+      } else if (e.target === row && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        selectMode = true;
+        setSelected(!selected.has(i));
+        sync();
+      }
+    });
 
     // --- Gestures: row swipe ---
     // Snap detents: -160 full-swipe archive, -80 reveal Archive, 0 closed, +80 reveal Delete, +160 full-swipe delete.

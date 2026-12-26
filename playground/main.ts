@@ -981,6 +981,7 @@ function boot(): void {
     { signal: pageAc.signal },
   );
 
+  let disposed = false;
   const bindCopyButton = (btn: HTMLButtonElement, getText: () => string, okLabel: string, idleLabel: string) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const setFeedback = (label: string) => {
@@ -1006,8 +1007,12 @@ function boot(): void {
         }
         if (navigator.clipboard?.writeText) {
           void navigator.clipboard.writeText(text).then(
-            () => setFeedback(okLabel),
-            () => setFeedback('Copy failed'),
+            () => {
+              if (!disposed) setFeedback(okLabel);
+            },
+            () => {
+              if (!disposed) setFeedback('Copy failed');
+            },
           );
         } else {
           setFeedback('Clipboard unavailable');
@@ -1023,6 +1028,7 @@ function boot(): void {
     'pagehide',
     (ev) => {
       if (ev.persisted) return;
+      disposed = true;
       if (flashTimer !== null) clearTimeout(flashTimer);
       if (logRenderRaf !== null) cancelAnimationFrame(logRenderRaf);
       if (payloadRenderRaf !== null) cancelAnimationFrame(payloadRenderRaf);

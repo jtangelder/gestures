@@ -27,7 +27,7 @@ interface StickyNote {
 export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- DOM setup & demo state ---
 
-  const viewport = el('div', { className: 'wb-viewport', id: 'wb-viewport', tabindex: 0 });
+  const viewport = el('div', { className: 'wb-viewport', id: 'wb-viewport', role: 'region', 'aria-label': 'Whiteboard canvas', tabindex: 0 });
   const world = el('div', { className: 'wb-world', id: 'wb-world' });
   viewport.append(world);
   root.append(viewport);

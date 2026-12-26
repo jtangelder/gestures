@@ -115,7 +115,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
         log(`drawer -> ${drawerOpen ? 'open' : 'closed'}`);
         updateDrawer();
       },
-      onCancel: () => {
+      onCancel: ({ reason }) => {
+        if (reason === 'disposed') return;
         drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
         updateDrawer();
       },
@@ -172,11 +173,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   return () => {
     list.removeEventListener('scroll', onListScroll);
-    unbindDismiss?.();
-    unbindDismiss = null;
     stageHandle.dispose();
     sheetHandle.dispose();
     sheetMotion.dispose();
+    unbindDismiss?.();
+    unbindDismiss = null;
   };
 }
 
