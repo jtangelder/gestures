@@ -720,6 +720,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return matchesIdentity && supportsInPlaceUpdate;
     });
   }
+  function pendingComponentSlots(sequenceComponents, pendingUnlockSlots) {
+    if (pendingUnlockSlots.size === 0) return null;
+    const keep = /* @__PURE__ */ new Set();
+    for (const comp of sequenceComponents) {
+      if (comp.some((k) => pendingUnlockSlots.has(k))) {
+        for (const k of comp) keep.add(k);
+      }
+    }
+    return keep.size > 0 ? keep : null;
+  }
+  function hasUnlockedSequenceSuccessor(sequencePredecessors, unlocked) {
+    return sequencePredecessors.some((p, i) => p.size > 0 && Boolean(unlocked[i]));
+  }
 
   // packages/core/src/session.ts
   var CALLBACK_KEYS = [
@@ -732,7 +745,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   ];
   var sessionSurfaceSeq = 0;
   var MAX_DEFERRED_EVENTS = 256;
-  var GestureSession = class {
+  var DisposableBase = (function DisposableBase2() {
+  });
+  var GestureSession = class extends DisposableBase {
     surfaceId;
     // Configuration & runtime services
     #clock;
@@ -783,6 +798,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #pendingUnlockSlots = /* @__PURE__ */ new Set();
     #hasUnlockedSuccessor = false;
     constructor(options) {
+      super();
       this.#applyCallbacks(options);
       this.#ownsClock = !options.clock;
       this.#clock = options.clock ?? createRuntimeClock();
@@ -800,6 +816,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
         ...options.metrics
       };
       this.#bindPlan(compileGestureTree(options.gestures));
+      const symDispose = Symbol.dispose;
+      if (symDispose) {
+        this[symDispose] = () => this.dispose();
+      }
     }
     get policy() {
       return this.#mergedPolicy;
@@ -973,7 +993,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           });
           if (isSemantic && this.#activeContacts.length === 0) {
             if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
-              this.#resetNonIdleSlots();
+              this.#resetSlots("non-idle");
             }
           } else if ((isEndPhase || this.#frameEnded || frame.kind === "custom") && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
@@ -1066,7 +1086,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             this.#callbacks = {};
             if (this.#ownsClock) this.#clock.dispose();
           } else {
-            this.#resetAllSlots(false, suppressPolicyNotify);
+            this.#resetSlots("none", suppressPolicyNotify);
           }
         }
       }
@@ -1085,7 +1105,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (lockedPred) this.#syncPolicy(true);
       }
       if (this.#activeTimers.size === 0 && !this.#hasLive()) {
-        this.#resetAllSlots(true);
+        this.#resetSlots("all");
       } else if (this.#hasSequence && this.#hasUnlockedSuccessor) {
         this.#relockIdleSequences();
       }
@@ -1225,69 +1245,31 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       };
     }
-    #pendingComponentSlots() {
-      if (this.#pendingUnlockSlots.size === 0) return null;
-      const keep = /* @__PURE__ */ new Set();
-      for (const comp of this.#sequenceComponents) {
-        if (comp.some((k) => this.#pendingUnlockSlots.has(k))) {
-          for (const k of comp) keep.add(k);
-        }
-      }
-      return keep.size > 0 ? keep : null;
-    }
-    #resetNonIdleSlots() {
-      const keepUnlocked = this.#pendingComponentSlots();
-      let relocked = false;
-      for (let slot = 0; slot < this.#leaves.length; slot++) {
-        if (this.#states[slot] !== "idle") {
-          this.#leaves[slot].reset();
-          this.#states[slot] = "idle";
-        }
-        this.#untrusted[slot] = false;
-        this.#deferredQueues[slot] = void 0;
-        this.#pendingCaptures[slot] = void 0;
-        if (!keepUnlocked?.has(slot)) {
-          const expected = this.#sequencePredecessors[slot].size === 0;
-          if (this.#unlocked[slot] !== expected) {
-            this.#unlocked[slot] = expected;
-            relocked = true;
-          }
-        }
-      }
-      if (relocked) {
-        this.#hasUnlockedSuccessor = this.#sequencePredecessors.some(
-          (p, i) => p.size > 0 && Boolean(this.#unlocked[i])
-        );
-        this.#syncPolicy(true);
-      } else if (!keepUnlocked && this.#hasUnlockedSuccessor) {
-        this.#hasUnlockedSuccessor = false;
-        this.#syncPolicy(true);
-      }
-    }
-    #resetAllSlots(resetRecognizers, suppressPolicyNotify) {
+    #resetSlots(mode, suppressPolicyNotify) {
       const len = this.#leaves.length;
-      if (this.#states.length === len) {
-        this.#states.fill("idle");
-      } else {
-        this.#states = new Array(len).fill("idle");
+      const resize = (arr, fillValue) => arr.length === len ? arr.fill(fillValue) : new Array(len).fill(fillValue);
+      const prevStates = mode === "non-idle" ? this.#states : null;
+      if (mode !== "non-idle") {
+        this.#states = resize(this.#states, "idle");
       }
-      if (resetRecognizers) {
-        for (let slot = 0; slot < len; slot++) {
-          this.#leaves[slot].reset();
-        }
-      }
-      if (this.#untrusted.length === len) {
-        this.#untrusted.fill(false);
-      } else {
-        this.#untrusted = new Array(len).fill(false);
-      }
-      const keepUnlocked = resetRecognizers ? this.#pendingComponentSlots() : null;
-      if (!resetRecognizers) {
+      this.#untrusted = resize(this.#untrusted, false);
+      this.#deferredQueues = resize(this.#deferredQueues, void 0);
+      this.#pendingCaptures = resize(this.#pendingCaptures, void 0);
+      if (mode === "none") {
         this.#pendingUnlockSlots.clear();
       }
+      const keepUnlocked = mode === "none" ? null : pendingComponentSlots(this.#sequenceComponents, this.#pendingUnlockSlots);
       if (this.#unlocked.length !== len) this.#unlocked = new Array(len);
       let relocked = false;
       for (let slot = 0; slot < len; slot++) {
+        if (prevStates) {
+          if (prevStates[slot] !== "idle") {
+            this.#leaves[slot].reset();
+            prevStates[slot] = "idle";
+          }
+        } else if (mode === "all") {
+          this.#leaves[slot].reset();
+        }
         if (keepUnlocked?.has(slot)) continue;
         const expected = this.#sequencePredecessors[slot].size === 0;
         if (this.#unlocked[slot] !== expected) {
@@ -1296,19 +1278,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       }
       const hadUnlocked = this.#hasUnlockedSuccessor;
-      this.#hasUnlockedSuccessor = keepUnlocked !== null && this.#sequencePredecessors.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+      this.#hasUnlockedSuccessor = keepUnlocked !== null && hasUnlockedSequenceSuccessor(this.#sequencePredecessors, this.#unlocked);
       if (!suppressPolicyNotify && (relocked || hadUnlocked && !this.#hasUnlockedSuccessor)) {
         this.#syncPolicy(true);
-      }
-      if (this.#deferredQueues.length === len) {
-        this.#deferredQueues.fill(void 0);
-      } else {
-        this.#deferredQueues = new Array(len);
-      }
-      if (this.#pendingCaptures.length === len) {
-        this.#pendingCaptures.fill(void 0);
-      } else {
-        this.#pendingCaptures = new Array(len);
       }
     }
     #relockIdleSequences() {
@@ -1339,7 +1311,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         changed = true;
       }
       if (changed) {
-        this.#hasUnlockedSuccessor = preds.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+        this.#hasUnlockedSuccessor = hasUnlockedSequenceSuccessor(preds, this.#unlocked);
         this.#syncPolicy(true);
       }
     }
@@ -1379,7 +1351,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#leaves = plan.leaves;
         this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
         this.#hasUnlockedSuccessor = false;
-        this.#resetAllSlots(false, true);
+        this.#resetSlots("none", true);
         if (prevLeaves.length > 0) {
           const nextSet = new Set(plan.leaves);
           for (const oldLeaf of prevLeaves) {
@@ -2274,6 +2246,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/dom/src/attach.ts
+  function normalizeAttachInput(input, extra) {
+    return !Array.isArray(input) && "gestures" in input ? input : { ...extra, gestures: input };
+  }
   function dedupeById(items) {
     const out = [];
     items.forEach((item) => {
@@ -2282,7 +2257,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     });
     return out;
   }
-  function attach(target, options) {
+  function attach(target, optionsOrGestures, extraOptions) {
+    const options = normalizeAttachInput(optionsOrGestures, extraOptions);
     let disposed = !!options.signal?.aborted;
     let userOnEmit = options.onEmit;
     let userOnFrame = options.onFrame;
@@ -2472,7 +2448,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       setProjector();
       session.dispose();
     }
-    return {
+    const handleBase = {
       element: target,
       session,
       get isDisposed() {
@@ -2483,6 +2459,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
       adopt,
       dispose
     };
+    const handle = handleBase;
+    const symDispose = Symbol.dispose;
+    if (symDispose) {
+      handle[symDispose] = dispose;
+    }
+    return handle;
   }
 
   // packages/dom/src/motion.ts
@@ -2604,6 +2586,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     signal?.addEventListener("abort", cleanup, { once: true });
     return cleanup;
   }
+  var RAD_TO_DEG = 180 / Math.PI;
 
   // packages/dom/src/plugin-util.ts
   function tagPlugin(id, fn) {
@@ -5943,7 +5926,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     if (options.forceTouch) list.push(forceTouchSensor());
     return list;
   }
-  function attachSurface(target, options) {
+  function attachSurface(target, optionsOrGestures, extraOptions) {
+    const options = normalizeAttachInput(optionsOrGestures, extraOptions);
     return attach(target, {
       ...options,
       sensors: [...standardSensors(options.sensorOptions), ...options.sensors ?? []],
@@ -6279,6 +6263,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function makeRecognizerId(kind, explicit) {
     return { id: asRecognizerId(explicit ?? `${kind}#${++seq}`), explicitId: explicit !== void 0 };
   }
+  function normalizeOptions(optionsOrCallback, callbackKey) {
+    return typeof optionsOrCallback === "function" ? { [callbackKey]: optionsOrCallback } : { ...optionsOrCallback ?? {} };
+  }
   function createVelocityEngine(strategy) {
     return new VelocityEngine({ ...strategy ? { strategy } : {}, mouseLiftGapMs: 80 });
   }
@@ -6343,9 +6330,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/recognizers/src/tap.ts
-  function tap(options = {}) {
-    const { id, explicitId } = makeRecognizerId("tap", options.id);
-    let cfg = { ...options };
+  function tap(optionsOrOnRecognize) {
+    let cfg = normalizeOptions(optionsOrOnRecognize, "onRecognize");
+    const { id, explicitId } = makeRecognizerId("tap", cfg.id);
     let tapCount = 0;
     let downActive = false;
     let downTime = 0;
@@ -6574,13 +6561,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/recognizers/src/transform.ts
-  var RAD_TO_DEG = 180 / Math.PI;
+  var RAD_TO_DEG2 = 180 / Math.PI;
   var DEG_TO_RAD3 = Math.PI / 180;
   var ZERO_VEL = { vx: 0, vy: 0, speed: 0 };
   var finiteOr2 = (v, fallback) => v !== void 0 && Number.isFinite(v) ? v : fallback;
-  function transform(options = {}) {
-    const { id, explicitId } = makeRecognizerId("transform", options.id);
-    let cfg = { ...options };
+  function transform(optionsOrOnChange) {
+    let cfg = normalizeOptions(optionsOrOnChange, "onChange");
+    const { id, explicitId } = makeRecognizerId("transform", cfg.id);
     const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
     let vel = createVelocityEngine(cfg.velocityStrategy);
     let camX = finiteOr2(cfg.initial?.x, 0);
@@ -6672,7 +6659,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         y: camY,
         scale: camScale,
         rotationRad: camRot,
-        rotationDeg: camRot * RAD_TO_DEG,
+        rotationDeg: camRot * RAD_TO_DEG2,
         deltaX: p.dx,
         deltaY: p.dy,
         deltaScale: p.dScale,

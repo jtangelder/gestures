@@ -708,6 +708,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return matchesIdentity && supportsInPlaceUpdate;
     });
   }
+  function pendingComponentSlots(sequenceComponents, pendingUnlockSlots) {
+    if (pendingUnlockSlots.size === 0) return null;
+    const keep = /* @__PURE__ */ new Set();
+    for (const comp of sequenceComponents) {
+      if (comp.some((k) => pendingUnlockSlots.has(k))) {
+        for (const k of comp) keep.add(k);
+      }
+    }
+    return keep.size > 0 ? keep : null;
+  }
+  function hasUnlockedSequenceSuccessor(sequencePredecessors, unlocked) {
+    return sequencePredecessors.some((p, i) => p.size > 0 && Boolean(unlocked[i]));
+  }
 
   // packages/core/src/session.ts
   var CALLBACK_KEYS = [
@@ -720,7 +733,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   ];
   var sessionSurfaceSeq = 0;
   var MAX_DEFERRED_EVENTS = 256;
-  var GestureSession = class {
+  var DisposableBase = (function DisposableBase2() {
+  });
+  var GestureSession = class extends DisposableBase {
     surfaceId;
     // Configuration & runtime services
     #clock;
@@ -771,6 +786,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #pendingUnlockSlots = /* @__PURE__ */ new Set();
     #hasUnlockedSuccessor = false;
     constructor(options) {
+      super();
       this.#applyCallbacks(options);
       this.#ownsClock = !options.clock;
       this.#clock = options.clock ?? createRuntimeClock();
@@ -788,6 +804,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
         ...options.metrics
       };
       this.#bindPlan(compileGestureTree(options.gestures));
+      const symDispose = Symbol.dispose;
+      if (symDispose) {
+        this[symDispose] = () => this.dispose();
+      }
     }
     get policy() {
       return this.#mergedPolicy;
@@ -961,7 +981,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           });
           if (isSemantic && this.#activeContacts.length === 0) {
             if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
-              this.#resetNonIdleSlots();
+              this.#resetSlots("non-idle");
             }
           } else if ((isEndPhase || this.#frameEnded || frame.kind === "custom") && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
@@ -1054,7 +1074,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             this.#callbacks = {};
             if (this.#ownsClock) this.#clock.dispose();
           } else {
-            this.#resetAllSlots(false, suppressPolicyNotify);
+            this.#resetSlots("none", suppressPolicyNotify);
           }
         }
       }
@@ -1073,7 +1093,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (lockedPred) this.#syncPolicy(true);
       }
       if (this.#activeTimers.size === 0 && !this.#hasLive()) {
-        this.#resetAllSlots(true);
+        this.#resetSlots("all");
       } else if (this.#hasSequence && this.#hasUnlockedSuccessor) {
         this.#relockIdleSequences();
       }
@@ -1213,69 +1233,31 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       };
     }
-    #pendingComponentSlots() {
-      if (this.#pendingUnlockSlots.size === 0) return null;
-      const keep = /* @__PURE__ */ new Set();
-      for (const comp of this.#sequenceComponents) {
-        if (comp.some((k) => this.#pendingUnlockSlots.has(k))) {
-          for (const k of comp) keep.add(k);
-        }
-      }
-      return keep.size > 0 ? keep : null;
-    }
-    #resetNonIdleSlots() {
-      const keepUnlocked = this.#pendingComponentSlots();
-      let relocked = false;
-      for (let slot = 0; slot < this.#leaves.length; slot++) {
-        if (this.#states[slot] !== "idle") {
-          this.#leaves[slot].reset();
-          this.#states[slot] = "idle";
-        }
-        this.#untrusted[slot] = false;
-        this.#deferredQueues[slot] = void 0;
-        this.#pendingCaptures[slot] = void 0;
-        if (!keepUnlocked?.has(slot)) {
-          const expected = this.#sequencePredecessors[slot].size === 0;
-          if (this.#unlocked[slot] !== expected) {
-            this.#unlocked[slot] = expected;
-            relocked = true;
-          }
-        }
-      }
-      if (relocked) {
-        this.#hasUnlockedSuccessor = this.#sequencePredecessors.some(
-          (p, i) => p.size > 0 && Boolean(this.#unlocked[i])
-        );
-        this.#syncPolicy(true);
-      } else if (!keepUnlocked && this.#hasUnlockedSuccessor) {
-        this.#hasUnlockedSuccessor = false;
-        this.#syncPolicy(true);
-      }
-    }
-    #resetAllSlots(resetRecognizers, suppressPolicyNotify) {
+    #resetSlots(mode, suppressPolicyNotify) {
       const len = this.#leaves.length;
-      if (this.#states.length === len) {
-        this.#states.fill("idle");
-      } else {
-        this.#states = new Array(len).fill("idle");
+      const resize = (arr, fillValue) => arr.length === len ? arr.fill(fillValue) : new Array(len).fill(fillValue);
+      const prevStates = mode === "non-idle" ? this.#states : null;
+      if (mode !== "non-idle") {
+        this.#states = resize(this.#states, "idle");
       }
-      if (resetRecognizers) {
-        for (let slot = 0; slot < len; slot++) {
-          this.#leaves[slot].reset();
-        }
-      }
-      if (this.#untrusted.length === len) {
-        this.#untrusted.fill(false);
-      } else {
-        this.#untrusted = new Array(len).fill(false);
-      }
-      const keepUnlocked = resetRecognizers ? this.#pendingComponentSlots() : null;
-      if (!resetRecognizers) {
+      this.#untrusted = resize(this.#untrusted, false);
+      this.#deferredQueues = resize(this.#deferredQueues, void 0);
+      this.#pendingCaptures = resize(this.#pendingCaptures, void 0);
+      if (mode === "none") {
         this.#pendingUnlockSlots.clear();
       }
+      const keepUnlocked = mode === "none" ? null : pendingComponentSlots(this.#sequenceComponents, this.#pendingUnlockSlots);
       if (this.#unlocked.length !== len) this.#unlocked = new Array(len);
       let relocked = false;
       for (let slot = 0; slot < len; slot++) {
+        if (prevStates) {
+          if (prevStates[slot] !== "idle") {
+            this.#leaves[slot].reset();
+            prevStates[slot] = "idle";
+          }
+        } else if (mode === "all") {
+          this.#leaves[slot].reset();
+        }
         if (keepUnlocked?.has(slot)) continue;
         const expected = this.#sequencePredecessors[slot].size === 0;
         if (this.#unlocked[slot] !== expected) {
@@ -1284,19 +1266,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       }
       const hadUnlocked = this.#hasUnlockedSuccessor;
-      this.#hasUnlockedSuccessor = keepUnlocked !== null && this.#sequencePredecessors.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+      this.#hasUnlockedSuccessor = keepUnlocked !== null && hasUnlockedSequenceSuccessor(this.#sequencePredecessors, this.#unlocked);
       if (!suppressPolicyNotify && (relocked || hadUnlocked && !this.#hasUnlockedSuccessor)) {
         this.#syncPolicy(true);
-      }
-      if (this.#deferredQueues.length === len) {
-        this.#deferredQueues.fill(void 0);
-      } else {
-        this.#deferredQueues = new Array(len);
-      }
-      if (this.#pendingCaptures.length === len) {
-        this.#pendingCaptures.fill(void 0);
-      } else {
-        this.#pendingCaptures = new Array(len);
       }
     }
     #relockIdleSequences() {
@@ -1327,7 +1299,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         changed = true;
       }
       if (changed) {
-        this.#hasUnlockedSuccessor = preds.some((p, i) => p.size > 0 && Boolean(this.#unlocked[i]));
+        this.#hasUnlockedSuccessor = hasUnlockedSequenceSuccessor(preds, this.#unlocked);
         this.#syncPolicy(true);
       }
     }
@@ -1367,7 +1339,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#leaves = plan.leaves;
         this.#contexts = this.#leaves.map((_, slot) => this.#makeContext(slot));
         this.#hasUnlockedSuccessor = false;
-        this.#resetAllSlots(false, true);
+        this.#resetSlots("none", true);
         if (prevLeaves.length > 0) {
           const nextSet = new Set(plan.leaves);
           for (const oldLeaf of prevLeaves) {
@@ -2262,6 +2234,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/dom/src/attach.ts
+  function normalizeAttachInput(input, extra) {
+    return !Array.isArray(input) && "gestures" in input ? input : { ...extra, gestures: input };
+  }
   function dedupeById(items) {
     const out = [];
     items.forEach((item) => {
@@ -2270,7 +2245,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     });
     return out;
   }
-  function attach(target, options) {
+  function attach(target, optionsOrGestures, extraOptions) {
+    const options = normalizeAttachInput(optionsOrGestures, extraOptions);
     let disposed = !!options.signal?.aborted;
     let userOnEmit = options.onEmit;
     let userOnFrame = options.onFrame;
@@ -2460,7 +2436,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       setProjector();
       session.dispose();
     }
-    return {
+    const handleBase = {
       element: target,
       session,
       get isDisposed() {
@@ -2471,6 +2447,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
       adopt,
       dispose
     };
+    const handle = handleBase;
+    const symDispose = Symbol.dispose;
+    if (symDispose) {
+      handle[symDispose] = dispose;
+    }
+    return handle;
   }
 
   // packages/dom/src/motion.ts
@@ -2592,6 +2574,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     signal?.addEventListener("abort", cleanup, { once: true });
     return cleanup;
   }
+  var RAD_TO_DEG = 180 / Math.PI;
 
   // packages/dom/src/plugin-util.ts
   function tagPlugin(id, fn) {
@@ -5931,7 +5914,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
     if (options.forceTouch) list.push(forceTouchSensor());
     return list;
   }
-  function attachSurface(target, options) {
+  function attachSurface(target, optionsOrGestures, extraOptions) {
+    const options = normalizeAttachInput(optionsOrGestures, extraOptions);
     return attach(target, {
       ...options,
       sensors: [...standardSensors(options.sensorOptions), ...options.sensors ?? []],
@@ -6163,6 +6147,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function makeRecognizerId(kind, explicit) {
     return { id: asRecognizerId(explicit ?? `${kind}#${++seq}`), explicitId: explicit !== void 0 };
   }
+  function normalizeOptions(optionsOrCallback, callbackKey) {
+    return typeof optionsOrCallback === "function" ? { [callbackKey]: optionsOrCallback } : { ...optionsOrCallback ?? {} };
+  }
   function createVelocityEngine(strategy) {
     return new VelocityEngine({ ...strategy ? { strategy } : {}, mouseLiftGapMs: 80 });
   }
@@ -6243,9 +6230,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/recognizers/src/tap.ts
-  function tap(options = {}) {
-    const { id, explicitId } = makeRecognizerId("tap", options.id);
-    let cfg = { ...options };
+  function tap(optionsOrOnRecognize) {
+    let cfg = normalizeOptions(optionsOrOnRecognize, "onRecognize");
+    const { id, explicitId } = makeRecognizerId("tap", cfg.id);
     let tapCount = 0;
     let downActive = false;
     let downTime = 0;
@@ -6478,9 +6465,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var TAN_BREAKOUT_ANGLE = Math.tan(55 * Math.PI / 180);
   var DIR_REVERSAL_PX = 4;
   var EPS = 1e-6;
-  function pan(options = {}) {
-    const { id, explicitId } = makeRecognizerId("pan", options.id);
-    let cfg = { ...options };
+  function pan(optionsOrOnChange) {
+    let cfg = normalizeOptions(optionsOrOnChange, "onChange");
+    const { id, explicitId } = makeRecognizerId("pan", cfg.id);
     let velocity = createVelocityEngine(cfg.velocityStrategy);
     let epochs = [];
     let anchorX = 0;
@@ -6992,220 +6979,77 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
   }
 
-  // packages/recognizers/src/rotate.ts
-  var RAD_TO_DEG = 180 / Math.PI;
-  var DEG_TO_RAD3 = Math.PI / 180;
-  function rotate(options = {}) {
-    const { id, explicitId } = makeRecognizerId("rotate", options.id);
-    let cfg = { ...options };
+  // packages/recognizers/src/two-finger.ts
+  function createTwoFingerRecognizer(spec) {
+    const { id, explicitId } = makeRecognizerId(spec.kind, spec.initialCfg.id);
+    let cfg = spec.initialCfg;
     const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
-    let phase = "idle";
-    let source = null;
-    let lastRot = 0;
-    let emittedRot = 0;
-    let lastFocalX = 0;
-    let lastFocalY = 0;
-    let lastModifiers = 0;
-    let streamTrusted = true;
-    const makePayload = (p) => ({
-      rotationRad: p.rotationRad,
-      deltaRotationRad: p.deltaRotationRad,
-      rotationDeg: p.rotationRad * RAD_TO_DEG,
-      focalX: p.focalX,
-      focalY: p.focalY,
-      pointers: p.pointers,
-      modality: p.modality,
-      modifiers: p.modality === "semantic" ? 0 : lastModifiers,
-      timeStamp: p.timeStamp,
-      isTrusted: p.isTrusted
-    });
-    let semanticRot = 0;
+    const state = {
+      phase: "idle",
+      source: null,
+      lastFocalX: 0,
+      lastFocalY: 0,
+      lastModifiers: 0,
+      streamTrusted: true
+    };
     const reset = () => {
       geom.reset();
-      phase = "idle";
-      source = null;
-      lastRot = emittedRot = semanticRot = lastFocalX = lastFocalY = lastModifiers = 0;
-      streamTrusted = true;
+      state.phase = "idle";
+      state.source = null;
+      state.lastFocalX = state.lastFocalY = state.lastModifiers = 0;
+      state.streamTrusted = true;
+      spec.onReset();
     };
-    const holdState = () => ({ state: phase === "active" ? "unchanged" : phase });
-    const onSemanticRotate = (frame, ctx) => {
-      if (frame.action !== "rotate" || cfg.acceptSemantic === false) return holdState();
-      const dRot = frame.deltaRotationRad;
-      lastRot += dRot;
-      if (phase !== "idle") {
-        semanticRot += dRot;
-        emittedRot += dRot;
-      }
-      const center = surfaceCenter(ctx.metrics);
-      return {
-        state: "changed",
-        payload: makePayload({
-          rotationRad: lastRot,
-          deltaRotationRad: dRot,
-          focalX: frame.x ?? center.x,
-          focalY: frame.y ?? center.y,
-          pointers: 0,
-          modality: "semantic",
-          timeStamp: frame.timeStamp,
-          isTrusted: frame.isTrusted
-        })
-      };
-    };
-    const onIndirectRotate = (frame) => {
-      if (source === "direct") return holdState();
-      lastModifiers = frame.modifiers;
-      const indirectActive = source === "indirect" && phase === "active";
-      const dRot = frame.deltaRotationRad ?? 0;
-      if (frame.phase === "cancel") {
-        if (source !== "indirect") return holdState();
-        reset();
-        return { state: indirectActive ? "cancelled" : "failed" };
-      }
-      if (frame.phase === "end") {
-        if (!indirectActive) {
-          const wasPossible = source === "indirect";
-          if (wasPossible) reset();
-          return { state: wasPossible ? "failed" : "idle" };
-        }
-        const finalRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : lastRot + dRot;
-        const payload = makePayload({
-          rotationRad: finalRot,
-          deltaRotationRad: finalRot - emittedRot,
-          focalX: frame.x,
-          focalY: frame.y,
-          pointers: 0,
-          modality: "indirect",
-          timeStamp: frame.timeStamp,
-          isTrusted: streamTrusted && frame.isTrusted
-        });
-        reset();
-        return { state: "ended", payload };
-      }
-      streamTrusted = streamTrusted && frame.isTrusted;
-      const baseRot = indirectActive ? lastRot : semanticRot;
-      const nextRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : baseRot + dRot;
-      const hasRotChange = Math.abs(dRot) > 1e-6 || frame.modality === "rotate" && Math.abs(frame.rotationRad) > 1e-6;
-      if (!indirectActive && !hasRotChange) {
-        if (phase === "idle") lastRot = 0;
-        source = "indirect";
-        phase = "possible";
-        lastFocalX = frame.x;
-        lastFocalY = frame.y;
-        return { state: "possible" };
-      }
-      const first = !indirectActive;
-      source = "indirect";
-      phase = "active";
-      const deltaRot = nextRot - emittedRot;
-      emittedRot = lastRot = nextRot;
-      lastFocalX = frame.x;
-      lastFocalY = frame.y;
-      return {
-        state: first ? "began" : "changed",
-        payload: makePayload({
-          rotationRad: lastRot,
-          deltaRotationRad: deltaRot,
-          focalX: frame.x,
-          focalY: frame.y,
-          pointers: 0,
-          modality: "indirect",
-          timeStamp: frame.timeStamp,
-          isTrusted: streamTrusted
-        })
-      };
-    };
+    const holdState = () => ({
+      state: state.phase === "active" ? "unchanged" : state.phase
+    });
     const onDirectDown = (frame) => {
-      if (resolveTwoFingerDownReset(frame, phase, reset) === "cancelled") return { state: "cancelled" };
+      if (resolveTwoFingerDownReset(frame, state.phase, reset) === "cancelled") return { state: "cancelled" };
       if (frame.active.length >= 2) {
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+        state.streamTrusted = state.streamTrusted && isDirectFrameTrusted(frame);
         const snap = geom.update(frame.active);
-        if (phase === "idle") {
-          phase = "possible";
-          source = "direct";
-          lastRot = 0;
-        }
-        lastFocalX = snap.centroidX;
-        lastFocalY = snap.centroidY;
+        spec.onDirectDown(snap, state);
+        state.lastFocalX = snap.centroidX;
+        state.lastFocalY = snap.centroidY;
       }
       return holdState();
     };
     const onDirectMove = (frame, ctx) => {
       if (frame.active.length < 2) return holdState();
-      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      state.streamTrusted = state.streamTrusted && isDirectFrameTrusted(frame);
       const snap = geom.update(frame.active);
-      lastFocalX = snap.centroidX;
-      lastFocalY = snap.centroidY;
-      const effectiveRot = snap.rotationRad + semanticRot;
-      if (phase === "idle") {
-        phase = "possible";
-        source = "direct";
-        lastRot = 0;
+      state.lastFocalX = snap.centroidX;
+      state.lastFocalY = snap.centroidY;
+      if (state.phase === "idle") {
+        state.phase = "possible";
+        state.source = "direct";
+        spec.onSeed?.(snap, state);
         return { state: "possible" };
       }
-      const first = phase === "possible";
-      if (first) {
-        const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
-        const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD3;
-        const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD3;
-        const radius = Math.max(snap.span * 0.5, 1);
-        const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
-        if (Math.abs(snap.rotationRad) < limit) return { state: "possible" };
-        phase = "active";
-        for (const c of frame.active) ctx.requestCapture(c.epoch);
-      }
-      const deltaRot = effectiveRot - emittedRot;
-      emittedRot = lastRot = effectiveRot;
-      return {
-        state: first ? "began" : "changed",
-        payload: makePayload({
-          rotationRad: effectiveRot,
-          deltaRotationRad: deltaRot,
-          focalX: snap.centroidX,
-          focalY: snap.centroidY,
-          pointers: frame.active.length,
-          modality: "direct",
-          timeStamp: frame.timeStamp,
-          isTrusted: streamTrusted
-        })
-      };
+      return spec.onDirectMove(frame, ctx, snap, state.phase === "possible", cfg, state);
     };
     const onDirectUpOrCancel = (frame) => {
-      if (phase === "idle") return { state: "idle" };
+      if (state.phase === "idle") return { state: "idle" };
       if (frame.active.length >= 2) {
         const snap = geom.update(frame.active);
-        lastFocalX = snap.centroidX;
-        lastFocalY = snap.centroidY;
-        streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        return { state: phase === "active" ? "unchanged" : "possible" };
+        state.lastFocalX = snap.centroidX;
+        state.lastFocalY = snap.centroidY;
+        state.streamTrusted = state.streamTrusted && isDirectFrameTrusted(frame);
+        spec.onDirectRemaining?.(snap, state);
+        return { state: state.phase === "active" ? "unchanged" : "possible" };
       }
-      const wasActive = phase === "active";
-      const outcome = settleTwoFingerEnd(frame, wasActive, reset);
+      const outcome = settleTwoFingerEnd(frame, state.phase === "active", reset);
       if (outcome !== "emit-end") return { state: outcome };
-      const payload = makePayload({
-        rotationRad: lastRot,
-        deltaRotationRad: 0,
-        focalX: lastFocalX,
-        focalY: lastFocalY,
-        pointers: frame.active.length,
-        modality: "direct",
-        timeStamp: frame.timeStamp,
-        isTrusted: streamTrusted && isDirectFrameTrusted(frame)
-      });
+      const payload = spec.buildDirectEndPayload(frame, state);
       reset();
       return { state: "ended", payload };
     };
-    return {
+    const recognizer = {
       id,
       explicitId,
-      kind: "rotate",
+      kind: spec.kind,
       get policy() {
-        return {
-          claimPinchZoom: true,
-          suppressSelection: "while-active",
-          suppressNativeDrag: "surface",
-          requireSafariGesture: cfg.acceptIndirect !== false,
-          minContacts: 2
-        };
+        return spec.policy(cfg);
       },
       get handlers() {
         return cfg;
@@ -7217,28 +7061,44 @@ a { color: var(--accent); text-underline-offset: 3px; }
         cfg = { ...next };
         geom.setMinSpanPx(cfg.minSpanPx ?? 16);
       },
+      ...spec.shouldInterceptWheel ? {
+        shouldInterceptWheel(frame) {
+          return spec.shouldInterceptWheel?.(frame, cfg) ?? "passthrough";
+        }
+      } : void 0,
       onActivate(seed) {
         reset();
         if (seed.activeContacts.length >= 2) {
           const snap = geom.update(seed.activeContacts);
-          phase = "possible";
-          source = "direct";
-          lastFocalX = snap.centroidX;
-          lastFocalY = snap.centroidY;
-          streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
+          state.phase = "possible";
+          state.source = "direct";
+          state.lastFocalX = snap.centroidX;
+          state.lastFocalY = snap.centroidY;
+          state.streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
+          spec.onSeed?.(snap, state);
         }
       },
       onFrame(frame, ctx) {
-        if (frame.kind === "semantic") return onSemanticRotate(frame, ctx);
-        if (frame.kind === "indirect") {
-          const isClosing = source === "indirect" && (frame.phase === "end" || frame.phase === "cancel");
-          const matchesRotate = frame.modality === "rotate" || frame.modality === "pinch" && (frame.deltaRotationRad !== void 0 || isClosing);
-          if (matchesRotate && (cfg.acceptIndirect !== false || isClosing)) {
-            return onIndirectRotate(frame);
+        if (frame.kind === "semantic") return spec.onSemantic(frame, ctx, cfg, state, holdState);
+        if (frame.kind === "indirect" && spec.matchesIndirect(frame, cfg, state)) {
+          if (state.source === "direct") return holdState();
+          const indFrame = frame;
+          state.lastModifiers = indFrame.modifiers;
+          const indirectActive = state.source === "indirect" && state.phase === "active";
+          if (indFrame.phase === "cancel") {
+            if (state.source !== "indirect") return holdState();
+            reset();
+            return { state: indirectActive ? "cancelled" : "failed" };
           }
+          if (indFrame.phase === "end" && !indirectActive) {
+            const wasPossible = state.source === "indirect";
+            if (wasPossible) reset();
+            return { state: wasPossible ? "failed" : "idle" };
+          }
+          return spec.onIndirect(indFrame, state, holdState, reset);
         }
-        if (frame.kind !== "direct" || frame.phase === "hover" || source === "indirect") return holdState();
-        lastModifiers = frame.modifiers;
+        if (frame.kind !== "direct" || frame.phase === "hover" || state.source === "indirect") return holdState();
+        state.lastModifiers = frame.modifiers;
         if (frame.phase === "down") return onDirectDown(frame);
         if (frame.phase === "move" || frame.phase === "chord") return onDirectMove(frame, ctx);
         if (frame.phase === "up" || frame.phase === "cancel") return onDirectUpOrCancel(frame);
@@ -7249,16 +7109,173 @@ a { color: var(--accent); text-underline-offset: 3px; }
       },
       reset
     };
+    return recognizer;
+  }
+
+  // packages/recognizers/src/rotate.ts
+  var RAD_TO_DEG2 = 180 / Math.PI;
+  var DEG_TO_RAD3 = Math.PI / 180;
+  function rotate(optionsOrOnChange) {
+    const initialCfg = normalizeOptions(optionsOrOnChange, "onChange");
+    let lastRot = 0;
+    let emittedRot = 0;
+    let semanticRot = 0;
+    const makePayload = (state, p) => ({
+      ...p,
+      rotationDeg: p.rotationRad * RAD_TO_DEG2,
+      modifiers: p.modality === "semantic" ? 0 : state.lastModifiers
+    });
+    return createTwoFingerRecognizer({
+      kind: "rotate",
+      initialCfg,
+      policy: (cfg) => ({
+        claimPinchZoom: true,
+        suppressSelection: "while-active",
+        suppressNativeDrag: "surface",
+        requireSafariGesture: cfg.acceptIndirect !== false,
+        minContacts: 2
+      }),
+      matchesIndirect: (frame, cfg, state) => {
+        const isClosing = state.source === "indirect" && (frame.phase === "end" || frame.phase === "cancel");
+        const matchesRotate = frame.modality === "rotate" || frame.modality === "pinch" && ("deltaRotationRad" in frame && frame.deltaRotationRad !== void 0 || isClosing);
+        return matchesRotate && (cfg.acceptIndirect !== false || isClosing);
+      },
+      onReset: () => {
+        lastRot = emittedRot = semanticRot = 0;
+      },
+      onSeed: () => {
+        lastRot = 0;
+      },
+      onSemantic: (frame, ctx, cfg, state, holdState) => {
+        if (frame.action !== "rotate" || cfg.acceptSemantic === false) return holdState();
+        const dRot = frame.deltaRotationRad;
+        lastRot += dRot;
+        if (state.phase !== "idle") {
+          semanticRot += dRot;
+          emittedRot += dRot;
+        }
+        const center = surfaceCenter(ctx.metrics);
+        return {
+          state: "changed",
+          payload: makePayload(state, {
+            rotationRad: lastRot,
+            deltaRotationRad: dRot,
+            focalX: frame.x ?? center.x,
+            focalY: frame.y ?? center.y,
+            pointers: 0,
+            modality: "semantic",
+            timeStamp: frame.timeStamp,
+            isTrusted: frame.isTrusted
+          })
+        };
+      },
+      onIndirect: (frame, state, _holdState, reset) => {
+        const dRot = frame.deltaRotationRad ?? 0;
+        if (frame.phase === "end") {
+          const finalRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : lastRot + dRot;
+          const payload = makePayload(state, {
+            rotationRad: finalRot,
+            deltaRotationRad: finalRot - emittedRot,
+            focalX: frame.x,
+            focalY: frame.y,
+            pointers: 0,
+            modality: "indirect",
+            timeStamp: frame.timeStamp,
+            isTrusted: state.streamTrusted && frame.isTrusted
+          });
+          reset();
+          return { state: "ended", payload };
+        }
+        state.streamTrusted = state.streamTrusted && frame.isTrusted;
+        const indirectActive = state.source === "indirect" && state.phase === "active";
+        const baseRot = indirectActive ? lastRot : semanticRot;
+        const nextRot = frame.modality === "rotate" ? frame.rotationRad + semanticRot : baseRot + dRot;
+        const hasRotChange = Math.abs(dRot) > 1e-6 || frame.modality === "rotate" && Math.abs(frame.rotationRad) > 1e-6;
+        if (!indirectActive && !hasRotChange) {
+          if (state.phase === "idle") lastRot = 0;
+          state.source = "indirect";
+          state.phase = "possible";
+          state.lastFocalX = frame.x;
+          state.lastFocalY = frame.y;
+          return { state: "possible" };
+        }
+        const first = !indirectActive;
+        state.source = "indirect";
+        state.phase = "active";
+        const deltaRot = nextRot - emittedRot;
+        emittedRot = lastRot = nextRot;
+        state.lastFocalX = frame.x;
+        state.lastFocalY = frame.y;
+        return {
+          state: first ? "began" : "changed",
+          payload: makePayload(state, {
+            rotationRad: lastRot,
+            deltaRotationRad: deltaRot,
+            focalX: frame.x,
+            focalY: frame.y,
+            pointers: 0,
+            modality: "indirect",
+            timeStamp: frame.timeStamp,
+            isTrusted: state.streamTrusted
+          })
+        };
+      },
+      onDirectDown: (_snap, state) => {
+        if (state.phase === "idle") {
+          state.phase = "possible";
+          state.source = "direct";
+          lastRot = 0;
+        }
+      },
+      onDirectMove: (frame, ctx, snap, first, cfg, state) => {
+        const effectiveRot = snap.rotationRad + semanticRot;
+        if (first) {
+          const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
+          const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD3;
+          const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD3;
+          const radius = Math.max(snap.span * 0.5, 1);
+          const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
+          if (Math.abs(snap.rotationRad) < limit) return { state: "possible" };
+          state.phase = "active";
+          for (const c of frame.active) ctx.requestCapture(c.epoch);
+        }
+        const deltaRot = effectiveRot - emittedRot;
+        emittedRot = lastRot = effectiveRot;
+        return {
+          state: first ? "began" : "changed",
+          payload: makePayload(state, {
+            rotationRad: effectiveRot,
+            deltaRotationRad: deltaRot,
+            focalX: snap.centroidX,
+            focalY: snap.centroidY,
+            pointers: frame.active.length,
+            modality: "direct",
+            timeStamp: frame.timeStamp,
+            isTrusted: state.streamTrusted
+          })
+        };
+      },
+      buildDirectEndPayload: (frame, state) => makePayload(state, {
+        rotationRad: lastRot,
+        deltaRotationRad: 0,
+        focalX: state.lastFocalX,
+        focalY: state.lastFocalY,
+        pointers: frame.active.length,
+        modality: "direct",
+        timeStamp: frame.timeStamp,
+        isTrusted: state.streamTrusted && isDirectFrameTrusted(frame)
+      })
+    });
   }
 
   // packages/recognizers/src/transform.ts
-  var RAD_TO_DEG2 = 180 / Math.PI;
+  var RAD_TO_DEG3 = 180 / Math.PI;
   var DEG_TO_RAD4 = Math.PI / 180;
   var ZERO_VEL2 = { vx: 0, vy: 0, speed: 0 };
   var finiteOr = (v, fallback) => v !== void 0 && Number.isFinite(v) ? v : fallback;
-  function transform(options = {}) {
-    const { id, explicitId } = makeRecognizerId("transform", options.id);
-    let cfg = { ...options };
+  function transform(optionsOrOnChange) {
+    let cfg = normalizeOptions(optionsOrOnChange, "onChange");
+    const { id, explicitId } = makeRecognizerId("transform", cfg.id);
     const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
     let vel = createVelocityEngine(cfg.velocityStrategy);
     let camX = finiteOr(cfg.initial?.x, 0);
@@ -7350,7 +7367,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         y: camY,
         scale: camScale,
         rotationRad: camRot,
-        rotationDeg: camRot * RAD_TO_DEG2,
+        rotationDeg: camRot * RAD_TO_DEG3,
         deltaX: p.dx,
         deltaY: p.dy,
         deltaScale: p.dScale,
