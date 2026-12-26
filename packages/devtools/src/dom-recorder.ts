@@ -20,6 +20,11 @@ export interface DomTraceEntry {
   readonly persistentDeviceId?: number;
   readonly coalescedCount?: number;
   readonly ctrlKey?: boolean;
+  readonly deltaX?: number;
+  readonly deltaY?: number;
+  readonly deltaMode?: number;
+  readonly scale?: number;
+  readonly rotation?: number;
   readonly isTrusted: boolean;
   readonly defaultPrevented: boolean;
 }
@@ -52,6 +57,7 @@ const CAPTURE_EVENTS = [
 ] as const;
 
 const TARGET_BUBBLE_EVENTS = ['dragstart', 'selectstart'] as const;
+const RECONCILE_CAPTURE_EVENTS = ['wheel', 'gesturestart', 'gesturechange', 'gestureend'] as const;
 
 function resolveOwnerDocument(target: EventTarget): Document | null {
   if ('nodeType' in target) {
@@ -136,7 +142,18 @@ export class DomTraceRecorder {
         entry.coalescedCount = pe.getCoalescedEvents().length;
       }
       if (typeof we.ctrlKey === 'boolean') entry.ctrlKey = we.ctrlKey;
-      if (raw.type === 'dragstart' || raw.type === 'selectstart') {
+      if (raw.type === 'wheel') {
+        // Read deltaMode before deltaX/deltaY so Firefox lazy WheelEvent deltaMode state is never mutated early
+        if (typeof we.deltaMode === 'number') entry.deltaMode = we.deltaMode;
+        if (typeof we.deltaX === 'number') entry.deltaX = we.deltaX;
+        if (typeof we.deltaY === 'number') entry.deltaY = we.deltaY;
+        pendingBubbleEntries.set(raw, entry);
+      } else if (raw.type === 'gesturestart' || raw.type === 'gesturechange' || raw.type === 'gestureend') {
+        const ge = raw as Event & { readonly scale?: number; readonly rotation?: number };
+        if (typeof ge.scale === 'number') entry.scale = ge.scale;
+        if (typeof ge.rotation === 'number') entry.rotation = ge.rotation;
+        pendingBubbleEntries.set(raw, entry);
+      } else if (raw.type === 'dragstart' || raw.type === 'selectstart') {
         pendingBubbleEntries.set(raw, entry);
       }
       this.#record(entry);
@@ -160,6 +177,12 @@ export class DomTraceRecorder {
       const entry = pendingBubbleEntries.get(raw);
       if (entry && raw.defaultPrevented) entry.defaultPrevented = true;
     };
+    for (const type of RECONCILE_CAPTURE_EVENTS) {
+      target.addEventListener(type, syncPrevented, bubbleOpts);
+      if (syncBubbleTarget && syncBubbleTarget !== target) {
+        syncBubbleTarget.addEventListener(type, syncPrevented, bubbleOpts);
+      }
+    }
     for (const type of TARGET_BUBBLE_EVENTS) {
       // selectstart is non-composed so it stops at the ShadowRoot boundary; dragstart is composed.
       const bubbleTarget = type === 'selectstart' ? (shadowRoot ?? syncBubbleTarget) : syncBubbleTarget;

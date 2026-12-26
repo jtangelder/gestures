@@ -328,6 +328,76 @@ describe('@gestures/devtools', () => {
     expect(timestamps).toEqual([100, 150, 400]);
   });
 
+  it('DomTraceRecorder captures wheel payloads (reading deltaMode before deltaX/deltaY) and reconciles defaultPrevented', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const rec = new DomTraceRecorder();
+    rec.start(el);
+    const preventWheel = (ev: Event) => ev.preventDefault();
+    el.addEventListener('wheel', preventWheel, { passive: false });
+    try {
+      const readOrder: string[] = [];
+      const wheelEv = new Event('wheel', { bubbles: true, cancelable: true });
+      Object.defineProperties(wheelEv, {
+        deltaMode: {
+          get: () => {
+            readOrder.push('deltaMode');
+            return 1;
+          },
+        },
+        deltaX: {
+          get: () => {
+            readOrder.push('deltaX');
+            return 12;
+          },
+        },
+        deltaY: {
+          get: () => {
+            readOrder.push('deltaY');
+            return -24;
+          },
+        },
+        ctrlKey: { value: true },
+      });
+      el.dispatchEvent(wheelEv);
+      const entry = rec.entries().find((e) => e.type === 'wheel');
+      expect(readOrder.indexOf('deltaMode')).toBeLessThan(readOrder.indexOf('deltaX'));
+      expect(entry?.deltaMode).toBe(1);
+      expect(entry?.deltaX).toBe(12);
+      expect(entry?.deltaY).toBe(-24);
+      expect(entry?.ctrlKey).toBe(true);
+      expect(entry?.defaultPrevented).toBe(true);
+    } finally {
+      rec.stop();
+      el.removeEventListener('wheel', preventWheel);
+      el.remove();
+    }
+  });
+
+  it('DomTraceRecorder captures Safari GestureEvent scale/rotation and reconciles defaultPrevented', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const rec = new DomTraceRecorder();
+    rec.start(el);
+    const preventGesture = (ev: Event) => ev.preventDefault();
+    el.addEventListener('gesturechange', preventGesture, { passive: false });
+    try {
+      const ge = Object.assign(new Event('gesturechange', { bubbles: true, cancelable: true }), {
+        scale: 1.5,
+        rotation: 22.5,
+      });
+      el.dispatchEvent(ge);
+      const entry = rec.entries().find((e) => e.type === 'gesturechange');
+      expect(entry?.scale).toBe(1.5);
+      expect(entry?.rotation).toBe(22.5);
+      expect(entry?.defaultPrevented).toBe(true);
+    } finally {
+      rec.stop();
+      el.removeEventListener('gesturechange', preventGesture);
+      el.remove();
+    }
+  });
+
   it('parseTrace rejects direct contacts missing or malforming deviceKind, booleans, or numeric metadata fields', () => {
     const baseContact = {
       epoch: 1,

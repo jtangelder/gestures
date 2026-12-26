@@ -230,7 +230,7 @@ importers:
   packages/core: {}
 
   packages/devtools:
-    devDependencies:
+    dependencies:
       '@gestures/core':
         specifier: workspace:*
         version: link:../core

@@ -48,10 +48,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "peerDependencies": {
-    "@gestures/core": "workspace:^"
-  },
-  "devDependencies": {
+  "dependencies": {
     "@gestures/core": "workspace:*"
   }
 }
