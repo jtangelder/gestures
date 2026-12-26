@@ -1,6 +1,6 @@
 # @gestures/physics
 
-Pure ES2022, zero-DOM closed-form gesture physics and kinematics with millisecond-standardized time units (`*Ms`): iOS exponential decay, Android `OverScroller` spline, hyperbolic rubber-band clamping, WWDC23 `(durationMs, bounce)` analytical `Spring`, 1D & vector-coupled 2D 1€ filters (`OneEuroFilter`, `OneEuroFilter2D`), and pre-clamped focal camera transforms.
+Pure ES2022, zero-DOM closed-form gesture physics and kinematics with millisecond-standardized time units (`*Ms`): iOS exponential decay, hyperbolic rubber-band clamping, WWDC23 `(durationMs, bounce)` analytical `Spring`, 1D & vector-coupled 2D 1€ filters (`OneEuroFilter`, `OneEuroFilter2D`), and pre-clamped focal camera transforms.
 
 ## Install
 
@@ -10,7 +10,7 @@ pnpm add @gestures/physics
 
 ## Composable Motion (`@gestures/physics/motion`)
 
-Wrap any recognizer or combinator tree with static or dynamic rubber-band bounds, iOS/Android fling decay, wall bounce, snap detents, focal `zoomTo()`, and springs (including optional `precision` / `velocityPrecision` tuning via `MotionSpringConfig`):
+Wrap any recognizer or combinator tree with static or dynamic rubber-band bounds, exponential fling decay, wall bounce, snap detents, focal `zoomTo()`, and springs (including optional `precision` / `velocityPrecision` tuning via `MotionSpringConfig`):
 
 ```ts
 import { attachSurface } from '@gestures/dom';

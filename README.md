@@ -5,7 +5,7 @@ A zero-dependency TypeScript gesture library for touch, trackpads, styluses, mic
 ## Guides, Deep Dives & Demos
 
 - Migration & debugging: [API Reference](https://jorik.dev/gestures/api/) · [Migrating from Hammer.js](docs/guides/migrating-from-hammer.md) · [Migrating from `@use-gesture`](docs/guides/migrating-from-use-gesture.md) · [Recording & replaying device bugs (`@gestures/devtools`)](docs/guides/debugging-and-replay.md)
-- Engineering notes: [Deferred pointer capture](docs/notes/deferred-pointer-capture.md) · [Tick-1 wheel interception & `deltaMode`](docs/notes/tick1-wheel-and-deltamode.md) · [CSS `zoom`, `perspective()`, & 3×3 homography](docs/notes/css-zoom-and-3d-homography.md)
+- Engineering notes: [Deferred pointer capture](docs/notes/deferred-pointer-capture.md) · [Tick-1 wheel interception & `deltaMode`](docs/notes/tick1-wheel-and-deltamode.md)
 - Live demos: [Interactive Playground](https://jorik.dev/gestures/playground.html) · [10 Real-Life Demos](https://jorik.dev/gestures/demos/index.html) ([source](tests/demos/)): photo lightbox, swipeable card deck, kanban board, stylus inking canvas, bottom sheet + edge drawer, inbox list, 3D CAD viewport, infinite whiteboard, video timeline, and multi-touch audio mixer.
 
 ## Packages
@@ -13,10 +13,10 @@ A zero-dependency TypeScript gesture library for touch, trackpads, styluses, mic
 | Package | Runtime | Description |
 | --- | --- | --- |
 | [`@gestures/core`](packages/core) | Pure ES2022 (no DOM) | `InputFrame` types, `GestureSession` FSM, combinators (`simultaneous`, `exclusive`, `sequence`, `race`), plus subpaths `/algebra`, `/velocity`, `/geometry`, and `/testing` |
-| [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (no DOM) | `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform`, `quickScale`, `edge`, `PalmGuard` / `withPalmGuard`, and `asyncRecognizer` |
-| [`@gestures/physics`](packages/physics) | Pure ES2022 (no DOM) | Analytical iOS decay, Android `OverScroller` spline, hyperbolic rubber-band clamping, focal camera math, `(durationMs, bounce)` `Spring`, 1D/2D `OneEuroFilter`, plus `/motion` (`createMotion`, `withPhysics`) |
+| [`@gestures/recognizers`](packages/recognizers) | Pure ES2022 (no DOM) | `tap`, `hold`, `pan`, `swipe`, `pinch`, `rotate`, `transform`, `quickScale`, `edge`, and `PalmGuard` / `withPalmGuard` |
+| [`@gestures/physics`](packages/physics) | Pure ES2022 (no DOM) | Analytical iOS exponential decay, hyperbolic rubber-band clamping, focal camera math, `(durationMs, bounce)` `Spring`, 1D/2D `OneEuroFilter`, plus `/motion` (`createMotion`, `withPhysics`) |
 | [`@gestures/dom`](packages/dom) | Browser DOM | `attach()`, `attachSurface()`, `coordinatorPlugin()`, `surfacePolicyPlugin()` (`touch-action`), sensors, opt-in plugins, plus `/projectors` and `/helpers` |
-| [`@gestures/react`](packages/react) | React ≥ 18 | `useSurface()`, `<GestureSurface>`, and `@use-gesture`-compatible hooks (`useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, `useGesture`) |
+| [`@gestures/react`](packages/react) | React ≥ 18 | `useSurface()`, `<GestureSurface>`, and `useMotion()` |
 | [`@gestures/devtools`](packages/devtools) | Browser / Node | `DomTraceRecorder`, `auditSurface()` warnings, and pure-Node `/trace` JSONL replay & anomaly analysis |
 
 ## Quick Start
@@ -27,7 +27,7 @@ Install two packages for browser apps (`@gestures/dom` re-exports the combinator
 pnpm add @gestures/dom @gestures/recognizers
 ```
 
-`attachSurface()` wires `standardSensors()` and `standardPlugins()` by default and returns a handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that works directly with vanilla TypeScript, Vue, Svelte, or any framework lifecycle. For React 18/19, [`@gestures/react`](packages/react) adds `useSurface()`, `<GestureSurface>`, and `@use-gesture`-compatible hooks. For minimal pointer-only bundles, call `attach()` directly (defaults to `[pointerSensor()]`).
+`attachSurface()` wires `standardSensors()` and `standardPlugins()` by default and returns a handle (`update()`, `adopt()`, `trigger()`, `dispose()`) that works directly with vanilla TypeScript, Vue, Svelte, or any framework lifecycle. For React 18/19, [`@gestures/react`](packages/react) adds `useSurface()`, `<GestureSurface>`, and `useMotion()`. For minimal pointer-only bundles, call `attach()` directly (defaults to `[pointerSensor()]`).
 
 ```ts
 import { attachSurface, exclusive, rafSchedulePlugin, simultaneous } from '@gestures/dom';
@@ -92,7 +92,7 @@ When `hold` activates at 300 ms, `sequence()` unlocks `pan` and seeds it with th
 
 ### Adding Physics (`withPhysics`)
 
-Import `withPhysics` and `createMotion` from `@gestures/physics/motion` to wrap any recognizer or combinator tree with rubber-band overscroll, iOS/Android fling decay, wall bounce, snap detents, and springs without writing manual `requestAnimationFrame` loops:
+Import `withPhysics` and `createMotion` from `@gestures/physics/motion` to wrap any recognizer or combinator tree with rubber-band overscroll, exponential fling decay, wall bounce, snap detents, and springs without writing manual `requestAnimationFrame` loops:
 
 ```ts
 import { attachSurface, simultaneous } from '@gestures/dom';
@@ -119,7 +119,7 @@ resetBtn.onclick = () => motion.animateTo({ x: 0, y: 0, scale: 1 });
 - **Pure ES2022 core:** `@gestures/core`, `@gestures/physics`, and `@gestures/recognizers` compile under `lib: ["ES2022"], types: []` with zero runtime dependencies.
 - **No `stopPropagation()`:** Cross-tree arbitration runs through `coordinatorPlugin()` (backed by an internal per-`ownerDocument` `DocumentCoordinator`), supporting voluntary `yieldBoundary()` handoffs, 1F→2F subtree escalation, and internal low-level capture barriers (`registerBarrier()` in `packages/dom/src/coordinator.ts`).
 - **Compositor-friendly & no hot-path reflows:** Global listeners arm only while contacts `> 0`, deferred post-slop `setPointerCapture()` preserves child `<button>` clicks and `popover="auto"` light-dismiss, and horizontal `pan` defaults to `touch-action: pan-y` (with opt-in `preservePinchZoom: true` for WCAG 1.4.4).
-- **Browser & device edge cases:** Handles desktop post-drag click suppression, Shift+Wheel, high-Hz coalesced samples, VoiceOver/TalkBack virtual click deduplication, text selection & touch-handle arbitration, virtual keyboard viewport stabilization, Apple Pencil USB-C / resting-palm deferral / `navigator.ink`, cross-realm `adopt()` / `moveBefore()`, and letterboxed `<video>` `contentRectProjector()`.
+- **Browser & device edge cases:** Handles desktop post-drag click suppression, Shift+Wheel, high-Hz coalesced samples, VoiceOver/TalkBack virtual click deduplication, text selection & touch-handle arbitration, virtual keyboard viewport stabilization, Apple Pencil USB-C / palm rejection, cross-realm `adopt()` / `moveBefore()`, and letterboxed `<video>` `contentRectProjector()`.
 
 ### Native CSS Overflow 5 vs. `@gestures`
 

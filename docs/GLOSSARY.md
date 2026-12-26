@@ -41,11 +41,11 @@ _Avoid_: Fallback handler, synthetic click
 ### Space, Time & Kinematics
 
 **Projector**:
-A pluggable spatial transform (`viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`) that maps raw viewport coordinates into a **Surface**'s working coordinate space (viewport, element-local, 2D/3D planar homography, or letterboxed content rect) without altering right-handed rotation polarity.
+A pluggable spatial transform (`viewportProjector`, `elementProjector`, `contentRectProjector`) that maps raw viewport coordinates into a **Surface**'s working coordinate space (viewport, element-local, or letterboxed content rect) without altering right-handed rotation polarity.
 _Avoid_: Coordinate helper, transformer
 
 **Logical Axes**:
-An orthogonal directional mapping derived from a **Surface**'s `direction` and `writing-mode` (all 10 CSS combinations), projecting physical deltas into **Direct Handle** (`inlineHandle`, `blockHandle`) and **Content Advance** (`inlineAdvance`, `blockAdvance`) logical deltas while preserving physical coordinates for rotation and spatial media.
+An orthogonal directional mapping derived from a **Surface**'s horizontal `direction` (`ltr` or `rtl`), projecting physical deltas into **Direct Handle** (`inlineHandle`, `blockHandle`) and **Content Advance** (`inlineAdvance`, `blockAdvance`) logical deltas while preserving physical coordinates for rotation and spatial media.
 _Avoid_: RTL flag, `isRTL`
 
 **Slop**:

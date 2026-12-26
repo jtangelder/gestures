@@ -1,6 +1,6 @@
 # Migrating from `@use-gesture`
 
-[`@gestures/react`](../../packages/react) gives you a drop-in-style migration path with familiar `const bind = useDrag(...)` / `<div {...bind()} />` hooks — plus `useSurface()` and `<GestureSurface>` when you want full `@gestures` composition, `sequence(hold(), pan())`, or `withPhysics()`.
+[`@gestures/react`](../../packages/react) provides lightweight React 18/19 lifecycle wrappers — `useSurface()`, `<GestureSurface>`, and `useMotion()` — on top of `@gestures/dom`, `@gestures/recognizers`, and `@gestures/physics`.
 
 ## Install
 
@@ -8,80 +8,64 @@
 pnpm add @gestures/react @gestures/dom @gestures/recognizers
 ```
 
-## Fast path: `@use-gesture`-compatible hooks
-
-`@gestures/react` exports `useDrag`, `usePinch`, `useWheel`, `useMove`, `useHover`, `useScroll`, and `useGesture`, backed by `@gestures/dom`'s multi-device sensors, `SurfacePolicy`, and `Coordinator`.
-
-```tsx
-import { useDrag, useGesture } from '@gestures/react';
-
-export function DraggableCard() {
-  const bind = useDrag(
-    ({ offset: [x, y], active }) => {
-      // offset accumulates across drags; active is true while dragging
-      console.log({ x, y, active });
-    },
-    { bounds: { left: -200, right: 200 }, threshold: 6 },
-  );
-
-  return <div {...bind()} className="card" />;
-}
-
-export function InteractiveCanvas() {
-  const bind = useGesture(
-    {
-      onDrag: ({ offset: [x, y] }) => setPos(x, y),
-      onPinch: ({ offset: [scale] }) => setScale(scale),
-      onHover: ({ hovering }) => setHovered(hovering),
-      onTap: ({ taps }) => console.log('tapped', taps),
-    },
-    {
-      drag: { bounds: { left: -200, right: 200 } },
-      pinch: { scaleBounds: { min: 0.5, max: 3 } },
-    },
-  );
-
-  return <div {...bind()} className="canvas" />;
-}
-```
+Add `@gestures/physics` if you want rubber-band bounds, fling decay, snap detents, and springs via `useMotion()` / `withPhysics()`.
 
 ## Concept mapping
 
 | `@use-gesture` | `@gestures/react` / `@gestures` |
 | --- | --- |
-| `useDrag` / `usePinch` / `useWheel` / `useMove` / `useHover` / `useScroll` / `useGesture` | Same hook names from `@gestures/react` |
-| `bounds` / `scaleBounds` (clamping) | Supported on `@gestures/react` hooks (`bounds`, `scaleBounds`) |
-| `rubberband` + springs/fling decay | Wrap recognizers with `withPhysics()` from `@gestures/physics/motion` via `useSurface()` or `<GestureSurface>` |
-| `threshold` | Supported as an alias for `slopPx` on `useDrag` (default per-device slop: `4 px` mouse, `6 px` pen, `10 px` touch) |
-| `enabled: boolean` | Supported directly on all hooks, `useSurface()`, and `<GestureSurface>` |
-| `onRotate`, `onTap`, `onHold`, `onSwipe`, `onTransform`, `onQuickScale`, `onEdge` | Built right into `useGesture()` handlers |
+| `useDrag(fn, config)` | `useSurface({ gestures: pan({ ... }) })` or `<GestureSurface gestures={pan({ ... })} />` |
+| `usePinch(fn, config)` | `pinch({ ... })` inside `useSurface` / `<GestureSurface>` |
+| `useWheel(fn, config)` | `pan({ acceptWheel: true })` (backed by `trackpadSensor()`) |
+| `useMove(fn)` / `useHover(fn)` | `hoverSensor()` + `onFrame` observing `frame.kind === 'direct' && frame.phase === 'hover'` |
+| `useGesture({ onDrag, onPinch, ... })` | `simultaneous(...)` / `exclusive(...)` / `sequence(...)` / `race(...)` |
+| `bounds` / `rubberband` / springs | `useMotion({ bounds, snap, decay, spring })` + `withPhysics(node, motion)` |
+| `threshold` | `slopPx` (default per-device slop: `4 px` mouse, `6 px` pen, `10 px` touch) |
+| `enabled: boolean` | Supported directly on recognizers, `useSurface()`, and `<GestureSurface>` |
 | `event.stopPropagation()` | Not used — cross-tree arbitration flows through `Coordinator` |
 
-## Full `@gestures` API (`useSurface` & `<GestureSurface>`)
+## Example (`useSurface`, `<GestureSurface>`, and `useMotion`)
 
-Use `useSurface()` or `<GestureSurface>` when you want `simultaneous`, `exclusive`, `sequence(hold(), pan())`, `race`, or `withPhysics()`. Both update gestures and callbacks **in place** across re-renders without tearing down live drags or DOM listeners:
+Both `useSurface()` and `<GestureSurface>` update gestures and callbacks **in place** across re-renders without tearing down live drags or DOM listeners:
 
 ```tsx
-import { useSurface, GestureSurface } from '@gestures/react';
+import { useRef } from 'react';
+import { GestureSurface, useMotion, useSurface } from '@gestures/react';
 import { simultaneous } from '@gestures/dom';
 import { withPhysics } from '@gestures/physics/motion';
 import { pan, pinch } from '@gestures/recognizers';
 
 export function PhysicsTrack() {
-  const { ref, handleRef } = useSurface<HTMLDivElement>({
-    gestures: withPhysics(pan({ axis: 'x' }), {
-      bounds: { x: [-180, 180] },
-      onUpdate: ({ x }) => {
-        const el = handleRef.current?.element as HTMLElement | undefined;
-        if (el) el.style.transform = `translate3d(${x}px, 0, 0)`;
-      },
-    }),
+  const trackEl = useRef<HTMLDivElement>(null);
+  const motion = useMotion({
+    bounds: { x: [-180, 180] },
+    onUpdate: ({ x }) => {
+      if (trackEl.current) trackEl.current.style.transform = `translate3d(${x}px, 0, 0)`;
+    },
+  });
+  const { ref } = useSurface<HTMLDivElement>({
+    gestures: withPhysics(pan({ axis: 'x' }), motion),
   });
 
-  return <div ref={ref} tabIndex={0} className="track" />;
+  return (
+    <div
+      ref={(el) => {
+        trackEl.current = el;
+        ref(el);
+      }}
+      tabIndex={0}
+      className="track"
+    />
+  );
 }
 
-export function Canvas({ onPan, onZoom }: { onPan: (dx: number, dy: number) => void; onZoom: (ds: number, fx: number, fy: number) => void }) {
+export function Canvas({
+  onPan,
+  onZoom,
+}: {
+  onPan: (dx: number, dy: number) => void;
+  onZoom: (ds: number, fx: number, fy: number) => void;
+}) {
   return (
     <GestureSurface
       as="section"

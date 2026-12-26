@@ -1,17 +1,18 @@
 # @gestures/react
 
-React 18/19 adapter for [`@gestures`](https://jorik.dev/gestures/), offering two ergonomic layers on top of `@gestures/dom` and `@gestures/recognizers`:
+React 18/19 adapter for [`@gestures`](https://jorik.dev/gestures/), exposing three focused primitives on top of `@gestures/dom` and `@gestures/physics`:
 
-1. **Direct `@gestures` wrappers**: `useSurface()` and `<GestureSurface>` — batteries-included lifecycle management with in-place gesture updates across re-renders (never tears down live drags or DOM listeners).
-2. **`@use-gesture`-compatible hooks**: `useDrag()`, `usePinch()`, `useWheel()`, `useMove()`, `useHover()`, `useScroll()`, and `useGesture()` — familiar `const bind = useDrag(...)` / `<div {...bind()} />` ergonomics backed by `@gestures/dom`'s multi-device sensors, `SurfacePolicy`, and `Coordinator`.
+- **`useSurface()`** — hook wrapper around `attachSurface()` with in-place gesture updates across re-renders (never tears down live drags or DOM listeners).
+- **`<GestureSurface>`** — polymorphic declarative component rendering any DOM element tag (`as="div"`, `"section"`, `"canvas"`, etc.).
+- **`useMotion()`** — creates and keeps a stable `MotionController` across re-renders for `withPhysics()`.
 
 ## Install
 
 ```bash
-pnpm add @gestures/react @gestures/dom @gestures/recognizers
+pnpm add @gestures/react @gestures/dom @gestures/recognizers @gestures/physics
 ```
 
-## Simple Wrapper (`useSurface` & `<GestureSurface>`)
+## Hook (`useSurface`)
 
 ```tsx
 import { useSurface } from '@gestures/react';
@@ -42,58 +43,33 @@ export function Canvas({ onPan, onZoom }: CanvasProps) {
 }
 ```
 
-Or declaratively with `<GestureSurface>`:
+## Component (`<GestureSurface>`) & Motion (`useMotion`)
 
 ```tsx
-import { useState } from 'react';
-import { GestureSurface } from '@gestures/react';
+import { useRef } from 'react';
+import { GestureSurface, useMotion } from '@gestures/react';
+import { withPhysics } from '@gestures/physics/motion';
 import { pan } from '@gestures/recognizers';
 
 export function SwipeCard() {
-  const [x, setX] = useState(0);
+  const cardRef = useRef<HTMLElement>(null);
+  const motion = useMotion({
+    bounds: { x: [-120, 120] },
+    onUpdate: ({ x }) => {
+      if (cardRef.current) cardRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
+    },
+  });
 
   return (
     <GestureSurface
+      ref={cardRef}
       as="section"
       className="card"
-      style={{ transform: `translate3d(${x}px, 0, 0)` }}
-      gestures={[pan({ axis: 'x', onChange: (e) => setX(e.totalX) })]}
+      gestures={withPhysics(pan({ axis: 'x' }), motion)}
     >
       Swipe me
     </GestureSurface>
   );
-}
-```
-
-## `@use-gesture`-Style Hooks
-
-```tsx
-import { useDrag, useGesture } from '@gestures/react';
-
-export function DraggableCard() {
-  const bind = useDrag(({ offset: [x, y], active }) => {
-    // offset accumulates across drags; active is true while dragging
-    console.log({ x, y, active });
-  });
-
-  return <div {...bind()} className="card" />;
-}
-
-export function InteractiveCanvas() {
-  const bind = useGesture(
-    {
-      onDrag: ({ offset: [x, y] }) => console.log('drag', x, y),
-      onPinch: ({ offset: [scale] }) => console.log('pinch', scale),
-      onHover: ({ hovering }) => console.log('hover', hovering),
-      onTap: ({ taps }) => console.log('tapped', taps),
-    },
-    {
-      drag: { bounds: { left: -200, right: 200 } },
-      pinch: { scaleBounds: { min: 0.5, max: 3 } },
-    },
-  );
-
-  return <div {...bind()} className="canvas" />;
 }
 ```
 

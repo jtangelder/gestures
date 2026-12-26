@@ -115,8 +115,9 @@ attach(cardEl, {
   {
     id: 'react',
     label: 'React',
-    install: 'pnpm add @gestures/react @gestures/dom @gestures/recognizers',
-    code: `import { GestureSurface, useMotion, useSurface } from '@gestures/react';
+    install: 'pnpm add @gestures/react @gestures/dom @gestures/recognizers @gestures/physics',
+    code: `import { useRef } from 'react';
+import { GestureSurface, useMotion, useSurface } from '@gestures/react';
 import { simultaneous } from '@gestures/dom';
 import { withPhysics } from '@gestures/physics/motion';
 import { pan, pinch } from '@gestures/recognizers';
@@ -134,8 +135,14 @@ export function Canvas({ onPan, onZoom }: { onPan: (dx: number, dy: number) => v
 
 // Declarative component + persistent MotionController
 export function DraggableCard() {
-  const motion = useMotion({ bounds: { x: [-120, 120] } });
-  return <GestureSurface className="card" gestures={withPhysics(pan({ axis: 'x' }), motion)} />;
+  const cardRef = useRef<HTMLDivElement>(null);
+  const motion = useMotion({
+    bounds: { x: [-120, 120] },
+    onUpdate: ({ x }) => {
+      if (cardRef.current) cardRef.current.style.transform = \`translate3d(\${x}px, 0, 0)\`;
+    },
+  });
+  return <GestureSurface ref={cardRef} className="card" gestures={withPhysics(pan({ axis: 'x' }), motion)} />;
 }`,
   },
   {

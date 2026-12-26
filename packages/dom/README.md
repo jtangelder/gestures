@@ -1,6 +1,6 @@
 # @gestures/dom
 
-Browser ingestion, lean `attach()` (defaults to `[pointerSensor()]`), batteries-included `attachSurface()`, re-exported DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), opt-in `AttachPlugin` middleware (`standardPlugins`, `coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `inputGuardsPlugin`, `selectionArbiterPlugin`, `viewportStabilizerPlugin`, `rafSchedulePlugin`), unified sensors (`standardSensors`, `pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `forceTouchSensor`, `hoverSensor`, `pointerLockSensor`, `a11ySensor`), plus tree-shakeable subpaths `@gestures/dom/projectors` and `@gestures/dom/helpers`.
+Browser ingestion, lean `attach()` (defaults to `[pointerSensor()]`), batteries-included `attachSurface()`, re-exported DAG combinators (`simultaneous`, `exclusive`, `sequence`, `race`), opt-in `AttachPlugin` middleware (`standardPlugins`, `coordinatorPlugin`, `surfacePolicyPlugin`, `reducedMotionPlugin`, `viewportMetricsPlugin`, `inputGuardsPlugin`, `selectionArbiterPlugin`, `viewportStabilizerPlugin`, `rafSchedulePlugin`), unified sensors (`standardSensors`, `pointerSensor`, `trackpadSensor`, `webkitGestureSensor`, `hoverSensor`, `pointerLockSensor`, `a11ySensor`), plus tree-shakeable subpaths `@gestures/dom/projectors` and `@gestures/dom/helpers`.
 
 ## Install
 
@@ -11,8 +11,8 @@ pnpm add @gestures/dom @gestures/recognizers
 ## Subpaths
 
 - `@gestures/dom`: `attach`, `attachSurface`, `standardSensors`, `standardPlugins`, `computeTouchAction`, `TouchActionMode`, re-exported combinators, sensors (with lazy element-scoped `{ passive: false }` binding on `trackpadSensor` & `webkitGestureSensor`), and plugins
-- `@gestures/dom/projectors`: `viewportProjector`, `elementProjector`, `planarHomographyProjector`, `contentRectProjector`, `computeContentRect`
-- `@gestures/dom/helpers`: `observeReducedMotion`, `observeDevicePixelRatio`, `onScrollEnd`, `scrubAnimation`, `releaseAnimation`, `regrabAnimation`, `bindDismiss`, `requestSmartPointerLock`, `focusInputSynchronously`, `dismissKeyboardWithoutJump`, `createDelegatedInkBridge`, `isPointInOrNearActiveSelection`
+- `@gestures/dom/projectors`: `viewportProjector`, `elementProjector`, `contentRectProjector`, `computeContentRect`
+- `@gestures/dom/helpers`: `observeReducedMotion`, `observeDevicePixelRatio`, `onScrollEnd`, `scrubAnimation`, `releaseAnimation`, `regrabAnimation`, `bindDismiss`, `requestSmartPointerLock`, `focusInputSynchronously`, `dismissKeyboardWithoutJump`, `isPointInOrNearActiveSelection`
 
 ## Example
 

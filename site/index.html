@@ -271,11 +271,7 @@
             </div>
             <div class="ref-row">
               <dt><code>withPalmGuard()</code></dt>
-              <dd>Wraps any recognizer with active-pen palm rejection and touch deferral.</dd>
-            </div>
-            <div class="ref-row">
-              <dt><code>asyncRecognizer()</code></dt>
-              <dd>Feeds normalized strokes into your own async or Worker classifier.</dd>
+              <dd>Wraps any recognizer with active-pen and oversized-contact palm rejection.</dd>
             </div>
           </dl>
 
@@ -361,9 +357,9 @@
               <p>
                 <code>getBoundingClientRect()</code> and style queries never run inside
                 <code>pointermove</code> or <code>wheel</code>. Built-in projectors
-                (<code>elementProjector</code>, <code>planarHomographyProjector</code>,
-                <code>contentRectProjector</code>) map coordinates accurately onto CSS-scaled,
-                3D-transformed, SVG, Shadow DOM, or letterboxed elements.
+                (<code>elementProjector</code>, <code>contentRectProjector</code>,
+                <code>viewportProjector</code>) map coordinates accurately onto element-local,
+                Shadow DOM, or letterboxed media surfaces.
               </p>
             </article>
 
@@ -384,7 +380,6 @@
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/guides/migrating-from-use-gesture.md" target="_blank" rel="noopener noreferrer">Migrating from @use-gesture →</a>
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/deferred-pointer-capture.md" target="_blank" rel="noopener noreferrer">Deferred capture note →</a>
                 <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/tick1-wheel-and-deltamode.md" target="_blank" rel="noopener noreferrer">Tick-1 wheel note →</a>
-                <a href="https://github.com/jtangelder/gestures/blob/main/docs/notes/css-zoom-and-3d-homography.md" target="_blank" rel="noopener noreferrer">CSS zoom &amp; homography →</a>
               </div>
             </article>
           </div>
@@ -401,11 +396,11 @@
             </div>
             <div class="ref-row">
               <dt><code>@gestures/recognizers</code></dt>
-              <dd>Pure ES2022 gesture recognizers, palm guard, and async stroke wrapper.</dd>
+              <dd>Pure ES2022 gesture recognizers and palm guard.</dd>
             </div>
             <div class="ref-row">
               <dt><code>@gestures/physics</code></dt>
-              <dd>Pure ES2022 springs, iOS/Android fling decay, rubber-banding, 1€ smoothing, and <code>@gestures/physics/motion</code> (<code>withPhysics()</code> / <code>createMotion()</code>).</dd>
+              <dd>Pure ES2022 springs, exponential fling decay, rubber-banding, 1€ smoothing, and <code>@gestures/physics/motion</code> (<code>withPhysics()</code> / <code>createMotion()</code>).</dd>
             </div>
             <div class="ref-row">
               <dt><code>@gestures/dom</code></dt>
@@ -413,7 +408,7 @@
             </div>
             <div class="ref-row">
               <dt><code>@gestures/react</code></dt>
-              <dd>Optional React 18/19 adapter with <code>useSurface()</code>, <code>&lt;GestureSurface&gt;</code>, and <code>@use-gesture</code>-compatible hooks.</dd>
+              <dd>Optional React 18/19 adapter with <code>useSurface()</code>, <code>&lt;GestureSurface&gt;</code>, and <code>useMotion()</code>.</dd>
             </div>
             <div class="ref-row">
               <dt><code>@gestures/devtools</code></dt>
@@ -425,7 +420,7 @@
           <dl class="ref-list ref-list-compact">
             <div class="ref-row">
               <dt>Chrome / Edge</dt>
-              <dd>≥ 90 (2021) — Pointer Events, coalesced samples, progressive zoom &amp; momentum</dd>
+              <dd>≥ 90 (2021) — Pointer Events, coalesced samples &amp; momentum</dd>
             </div>
             <div class="ref-row">
               <dt>Firefox</dt>
