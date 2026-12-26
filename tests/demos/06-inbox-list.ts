@@ -28,6 +28,7 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   const rowEntries = new Map<number, { readonly handle: GestureHandle; readonly motion: MotionController; readonly setOpen: (side: 'none' | 'archive' | 'delete') => void }>();
   let openRowIdx: number | null = null;
+  let emptyEl: HTMLElement | null = null;
   let selectMode = false;
   const selected = new Set<number>();
   const archived = new Set<number>();
@@ -257,6 +258,8 @@ export function mount(root: HTMLElement): DemoCleanup {
   wrap.addEventListener('scroll', syncMode, { passive: true });
 
   function addRow(i: number, title: string, time: string, prepend = false) {
+    emptyEl?.remove();
+    emptyEl = null;
     // --- DOM setup: row ---
     const rowWrap = el('div', { className: 'inbox-row-wrap', id: `row-wrap-${i}`, role: 'listitem' });
     const deleteBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-delete', id: `row-delete-${i}`, 'aria-label': `Delete ${title}`, tabindex: -1 }, 'Delete');
@@ -304,7 +307,13 @@ export function mount(root: HTMLElement): DemoCleanup {
       rowHandle.dispose();
       rowMotion.dispose();
       updateMaxScroll();
-      if (hadFocus) nextRow?.focus();
+      if (rowEntries.size === 0) {
+        emptyEl = el('div', { id: 'inbox-empty', role: 'status', tabindex: -1, style: 'padding: 24px 14px; text-align: center; color: var(--muted);' }, 'Inbox empty');
+        wrap.append(emptyEl);
+        if (hadFocus) emptyEl.focus();
+      } else if (hadFocus) {
+        nextRow?.focus();
+      }
       log(`${action === 'archive' ? 'archived' : 'deleted'} row #${i}`);
       sync();
     };

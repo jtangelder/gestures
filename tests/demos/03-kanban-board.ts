@@ -97,12 +97,18 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   const makeCard = (id: string, title: string, colIdx: number) => {
     const colNames = cols.map((c) => c.getAttribute('aria-label') ?? c.dataset['col'] ?? '');
+    const handleEl = el('span', { className: 'kanban-handle', role: 'button', tabindex: 0 }, '⋮⋮ Drag');
+    const input = el('input', { type: 'text', value: title, id: `input-${id}` });
     const syncInputLabel = (colIndex: number) => {
       const colLabel = colNames[colIndex] ?? `Column ${colIndex + 1}`;
-      input.setAttribute('aria-label', `Edit ${title} (${colLabel})`);
+      const label = input.value.trim() || title;
+      input.setAttribute('aria-label', `Edit ${label} (${colLabel})`);
+      handleEl.setAttribute('aria-label', `Move ${label} (use Left or Right arrow keys)`);
     };
-    const handleEl = el('span', { className: 'kanban-handle', role: 'button', tabindex: 0, 'aria-label': `Move ${title} (use Left or Right arrow keys)` }, '⋮⋮ Drag');
-    const input = el('input', { type: 'text', value: title, id: `input-${id}` });
+    input.addEventListener('input', () => {
+      const currentCol = Number(card.parentElement?.getAttribute('data-col') ?? String(colIdx));
+      syncInputLabel(currentCol);
+    });
     syncInputLabel(colIdx);
     const card = el('article', { className: 'kanban-card', id }, handleEl, input);
     cols[colIdx]?.append(card);

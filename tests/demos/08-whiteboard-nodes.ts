@@ -128,8 +128,14 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       body.setAttribute('contenteditable', String(next));
       nodeEl.setAttribute('data-editing', String(next));
       if (next) {
+        body.setAttribute('role', 'textbox');
+        body.setAttribute('aria-multiline', 'true');
+        body.setAttribute('aria-label', `${note.id} text`);
         body.focus();
       } else {
+        body.removeAttribute('role');
+        body.removeAttribute('aria-multiline');
+        body.removeAttribute('aria-label');
         note.text = body.textContent ?? '';
         nodeEl.setAttribute('aria-label', noteLabel());
         if (document.activeElement === body) body.blur();

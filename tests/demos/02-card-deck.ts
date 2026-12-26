@@ -66,6 +66,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   const mountTopCard = () => {
     const hadStageFocus = stage.contains(document.activeElement);
     const hadActionFocus = document.activeElement === likeBtn || document.activeElement === nopeBtn;
+    const hadUndoFocus = document.activeElement === undoBtn;
     activeHandle?.dispose();
     activeMotion?.dispose();
     bgAnim?.cancel();
@@ -105,7 +106,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     const stamp = el('div', { className: 'deck-stamp', 'aria-hidden': 'true' }, 'LIKE');
     const card = el('div', { className: 'deck-card', id: 'deck-top-card', role: 'group', tabindex: 0, 'aria-label': currentLabel }, stamp, el('strong', {}, currentLabel));
     stage.append(card);
-    if (hadStageFocus) card.focus();
+    if (hadStageFocus || (hadUndoFocus && topIdx === 0)) card.focus();
 
     // --- Motion (physics) ---
     let committed = false;
