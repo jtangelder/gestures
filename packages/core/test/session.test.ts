@@ -3090,6 +3090,133 @@ describe('Algebra & GestureSession', () => {
     expect(trustedFlags).toEqual([true]);
     session.dispose();
   });
+
+  it('commits and relocks deferred exclusive predecessor when sequence peer fails on a non-end frame', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    const policySnapshots: Array<{ claimPanX: boolean; claimPanY: boolean }> = [];
+    let dStroke = 0;
+    const recD = makeStubRecognizer('D', {
+      onFrame: (frame, ctx) => {
+        if (frame.kind === 'direct' && frame.phase === 'down') {
+          dStroke++;
+          ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        if (frame.kind === 'indirect' && frame.phase === 'move') {
+          return { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+    });
+    const recA = makeStubRecognizer('A', {
+      policy: { claimPanX: true },
+      onFrame: (frame) => {
+        if (frame.kind === 'direct' && frame.phase === 'down') {
+          return { state: 'ended', payload: dStroke };
+        }
+        return { state: 'idle' };
+      },
+    });
+    const recC = makeStubRecognizer('C', {
+      policy: { claimPanY: true },
+      onFrame: (frame) => (frame.kind === 'direct' && frame.phase === 'down' ? { state: 'ended', payload: 'c' } : { state: 'idle' }),
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: sequence(exclusive(recD, recA), recC),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+      onPolicyChange: (policy) => {
+        policySnapshots.push({ claimPanX: Boolean(policy.claimPanX), claimPanY: Boolean(policy.claimPanY) });
+      },
+    });
+
+    // Stroke 1: D stays possible (with active timer), A ends (deferred behind D)
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
+    expect(events).toEqual([]);
+
+    // Non-end indirect move fails D -> A commits deferred ended and unlocks C,
+    // and A must be relocked inside #unlockSuccessors (before #maybeResetIdle runs).
+    session.dispatch({
+      kind: 'indirect',
+      modality: 'scroll',
+      phase: 'move',
+      x: 0,
+      y: 0,
+      deltaX: 1,
+      deltaY: 0,
+      isDiscrete: false,
+      isMomentum: false,
+      modifiers: 0,
+      isTrusted: true,
+      timeStamp: 20,
+    });
+    expect(events).toEqual(['A:ended']);
+    expect(policySnapshots.some((p) => p.claimPanY && !p.claimPanX)).toBe(true);
+    expect(policySnapshots.some((p) => p.claimPanY && p.claimPanX)).toBe(false);
+
+    // Stroke 2: C is unlocked; A must NOT fire again while C runs on Stroke 2.
+    session.dispatch(makeDownFrame(40));
+    session.dispatch({ ...makeDownFrame(50), phase: 'up', active: [] });
+    expect(events).toEqual(['A:ended', 'C:ended']);
+    session.dispose();
+  });
+
+  it('does not wipe a re-entrant dispatch started inside onEnd during #commitQueue', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let reentered = false;
+    let timerId: TimerId | undefined;
+    const recD = makeStubRecognizer('D', {
+      onFrame: (frame, ctx) => {
+        if (frame.kind === 'direct' && frame.phase === 'down') {
+          if (reentered) return { state: 'idle' };
+          if (timerId === undefined) timerId = ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        return !reentered && timerId !== undefined ? { state: 'possible' } : { state: 'idle' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const recA = makeStubRecognizer('A', {
+      onFrame: (frame) => {
+        if (frame.kind === 'direct' && frame.phase === 'down') {
+          return { state: reentered ? 'began' : 'ended', payload: reentered ? 'stroke-2' : 'stroke-1' };
+        }
+        if (reentered && frame.kind === 'direct' && frame.phase === 'move') {
+          return { state: 'changed', payload: 'stroke-2-move' };
+        }
+        return { state: 'idle' };
+      },
+      handlers: {
+        onEnd: () => {
+          if (!reentered) {
+            reentered = true;
+            session.dispatch(makeDownFrame(310));
+          }
+        },
+      },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: exclusive(recD, recA),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}:${String(ev.payload)}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
+    // Increment #strokeEpoch to 2 so Stroke 1's queued ended is genuinely historicalEnd === true
+    session.dispatch(makeDownFrame(20));
+    clock.advance(300);
+    // Stroke 2 began must stay live (not reset to idle after #commitQueue resumes).
+    expect(session.isActive).toBe(true);
+    session.dispatch({ ...makeDownFrame(320), phase: 'move' });
+    expect(events).toEqual(['A:ended:stroke-1', 'A:began:stroke-2', 'A:changed:stroke-2-move']);
+    session.dispose();
+  });
 });
 
 

@@ -157,6 +157,7 @@ export class GestureSession {
   #pendingDispose = false;
   #semanticDispatch = false;
   #frameCommitted = false;
+  #frameEnded = false;
   #suppressPolicyNotify = false;
   #committingBeganSlot = -1;
   #dispatchSlot = -1;
@@ -358,11 +359,12 @@ export class GestureSession {
     const frameCancelReason = isDirect ? frame.cancelReason : undefined;
     const prevSemantic = this.#semanticDispatch;
     const prevCommitted = this.#frameCommitted;
+    const prevEnded = this.#frameEnded;
     this.#semanticDispatch = isSemantic;
     this.#frameCommitted = false;
+    this.#frameEnded = false;
     this.#dispatchDepth++;
 
-    let endedThisFrame = false;
     try {
       for (let slot = 0; slot < this.#leaves.length; slot++) {
         const currentState = this.#states[slot];
@@ -393,7 +395,6 @@ export class GestureSession {
             !this.#untrusted[slot],
             frameCancelReason,
           );
-          if (result.state === 'ended' && isDone(this.#states[slot])) endedThisFrame = true;
         } finally {
           this.#dispatchSlot = prevDispatchSlot;
         }
@@ -409,7 +410,7 @@ export class GestureSession {
           if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
             this.#resetNonIdleSlots();
           }
-        } else if ((isEndPhase || endedThisFrame || frame.kind === 'custom') && this.#activeContacts.length === 0) {
+        } else if ((isEndPhase || this.#frameEnded || frame.kind === 'custom') && this.#activeContacts.length === 0) {
           this.#maybeResetIdle();
         }
       }
@@ -417,6 +418,7 @@ export class GestureSession {
     } finally {
       this.#semanticDispatch = prevSemantic;
       this.#frameCommitted = prevCommitted;
+      this.#frameEnded = prevEnded;
       this.#exitDispatch();
     }
   }
@@ -931,7 +933,10 @@ export class GestureSession {
       if (isDiscreteEnd && this.#activeContacts.length === 0) {
         this.#pendingUnlockSlots.add(successorSlot);
         for (const predSlot of this.#sequencePredecessors[successorSlot] as ReadonlySet<number>) {
-          if (!isPendingOrLive(this.#states[predSlot]) && !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot)) {
+          if (
+            !isPendingOrLive(this.#states[predSlot]) &&
+            !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot && predSlot !== slot)
+          ) {
             this.#unlocked[predSlot] = false;
           }
         }
@@ -963,6 +968,7 @@ export class GestureSession {
     this.#pendingUnlockSlots.delete(slot);
     this.#states[slot] = state;
     if (state === 'ended') {
+      this.#frameEnded = true;
       this.#clearTimers(slot);
       this.#pendingCaptures[slot] = undefined;
     }
@@ -1070,7 +1076,7 @@ export class GestureSession {
       if (this.#generation !== generation || !this.#isSlotEnabled(slot)) return;
       if (i === 0 ? isTerminal(this.#states[slot]) : !isLive(this.#states[slot])) break;
       this.#commit(slot, ...event);
-      if (historicalEnd !== undefined && event[0] === 'ended' && this.#generation === generation) {
+      if (historicalEnd !== undefined && event[0] === 'ended' && this.#isStillCurrent(slot, generation, 'ended')) {
         (this.#leaves[slot] as Recognizer<unknown>).reset();
         if (historicalEnd) {
           this.#states[slot] = 'idle';

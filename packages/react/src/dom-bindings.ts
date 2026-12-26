@@ -80,6 +80,9 @@ export function unbindScrollListener(tracker: ScrollTracker): void {
   tracker.active = false;
 }
 
+const POST_TOUCH_HOVER_SUPPRESS_MS = 500;
+const lastDocTouchTimes = new WeakMap<Document, number>();
+
 export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): void {
   tracker.abort = new AbortController();
   const signal = tracker.abort.signal;
@@ -110,18 +113,19 @@ export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): v
     if (ret !== undefined) tracker.memo = ret;
   };
 
-  let lastTouchTime = -Infinity;
   const handlePointer = (entering: boolean) => (raw: Event) => {
     const ev = raw as PointerEvent;
+    const doc = ctx.element.ownerDocument;
     const snapshot = ctx.getSnapshot();
     const mouseOnly = snapshot.config.hover?.mouseOnly !== false;
     const deviceKind = (ev.pointerType || 'unknown') as DeviceKind;
     if (deviceKind === 'touch') {
-      lastTouchTime = ev.timeStamp;
+      if (doc) lastDocTouchTimes.set(doc, ev.timeStamp);
       if (mouseOnly) return;
     } else if (mouseOnly && entering && deviceKind === 'mouse') {
-      const dt = ev.timeStamp - lastTouchTime;
-      if (dt >= 0 && dt < 500) return;
+      const lastTouch = doc ? (lastDocTouchTimes.get(doc) ?? -Infinity) : -Infinity;
+      const dt = ev.timeStamp - lastTouch;
+      if (dt >= 0 && dt < POST_TOUCH_HOVER_SUPPRESS_MS) return;
     }
     if (entering === tracker.active) return;
 

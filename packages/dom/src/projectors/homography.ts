@@ -132,11 +132,11 @@ function layoutOffsetWithin(child: Element, ancestor: Element): readonly [number
     if (op === anc) {
       return [x + (anc.clientLeft || 0) - (anc.scrollLeft || 0), y + (anc.clientTop || 0) - (anc.scrollTop || 0)];
     }
-    x += op.clientLeft || 0;
-    y += op.clientTop || 0;
+    x += (op.clientLeft || 0) - (op.scrollLeft || 0);
+    y += (op.clientTop || 0) - (op.scrollTop || 0);
     cur = op;
   }
-  return [ch.offsetLeft || 0, ch.offsetTop || 0];
+  return [x, y];
 }
 
 type TransformStyleDeclaration = CSSStyleDeclaration & {

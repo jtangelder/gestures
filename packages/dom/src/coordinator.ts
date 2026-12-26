@@ -82,10 +82,8 @@ export class DocumentCoordinator {
         if (current.size === 0) this.#byEl.delete(el);
       }
       const live = this.#byId.get(id)?.deref();
-      if (live === entry) {
+      if (live === entry || live === undefined) {
         this.#byId.delete(id);
-        this.#purgeSurfaceFromEpochs(id);
-      } else if (live === undefined) {
         this.#purgeSurfaceFromEpochs(id);
       }
     };
