@@ -14,13 +14,13 @@ import type { GestureHandle } from '@gestures/dom';
 import { useSurfaceCore, type UseSurfaceOptions } from './surface.js';
 
 type SurfaceTagMap = HTMLElementTagNameMap & Omit<SVGElementTagNameMap, keyof HTMLElementTagNameMap>;
-type SurfaceTagName = Extract<keyof SurfaceTagMap, ElementType>;
+export type SurfaceTagName = Extract<keyof SurfaceTagMap, ElementType>;
 
 type SurfaceOnlyProps = Omit<UseSurfaceOptions<Element>, 'target'> & {
   /** Underlying DOM element tag to render (default: `'div'`). */
   readonly as?: SurfaceTagName;
   /** Optional ref receiving the live `GestureHandle` (or `null` when detached). */
-  readonly handleRef?: Ref<GestureHandle>;
+  readonly handleRef?: Ref<GestureHandle<Element> | null>;
   readonly children?: ReactNode;
   readonly [key: `data-${string}`]: unknown;
 };
@@ -52,14 +52,13 @@ function emptySlot<T>(): RefSlot<T> {
   return { ref: undefined, value: null, cleanup: null };
 }
 
-function detachSlot<T>(slotRef: { current: RefSlot<T> }, fallbackRef?: Ref<T>): void {
+function detachSlot<T>(slotRef: { current: RefSlot<T> }): void {
   const prev = slotRef.current;
   slotRef.current = emptySlot();
   if (prev.cleanup) {
     prev.cleanup();
-  } else if (prev.value !== null) {
-    const targetRef = fallbackRef ?? prev.ref;
-    if (targetRef) assignRef(targetRef, null);
+  } else if (prev.value !== null && prev.ref) {
+    assignRef(prev.ref, null);
   }
 }
 
@@ -141,6 +140,8 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagNam
 
     const mountedNodeRef = useRef<Element | null>(null);
     const syncedForwardedRef = useRef<RefSlot<Element>>(emptySlot());
+    const externalHandleRefRef = useRef(externalHandleRef);
+    externalHandleRefRef.current = externalHandleRef;
     const forwardedRefRef = useRef(forwardedRef);
     forwardedRefRef.current = forwardedRef;
 
@@ -156,14 +157,16 @@ const GestureSurfaceImpl = forwardRef<Element, GestureSurfaceProps<SurfaceTagNam
         mountedNodeRef.current = node;
         if (node === null) {
           surfaceRef(null);
+          detachSlot(syncedHandleRef);
           detachSlot(syncedForwardedRef);
           return;
         }
         surfaceRef(node);
+        syncSlot(syncedHandleRef, externalHandleRefRef.current, handleRef.current);
         const curForwarded = forwardedRefRef.current;
         if (curForwarded) attachSlot(syncedForwardedRef, curForwarded, node);
       },
-      [surfaceRef],
+      [surfaceRef, handleRef],
     );
 
     return createElement(as as ElementType, { ...restProps, ref: mergedRef }, children);

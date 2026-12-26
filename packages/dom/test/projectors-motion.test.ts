@@ -22,7 +22,7 @@ afterEach(() => {
 });
 import { pan } from '@gestures/recognizers';
 import { attach, pointerSensor, surfacePolicyPlugin } from '../src/index.js';
-import { observeDevicePixelRatio, onScrollEnd } from '../src/motion.js';
+import { observeDevicePixelRatio } from '../src/motion.js';
 import { getDocumentTouchCount } from '../src/sensor-state.js';
 import { pe } from './dom-test-helpers.js';
 
@@ -104,28 +104,7 @@ describe('Projectors, attach lifecycle, and motion helpers', () => {
     expect(getDocumentTouchCount(doc3)).toBe(0);
   });
 
-  it('motion: onScrollEnd visualViewport check and observeDevicePixelRatio', () => {
-    vi.useFakeTimers();
-    const fakeVV = new EventTarget();
-    const cb = vi.fn();
-    // Simulate a window that HAS onscrollend, while visualViewport does not (WebKit bug 300493)
-    const origScrollEnd = Object.getOwnPropertyDescriptor(window, 'onscrollend');
-    const origVV = Object.getOwnPropertyDescriptor(window, 'visualViewport');
-    Object.defineProperty(window, 'onscrollend', { value: null, configurable: true });
-    Object.defineProperty(window, 'visualViewport', { value: fakeVV, configurable: true });
-
-    const stop = onScrollEnd(fakeVV, cb, { fallbackMs: 50 });
-    fakeVV.dispatchEvent(new Event('scroll'));
-    vi.advanceTimersByTime(60);
-    expect(cb).toHaveBeenCalledTimes(1);
-    stop();
-
-    if (origScrollEnd) Object.defineProperty(window, 'onscrollend', origScrollEnd);
-    else delete (window as { onscrollend?: unknown }).onscrollend;
-    if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
-    else delete (window as { visualViewport?: unknown }).visualViewport;
-    vi.useRealTimers();
-
+  it('motion: observeDevicePixelRatio reports current DPR and cleans up signal listener', () => {
     // observeDevicePixelRatio reports current DPR, cleans up signal listener, and unsubscribes cleanly
     const dprs: number[] = [];
     const ac = new AbortController();
@@ -197,23 +176,6 @@ describe('Projectors, attach lifecycle, and motion helpers', () => {
       { signal: dprAc.signal },
     );
     expect(mqAdded).toBe(0);
-  });
-
-  it('onScrollEnd detects cross-realm VisualViewport structurally and uses fallback timer', () => {
-    vi.useFakeTimers();
-    const crossRealmVV = Object.assign(new EventTarget(), { offsetTop: 0, pageTop: 0, scale: 1 });
-    let scrollEnded = 0;
-    const stopSe = onScrollEnd(crossRealmVV, () => {
-      scrollEnded++;
-    }, { fallbackMs: 50 });
-    try {
-      crossRealmVV.dispatchEvent(new Event('scroll'));
-      vi.advanceTimersByTime(60);
-      expect(scrollEnded).toBe(1);
-    } finally {
-      stopSe();
-      vi.useRealTimers();
-    }
   });
 
   it('attach() bindRealm stops mounting remaining plugins and sensors if a plugin aborts signal or disposes re-entrantly', () => {

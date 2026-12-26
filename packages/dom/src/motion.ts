@@ -1,5 +1,4 @@
 import type { AbortSignalLike } from '@gestures/core';
-import { getOwnerWindow } from './sensor-state.js';
 
 interface ReducedMotionHub {
   readonly mq: MediaQueryList;
@@ -158,57 +157,4 @@ export function observeDevicePixelRatio(
   return cleanup;
 }
 
-/** Progressive `scrollend` listener with per-target `visualViewport` check (some browsers expose `window.onscrollend` without `VisualViewport.prototype.onscrollend`) and debounced fallback. */
-export function onScrollEnd(
-  target: EventTarget,
-  callback: (event?: Event) => void,
-  options: { readonly signal?: AbortSignalLike; readonly fallbackMs?: number } = {},
-): () => void {
-  if (options.signal?.aborted) return () => {};
-  const ac = new AbortController();
-  const sig = ac.signal;
-  // Detect VisualViewport structurally so cross-realm iframe visualViewports are not misclassified as regular elements
-  const isVisualViewport =
-    target !== null &&
-    typeof target === 'object' &&
-    'offsetTop' in target &&
-    'pageTop' in target &&
-    'scale' in target;
-  const win = getOwnerWindow(target);
-  const hasNative = isVisualViewport
-    ? 'onscrollend' in target
-    : 'onscrollend' in target || (win !== null && 'onscrollend' in win);
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  if (hasNative) {
-    target.addEventListener('scrollend', callback, { passive: true, signal: sig });
-  } else {
-    const wait = options.fallbackMs ?? 120;
-    target.addEventListener(
-      'scroll',
-      () => {
-        if (timer !== null) clearTimeout(timer);
-        timer = setTimeout(() => {
-          timer = null;
-          callback();
-        }, wait);
-      },
-      { passive: true, signal: sig },
-    );
-  }
-
-  let disposed = false;
-  const cleanup = () => {
-    if (disposed) return;
-    disposed = true;
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    ac.abort();
-    options.signal?.removeEventListener('abort', cleanup);
-  };
-  options.signal?.addEventListener('abort', cleanup, { once: true });
-  return cleanup;
-}
 

@@ -2,13 +2,12 @@ import type { AttachPlugin } from './attach.js';
 import { observeReducedMotion } from './motion.js';
 import { tagPlugin } from './plugin-util.js';
 import { coordinatorPlugin } from './plugins/coordinator-plugin.js';
-import { bindInputGuards, inputGuardsPlugin } from './plugins/input-guards.js';
+import { inputGuardsPlugin } from './plugins/input-guards.js';
 import { surfacePolicyPlugin } from './plugins/surface-policy.js';
 import { viewportMetricsPlugin } from './plugins/viewport-metrics.js';
 import type { SurfacePolicyOptions } from './policy.js';
 
 export {
-  bindInputGuards,
   coordinatorPlugin,
   inputGuardsPlugin,
   surfacePolicyPlugin,

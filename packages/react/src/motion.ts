@@ -1,52 +1,58 @@
 import { useEffect, useRef } from 'react';
 import { createMotion, type MotionController, type MotionOptions } from '@gestures/physics';
 
-function buildOptionsPatch(prev: MotionOptions, next: MotionOptions): MotionOptions {
+function buildOptionsPatch(prev: MotionOptions, next: MotionOptions): Omit<MotionOptions, 'initial'> | null {
+  const prevRec = prev as Record<string, unknown>;
+  const nextRec = next as Record<string, unknown>;
   const patch: Record<string, unknown> = {};
+  let changed = false;
   for (const key of Object.keys(prev)) {
-    if (key !== 'initial' && !(key in next)) patch[key] = undefined;
+    if (key !== 'initial' && !(key in next)) {
+      patch[key] = undefined;
+      changed = true;
+    }
   }
   for (const key of Object.keys(next)) {
-    if (key !== 'initial') patch[key] = (next as Record<string, unknown>)[key];
+    if (key !== 'initial' && !Object.is(prevRec[key], nextRec[key])) {
+      patch[key] = nextRec[key];
+      changed = true;
+    }
   }
-  return patch as MotionOptions;
+  return changed ? (patch as Omit<MotionOptions, 'initial'>) : null;
 }
 
 /**
  * React hook creating and maintaining a stable `MotionController` across re-renders.
- * Syncs option updates (and clears removed keys, excluding `initial`) without interrupting
- * active gestures or decay, and defers `dispose()` by one microtask to survive `<StrictMode>`.
+ * Syncs option updates (and clears removed keys, excluding `initial`) inside commit effects
+ * without attaching `signal` during render, and detaches `signal`/`onUpdate`/`onSettle` on unmount
+ * so the controller stays recoverable across `<StrictMode>` and React 19 `<Activity>` hide/reveal.
  */
 export function useMotion(options: MotionOptions = {}): MotionController {
   const motionRef = useRef<MotionController | null>(null);
-  motionRef.current ??= createMotion(options);
+  const { signal: _initialSignal, ...initialOpts } = options;
+  motionRef.current ??= createMotion(initialOpts);
   const motion = motionRef.current;
 
-  const mountedRef = useRef(false);
-  const pendingDisposeRef = useRef(false);
-  const prevOptionsRef = useRef<MotionOptions>(options);
+  const prevOptionsRef = useRef<MotionOptions>(initialOpts);
 
+  // Declared before cleanup effect so StrictMode / Activity reveal re-syncs detached signal & callbacks
   useEffect(() => {
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      prevOptionsRef.current = options;
-      return;
-    }
     if (prevOptionsRef.current !== options) {
       const patch = buildOptionsPatch(prevOptionsRef.current, options);
       prevOptionsRef.current = options;
-      motion.updateOptions(patch);
+      if (patch) motion.updateOptions(patch);
     }
   });
 
   useEffect(() => {
-    pendingDisposeRef.current = false;
     return () => {
       motion.stop();
-      pendingDisposeRef.current = true;
-      queueMicrotask(() => {
-        if (pendingDisposeRef.current) motion.dispose();
-      });
+      motion.updateOptions({ signal: undefined, onUpdate: undefined, onSettle: undefined } as unknown as Omit<
+        MotionOptions,
+        'initial'
+      >);
+      const { signal: _s, onUpdate: _u, onSettle: _st, ...rest } = prevOptionsRef.current;
+      prevOptionsRef.current = rest;
     };
   }, [motion]);
 

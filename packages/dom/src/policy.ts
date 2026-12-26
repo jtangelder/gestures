@@ -25,6 +25,8 @@ export interface SurfacePolicyOptions {
   readonly suppressSideButtonNavigation?: boolean;
   /** Suppress contextmenu triggered immediately after an active right-button drag. */
   readonly suppressRightDragContextMenu?: boolean;
+  /** Preserve browser pinch-zoom on directional touch-action surfaces unless a recognizer claims pinch-zoom. */
+  readonly preservePinchZoom?: boolean;
 }
 
 export interface PolicyLease {
@@ -258,9 +260,10 @@ interface AggregatedLeases {
 function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
   if (leases.size === 1) {
     const entry = leases.values().next().value as LeaseEntry;
+    const req = entry.opts.preservePinchZoom ? { ...entry.req, preservePinchZoom: true } : entry.req;
     return {
-      merged: entry.req,
-      managedMerged: entry.mode !== 'manual' ? entry.req : null,
+      merged: req,
+      managedMerged: entry.mode !== 'manual' ? req : null,
       cssMode: entry.mode === 'manual' ? 'auto' : entry.mode,
       anyActive: entry.active,
       optMiddle: Boolean(entry.opts.suppressMiddleClickAutoscroll),
@@ -279,9 +282,10 @@ function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
   let optRightDrag = false;
 
   for (const lease of leases) {
-    allReqs.push(lease.req);
+    const req = lease.opts.preservePinchZoom ? { ...lease.req, preservePinchZoom: true } : lease.req;
+    allReqs.push(req);
     if (lease.mode !== 'manual') {
-      managedReqs.push(lease.req);
+      managedReqs.push(req);
       if (lease.mode === 'auto') hasAuto = true;
       else if (lease.mode === 'pan-y') hasPanY = true;
       else if (lease.mode === 'pan-x') hasPanX = true;

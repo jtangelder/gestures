@@ -26,7 +26,7 @@ export interface UseSurfaceResult<T extends Element = HTMLElement> {
   /** Stable callback ref to pass to a JSX element (`<div ref={ref} />`). */
   readonly ref: RefCallback<T>;
   /** Live ref to the active `GestureHandle` (or `null` when detached/disabled). */
-  readonly handleRef: RefObject<GestureHandle | null>;
+  readonly handleRef: RefObject<GestureHandle<T> | null>;
   /** Stable helper to dispatch a semantic action (`nudge`, `zoom`, `rotate`, `tap`, `cancel`) to the attached surface. */
   readonly trigger: (
     action: SemanticActionInput,
@@ -42,7 +42,7 @@ interface SyncedSurfaceFields<T extends Element> {
   readonly onFrame: UseSurfaceOptions<T>['onFrame'];
 }
 
-function resolveTarget<T extends Element>(target: SurfaceTarget<T>, fallbackNode: Element | null): Element | null {
+function resolveTarget<T extends Element>(target: SurfaceTarget<T>, fallbackNode: T | null): T | null {
   if (target === undefined) return fallbackNode;
   if (target === null) return null;
   if ('current' in target) return target.current;
@@ -59,8 +59,8 @@ export function useSurfaceCore<T extends Element = HTMLElement>(
   const onDetachRef = useRef(onDetach);
   onDetachRef.current = onDetach;
 
-  const nodeRef = useRef<Element | null>(null);
-  const handleRef = useRef<GestureHandle | null>(null);
+  const nodeRef = useRef<T | null>(null);
+  const handleRef = useRef<GestureHandle<T> | null>(null);
   const attachedElRef = useRef<Element | null>(null);
   const attachedSignalRef = useRef<AbortSignal | undefined>(undefined);
   const abortListenerRef = useRef<(() => void) | null>(null);
@@ -88,7 +88,7 @@ export function useSurfaceCore<T extends Element = HTMLElement>(
   }, []);
 
   const sync = useCallback(
-    (el: Element | null) => {
+    (el: T | null) => {
       const opts = optionsRef.current;
       if (!el || opts.enabled === false || opts.signal?.aborted) {
         detach();

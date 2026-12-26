@@ -1,10 +1,23 @@
-export { exclusive, race, sequence, simultaneous } from '@gestures/core';
+export {
+  exclusive,
+  race,
+  sequence,
+  simultaneous,
+  type CoordinateProjector,
+  type GestureNode,
+  type GestureSession,
+  type GestureSnapshot,
+  type InputFrame,
+  type Sensor,
+  type SurfacePolicyRequirements,
+} from '@gestures/core';
 export {
   attach,
   type AttachOptions,
   type AttachPlugin,
   type AttachPluginContext,
   type GestureHandle,
+  type ProjectorInput,
   type SemanticActionInput,
   type UpdateAttachOptions,
 } from './attach.js';

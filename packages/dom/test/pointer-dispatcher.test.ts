@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DirectContactFrame, InputFrame } from '@gestures/core';
 import { getDocumentDispatcher } from '../src/dispatcher.js';
-import { bindInputGuards } from '../src/plugins.js';
+import { bindInputGuards } from '../src/plugins/input-guards.js';
 import { getElementState } from '../src/sensor-state.js';
 import { pointerSensor } from '../src/sensors/pointer.js';
 

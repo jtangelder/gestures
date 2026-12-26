@@ -1,5 +1,5 @@
 import type { Sensor } from '@gestures/core';
-import { attach, type AttachOptions, type GestureHandle } from './attach.js';
+import { attach, type AttachOptions, type AttachPlugin, type GestureHandle } from './attach.js';
 import { standardPlugins, type StandardPluginsOptions } from './plugins.js';
 import { a11ySensor, type A11ySensorOptions } from './sensors/a11y.js';
 import { hoverSensor, type HoverSensorOptions } from './sensors/hover.js';
@@ -46,6 +46,10 @@ export function standardSensors(options: StandardSensorsOptions = {}): readonly 
 }
 
 export interface AttachSurfaceOptions extends AttachOptions {
+  /** Additional sensors merged additively onto `standardSensors()` (same-ID entries override defaults). */
+  readonly sensors?: readonly Sensor<Element>[];
+  /** Additional plugins merged additively onto `standardPlugins()` (same-ID entries override defaults). */
+  readonly plugins?: readonly AttachPlugin[];
   /** Configuration overrides for the default `standardSensors()` preset. */
   readonly sensorOptions?: StandardSensorsOptions;
   /** Configuration overrides for the default `standardPlugins()` preset. */
@@ -56,7 +60,7 @@ export interface AttachSurfaceOptions extends AttachOptions {
  * Batteries-included DOM gesture surface attaching `standardSensors()` and `standardPlugins()` by default.
  * Any additional `sensors` or `plugins` passed in `options` merge additively (same-ID entries override defaults).
  */
-export function attachSurface(target: Element, options: AttachSurfaceOptions): GestureHandle {
+export function attachSurface<T extends Element = Element>(target: T, options: AttachSurfaceOptions): GestureHandle<T> {
   return attach(target, {
     ...options,
     sensors: [...standardSensors(options.sensorOptions), ...(options.sensors ?? [])],

@@ -42,12 +42,16 @@ export type SemanticActionInput =
   | { readonly action: 'tap'; readonly x?: number; readonly y?: number }
   | { readonly action: 'cancel' };
 
+export type ProjectorInput = CoordinateProjector | ((target: Element) => CoordinateProjector);
+
 export interface AttachOptions {
   readonly gestures: GestureNode | readonly GestureNode[];
   /** Defaults to `[pointerSensor()]`. Pass `[]` for headless/trigger-only surfaces. */
   readonly sensors?: readonly Sensor<Element>[];
   readonly plugins?: readonly AttachPlugin[];
-  readonly projector?: CoordinateProjector | undefined;
+  /** Coordinate projector or factory `(target) => CoordinateProjector` invoked lazily on attach (skipped if signal is pre-aborted). */
+  readonly projector?: ProjectorInput | undefined;
+  /** CSS `touch-action` policy mode (`'auto'`, `'pan-y'`, `'pan-x'`, or `'manual'`; default `'auto'`). */
   readonly touchActionMode?: TouchActionMode;
   readonly signal?: AbortSignal;
   readonly onEmit?: ((snapshot: GestureSnapshot) => void) | undefined;
@@ -57,13 +61,13 @@ export interface AttachOptions {
 export interface UpdateAttachOptions {
   readonly gestures?: GestureNode | readonly GestureNode[];
   readonly touchActionMode?: TouchActionMode;
-  readonly projector?: CoordinateProjector | undefined;
+  readonly projector?: ProjectorInput | undefined;
   readonly onEmit?: ((snapshot: GestureSnapshot) => void) | undefined;
   readonly onFrame?: ((frame: InputFrame) => void) | undefined;
 }
 
-export interface GestureHandle {
-  readonly element: Element;
+export interface GestureHandle<T extends Element = Element> {
+  readonly element: T;
   readonly session: GestureSession;
   readonly isDisposed: boolean;
   update(patch: UpdateAttachOptions): void;
@@ -91,11 +95,14 @@ function dedupeById<T extends { readonly id?: string }>(items: readonly T[]): T[
  * Defaults to `[pointerSensor()]` and manages inline `touch-action` (including `!important`);
  * use `attachSurface()` or `standardPlugins()` for full ref-counted CSS/drag/contextmenu policy and cross-tree arbitration.
  */
-export function attach(target: Element, options: AttachOptions): GestureHandle {
+export function attach<T extends Element = Element>(target: T, options: AttachOptions): GestureHandle<T> {
   let disposed = !!options.signal?.aborted;
   let userOnEmit = options.onEmit;
   let userOnFrame = options.onFrame;
-  let activeProjector = options.projector;
+  let projectorInput = options.projector;
+  let activeProjector: CoordinateProjector | undefined;
+  const resolveProjector = (input?: ProjectorInput): CoordinateProjector | undefined =>
+    typeof input === 'function' ? input(target) : input;
   let userTouchActionMode: TouchActionMode = options.touchActionMode ?? 'auto';
   let touchActionOwnedByPlugin = false;
 
@@ -107,7 +114,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
   // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline Chrome/Firefox 90)
   let bindingController!: AbortController;
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
-  const style = 'style' in target ? (target as HTMLElement).style : null;
+  const style = 'style' in target ? (target as Element & { readonly style: CSSStyleDeclaration }).style : null;
   let holdsTouchGuard = false;
   const onTouchMove = (ev: Event) => {
     if (session.isActive && ev.cancelable && !isEditableElement(eventOrigin(ev))) ev.preventDefault();
@@ -188,7 +195,10 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     if (disposed) return;
     if ('onEmit' in patch) userOnEmit = patch.onEmit;
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
-    if ('projector' in patch && patch.projector !== activeProjector) setProjector(patch.projector);
+    if ('projector' in patch && patch.projector !== projectorInput) {
+      projectorInput = patch.projector;
+      setProjector(resolveProjector(projectorInput));
+    }
     if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
     if (disposed) return;
@@ -220,7 +230,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     ctx.dispatch = baseDispatch;
     ctx.emit = baseEmit;
     ctx.update = baseUpdate;
-    setProjector(activeProjector);
+    setProjector(activeProjector ?? resolveProjector(projectorInput));
 
     // Run opt-in plugins before base touch-action and sensors so plugins see untouched styles and frame #1
     for (const plugin of plugins) {

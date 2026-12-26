@@ -1,16 +1,19 @@
 // @vitest-environment happy-dom
-import { createElement, createRef, StrictMode, useRef, useState } from 'react';
+import { createElement, createRef, StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  elementProjector as domElementProjector,
   exclusive as domExclusive,
   race as domRace,
   sequence as domSequence,
   simultaneous as domSimultaneous,
+  viewportProjector as domViewportProjector,
   type GestureHandle,
 } from '@gestures/dom';
-import { withPhysics, type MotionController, type MotionTicker } from '@gestures/physics';
+import { withPhysics as physWithPhysics, type MotionController, type MotionTicker } from '@gestures/physics';
 import { pan, tap } from '@gestures/recognizers';
 import {
+  elementProjector,
   exclusive,
   GestureSurface,
   race,
@@ -18,6 +21,8 @@ import {
   simultaneous,
   useMotion,
   useSurface,
+  viewportProjector,
+  withPhysics,
 } from '@gestures/react';
 import { cleanupMountedTrees, makePointer, mountReact } from './react-test-helpers.js';
 
@@ -544,34 +549,34 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     t4.unmount();
   });
 
-  it('useMotion() keeps a stable ref, syncs/clears options live, survives StrictMode, stops synchronously on unmount, and composes with withPhysics/bindTransform', async () => {
-    const createTestTicker = () => {
-      let time = 0;
-      let nextId = 1;
-      const queue = new Map<number, FrameRequestCallback>();
-      const ticker: MotionTicker = {
-        now: () => time,
-        requestFrame: (cb) => {
-          const id = nextId++;
-          queue.set(id, cb);
-          return id;
-        },
-        cancelFrame: (id) => {
-          queue.delete(id);
-        },
-      };
-      return {
-        ticker,
-        pendingCount: () => queue.size,
-        step: (dt: number) => {
-          time += dt;
-          const entries = [...queue.entries()];
-          queue.clear();
-          for (const [, cb] of entries) cb(time);
-        },
-      };
+  const createTestTicker = () => {
+    let time = 0;
+    let nextId = 1;
+    const queue = new Map<number, FrameRequestCallback>();
+    const ticker: MotionTicker = {
+      now: () => time,
+      requestFrame: (cb) => {
+        const id = nextId++;
+        queue.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        queue.delete(id);
+      },
     };
+    return {
+      ticker,
+      pendingCount: () => queue.size,
+      step: (dt: number) => {
+        time += dt;
+        const entries = [...queue.entries()];
+        queue.clear();
+        for (const [, cb] of entries) cb(time);
+      },
+    };
+  };
 
+  it('useMotion() keeps a stable ref, syncs/clears options live, survives StrictMode, stops synchronously on unmount, and composes with withPhysics/bindTransform', async () => {
     const t = createTestTicker();
     const updates: string[] = [];
     let captured: MotionController | null = null;
@@ -626,21 +631,81 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     expect(firstMotion.state.x).toBe(70);
     expect(updates.at(-1)).toBe('v2:70');
 
-    // Start an animation, then unmount: stops ticker synchronously and disposes after microtask flush
+    // Start an animation, then unmount: stops ticker synchronously and detaches callbacks + signal without bricking controller
     firstMotion.animateTo({ x: 200 });
     expect(t.pendingCount()).toBe(1);
+    const updatesBeforeUnmount = updates.length;
     tree.unmount();
     expect(t.pendingCount()).toBe(0);
     await Promise.resolve();
-    const xAfterUnmount = firstMotion.state.x;
     firstMotion.move({ deltaX: 100 });
-    expect(firstMotion.state.x).toBe(xAfterUnmount);
+    expect(updates.length).toBe(updatesBeforeUnmount);
   });
 
-  it('re-exports DAG combinators identically from @gestures/dom', () => {
+  it('keeps useMotion alive across simulated Activity hide/reveal and avoids attaching signal listeners during render', () => {
+    const t = createTestTicker();
+    const ac = new AbortController();
+    const addSpy = vi.spyOn(ac.signal, 'addEventListener');
+    const seen: number[] = [];
+    let captured: MotionController | null = null;
+
+    function ActivityBox({ label }: { readonly label: string }) {
+      const m = useMotion({
+        ticker: t.ticker,
+        initial: { x: 10 },
+        signal: ac.signal,
+        onUpdate: (s) => seen.push(Math.round(s.x)),
+      });
+      captured = m;
+      return createElement('div', { 'data-label': label });
+    }
+
+    const tree = mountReact(createElement(ActivityBox, { label: 'a' }));
+    // signal listener must be attached in commit effect, not during render
+    expect(addSpy).toHaveBeenCalledTimes(1);
+    const m = captured as unknown as MotionController;
+    m.grab();
+    m.move({ deltaX: 25 });
+    expect(seen.at(-1)).toBe(35);
+
+    // Remounting simulates Activity reveal: callbacks and signal re-sync without losing pose
+    tree.unmount();
+    expect(t.pendingCount()).toBe(0);
+    const remount = mountReact(createElement(ActivityBox, { label: 'b' }));
+    const m2 = captured as unknown as MotionController;
+    m2.move({ deltaX: 15 });
+    expect(m2.state.x).toBe(25);
+    remount.unmount();
+    addSpy.mockRestore();
+  });
+
+  it('syncs GestureSurface handleRef synchronously before useLayoutEffect and accepts projector factories', () => {
+    let handleInLayout: GestureHandle | null = null;
+    const hRef = createRef<GestureHandle | null>();
+    function Demo() {
+      useLayoutEffect(() => {
+        handleInLayout = hRef.current;
+      }, []);
+      return createElement(GestureSurface, {
+        handleRef: hRef,
+        gestures: pan(),
+        projector: elementProjector,
+      });
+    }
+    const tree = mountReact(createElement(Demo));
+    expect(handleInLayout).not.toBeNull();
+    expect(hRef.current).toBe(handleInLayout);
+    tree.unmount();
+    expect(hRef.current).toBeNull();
+  });
+
+  it('re-exports DAG combinators, projectors, and withPhysics identically from @gestures/dom and @gestures/physics', () => {
     expect(simultaneous).toBe(domSimultaneous);
     expect(exclusive).toBe(domExclusive);
     expect(sequence).toBe(domSequence);
     expect(race).toBe(domRace);
+    expect(elementProjector).toBe(domElementProjector);
+    expect(viewportProjector).toBe(domViewportProjector);
+    expect(withPhysics).toBe(physWithPhysics);
   });
 });

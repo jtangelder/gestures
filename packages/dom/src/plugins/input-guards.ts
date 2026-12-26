@@ -100,6 +100,9 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
         const el = event.target as Element | null;
         if (!el) return;
         if (el.tagName === 'DIALOG') {
+          for (let i = openDialogs.length - 1; i >= 0; i--) {
+            if (!openDialogs[i]?.isConnected) openDialogs.splice(i, 1);
+          }
           const idx = openDialogs.indexOf(el);
           const wasTracked = idx >= 0;
           if (wasTracked) openDialogs.splice(idx, 1);

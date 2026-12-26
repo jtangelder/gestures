@@ -182,8 +182,8 @@ function subscribeViewportHub(doc: Document, sub: ViewportSubscriber, signal: Ab
 
 /**
  * Tracks ResizeObserver bounds, visualViewport.scale, direction,
- * DPR transitions, `<video>` intrinsic resizes, and cold-boundary projector
- * syncing via shared per-Document hubs with zero pointermove, pointerup, wheel, or scroll-tick reflows.
+ * DPR transitions, and cold-boundary projector syncing via shared
+ * per-Document hubs with zero pointermove, pointerup, wheel, or scroll-tick reflows.
  */
 export function viewportMetricsPlugin(): AttachPlugin {
   return tagPlugin('viewport-metrics', (ctx) => {
@@ -298,13 +298,30 @@ export function viewportMetricsPlugin(): AttachPlugin {
         const rawBorder = entry.borderBoxSize as ResizeObserverSize | readonly ResizeObserverSize[] | undefined;
         const border = Array.isArray(rawBorder) ? rawBorder[0] : rawBorder;
         const rect = entry.contentRect;
-        const refreshed = !isStrokeBusy();
-        if (refreshed) refreshDirectionMetric();
         const width = border ? border.inlineSize : rect?.width;
         const height = border ? border.blockSize : rect?.height;
         if (height !== undefined && height > 0) elState.cachedPageHeight = height;
-        if (width !== undefined && height !== undefined) ctx.session.updateMetrics({ width, height });
-        syncWhenIdle(refreshed);
+        if (!isStrokeBusy()) {
+          cancelDeferredSync();
+          pendingSync = false;
+          pendingDirection = false;
+          elState.projector?.invalidate();
+          elState.projector?.sync?.();
+          const r =
+            usesViewportCoords() && typeof ctx.target.getBoundingClientRect === 'function'
+              ? ctx.target.getBoundingClientRect()
+              : null;
+          ctx.session.updateMetrics({
+            ...(width !== undefined && height !== undefined ? { width, height } : {}),
+            ...(r && (r.width > 0 || r.height > 0) ? { width: r.width, height: r.height } : {}),
+            originX: r ? r.left : 0,
+            originY: r ? r.top : 0,
+            direction: readTextDirection(ctx.target),
+          });
+        } else {
+          if (width !== undefined && height !== undefined) ctx.session.updateMetrics({ width, height });
+          pendingSync = true;
+        }
       },
       ctx.signal,
     );

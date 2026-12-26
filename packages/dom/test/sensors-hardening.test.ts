@@ -21,7 +21,7 @@ import {
   type InputFrame,
   type SemanticActionFrame,
 } from '@gestures/core';
-import { pan, pinch, tap } from '@gestures/recognizers';
+import { pan, pinch, swipe, tap } from '@gestures/recognizers';
 import {
   a11ySensor,
   attach,
@@ -37,10 +37,7 @@ import {
   acquireKeyModifiers,
   getElementState,
   getLastDocumentTouchTime,
-  getOwnerDocument,
-  getOwnerWindow,
   isEditableElement,
-  isTextEditableElement,
   readTextDirection,
   recordDocumentTouchTime,
 } from '../src/sensor-state.js';
@@ -149,8 +146,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     host.append(child, island, inherited);
     document.body.appendChild(host);
 
-    expect(getOwnerDocument(host)).toBe(document);
-    expect(getOwnerWindow(host)).toBe(window);
     expect(isEditableElement(txt)).toBe(true);
     expect(isEditableElement(inherited)).toBe(true);
     expect(isEditableElement(island)).toBe(false);
@@ -159,21 +154,10 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     const plaintext = document.createElement('div');
     plaintext.setAttribute('contenteditable', 'plaintext-only');
     expect(isEditableElement(plaintext)).toBe(true);
-    expect(isTextEditableElement(plaintext)).toBe(true);
 
-    const textInput = document.createElement('input');
-    textInput.type = 'search';
     const checkInput = document.createElement('input');
     checkInput.type = 'checkbox';
-    const rangeInput = document.createElement('input');
-    rangeInput.type = 'range';
-    const selectEl = document.createElement('select');
-
     expect(isEditableElement(checkInput)).toBe(true);
-    expect(isTextEditableElement(textInput)).toBe(true);
-    expect(isTextEditableElement(checkInput)).toBe(false);
-    expect(isTextEditableElement(rangeInput)).toBe(false);
-    expect(isTextEditableElement(selectEl)).toBe(false);
 
     const isolatedDoc = document.implementation.createHTMLDocument('touch-time');
     recordDocumentTouchTime(isolatedDoc, 1234);
@@ -1537,6 +1521,87 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     expect(phases).toEqual(['down', 'move', 'up']);
     hCap.dispose();
     capEl.remove();
+    el.remove();
+  });
+
+  it('keeps webkitGestureSensor active when claimPinchZoom is merged with preservePinchZoom', () => {
+    const origGesture = Object.getOwnPropertyDescriptor(window, 'GestureEvent');
+    Object.defineProperty(window, 'GestureEvent', { value: function GestureEvent() {}, configurable: true });
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const changes: number[] = [];
+    const h = attach(el, {
+      sensors: [webkitGestureSensor()],
+      gestures: [
+        pan({ axis: 'x', preservePinchZoom: true }),
+        pinch({ onChange: (p) => changes.push(p.scale) }),
+      ],
+    });
+    try {
+      const makeGE = (type: string, scale: number, t: number) => {
+        const ev = Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+          scale,
+          rotation: 0,
+          clientX: 50,
+          clientY: 50,
+        });
+        Object.defineProperty(ev, 'timeStamp', { value: t });
+        return ev;
+      };
+      el.dispatchEvent(makeGE('gesturestart', 1, 10));
+      el.dispatchEvent(makeGE('gesturechange', 1.4, 26));
+      expect(changes.length).toBeGreaterThan(0);
+    } finally {
+      h.dispose();
+      el.remove();
+      if (origGesture) Object.defineProperty(window, 'GestureEvent', origGesture);
+      else delete (window as { GestureEvent?: unknown }).GestureEvent;
+    }
+  });
+
+  it('supports projector factory functions on attach/attachSurface and skips them on pre-aborted signals', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const makeProj = vi.fn((target: Element): CoordinateProjector => ({
+      id: `factory:${target.tagName}`,
+      projectPoint: (x, y) => ({ x, y }),
+      projectDelta: (x0, y0, x1, y1) => ({ dx: x1 - x0, dy: y1 - y0 }),
+      invalidate: () => {},
+      sync: () => {},
+    }));
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const hAborted = attach(el, { gestures: pan(), projector: makeProj, signal: preAborted.signal });
+    expect(makeProj).not.toHaveBeenCalled();
+    expect(hAborted.isDisposed).toBe(true);
+
+    const h = attach(el, { gestures: pan(), projector: makeProj });
+    expect(makeProj).toHaveBeenCalledTimes(1);
+    expect(makeProj).toHaveBeenCalledWith(el);
+    // Repeated update with the same factory reference is a no-op
+    h.update({ projector: makeProj });
+    expect(makeProj).toHaveBeenCalledTimes(1);
+    h.dispose();
+    el.remove();
+  });
+
+  it('supports preservePinchZoom on SurfacePolicyOptions without overriding claimPinchZoom', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const h = attachSurface(el, {
+      gestures: swipe({ directions: ['left', 'right'] }),
+      pluginOptions: { surfacePolicy: { preservePinchZoom: true } },
+    });
+    expect(el.style.getPropertyValue('touch-action')).toBe('pan-y pinch-zoom');
+    h.dispose();
+
+    const h2 = attachSurface(el, {
+      gestures: [swipe({ directions: ['left', 'right'] }), pinch()],
+      pluginOptions: { surfacePolicy: { preservePinchZoom: true } },
+    });
+    expect(el.style.getPropertyValue('touch-action')).toBe('none');
+    h2.dispose();
     el.remove();
   });
 });

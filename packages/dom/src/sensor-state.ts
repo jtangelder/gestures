@@ -78,8 +78,7 @@ export function isNonDirectPayload(payload: unknown): boolean {
     (p?.modality !== undefined && p.modality !== 'direct') ||
       p?.deviceKind === 'semantic' ||
       p?.deviceKind === 'indirect' ||
-      p?.deviceKind === 'wheel' ||
-      p?.deviceKind === 'delta',
+      p?.deviceKind === 'wheel',
   );
 }
 
@@ -88,24 +87,6 @@ export function getElementState(el: Element): ElementSensorState {
   let state = ELEMENT_STATES.get(el);
   if (!state) ELEMENT_STATES.set(el, (state = {}));
   return state;
-}
-
-/** Cross-realm Document lookup safe across iframes, Document PiP, and detached nodes. */
-export function getOwnerDocument(target: EventTarget | null | undefined): Document | null {
-  if (!target || typeof target !== 'object') return null;
-  if ('nodeType' in target) {
-    const node = target as Node;
-    return node.nodeType === 9 ? (node as Document) : (node.ownerDocument ?? null);
-  }
-  if ('document' in target) return (target as Window).document ?? null;
-  return null;
-}
-
-/** Cross-realm Window lookup returning null for detached documents instead of leaking onto opener globalThis. */
-export function getOwnerWindow(target: EventTarget | null | undefined): Window | null {
-  if (!target || typeof target !== 'object') return null;
-  if ('document' in target && 'addEventListener' in target) return target as Window;
-  return getOwnerDocument(target)?.defaultView ?? null;
 }
 
 /** Cross-realm monotonic clock lookup safe across iframes and detached documents. */
@@ -290,17 +271,6 @@ export function isEditableElement(target: EventTarget | null | undefined): boole
     }
   }
   return false;
-}
-
-/** Narrower editable check matching controls that summon a software keyboard (excludes checkboxes, ranges, selects). */
-export function isTextEditableElement(target: EventTarget | null | undefined): boolean {
-  const el = resolveElement(target);
-  if (!el || el.tagName === 'SELECT') return false;
-  if (el.tagName === 'INPUT') {
-    const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
-    return !/^(button|checkbox|color|file|hidden|image|radio|range|reset|submit)$/.test(type);
-  }
-  return isEditableElement(el);
 }
 
 /** Resolves effective text direction ('ltr' | 'rtl') across flat DOM / Shadow DOM [dir] attributes and computed CSS. */

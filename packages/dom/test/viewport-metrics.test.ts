@@ -211,7 +211,8 @@ describe('SurfacePolicy, viewport metrics, inputGuardsPlugin, and DocumentCoordi
       ],
       new MockRO(() => {}) as unknown as ResizeObserver,
     );
-    expect(metricsSpy).toHaveBeenCalledWith({ width: 500, height: 120 });
+    expect(metricsSpy).toHaveBeenCalledTimes(1);
+    expect(metricsSpy).toHaveBeenCalledWith(expect.objectContaining({ width: 500, height: 120 }));
     vHandle.dispose();
     boxEl.remove();
     Object.defineProperty(window, 'ResizeObserver', { value: origRO, configurable: true });
@@ -408,5 +409,34 @@ describe('SurfacePolicy, viewport metrics, inputGuardsPlugin, and DocumentCoordi
 
     hParent.dispose();
     parent.remove();
+  });
+
+  it('prunes disconnected modal dialogs inside inputGuardsPlugin toggle handler', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let cancelled = false;
+    const h = attach(el, {
+      sensors: [pointerSensor()],
+      plugins: [inputGuardsPlugin()],
+      gestures: pan({ slopPx: 0, onCancel: () => { cancelled = true; } }),
+    });
+    const d1 = document.createElement('dialog');
+    d1.matches = (sel: string) => sel === ':modal';
+    document.body.appendChild(d1);
+    d1.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'open' }));
+    // Remove d1 without firing a closing toggle event
+    d1.remove();
+    // Start a drag on el and trigger an unrelated dialog toggle -> must not cancel due to stale d1
+    const d2 = document.createElement('dialog');
+    document.body.appendChild(d2);
+    el.dispatchEvent(makePointer('pointerdown', { clientX: 0, clientY: 0, timeStamp: 10 }));
+    document.dispatchEvent(makePointer('pointermove', { clientX: 20, clientY: 0, timeStamp: 20 }));
+    d2.dispatchEvent(Object.assign(new Event('toggle'), { newState: 'closed' }));
+    expect(cancelled).toBe(false);
+    // Verify el is not blocked by removed d1
+    expect(getDocumentDispatcher(document).isBlocked(makePointer('pointerdown', {}), el)).toBe(false);
+    d2.remove();
+    h.dispose();
+    el.remove();
   });
 });

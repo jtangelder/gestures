@@ -53,7 +53,9 @@ export function webkitGestureSensor(): Sensor<Element> {
       let isBound = (): boolean => false;
 
       const wantsSafariGesture = (): boolean =>
-        matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireSafariGesture && !p.preservePinchZoom));
+        matchesSurfacePolicy(elState, ownerSession, (p) =>
+          Boolean(p.requireSafariGesture && (p.claimPinchZoom || !p.preservePinchZoom)),
+        );
 
       // Exclude touchscreen gestures document-wide: iOS WKTouchEventsGestureRecognizer synthesizes GestureEvent from
       // an unordered NSSet (swapping 3+ finger pairs), so multi-touch screens always use PointerEvent geometry instead.
