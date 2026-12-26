@@ -129,7 +129,9 @@ export function mount(root: HTMLElement): DemoCleanup {
               sync();
             },
             onEnd: runDiagnostics,
-            onCancel: runDiagnostics,
+            onCancel: ({ reason }) => {
+              if (reason !== 'disposed') runDiagnostics();
+            },
           }),
           tap({
             taps: 2,
@@ -166,7 +168,9 @@ export function mount(root: HTMLElement): DemoCleanup {
               sync();
             },
             onEnd: runDiagnostics,
-            onCancel: runDiagnostics,
+            onCancel: ({ reason }) => {
+              if (reason !== 'disposed') runDiagnostics();
+            },
           }),
           tap({
             taps: 2,

@@ -789,6 +789,13 @@ a {
   white-space: nowrap;
 }
 
+@media (max-width: 520px) {
+  .mode-desc {
+    flex-basis: auto;
+    white-space: normal;
+  }
+}
+
 .mode-desc code {
   font-size: 0.75rem;
   color: var(--text);

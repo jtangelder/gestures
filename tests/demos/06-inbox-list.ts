@@ -21,7 +21,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const frame = el('div', { className: 'inbox-frame', id: 'inbox-frame' });
   const spinner = el('div', { className: 'ptr-spinner', id: 'inbox-ptr', 'aria-hidden': 'true' });
   const wrap = el('div', { className: 'inbox-wrap', id: 'inbox-wrap' });
-  const list = el('div', { className: 'inbox-list', id: 'inbox-list', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Messages' });
+  const list = el('div', { className: 'inbox-list', id: 'inbox-list', role: 'list', 'aria-label': 'Messages' });
   wrap.append(list);
   frame.append(spinner, wrap);
   root.append(frame);
@@ -166,6 +166,11 @@ export function mount(root: HTMLElement): DemoCleanup {
           }
           return { consumedX: 0, consumedY: 0 };
         },
+        onStart: () => {
+          clearRetractTimer();
+          list.style.transition = '';
+          spinner.style.transition = '';
+        },
         // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
         onEnd: () => {
           if (!refreshing && ptrMotion.state.y > PTR_THRESHOLD) startRefresh();
@@ -253,11 +258,11 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   function addRow(i: number, title: string, time: string, prepend = false) {
     // --- DOM setup: row ---
-    const rowWrap = el('div', { className: 'inbox-row-wrap', id: `row-wrap-${i}` });
-    const deleteBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-delete', id: `row-delete-${i}`, tabindex: -1 }, 'Delete');
-    const archiveBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-archive', id: `row-archive-${i}`, tabindex: -1 }, 'Archive');
+    const rowWrap = el('div', { className: 'inbox-row-wrap', id: `row-wrap-${i}`, role: 'listitem' });
+    const deleteBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-delete', id: `row-delete-${i}`, 'aria-label': `Delete ${title}`, tabindex: -1 }, 'Delete');
+    const archiveBtn = el('button', { type: 'button', className: 'inbox-action inbox-action-archive', id: `row-archive-${i}`, 'aria-label': `Archive ${title}`, tabindex: -1 }, 'Archive');
     const actions = el('div', { className: 'inbox-actions' }, deleteBtn, archiveBtn);
-    const row = el('div', { className: 'inbox-row', id: `row-${i}`, role: 'option', 'aria-selected': 'false', tabindex: 0 }, el('span', {}, title), el('small', {}, time));
+    const row = el('div', { className: 'inbox-row', id: `row-${i}`, role: 'button', 'aria-pressed': 'false', tabindex: 0 }, el('span', {}, title), el('small', {}, time));
     const setOpen = (open: boolean) => {
       if (open) rowWrap.dataset['open'] = 'true';
       else delete rowWrap.dataset['open'];
@@ -268,11 +273,11 @@ export function mount(root: HTMLElement): DemoCleanup {
       if (isSelected) {
         selected.add(i);
         row.dataset['selected'] = 'true';
-        row.setAttribute('aria-selected', 'true');
+        row.setAttribute('aria-pressed', 'true');
       } else {
         selected.delete(i);
         delete row.dataset['selected'];
-        row.setAttribute('aria-selected', 'false');
+        row.setAttribute('aria-pressed', 'false');
       }
     };
     rowWrap.append(actions, row);
@@ -284,6 +289,8 @@ export function mount(root: HTMLElement): DemoCleanup {
     const removeRow = (action: 'archive' | 'delete') => {
       if (removed) return;
       removed = true;
+      const hadFocus = rowWrap.contains(document.activeElement);
+      const nextRow = (rowWrap.nextElementSibling ?? rowWrap.previousElementSibling)?.querySelector<HTMLElement>('.inbox-row') ?? null;
       (action === 'archive' ? archived : deleted).add(i);
       setSelected(false);
       setOpen(false);
@@ -293,6 +300,7 @@ export function mount(root: HTMLElement): DemoCleanup {
       rowHandle.dispose();
       rowMotion.dispose();
       updateMaxScroll();
+      if (hadFocus) nextRow?.focus();
       log(`${action === 'archive' ? 'archived' : 'deleted'} row #${i}`);
       sync();
     };

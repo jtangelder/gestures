@@ -90,14 +90,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       nodeEl.style.transform = `translate3d(${note.x.toFixed(1)}px, ${note.y.toFixed(1)}px, 0) rotate(${note.rot.toFixed(1)}deg)`;
     };
     nodeEl.addEventListener('keydown', (e) => {
-      if (note.editing) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          setEditing(false);
-          nodeEl.focus();
-        }
-        return;
-      }
+      if (note.editing) return;
       if (e.key === 'Enter' && e.target === nodeEl) {
         e.preventDefault();
         setEditing(true);
@@ -205,6 +198,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) {
         e.preventDefault();
         setEditing(false);
+        nodeEl.focus();
       }
     });
   }

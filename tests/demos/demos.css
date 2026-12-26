@@ -176,4 +176,4 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .fader-thumb { position: absolute; left: 2px; right: 2px; height: 24px; border-radius: 6px; background: var(--accent); top: 50%; transform: translateY(-50%); }
 .dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; font-size: 0.72rem; }
 .mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #16181b; color: #9ba1ab; border-top: 1px solid #202327; }
-.dial-pan { color: #9ba1ab; font-size: 0.68rem; }
+.dial-pan, .fader-level { color: #9ba1ab; font-size: 0.68rem; }

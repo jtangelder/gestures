@@ -28,7 +28,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   root.append(board);
 
   const cols = ['Todo', 'Doing', 'Done'].map((name, ci) => {
-    const col = el('section', { className: 'kanban-col', id: `col-${ci}`, 'data-col': String(ci) }, el('strong', {}, name));
+    const col = el('section', { className: 'kanban-col', id: `col-${ci}`, 'data-col': String(ci), 'aria-label': name }, el('strong', {}, name));
     track.append(col);
     return col;
   });

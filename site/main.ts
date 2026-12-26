@@ -344,7 +344,9 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
               setHud('Hold → Pan unlocked', 'began', 'recognized');
             },
             onEnd: () => endSequence('Sequence ended', 'ended', 'recognized'),
-            onCancel: () => endSequence('Hold cancelled', 'cancelled', 'idle'),
+            onCancel: ({ reason }) => {
+              if (reason !== 'disposed') endSequence('Hold cancelled', 'cancelled', 'idle');
+            },
           }),
           simultaneous(
             pan({
@@ -355,7 +357,9 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
                 setHud(`Sequence Pan (${Math.round(e.totalX)}, ${Math.round(e.totalY)})`, 'changed', 'active');
               },
               onEnd: (e) => endSequence(`Hold → Pan (${Math.round(e.speed)} px/s)`, 'ended', 'recognized', e.vx * 0.15, e.vy * 0.15),
-              onCancel: () => endSequence('Pan cancelled', 'cancelled', 'idle'),
+              onCancel: ({ reason }) => {
+                if (reason !== 'disposed') endSequence('Pan cancelled', 'cancelled', 'idle');
+              },
             }),
             swipe({
               mode: 'fling',
@@ -405,6 +409,7 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
             settleIfIdle(0, 0, true);
           },
           onCancel: ({ reason }) => {
+            if (reason === 'disposed') return;
             if (activeContacts.length === 0) {
               springToRest();
               if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -433,6 +438,7 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
               settleIfIdle(e.vx * 0.15, e.vy * 0.15);
             },
             onCancel: ({ reason }) => {
+              if (reason === 'disposed') return;
               if (activeContacts.length === 0) {
                 springToRest();
                 if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -463,6 +469,7 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
               settleIfIdle();
             },
             onCancel: ({ reason }) => {
+              if (reason === 'disposed') return;
               if (activeContacts.length === 0) {
                 springToRest();
                 if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -485,6 +492,7 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
               settleIfIdle();
             },
             onCancel: ({ reason }) => {
+              if (reason === 'disposed') return;
               if (activeContacts.length === 0) {
                 springToRest();
                 if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -512,6 +520,7 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
             scheduleIdleHud();
           },
           onCancel: ({ reason }) => {
+            if (reason === 'disposed') return;
             const wasLifted = els.card.dataset['hold'] === 'lifted';
             clearHoldStyles();
             if (wasLifted) {

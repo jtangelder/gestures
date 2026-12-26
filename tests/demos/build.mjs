@@ -137,7 +137,7 @@ export const DEMOS = [
     subtitle: 'Many controls, many fingers, no cross-talk.',
     about: 'A mixing console with six faders and six dials that you can play with several fingers at once, plus a live diagnostics readout.',
     gestures: [
-      { name: 'Drag a fader up or down', how: "change that channel's level; the knob above it shows the percentage" },
+      { name: 'Drag a fader up or down', how: "change that channel's level (shown as a percentage in its column)" },
       { name: 'Use several fingers', how: 'move different faders at the same time without interfering' },
       { name: 'Swipe left or right (small screens)', how: 'scroll across channels horizontally without moving the faders' },
       { name: 'Hold Shift while dragging', how: 'fine control for precise adjustments' },
@@ -208,7 +208,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
       <a class="demo-source" id="demo-source" href="${SOURCE_BASE}/${demo.id}.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
-  <main class="demo-wide demo-main" id="demo-main">
+  <main class="demo-wide demo-main" id="demo-main" tabindex="-1">
     <section class="demo-intro" id="demo-intro" aria-label="About this demo">
       <p class="demo-about">${esc(demo.about)}</p>
       <h2>Gestures to try</h2>
@@ -260,7 +260,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
       <a class="demo-source" href="${SOURCE_BASE}" target="_blank" rel="noopener noreferrer">All source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
-  <main class="demo-wide demo-main" id="demo-main">
+  <main class="demo-wide demo-main" id="demo-main" tabindex="-1">
     <ul class="demo-index-list">${DEMOS.map(
       (d) =>
         `<li class="demo-index-item"><a class="demo-index-link" data-demo="${d.id}.html" href="${d.id}.html"><strong>${esc(d.title)}</strong><span class="demo-index-blurb">${esc(d.about)}</span></a><a class="demo-index-source" href="${SOURCE_BASE}/${d.id}.ts" target="_blank" rel="noopener noreferrer">View source ↗</a></li>`,

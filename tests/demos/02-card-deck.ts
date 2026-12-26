@@ -165,8 +165,8 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
                 motion.animateTo({ x: 0, y: 0 });
               }
             },
-            onCancel: () => {
-              if (committed) return;
+            onCancel: ({ reason }) => {
+              if (committed || reason === 'disposed') return;
               pendingChoice = null;
               if (bgAnim) releaseAnimation(bgAnim, -1);
               motion.animateTo({ x: 0, y: 0 });

@@ -383,6 +383,7 @@ function boot(): void {
           settleIfNotPersisting(p.vx, p.vy);
         },
         onCancel: ({ reason }) => {
+          if (reason === 'disposed') return;
           if (reason !== 'arbitration-denied' && reason !== 'escalated') {
             showDetected('Pan', 'cancelled', 'direct', { reason });
           }
@@ -453,6 +454,7 @@ function boot(): void {
           pushLog('lifecycle', 'Hold:end', `duration=${Math.round(p.durationMs)}ms`);
         },
         onCancel: ({ reason }) => {
+          if (reason === 'disposed') return;
           pushLog('lifecycle', 'Hold:cancel', `reason=${reason}`);
           if (reason !== 'arbitration-denied' && reason !== 'escalated') {
             showDetected('Hold', 'cancelled', holdDevice, { reason });
@@ -495,6 +497,7 @@ function boot(): void {
             settleIfNotPersisting();
           },
           onCancel: ({ reason }) => {
+            if (reason === 'disposed') return;
             pushLog('lifecycle', 'Pinch:cancel', `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -525,6 +528,7 @@ function boot(): void {
             settleIfNotPersisting();
           },
           onCancel: ({ reason }) => {
+            if (reason === 'disposed') return;
             pushLog('lifecycle', 'Rotate:cancel', `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -556,6 +560,7 @@ function boot(): void {
             settleIfNotPersisting();
           },
           onCancel: ({ reason }) => {
+            if (reason === 'disposed') return;
             pushLog('lifecycle', 'QuickScale:cancel', `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -592,6 +597,7 @@ function boot(): void {
             settleIfNotPersisting(p.vx, p.vy);
           },
           onCancel: ({ reason }) => {
+            if (reason === 'disposed') return;
             pushLog('lifecycle', `Edge:${cfg.edgeSide}:cancel`, `reason=${reason}`);
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
@@ -671,6 +677,7 @@ function boot(): void {
           settleIfNotPersisting();
         },
         onCancel: ({ reason }) => {
+          if (reason === 'disposed') return;
           pushLog('lifecycle', 'Transform:cancel', `reason=${reason}`);
           settleIfNotPersisting();
           if (reason !== 'arbitration-denied' && reason !== 'escalated') {
