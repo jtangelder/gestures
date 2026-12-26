@@ -9,7 +9,7 @@ import {
   type DirectContactFrame,
 } from '@gestures/core';
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
-import { edge, hold, pan, pinch, quickScale, rotate, tap, transform, withPalmGuard } from '@gestures/recognizers';
+import { hold, pan, pinch, quickScale, rotate, tap, transform, withPalmGuard } from '@gestures/recognizers';
 import { SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
 import {
   createMotion,
@@ -495,7 +495,7 @@ describe('withPhysics() composition integration', () => {
     session.dispose();
   });
 
-  it('supports shared MotionController, double-tap reset, transform(), edge(), withPalmGuard(), and handle.update() preservation', () => {
+  it('supports shared MotionController, double-tap reset, transform(), withPalmGuard(), and handle.update() preservation', () => {
     const clock = createManualClock(0);
     const ticker = createTestTicker(0);
     const motion = createMotion({
@@ -531,7 +531,7 @@ describe('withPhysics() composition integration', () => {
     ticker.drain();
     expect(motion.state.x).toBeCloseTo(0, 1);
 
-    // Also verifies transform() and edge() type-check and run cleanly with withPhysics
+    // Also verifies transform() type-checks and runs cleanly with withPhysics
     const t2 = createTestTicker(0);
     const ownedUpdates: MotionState[] = [];
     const s2 = new GestureSession({
@@ -539,7 +539,6 @@ describe('withPhysics() composition integration', () => {
       metrics: { width: 400, height: 600 },
       gestures: [
         withPhysics(transform(), { ticker: t2, onUpdate: (s) => ownedUpdates.push(s) }),
-        withPhysics(edge({ edge: 'left' }), { bounds: { x: [0, 300] }, ticker: t2 }),
       ],
     });
 
@@ -553,7 +552,6 @@ describe('withPhysics() composition integration', () => {
     s2.updateOptions({
       gestures: [
         withPhysics(transform(), { ticker: t2, onUpdate: nextCb }),
-        withPhysics(edge({ edge: 'left' }), { bounds: { x: [0, 300] }, ticker: t2 }),
       ],
     });
     s2.dispatch(directFrame('move', 32, [makeContact(10, 170, 120, 32)]));
@@ -839,14 +837,14 @@ describe('withPhysics() composition integration', () => {
     const clock = createManualClock(0);
     const ticker = createTestTicker(0);
 
-    // 1. exclusive(edge, withPhysics(pan, motion)): when edge wins from x=8, pan is deferred & cancelled -> motion must stay at x=0
+    // 1. exclusive(fastPan, withPhysics(slowPan, motion)): when fastPan wins, slowPan is deferred & cancelled -> motion stays at x=0
     const loserMotion = createMotion({ decay: false, ticker });
     const s1 = new GestureSession({
       clock,
       metrics: { width: 320, height: 320 },
       gestures: exclusive(
-        edge({ id: 'e', edge: 'left', edgeWidthPx: 28, slopPx: 14 }),
-        withPhysics(pan({ id: 'p', axis: 'x', slopPx: 6 }), loserMotion),
+        pan({ id: 'e', axis: 'x', slopPx: 6 }),
+        withPhysics(pan({ id: 'p', axis: 'x', slopPx: 14 }), loserMotion),
       ),
     });
     s1.dispatch(directFrame('down', 0, [makeContact(1, 8, 160, 0)]));
@@ -859,16 +857,16 @@ describe('withPhysics() composition integration', () => {
     s1.dispose();
     loserMotion.dispose();
 
-    // 2. withPhysics(exclusive(edge, pan), sharedMotion): when edge wins, motion reflects edge ONLY (no double-move from deferred pan)
+    // 2. withPhysics(exclusive(fastPan, slowPan), sharedMotion): when fastPan wins, motion reflects fastPan ONLY (no double-move)
     const sharedMotion = createMotion({ decay: false, ticker });
-    let edgeTotalX = 0;
+    let winTotalX = 0;
     const s2 = new GestureSession({
       clock: createManualClock(0),
       metrics: { width: 320, height: 320 },
       gestures: withPhysics(
         exclusive(
-          edge({ id: 'e2', edge: 'left', edgeWidthPx: 28, slopPx: 14, onEnd: (p) => { edgeTotalX = p.totalX; } }),
-          pan({ id: 'p2', axis: 'x', slopPx: 6 }),
+          pan({ id: 'e2', axis: 'x', slopPx: 6, onEnd: (p) => { winTotalX = p.totalX; } }),
+          pan({ id: 'p2', axis: 'x', slopPx: 14 }),
         ),
         sharedMotion,
       ),
@@ -878,8 +876,8 @@ describe('withPhysics() composition integration', () => {
       s2.dispatch(directFrame('move', i * 16, [makeContact(2, 8 + i * 12, 160, i * 16)]));
     }
     s2.dispatch(directFrame('up', 96, [], [makeContact(2, 68, 160, 96)]));
-    expect(edgeTotalX).toBeGreaterThan(30);
-    expect(sharedMotion.state.x).toBeCloseTo(edgeTotalX, 3);
+    expect(winTotalX).toBeGreaterThan(30);
+    expect(sharedMotion.state.x).toBeCloseTo(winTotalX, 3);
     s2.dispose();
     sharedMotion.dispose();
   });

@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { asContactEpoch, GestureSession, sequence, simultaneous, type DirectContact, type DirectContactFrame } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
-  edge,
   PalmGuard,
   pan,
   pinch,
   withPalmGuard,
-  type EdgePayload,
 } from '../src/index.js';
 import { makeContact, makeDirectFrame } from './helpers.js';
 
@@ -17,41 +15,7 @@ const c = (x: number, y: number, t: number, overrides: Partial<DirectContact> = 
 const df = (phase: DirectContactFrame['phase'], t: number, contacts: DirectContact[]): DirectContactFrame =>
   makeDirectFrame(phase, t, phase === 'up' || phase === 'cancel' ? [] : contacts, contacts);
 
-describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
-  it('edge respects safeInsets deadzone and activates only on inward drags from the configured edge', () => {
-    const out: EdgePayload[] = [];
-    const session = new GestureSession({
-      metrics: { width: 400, height: 800, safeInsets: { top: 44, right: 0, bottom: 34, left: 20 } },
-      gestures: edge({ edge: 'left', edgeWidthPx: 24, slopPx: 10, onChange: (p) => out.push(p) }),
-    });
-
-    // Inside OS safeInsets.left (< 20px) -> ignored (protects iOS/Android system back gesture)
-    session.dispatch(df('down', 0, [c(8, 200, 0)]));
-    session.dispatch(df('move', 16, [c(40, 200, 16)]));
-    session.dispatch(df('up', 32, [c(40, 200, 32)]));
-    expect(out).toHaveLength(0);
-
-    // Inside valid edge band [20, 44] dragging inward (+X) -> triggers with 10px slop subtracted (zero jump-cut)
-    session.dispatch(df('down', 100, [c(28, 200, 100)]));
-    session.dispatch(df('move', 116, [c(68, 200, 116)]));
-    expect(out).toHaveLength(1);
-    expect(out[0]?.edge).toBe('left');
-    expect(out[0]?.resolvedEdge).toBe('left');
-    expect(out[0]?.totalX).toBeCloseTo(30, 4);
-    expect(out[0]?.progress).toBeCloseTo(30 / 400, 4);
-
-    // Offset surface in viewport coordinates (originX=200, originY=100): left edge band is [220, 244]
-    const offsetOut: EdgePayload[] = [];
-    const offsetSession = new GestureSession({
-      metrics: { width: 400, height: 800, originX: 200, originY: 100, safeInsets: { top: 0, right: 0, bottom: 0, left: 20 } },
-      gestures: edge({ edge: 'left', edgeWidthPx: 24, slopPx: 10, onChange: (p) => offsetOut.push(p) }),
-    });
-    offsetSession.dispatch(df('down', 0, [c(230, 200, 0)]));
-    offsetSession.dispatch(df('move', 16, [c(270, 200, 16)]));
-    expect(offsetOut).toHaveLength(1);
-    expect(offsetOut[0]?.totalX).toBeCloseTo(30, 4);
-  });
-
+describe('PalmGuard', () => {
   it('PalmGuard blocks palm >45px and touches during pen+300ms cooldown, but never rejects W3C default 1x1 touch', () => {
     const guard = new PalmGuard({ penCooldownMs: 300, maxTouchDiameterPx: 45 });
 
@@ -284,12 +248,5 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     session.dispatch(makeDirectFrame('move', 216, [f1m, f2m], [f1m, f2m]));
     expect(events).toContain('pinch');
     session.dispose();
-  });
-
-  it('guards required edge field when updateOptions is called with partial options', () => {
-    const edgeRec = edge({ edge: 'left', edgeWidthPx: 24 });
-    edgeRec.updateOptions?.({ edgeWidthPx: 40 });
-    expect(edgeRec.config?.['edge']).toBe('left');
-    expect(edgeRec.config?.['edgeWidthPx']).toBe(40);
   });
 });

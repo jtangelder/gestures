@@ -58,9 +58,6 @@ export interface PanOptions {
   readonly enabled?: boolean;
   readonly axis?: PanAxis;
   readonly slopPx?: number;
-  readonly catchUpDistancePx?: number;
-  readonly lockAngleDeg?: number;
-  readonly breakoutDistancePx?: number;
   readonly preservePinchZoom?: boolean;
   readonly physical?: boolean;
   readonly pointers?: number;
@@ -83,13 +80,14 @@ export interface PanOptions {
 }
 
 const ZERO_VEL: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
-const TAN_BREAKOUT_ANGLE = Math.tan((55 * Math.PI) / 180);
+const LOCK_CONE_TAN = Math.tan((30 * Math.PI) / 180);
+const CATCH_UP_DISTANCE_PX = 32;
 const DIR_REVERSAL_PX = 4;
 const EPS = 1e-6;
 
 /**
  * Multi-modal pan recognizer with anchor-rebased multi-finger translation, smoothstep slop catch-up,
- * sticky-rail axis lock/breakout, Tick-#1 wheel interception, logical axes, and boundary yield.
+ * axis locking, Tick-#1 wheel interception, logical axes, and boundary yield.
  */
 export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => void)): Recognizer<PanPayload> {
   let cfg: PanOptions = normalizeOptions<PanOptions, PanPayload>(optionsOrOnChange, 'onChange');
@@ -113,15 +111,10 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   let slopY = 0;
   let slopDist = 0;
   let catchUpMax = 0;
-  let lockRawX = 0;
-  let lockRawY = 0;
-  let railAlong = 0;
   let lastDirX = 0;
   let lastDirY = 0;
   let counterX = 0;
   let counterY = 0;
-  let railOffsetX = 0;
-  let railOffsetY = 0;
   let prevTargetX = 0;
   let prevTargetY = 0;
   let totalX = 0;
@@ -175,15 +168,10 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       slopY =
       slopDist =
       catchUpMax =
-      lockRawX =
-      lockRawY =
-      railAlong =
       lastDirX =
       lastDirY =
       counterX =
       counterY =
-      railOffsetX =
-      railOffsetY =
       prevTargetX =
       prevTargetY =
       totalX =
@@ -411,21 +399,12 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   ): 'activated' | 'possible' | 'failed' => {
     const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
     if (dist === 0 || dist < slop) return 'possible';
-    const angleDeg = cfg.lockAngleDeg ?? 30;
-    const tanCone = angleDeg >= 90 ? Infinity : Math.tan((Math.max(1, angleDeg) * Math.PI) / 180);
     const absX = Math.abs(rawX);
     const absY = Math.abs(rawY);
-    if ((axis === 'x' && absY > absX * tanCone) || (axis === 'y' && absX > absY * tanCone)) {
+    if ((axis === 'x' && absY > absX * LOCK_CONE_TAN) || (axis === 'y' && absX > absY * LOCK_CONE_TAN)) {
       return 'failed';
     }
-    if (axis === 'lock') {
-      lockedAxis = absX >= absY ? 'x' : 'y';
-      lockRawX = rawX;
-      lockRawY = rawY;
-      railAlong = 0;
-    } else {
-      lockedAxis = axis;
-    }
+    lockedAxis = axis === 'lock' ? (absX >= absY ? 'x' : 'y') : axis;
     slopDist = slop;
     catchUpMax = dist;
     slopX = (rawX / dist) * slop;
@@ -435,28 +414,6 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     phase = 'active';
     activeModality = 'direct';
     return 'activated';
-  };
-
-  const maybeBreakoutRail = (prevRX: number, prevRY: number, dRawX: number, dRawY: number): void => {
-    if (lockedAxis === 'both' || cfg.breakoutDistancePx === undefined) return;
-    // Rolling sticky-rail breakout: bound accumulated primary-axis travel by current orthogonal excursion
-    // so a deliberate 90-degree turn after a long 300px pan still breaks out, while gradual diagonal scrub stays locked.
-    const isX = lockedAxis === 'x';
-    const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
-    railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
-    const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
-    const orthogonal = Math.abs(dLock);
-    if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
-      const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
-      if (isX) {
-        railOffsetY = lockRawY + offset;
-        slopY = 0;
-      } else {
-        railOffsetX = lockRawX + offset;
-        slopX = 0;
-      }
-      lockedAxis = 'both';
-    }
   };
 
   const onDirectDown = (frame: DirectContactFrame, minPtrs: number, maxPtrs: number): RecognizerResult<PanPayload> => {
@@ -535,17 +492,14 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       const outcome = activateDirectPan(frame, ctx, axis, dist);
       if (outcome === 'possible') return { state: 'possible' };
       if (outcome === 'failed') return cancelOrFail(false);
-    } else if (axis === 'lock') {
-      maybeBreakoutRail(prevRX, prevRY, dRawX, dRawY);
     }
 
     if (dist > catchUpMax) catchUpMax = dist;
-    const catchUp = cfg.catchUpDistancePx ?? 32;
-    const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
+    const t = Math.min(1, Math.max(0, (catchUpMax - slopDist) / CATCH_UP_DISTANCE_PX));
     const blend = t * t * (3 - 2 * t);
     projectAxis(
-      rawX - railOffsetX - slopX * (1 - blend),
-      rawY - railOffsetY - slopY * (1 - blend),
+      rawX - slopX * (1 - blend),
+      rawY - slopY * (1 - blend),
     );
     const targetX = projX;
     const targetY = projY;

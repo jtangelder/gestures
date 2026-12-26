@@ -372,7 +372,7 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
       // same-timestamp pointerdown + yielding pointermove re-anchors without double-counting
       const parentPanDeltas: number[] = [];
       hAnc = attach(parent, {
-        gestures: pan({ axis: 'x', slopPx: 0, catchUpDistancePx: 0, onChange: (p) => parentPanDeltas.push(p.deltaX) }),
+        gestures: pan({ axis: 'x', slopPx: 0, onChange: (p) => parentPanDeltas.push(p.deltaX) }),
         sensors: [pointerSensor()],
         plugins: [coordinatorPlugin()],
       });

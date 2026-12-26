@@ -219,7 +219,6 @@ const checks = [
   ['recognizers.swipe', typeof recognizers.swipe === 'function'],
   ['recognizers.transform', typeof recognizers.transform === 'function'],
   ['recognizers.quickScale', typeof recognizers.quickScale === 'function'],
-  ['recognizers.edge', typeof recognizers.edge === 'function'],
   ['recognizers.PalmGuard', typeof recognizers.PalmGuard === 'function'],
   ['dom.attach', typeof dom.attach === 'function'],
   ['dom.attachSurface', typeof dom.attachSurface === 'function'],
@@ -429,7 +428,6 @@ import {
 } from '@gestures/physics';
 import {
   PalmGuard,
-  edge,
   hold,
   pan,
   pinch,
@@ -570,8 +568,6 @@ export function wireConsumer(el: HTMLElement): () => void {
         swipe({ mode: 'fling' }),
         transform(),
         quickScale(),
-        edge({ edge: 'left', edgeWidthPx: 24 }),
-        edge({ edge: 'right', onChange: (e) => void e.progress }),
       ),
     ],
   });
@@ -618,7 +614,7 @@ import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
 import { createMotion, projectDecay, withPhysics } from '@gestures/physics';
-import { edge, hold, pan, pinch, tap } from '@gestures/recognizers';
+import { hold, pan, pinch, tap } from '@gestures/recognizers';
 
 export function runPure(): number {
   const clock = createManualClock(0);
@@ -627,7 +623,7 @@ export function runPure(): number {
   void isCombinatorNode(seq);
   const s = new GestureSession({
     clock,
-    gestures: [withPhysics(seq, motion), pinch(), tap(), edge({ edge: 'left', onChange: (e) => void e.progress })],
+    gestures: [withPhysics(seq, motion), pinch(), tap()],
   });
   void normalizeStylusContact(createDirectContact({ x: 10, y: 20, timeStamp: 16 }));
   void new MultiTouchGeometry();

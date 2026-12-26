@@ -413,9 +413,6 @@ export function mount(root: HTMLElement): DemoCleanup {
         withPhysics(
           pan({
             axis: 'x',
-            // Only lock onto the row when the drag is within 25° of horizontal, so slightly
-            // diagonal vertical drags remain list scrolls.
-            lockAngleDeg: 25,
             // Imperative sibling close: only one row may be open at a time.
             onStart: () => {
               if (openRowIdx !== null && openRowIdx !== i) {

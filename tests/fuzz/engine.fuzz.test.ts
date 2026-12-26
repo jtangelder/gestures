@@ -41,7 +41,7 @@ describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physic
         const clock = createManualClock(0);
         const gestures = race(
           exclusive(tap({ taps: 2 }), tap({ taps: 1 })),
-          simultaneous(pan({ axis: 'lock', breakoutDistancePx: 25 }), pinch(), rotate()),
+          simultaneous(pan({ axis: 'lock' }), pinch(), rotate()),
           swipe(),
           hold({ delayMs: 200 }),
           quickScale(),

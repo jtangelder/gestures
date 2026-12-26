@@ -17,7 +17,6 @@ import { createManualClock } from '@gestures/core/testing';
 import { computeTouchAction } from '@gestures/dom';
 import type { TraceAction } from '../harness/trace-ir.js';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -26,7 +25,6 @@ import {
   swipe,
   tap,
   transform,
-  type EdgePayload,
   type PanPayload,
   type PinchPayload,
   type QuickScalePayload,
@@ -40,7 +38,6 @@ import { runCoreTrace, type ActiveCorePointer } from '../harness/trace.js';
 import { fuzzOptions } from './config.js';
 import {
   arbChaoticTrace,
-  arbEdgeIntent,
   arbHoldIntent,
   arbLongMultiTouchSessionIntent,
   arbMultiPointerRebaseIntent,
@@ -213,7 +210,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
     fc.assert(
       fc.property(arbPanIntent({ slopPx: 10 }), (intent) => {
         const clock = createManualClock(0);
-        const gestures = pan({ axis: intent.axis, slopPx: 10, catchUpDistancePx: 20 });
+        const gestures = pan({ axis: intent.axis, slopPx: 10 });
         const oracle = new GestureOracle(gestures);
         const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
 
@@ -1043,58 +1040,6 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
     );
   });
 
-  it('fuzzes real-life edge() drawer swipes across physical/RTL sides, safe-area insets, aborts, and INV-8 continuity', () => {
-    fc.assert(
-      fc.property(arbEdgeIntent(), (intent) => {
-        const clock = createManualClock(0);
-        const gestures = edge({ edge: intent.edge, edgeWidthPx: 28, slopPx: 8 });
-        const oracle = new GestureOracle(gestures);
-        const session = new GestureSession({
-          clock,
-          metrics: {
-            width: intent.width,
-            height: intent.height,
-            direction: intent.direction,
-            safeInsets: {
-              top: intent.safeInset,
-              right: intent.safeInset,
-              bottom: intent.safeInset,
-              left: intent.safeInset,
-            },
-          },
-          gestures,
-          onEmit: oracle.onEmit,
-        });
-
-        try {
-          runCoreTrace(session, clock, intent.actions, { autoFinish: true, settleMs: 80 });
-          oracle.assertAll({ checkQuiescence: true, session });
-
-          const starts = oracle.ofKind('edge', 'began');
-          const ends = oracle.ofKind('edge', 'ended');
-          const cancels = oracle.ofKind('edge', 'cancelled');
-
-          if (intent.positive) {
-            expect(starts).toHaveLength(1);
-            expect(ends).toHaveLength(1);
-            const endPayload = ends[0]?.event.payload as EdgePayload;
-            expect(endPayload.progress).toBeGreaterThan(0);
-            expect(endPayload.progress).toBeLessThanOrEqual(1);
-          } else if (intent.reason === 'two_finger_abort') {
-            expect(ends).toHaveLength(0);
-            if (starts.length > 0) expect(cancels).toHaveLength(1);
-          } else {
-            expect(starts).toHaveLength(0);
-            expect(ends).toHaveLength(0);
-          }
-        } finally {
-          session.dispose();
-        }
-      }),
-      fuzzOptions(80, { seedOffset: 29 }),
-    );
-  });
-
   it('fuzzes real-life withPhysics() & createMotion() overscroll, mid-rebound catch continuity, bounds settlement, and transform() sync', () => {
     fc.assert(
       fc.property(arbPhysicsMotionIntent(), (intent) => {
@@ -1204,19 +1149,18 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
     );
   });
 
-  it('fuzzes pan({ axis: "lock", breakoutDistancePx }) rail-lock & breakout continuity and mouse buttons / allowCtrlPrimary routing', () => {
-    // 1. Real-life diagonal/curved drags on axis: 'lock' with breakoutDistancePx
+  it('fuzzes pan({ axis: "lock" }) strict rail-lock continuity and mouse buttons / allowCtrlPrimary routing', () => {
+    // 1. Real-life diagonal/curved drags on axis: 'lock' stay locked to the initial axis
     fc.assert(
       fc.property(
         fc.constantFrom<'x' | 'y'>('x', 'y'),
-        fc.integer({ min: 15, max: 40 }), // breakoutDistancePx
         fc.integer({ min: 30, max: 90 }), // primary leg distance
         fc.integer({ min: 0, max: 80 }), // orthogonal veer distance
         fc.constantFrom(-1, 1),
         fc.constantFrom(-1, 1),
-        (firstAxis, breakoutPx, primaryDist, orthoDist, dirPrimary, dirOrtho) => {
+        (firstAxis, primaryDist, orthoDist, dirPrimary, dirOrtho) => {
           const clock = createManualClock(0);
-          const rec = pan({ id: 'lock-pan', axis: 'lock', slopPx: 8, breakoutDistancePx: breakoutPx });
+          const rec = pan({ id: 'lock-pan', axis: 'lock', slopPx: 8 });
           const oracle = new GestureOracle(rec);
           const session = new GestureSession({ clock, gestures: rec, onEmit: oracle.onEmit });
 
@@ -1233,7 +1177,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
               cy = y0 + (firstAxis === 'y' ? dirPrimary * (primaryDist * i) / 4 : 0);
               actions.push({ kind: 'move', id: 1, x: cx, y: cy, pointerType: 'touch' });
             }
-            // Leg 2: veer purely orthogonally by orthoDist (either staying locked or breaking out past breakoutPx & 55° cone)
+            // Leg 2: veer purely orthogonally by orthoDist — rail remains strictly locked
             const leg2StartX = cx;
             const leg2StartY = cy;
             for (let i = 1; i <= 5; i++) {
@@ -1251,15 +1195,9 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
             const ended = oracle.ofKind('pan', 'ended');
             expect(ended).toHaveLength(1);
             const payload = ended[0]?.event.payload as { totalX: number; totalY: number; lockedAxis?: string };
-            // While below breakout threshold, orthogonal total must stay strictly 0
-            if (orthoDist < breakoutPx - 1) {
-              if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeLessThan(1e-6);
-              else expect(Math.abs(payload.totalX)).toBeLessThan(1e-6);
-            } else if (orthoDist > Math.max(breakoutPx, primaryDist) + 10) {
-              // Past both breakoutDistancePx and the 55° sticky-rail cone, orthogonal motion must break free smoothly
-              if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeGreaterThan(5);
-              else expect(Math.abs(payload.totalX)).toBeGreaterThan(5);
-            }
+            expect(payload.lockedAxis).toBe(firstAxis);
+            if (firstAxis === 'x') expect(Math.abs(payload.totalY)).toBeLessThan(1e-6);
+            else expect(Math.abs(payload.totalX)).toBeLessThan(1e-6);
           } finally {
             session.dispose();
           }

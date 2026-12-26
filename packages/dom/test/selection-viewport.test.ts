@@ -49,7 +49,6 @@ import {
   pointerSensor,
   rafSchedulePlugin,
   selectionArbiterPlugin,
-  standardPlugins,
   surfacePolicyPlugin,
   viewportMetricsPlugin,
   viewportStabilizerPlugin,
@@ -58,7 +57,6 @@ import { getDocumentCoordinator } from '../src/coordinator.js';
 import { getDocumentDispatcher } from '../src/dispatcher.js';
 import { dismissKeyboardWithoutJump, focusInputSynchronously, isPointInOrNearActiveSelection } from '../src/helpers.js';
 import { applySurfacePolicy } from '../src/policy.js';
-import { elementProjector } from '../src/projectors.js';
 import { getCaretPoint, isPointDirectlyOnTextGlyph } from '../src/selection.js';
 import { getElementState } from '../src/sensor-state.js';
 import { createViewportKeyboardStabilizer } from '../src/viewport-stabilizer.js';
@@ -1126,7 +1124,6 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
         gestures: pan({
           axis: 'both',
           slopPx: 0,
-          catchUpDistancePx: 0,
           onStart: (p) => events.push(`start:${p.deltaX}`),
           onChange: (p) => {
             events.push(`change:${p.deltaX}`);
@@ -1202,23 +1199,8 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 40, clientY: 10, buttons: 0, timeStamp: 42 }));
     expect(coord.activeEpochCount).toBe(0);
 
-    // standardPlugins runs viewportMetricsPlugin before surfacePolicyPlugin so inline-start claims pan-x
-    const { edge } = await import('@gestures/recognizers');
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const hStd = attach(host, {
-      sensors: [pointerSensor()],
-      plugins: [...standardPlugins()],
-      projector: elementProjector(host),
-      gestures: edge({ edge: 'inline-start' }),
-    });
-    expect(hStd.session.policy.claimPanX).toBe(true);
-    expect(hStd.session.policy.claimPanY).toBeFalsy();
-
-    hStd.dispose();
     hParent.dispose();
     parent.remove();
-    host.remove();
   });
 
   it('rafSchedulePlugin skips queued sibling onChange if an earlier sibling cancels or disables it during the same rAF batch', async () => {

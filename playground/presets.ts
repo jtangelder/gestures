@@ -1,5 +1,5 @@
 import type { TouchActionMode } from '@gestures/dom';
-import type { EdgeSide, PanAxis } from '@gestures/recognizers';
+import type { PanAxis } from '@gestures/recognizers';
 
 export interface PlaygroundConfig {
   preset: string;
@@ -28,7 +28,6 @@ export interface PlaygroundConfig {
   enablePan: boolean;
   panAxis: PanAxis;
   panPointers: number;
-  panBreakoutPx: number;
   panSimultaneousMulti: boolean;
   enableSwipe: boolean;
   // Multi-touch & Canvas
@@ -37,9 +36,6 @@ export interface PlaygroundConfig {
   pinchRotateSimultaneous: boolean;
   enableTransform: boolean;
   enableQuickScale: boolean;
-  // Edge
-  enableEdge: boolean;
-  edgeSide: EdgeSide;
 }
 
 export interface PresetDef {
@@ -73,7 +69,6 @@ export const BASE_CONFIG: PlaygroundConfig = {
   enablePan: true,
   panAxis: 'both',
   panPointers: 1,
-  panBreakoutPx: 36,
   panSimultaneousMulti: false,
   enableSwipe: true,
   enablePinch: true,
@@ -81,8 +76,6 @@ export const BASE_CONFIG: PlaygroundConfig = {
   pinchRotateSimultaneous: true,
   enableTransform: false,
   enableQuickScale: true,
-  enableEdge: false,
-  edgeSide: 'left',
 };
 
 export const PRESETS: readonly PresetDef[] = [
@@ -136,12 +129,11 @@ export const PRESETS: readonly PresetDef[] = [
   },
   {
     id: 'sticky-rail',
-    label: 'Sticky-Rail Pan + 36px Breakout',
-    shortLabel: 'Sticky-Rail Lock',
-    description: 'Locks to dominant X or Y rail on drag start, unlocks to 2D at 36px orthogonal pull, and swipes on fast release.',
+    label: 'Axis-Locked Pan',
+    shortLabel: 'Axis-Lock Pan',
+    description: 'Locks to dominant X or Y axis on drag start and swipes on fast release.',
     patch: {
       panAxis: 'lock',
-      panBreakoutPx: 36,
       enablePinch: false,
       enableRotate: false,
       enableQuickScale: false,
@@ -201,23 +193,6 @@ export const PRESETS: readonly PresetDef[] = [
       enablePinch: false,
       enableRotate: false,
       enableQuickScale: false,
-    },
-  },
-  {
-    id: 'edge-drawer',
-    label: 'Left Edge Swipe + Tap',
-    shortLabel: 'Edge Swipe',
-    description: 'Drag inward from the left edge of the stage (safe-area aware) to pull open a drawer.',
-    patch: {
-      enableEdge: true,
-      edgeSide: 'left',
-      enablePan: false,
-      enableSwipe: false,
-      enablePinch: false,
-      enableRotate: false,
-      enableQuickScale: false,
-      enableHold: false,
-      enableDoubleTap: false,
     },
   },
   {

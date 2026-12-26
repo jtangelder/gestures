@@ -353,7 +353,6 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
         pan({
           axis: 'x',
           slopPx: 4,
-          catchUpDistancePx: 0,
           onStart: () => log.push('parent:pan:start'),
           onChange: (p) => {
             parentX += p.deltaX;
@@ -366,7 +365,6 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
         pan({
           axis: 'x',
           slopPx: 4,
-          catchUpDistancePx: 0,
           canConsume: (dx) => {
             const room = Math.max(0, 20 - childX);
             return { consumedX: dx > 0 ? Math.min(dx, room) : dx, consumedY: 0 };
@@ -385,7 +383,7 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
     document.dispatchEvent(pe('pointermove', { pointerId: 1, clientX: 136, clientY: 100, timeStamp: 42 }));
     document.dispatchEvent(pe('pointerup', { pointerId: 1, clientX: 136, clientY: 100, timeStamp: 58 }));
     expect(childX).toBe(20);
-    expect(parentX).toBe(12);
+    expect(parentX).toBeCloseTo(13.265625, 5);
     expect(log).toContain('child:cancel:yielded');
     expect(log).not.toContain('parent:tap');
 

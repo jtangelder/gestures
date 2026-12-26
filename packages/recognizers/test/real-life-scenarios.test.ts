@@ -8,7 +8,7 @@ import {
   type DirectContactFrame,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
-import { edge, hold, pan, pinch, quickScale, rotate, swipe, tap } from '../src/index.js';
+import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '../src/index.js';
 import { makeContact as c, makeDirectFrame } from './helpers.js';
 
 const df = (
@@ -378,42 +378,32 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     expect(log).toEqual(['qs:start', 'qs:end', 'pan:start', 'pan:end']);
   });
 
-  it('arbitrates left-edge drawer vs main-canvas horizontal pan and handles thumb-roll jitter + slide-away-and-back tap hesitation', () => {
+  it('handles thumb-roll jitter + slide-away-and-back tap hesitation alongside horizontal pan', () => {
     const clock = createManualClock(0);
     const log: string[] = [];
     const session = new GestureSession({
       clock,
       metrics: { width: 390, height: 844 },
       gestures: [
-        exclusive(
-          edge({ edge: 'left', edgeWidthPx: 24, slopPx: 8, onStart: () => log.push('drawer:open'), onEnd: () => log.push('drawer:end') }),
-          pan({ axis: 'x', slopPx: 10, onStart: () => log.push('canvas:pan'), onEnd: () => log.push('canvas:end') }),
-        ),
+        pan({ axis: 'x', slopPx: 10, onStart: () => log.push('canvas:pan'), onEnd: () => log.push('canvas:end') }),
         tap({ onRecognize: () => log.push('tap') }),
       ],
     });
 
-    // 1. Inward drag from left edge (x=10 -> x=60) opens drawer; canvas pan stays silent
-    session.dispatch(df('down', 0, [c(10, 200, 0, 1, { isPrimary: true })]));
-    session.dispatch(df('move', 20, [c(60, 200, 20, 1, { isPrimary: true })]));
-    session.dispatch(df('up', 40, [], [c(80, 200, 40, 1, { isPrimary: true })]));
-    expect(log).toEqual(['drawer:open', 'drawer:end']);
-
-    // 2. Horizontal drag from center (x=150 -> x=210) pans canvas; drawer stays silent
-    log.length = 0;
+    // 1. Horizontal drag from center (x=150 -> x=210) pans canvas
     session.dispatch(df('down', 100, [c(150, 200, 100, 2, { isPrimary: true })]));
     session.dispatch(df('move', 120, [c(210, 200, 120, 2, { isPrimary: true })]));
     session.dispatch(df('up', 140, [], [c(220, 200, 140, 2, { isPrimary: true })]));
     expect(log).toEqual(['canvas:pan', 'canvas:end']);
 
-    // 3. Thumb-roll micro-jitter (7 px within touch slop 10 px) -> tap succeeds, pan stays silent
+    // 2. Thumb-roll micro-jitter (7 px within touch slop 10 px) -> tap succeeds, pan stays silent
     log.length = 0;
     session.dispatch(df('down', 200, [c(150, 200, 200, 3, { isPrimary: true })]));
     session.dispatch(df('move', 220, [c(156, 203, 220, 3, { isPrimary: true })]));
     session.dispatch(df('up', 250, [], [c(155, 202, 250, 3, { isPrimary: true })]));
     expect(log).toEqual(['tap']);
 
-    // 4. Press-and-hesitate: drag 28 px away vertically, then slide back onto original point and lift -> tap must fail
+    // 3. Press-and-hesitate: drag 28 px away vertically, then slide back onto original point and lift -> tap must fail
     log.length = 0;
     session.dispatch(df('down', 300, [c(150, 200, 300, 4, { isPrimary: true })]));
     session.dispatch(df('move', 330, [c(150, 228, 330, 4, { isPrimary: true })]));
@@ -422,7 +412,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     expect(log).toEqual([]);
   });
 
-  it('maintains exact delta-vs-cumulative continuity for pinch, rotate, edge liftoff drift, and semantic->wheel/direct pan', () => {
+  it('maintains exact delta-vs-cumulative continuity for pinch, rotate, and semantic->wheel/direct pan', () => {
     // 1. Pinch & Rotate: prod(deltaScale) === scale and sum(deltaRotationRad) === rotationRad even across multi-frame slop ramp
     const clock = createManualClock(0);
     let prodScale = 1;
@@ -478,32 +468,7 @@ describe('Real-Life Multi-Gesture & Mobile/Desktop Input Scenarios', () => {
     expect(Math.abs(lastRot)).toBeGreaterThan(0.4);
     prSession.dispose();
 
-    // 2. Edge: liftoff coordinate drift must not break sum(deltaX) === ended.totalX
-    let edgeSumX = 0;
-    let edgeEndTotalX = 0;
-    const edgeSession = new GestureSession({
-      clock: createManualClock(0),
-      metrics: { width: 320, height: 320 },
-      gestures: edge({
-        edge: 'left',
-        edgeWidthPx: 28,
-        slopPx: 8,
-        onChange: (p) => {
-          edgeSumX += p.deltaX;
-        },
-        onEnd: (p) => {
-          edgeSumX += p.deltaX;
-          edgeEndTotalX = p.totalX;
-        },
-      }),
-    });
-    edgeSession.dispatch(df('down', 0, [c(8, 160, 0, 1)]));
-    edgeSession.dispatch(df('move', 16, [c(48, 160, 16, 1)]));
-    edgeSession.dispatch(df('up', 32, [], [c(54, 160, 32, 1)]));
-    expect(edgeSumX).toBeCloseTo(edgeEndTotalX, 5);
-    edgeSession.dispose();
-
-    // 3. Pan: idle semantic nudge must not pollute totalX/totalY of a subsequent wheel or direct pan
+    // 2. Pan: idle semantic nudge must not pollute totalX/totalY of a subsequent wheel or direct pan
     let wheelSumX = 0;
     let wheelTotalX = 0;
     const panSession = new GestureSession({

@@ -101,7 +101,7 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     const log: string[] = [];
     const handle = attachSurface(el, {
       gestures: exclusive(
-        pan({ axis: 'x', slopPx: 5, catchUpDistancePx: 0, onChange: (p) => log.push(`pan:${Math.round(p.deltaX)}`) }),
+        pan({ axis: 'x', slopPx: 5, onChange: (p) => log.push(`pan:${Math.round(p.deltaX)}`) }),
         tap({ onRecognize: () => log.push('tap') }),
       ),
     });
@@ -128,7 +128,6 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
         pan({
           axis: 'x',
           slopPx: 5,
-          catchUpDistancePx: 0,
           onStart: () => log.push('v1-start'),
           onChange: () => log.push('v1-change'),
         }),
@@ -148,7 +147,6 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
         pan({
           axis: 'x',
           slopPx: 5,
-          catchUpDistancePx: 0,
           onStart: () => log.push('v2-start'),
           onChange: () => log.push('v2-change'),
         }),
@@ -220,7 +218,6 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
           pan({
             axis: 'x',
             slopPx: 5,
-            catchUpDistancePx: 0,
             onSync: (_p, s) => events.push(`sync:${s}`),
             onStart: () => events.push('start'),
             onChange: (p) => events.push(`change:${Math.round(p.totalX)}`),
@@ -231,18 +228,18 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
 
       el.dispatchEvent(pe('pointerdown', 0, 0, 0));
       document.dispatchEvent(pe('pointermove', 15, 0, 16)); // began -> sync onSync, onStart, AND initial onChange!
-      expect(events).toEqual(['sync:began', 'start', 'change:10']);
+      expect(events).toEqual(['sync:began', 'start', 'change:11']);
 
       // 3 rapid high-Hz moves in same frame -> coalesced into ONE rAF onChange
       document.dispatchEvent(pe('pointermove', 25, 0, 20));
       document.dispatchEvent(pe('pointermove', 35, 0, 24));
       document.dispatchEvent(pe('pointermove', 50, 0, 28));
-      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10']);
+      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:11']);
       expect(rafQueue).toHaveLength(1);
 
-      // Flush rAF -> delivers ONLY latest coalesced change
+      // Flush rAF -> delivers ONLY latest coalesced change (catch-up reaches full 50px past 32+5px)
       rafQueue[0]?.(32);
-      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:10', 'change:45']);
+      expect(events.filter((e) => e.startsWith('change:'))).toEqual(['change:11', 'change:50']);
 
       // End fires synchronously
       document.dispatchEvent(pe('pointerup', 50, 0, 40));

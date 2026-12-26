@@ -212,7 +212,6 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.setContent(`
       <div id="wheel-stage" style="width:260px;height:140px;margin:16px;background:#e2e8f0;"></div>
       <div id="rtl-stage" dir="rtl" style="width:320px;height:120px;margin:16px;background:#fef3c7;"></div>
-      <div id="rtl-edge" dir="rtl" style="width:320px;height:120px;margin:16px;background:#fde68a;"></div>
     `);
     await page.addScriptTag({ content: bundleJs });
 
@@ -220,13 +219,11 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
       const { core, dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const wheelStage = document.getElementById('wheel-stage') as HTMLElement;
       const rtlStage = document.getElementById('rtl-stage') as HTMLElement;
-      const rtlEdge = document.getElementById('rtl-edge') as HTMLElement;
       const state = {
         wheelPanDeltaY: 0,
         wheelPinchScale: 1,
         rtlLogicalInline: 0,
         rtlPhysicalInline: 0,
-        rtlEdgeResolved: '' as string,
       };
       (window as unknown as { __cbState: typeof state }).__cbState = state;
 
@@ -270,19 +267,6 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
           ),
         ],
       });
-
-      dom['attachSurface']?.(rtlEdge, {
-        gestures: [
-          recognizers['edge']?.({
-            edge: 'inline-start',
-            edgeWidthPx: 28,
-            slopPx: 6,
-            onStart: (p: { resolvedEdge: string }) => {
-              state.rtlEdgeResolved = p.resolvedEdge;
-            },
-          }),
-        ],
-      });
     });
 
     // 1. Real WheelEvent pan + Ctrl+Wheel pinch
@@ -295,7 +279,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.keyboard.up('Control');
     await page.waitForTimeout(40);
 
-    // 2. Real RTL dir="rtl": rightward drag tests logical vs physical axes; inward drag from physical right activates inline-start edge
+    // 2. Real RTL dir="rtl": rightward drag tests logical vs physical axes
     const rBox = await page.locator('#rtl-stage').boundingBox();
     expect(rBox).not.toBeNull();
     const rx = (rBox?.x ?? 20) + 80;
@@ -305,22 +289,12 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.mouse.move(rx + 100, ry, { steps: 6 });
     await page.mouse.up();
 
-    const eBox = await page.locator('#rtl-edge').boundingBox();
-    expect(eBox).not.toBeNull();
-    const rightEdgeX = (eBox?.x ?? 20) + (eBox?.width ?? 320) - 8;
-    const ey = (eBox?.y ?? 340) + 60;
-    await page.mouse.move(rightEdgeX, ey);
-    await page.mouse.down();
-    await page.mouse.move(rightEdgeX - 90, ey, { steps: 6 });
-    await page.mouse.up();
-
     const res = await page.evaluate(() => (window as unknown as {
       __cbState: {
         wheelPanDeltaY: number;
         wheelPinchScale: number;
         rtlLogicalInline: number;
         rtlPhysicalInline: number;
-        rtlEdgeResolved: string;
       };
     }).__cbState);
 
@@ -328,6 +302,5 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     expect(res.wheelPinchScale).toBeGreaterThan(1);
     expect(res.rtlLogicalInline).toBeLessThan(0);
     expect(res.rtlPhysicalInline).toBeGreaterThan(0);
-    expect(res.rtlEdgeResolved).toBe('right');
   });
 });

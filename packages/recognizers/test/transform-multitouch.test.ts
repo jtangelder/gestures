@@ -16,7 +16,6 @@ import {
 import { createManualClock } from '@gestures/core/testing';
 import { describe, expect, it } from 'vitest';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -25,7 +24,6 @@ import {
   swipe,
   tap,
   transform,
-  type EdgePayload,
   type PanPayload,
   type QuickScalePayload,
   type TransformPayload,
@@ -261,17 +259,7 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     expect(rotDeltas.at(-1)).toBeGreaterThan(0);
     sSem.dispose();
 
-    // 3. Zero-displacement pointermove must not fail edge({ slopPx: 0 }) or quickScale({ dragSlopPx: 0 })
-    let edgeStarts = 0;
-    const sEdge = new GestureSession({
-      metrics: { width: 300, height: 300 },
-      gestures: edge({ edge: 'left', slopPx: 0, onStart: () => edgeStarts++ }),
-    });
-    sEdge.dispatch(df('down', 0, [pt(5, 100, 0, 1)]));
-    sEdge.dispatch(df('move', 8, [pt(5, 100, 8, 1)]));
-    sEdge.dispatch(df('move', 16, [pt(40, 100, 16, 1)]));
-    expect(edgeStarts).toBe(1);
-    sEdge.dispose();
+    // 3. Zero-displacement pointermove must not fail quickScale({ dragSlopPx: 0 })
 
     let qsStarts = 0;
     const sQs = new GestureSession({
@@ -285,23 +273,21 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     expect(qsStarts).toBe(1);
     sQs.dispose();
 
-    // 4. Sticky-rail axis:'lock' breakout during catch-up blend < 1 must not jump backwards on the orthogonal axis
-    const breakoutSteps: PanPayload[] = [];
+    // 4. axis:'lock' stays locked to 'x' during catch-up blend < 1 even on orthogonal deflection
+    const lockSteps: PanPayload[] = [];
     const sPan = new GestureSession({
       gestures: pan({
         axis: 'lock',
         slopPx: 10,
-        catchUpDistancePx: 32,
-        breakoutDistancePx: 20,
-        onChange: (p) => breakoutSteps.push(p),
+        onChange: (p) => lockSteps.push(p),
       }),
     });
     sPan.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
     sPan.dispatch(df('move', 16, [pt(10, 5, 16, 1)])); // locks to 'x'
-    sPan.dispatch(df('move', 32, [pt(10, 26, 32, 1)])); // breaks out downward (+21px)
-    expect(breakoutSteps.at(-1)?.lockedAxis).toBe('both');
-    expect(breakoutSteps.at(-1)?.deltaY).toBeGreaterThanOrEqual(0);
-    expect(breakoutSteps.at(-1)?.totalY).toBeGreaterThanOrEqual(0);
+    sPan.dispatch(df('move', 32, [pt(10, 26, 32, 1)])); // orthogonal move stays locked
+    expect(lockSteps.at(-1)?.lockedAxis).toBe('x');
+    expect(lockSteps.at(-1)?.deltaY).toBe(0);
+    expect(lockSteps.at(-1)?.totalY).toBe(0);
     sPan.dispose();
   });
 
@@ -666,33 +652,8 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     session.dispose();
   });
 
-  it('edge, quickScale, and hold track contact epochs so untracked mouse up/cancel does not end active gesture and tracked cancel does', () => {
-    // 12a: edge ignores blocked right-mouse up while active, and cancels when tracked touch cancels even if another contact stays
-    const edgeLog: string[] = [];
-    const sEdge = new GestureSession({
-      metrics: { width: 300, height: 300 },
-      gestures: edge({
-        edge: 'left',
-        slopPx: 10,
-        onStart: () => edgeLog.push('start'),
-        onEnd: () => edgeLog.push('end'),
-        onCancel: () => edgeLog.push('cancel'),
-      }),
-    });
-    const e1 = pt(5, 100, 0, 1);
-    const e1m = pt(30, 100, 16, 1);
-    const rm = pt(150, 150, 24, 2, { deviceKind: 'mouse', button: 2, buttons: 2, isPrimary: false });
-    sEdge.dispatch(df('down', 0, [e1]));
-    sEdge.dispatch(df('move', 16, [e1m]));
-    sEdge.dispatch(df('down', 24, [e1m, rm], [rm]));
-    sEdge.dispatch(df('up', 30, [e1m], [pt(150, 150, 30, 2, { deviceKind: 'mouse', button: 2, buttons: 0, isPrimary: false })]));
-    expect(edgeLog).toEqual(['start']); // right-mouse up must NOT end active edge!
-    // Now tracked touch cancels while another contact remains active -> must cancel
-    sEdge.dispatch(df('cancel', 40, [rm], [e1m]));
-    expect(edgeLog).toEqual(['start', 'cancel']);
-    sEdge.dispose();
-
-    // 12b: quickScale ignores blocked mouse up while scaling and cancels if tracked touch cancels alongside another contact
+  it('quickScale and hold track contact epochs so untracked mouse up/cancel does not end active gesture and tracked cancel does', () => {
+    // 12a: quickScale ignores blocked mouse up while scaling and cancels if tracked touch cancels alongside another contact
     const qsLog: string[] = [];
     const sQs = new GestureSession({
       gestures: quickScale({
@@ -766,17 +727,6 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     sHold.dispatch(df('up', 350, [], [pt(20, 20, 350, 2, { buttons: 0 })], { modifiers: 0 }));
     expect(holdEndMods).toBe(0);
     sHold.dispose();
-
-    let edgeEndMods = -1;
-    const sEdge = new GestureSession({
-      metrics: { width: 300, height: 300 },
-      gestures: edge({ edge: 'left', slopPx: 10, onEnd: (p) => { edgeEndMods = p.modifiers; } }),
-    });
-    sEdge.dispatch(df('down', 0, [pt(5, 100, 0, 1)]));
-    sEdge.dispatch(df('move', 16, [pt(30, 100, 16, 1)]));
-    sEdge.dispatch(df('up', 32, [], [pt(30, 100, 32, 1, { buttons: 0 })], { modifiers: MOD_SHIFT }));
-    expect(edgeEndMods).toBe(MOD_SHIFT);
-    sEdge.dispose();
 
     let tfEndMods = -1;
     const sTf = new GestureSession({
@@ -909,21 +859,8 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       expect(sTrans.isActive).toBe(false);
     });
 
-    it('edge supports logical inline-start, excludeSafeArea=false, slop-free start, and quickScale enforces vertical cone + incremental deltaY / cumulative totalY', () => {
-      // 1. RTL inline-start resolves to physical right edge, and excludeSafeArea=false ignores safeInsets
-      const edgeEvs: EdgePayload[] = [];
-      const sEdge = new GestureSession({
-        metrics: { width: 400, height: 800, direction: 'rtl', safeInsets: { top: 0, right: 40, bottom: 0, left: 40 } },
-        gestures: edge({ edge: 'inline-start', edgeWidthPx: 24, slopPx: 10, excludeSafeArea: false, onStart: (p) => edgeEvs.push(p) }),
-      });
-      // With excludeSafeArea=false, right edge zone is [376..400], not [336..400]
-      sEdge.dispatch(df('down', 0, [pt(390, 200, 0)]));
-      sEdge.dispatch(df('move', 16, [pt(375, 200, 16)])); // 15px inward, slop 10px -> began deltaX = -5 (not -15 jump!)
-      expect(edgeEvs).toHaveLength(1);
-      expect(edgeEvs[0]?.resolvedEdge).toBe('right');
-      expect(edgeEvs[0]?.deltaX).toBeCloseTo(-5, 3);
-
-      // 2. quickScale rejects horizontal drag on tap-2 and separates incremental deltaY from cumulative totalY
+    it('quickScale enforces vertical cone + incremental deltaY / cumulative totalY', () => {
+      // quickScale rejects horizontal drag on tap-2 and separates incremental deltaY from cumulative totalY
       const clock = createManualClock(0);
       const qs: QuickScalePayload[] = [];
       const sQs = new GestureSession({

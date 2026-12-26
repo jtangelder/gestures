@@ -27,7 +27,6 @@ import {
 import { observeReducedMotion } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -37,7 +36,6 @@ import {
   tap,
   transform,
   withPalmGuard,
-  type EdgePayload,
   type HoldPayload,
   type PanPayload,
   type PinchPayload,
@@ -354,7 +352,6 @@ function boot(): void {
         axis: cfg.panAxis,
         pointers: cfg.panPointers,
         preservePinchZoom: cfg.preservePinchZoom,
-        ...(cfg.panAxis === 'lock' ? { breakoutDistancePx: cfg.panBreakoutPx } : {}),
         onStart: (p: PanPayload) => {
           originTx = stageCtrl.current.tx;
           originTy = stageCtrl.current.ty;
@@ -537,7 +534,7 @@ function boot(): void {
         })
       : null;
 
-    // 5. Specialized 1F drags (QuickScale, Edge) precede generic Pan/Transform so they win race ties
+    // 5. Specialized 1F drags (QuickScale) precede generic Pan/Transform so they win race ties
     if (cfg.enableQuickScale) {
       nodes.push(
         quickScale({
@@ -564,43 +561,6 @@ function boot(): void {
             settleIfNotPersisting();
             if (reason !== 'arbitration-denied' && reason !== 'escalated') {
               showDetected('QuickScale', 'cancelled', 'direct', { reason });
-            }
-          },
-        }),
-      );
-    }
-
-    if (cfg.enableEdge) {
-      let edgeOriginTx = 0;
-      let edgeOriginTy = 0;
-      nodes.push(
-        edge({
-          id: 'edge',
-          edge: cfg.edgeSide,
-          edgeWidthPx: 36,
-          onStart: (p: EdgePayload) => {
-            edgeOriginTx = stageCtrl.current.tx;
-            edgeOriginTy = stageCtrl.current.ty;
-            pushLog('lifecycle', `Edge:${p.edge}:start`, `x=${round(p.x)} y=${round(p.y)}`);
-          },
-          onChange: (p: EdgePayload) => {
-            stageCtrl.apply({ tx: edgeOriginTx + p.totalX, ty: edgeOriginTy + p.totalY });
-            showDetected(`Edge (${p.edge})`, 'changed', 'direct', p, {
-              delta: `progress=${Math.round(p.progress * 100)}%`,
-            });
-            pushLog('move', `Edge:${p.edge}:change`, `progress=${Math.round(p.progress * 100)}%`);
-          },
-          onEnd: (p: EdgePayload) => {
-            showDetected(`Edge (${p.edge})`, 'ended', 'direct', p);
-            pushLog('lifecycle', `Edge:${p.edge}:end`, `progress=${Math.round(p.progress * 100)}%`);
-            settleIfNotPersisting(p.vx, p.vy);
-          },
-          onCancel: ({ reason }) => {
-            if (reason === 'disposed') return;
-            pushLog('lifecycle', `Edge:${cfg.edgeSide}:cancel`, `reason=${reason}`);
-            settleIfNotPersisting();
-            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
-              showDetected(`Edge (${cfg.edgeSide})`, 'cancelled', 'direct', { reason });
             }
           },
         }),
@@ -807,7 +767,7 @@ function boot(): void {
     mountEngine();
   };
 
-  const NUMERIC_ONLY_KEYS = new Set<keyof PlaygroundConfig>(['holdHighlightMs', 'holdDelayMs', 'panBreakoutPx']);
+  const NUMERIC_ONLY_KEYS = new Set<keyof PlaygroundConfig>(['holdHighlightMs', 'holdDelayMs']);
   const patchConfig = (patch: Partial<PlaygroundConfig>) => {
     const next: PlaygroundConfig = { ...config, ...patch, preset: 'custom' };
     // Ensure sequence(hold, pan) cannot stay stranded when Hold is disabled

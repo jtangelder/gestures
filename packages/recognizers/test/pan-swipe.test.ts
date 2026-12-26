@@ -32,7 +32,7 @@ describe('pan recognizer', () => {
   it('applies smoothstep slop catch-up with zero threshold snap and 1:1 tracking after catch-up', () => {
     const moves: PanPayload[] = [];
     const session = new GestureSession({
-      gestures: pan({ axis: 'x', slopPx: 10, catchUpDistancePx: 30, onChange: (p) => moves.push(p) }),
+      gestures: pan({ axis: 'x', slopPx: 10, onChange: (p) => moves.push(p) }),
     });
 
     session.dispatch(df('down', 0, [c(0, 0, 0)]));
@@ -44,24 +44,22 @@ describe('pan recognizer', () => {
     expect(moves).toHaveLength(1);
     expect(moves[0]?.totalX).toBeCloseTo(0, 5);
 
-    // Halfway through catch-up (25px -> u=0.5, k=0.5): totalX = 25 - 10*(1-0.5) = 20
-    session.dispatch(df('move', 30, [c(25, 0, 30)]));
-    expect(moves[1]?.totalX).toBeCloseTo(20, 5);
+    // Halfway through 32px catch-up (26px -> u=0.5, k=0.5): totalX = 26 - 10*(1-0.5) = 21
+    session.dispatch(df('move', 30, [c(26, 0, 30)]));
+    expect(moves[1]?.totalX).toBeCloseTo(21, 5);
 
     // Past slop + catch-up (50px -> u=1, k=1): exact 1:1 finger tracking (totalX = 50)
     session.dispatch(df('move', 40, [c(50, 0, 40)]));
     expect(moves[2]?.totalX).toBeCloseTo(50, 5);
   });
 
-  it('supports sticky-rail axis lock with optional breakout and RTL logical deltas', () => {
+  it('supports dominant axis lock and RTL logical deltas', () => {
     const moves: PanPayload[] = [];
     const session = new GestureSession({
       metrics: { direction: 'rtl' },
       gestures: pan({
         axis: 'lock',
         slopPx: 10,
-        catchUpDistancePx: 0,
-        breakoutDistancePx: 30,
         onChange: (p) => moves.push(p),
       }),
     });
@@ -73,15 +71,10 @@ describe('pan recognizer', () => {
     // RTL logical inlineHandle flips +X into negative inlineHandle
     expect(moves[0]?.logical.inlineHandle).toBeLessThan(0);
 
-    // Stay within breakout -> Y remains 0
-    session.dispatch(df('move', 32, [c(35, 12, 32)]));
+    // Axis remains locked to X even on later orthogonal excursion
+    session.dispatch(df('move', 32, [c(35, 45, 32)]));
     expect(moves[1]?.lockedAxis).toBe('x');
     expect(moves[1]?.deltaY).toBe(0);
-
-    // Cross breakoutDistancePx (30px orthogonal) -> unlocks to both
-    session.dispatch(df('move', 48, [c(40, 45, 48)]));
-    expect(moves[2]?.lockedAxis).toBe('both');
-    expect(moves[2]?.deltaY).not.toBe(0);
   });
 
   it('evaluates Tick-#1 wheel interception, boundary yield, semantic nudge, and sequence(hold, pan)', () => {

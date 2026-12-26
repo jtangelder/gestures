@@ -182,8 +182,8 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await expect(page.locator('#heroGestureLabel')).toContainText(/Fling|Wall bounce|Decay|Settled|Stopped/);
   await expect(page.locator('#flingReadout')).toContainText('px');
 
-  // Gestures & combinators reference lists all 10 recognizers/wrappers + 5 combinators/wrappers
-  expect(await page.locator('#gestures .ref-row').count()).toBe(15);
+  // Gestures & combinators reference lists all 9 recognizers/wrappers + 5 combinators/wrappers
+  expect(await page.locator('#gestures .ref-row').count()).toBe(14);
 
   // Accessible Quick Start tabs: click + keyboard ArrowRight across all 9 tabs
   const tabs = page.locator('#codeTabsRoot [role="tab"]');

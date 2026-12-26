@@ -12,7 +12,6 @@ import {
 import { createManualClock } from '@gestures/core/testing';
 import { describe, expect, it } from 'vitest';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -21,7 +20,6 @@ import {
   swipe,
   tap,
   transform,
-  type EdgePayload,
   type PanPayload,
   type SwipePayload,
   type TapPayload,
@@ -40,12 +38,11 @@ const df = (
   extra: Partial<DirectContactFrame> = {},
 ): DirectContactFrame => makeDirectFrame(phase, t, active, changed, { coalesced: [], ...extra });
 
-describe('Pan, swipe, tap, hold, and edge cases', () => {
+describe('Pan, swipe, tap, and hold cases', () => {
   it('filters non-primary mouse buttons & macOS Ctrl+Left-Drag, applies per-device slop (4/6/10) & double-tap windows (500/400/300), and exposes deviceKind', () => {
     const taps: string[] = [];
     const pans: PanPayload[] = [];
     const swipes: SwipePayload[] = [];
-    const edges: EdgePayload[] = [];
     const transforms: TransformPayload[] = [];
 
     const s = new GestureSession({
@@ -113,12 +110,10 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     sMag.dispatch(df('up', 1350, [], [pt(50, 50, 1350, 3)]));
     expect(magEvents).toEqual(['tap']);
 
-    // Swipe, Edge, Transform expose deviceKind and policies include suppressNativeDrag
+    // Swipe and Transform expose deviceKind and policies include suppressNativeDrag
     const sRecs = swipe({ onRecognize: (p) => swipes.push(p) });
-    const eRec = edge({ edge: 'left', onStart: (p) => edges.push(p) });
     const tRec = transform({ onStart: (p) => transforms.push(p) });
     expect(sRecs.policy.suppressNativeDrag).toBe('surface');
-    expect(eRec.policy.suppressNativeDrag).toBe('surface');
     expect(pinch().policy.suppressNativeDrag).toBe('surface');
     expect(rotate().policy.suppressNativeDrag).toBe('surface');
 
@@ -128,11 +123,6 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     sSw.dispatch(df('move', 40, [pt(90, 0, 40, 1)]));
     sSw.dispatch(df('up', 50, [], [pt(90, 0, 50, 1)]));
     expect(swipes[0]?.deviceKind).toBe('touch');
-
-    const sEd = new GestureSession({ metrics: { width: 400, height: 400 }, gestures: eRec });
-    sEd.dispatch(df('down', 0, [pt(5, 100, 0, 1, { deviceKind: 'pen' })]));
-    sEd.dispatch(df('move', 16, [pt(30, 100, 16, 1, { deviceKind: 'pen' })]));
-    expect(edges[0]?.deviceKind).toBe('pen');
 
     const sTr = new GestureSession({ gestures: tRec });
     sTr.dispatch(df('down', 0, [pt(50, 50, 0, 1, { deviceKind: 'mouse' })]));
@@ -213,11 +203,10 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     sWhip.dispatch(df('up', 55, [], [pt(100, 38, 55, 1)]));
     expect(whipEnd?.vx).toBeGreaterThanOrEqual(0);
 
-    // 3. Rolling sticky-rail breakout: 300px horizontal pan followed by 25px 90-degree vertical turn must break out,
-    // while +150/-150px horizontal scrub with 22px gradual vertical drift stays locked to 'x'
+    // 3. Strict axis lock: 300px horizontal pan followed by 25px 90-degree vertical turn stays locked to 'x'
     let turnLast: PanPayload | undefined;
     const sTurn = new GestureSession({
-      gestures: pan({ axis: 'lock', slopPx: 4, breakoutDistancePx: 20, onChange: (p) => { turnLast = p; } }),
+      gestures: pan({ axis: 'lock', slopPx: 4, onChange: (p) => { turnLast = p; } }),
     });
     sTurn.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
     for (let i = 1; i <= 10; i++) {
@@ -225,12 +214,12 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     }
     sTurn.dispatch(df('move', 176, [pt(300, 12, 176, 1)]));
     sTurn.dispatch(df('move', 192, [pt(300, 25, 192, 1)]));
-    expect(turnLast?.lockedAxis).toBe('both');
-    expect(turnLast?.totalY).toBeGreaterThan(0);
+    expect(turnLast?.lockedAxis).toBe('x');
+    expect(turnLast?.totalY).toBe(0);
 
     let scrubLast: PanPayload | undefined;
     const sScrub = new GestureSession({
-      gestures: pan({ axis: 'lock', slopPx: 4, breakoutDistancePx: 20, onChange: (p) => { scrubLast = p; } }),
+      gestures: pan({ axis: 'lock', slopPx: 4, onChange: (p) => { scrubLast = p; } }),
     });
     sScrub.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
     for (let i = 1; i <= 10; i++) {
@@ -243,27 +232,8 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     expect(scrubLast?.totalY).toBe(0);
   });
 
-  it('fixes edge cross-axis bounds/mid-drag latch/vertical policy, swipe zero-velocity fling & frozen timeout, and pan.onActivate minPointers', () => {
-    // 1. edge() rejects out-of-bounds cross-axis Y=-500 and latches resolvedEdge across mid-drag direction flip
-    const edgeOut: EdgePayload[] = [];
-    const sEdge = new GestureSession({
-      metrics: { width: 300, height: 300, direction: 'ltr' },
-      gestures: edge({ edge: 'inline-start', edgeWidthPx: 30, slopPx: 4, onChange: (p) => edgeOut.push(p) }),
-    });
-    sEdge.dispatch(df('down', 0, [pt(10, -500, 0, 1)]));
-    sEdge.dispatch(df('move', 10, [pt(30, -500, 10, 1)]));
-    sEdge.dispatch(df('up', 20, [], [pt(30, -500, 20, 1, { buttons: 0 })]));
-    expect(edgeOut).toHaveLength(0);
-
-    sEdge.dispatch(df('down', 100, [pt(10, 100, 100, 2)]));
-    sEdge.dispatch(df('move', 110, [pt(30, 100, 110, 2)]));
-    sEdge.updateMetrics({ direction: 'rtl' });
-    sEdge.dispatch(df('move', 120, [pt(50, 100, 120, 2)]));
-    expect(edgeOut.map((e) => e.resolvedEdge)).toEqual(['left', 'left']);
-    expect(edgeOut[1]?.progress).toBeGreaterThan(edgeOut[0]?.progress ?? 0);
-    sEdge.dispose();
-
-    // 2. swipe() mode:'fling' with minVelocityPxPerSec:0 rejects zero velocity & frozen 2F enforces maxDurationMs
+  it('handles swipe zero-velocity fling & frozen timeout, and pan.onActivate minPointers', () => {
+    // 1. swipe() mode:'fling' with minVelocityPxPerSec:0 rejects zero velocity & frozen 2F enforces maxDurationMs
     const flings: SwipePayload[] = [];
     const sFling = new GestureSession({
       gestures: swipe({ mode: 'fling', minVelocityPxPerSec: 0, maxAngleDeg: 45, minDistancePx: 30, onRecognize: (p) => flings.push(p) }),
@@ -413,8 +383,8 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     const pt = makeContact;
     const df = makeDirectFrame;
 
-    it('pan honors 30deg lockAngleDeg, negates trackpad scroll polarity, ends on rejected momentum, preserves wheel release velocity, and avoids canConsume wind-up debt', () => {
-      // 1. Default lockAngleDeg = 30 deg must REJECT a 40-deg drag for axis: 'x'
+    it('pan honors 30deg lock cone, negates trackpad scroll polarity, ends on rejected momentum, preserves wheel release velocity, and avoids canConsume wind-up debt', () => {
+      // 1. Default 30 deg lock cone must REJECT a 40-deg drag for axis: 'x'
       const started: PanPayload[] = [];
       const sAngle = new GestureSession({
         gestures: pan({ axis: 'x', slopPx: 10, onStart: (p) => started.push(p) }),
@@ -467,7 +437,6 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
         gestures: pan({
           axis: 'x',
           slopPx: 0,
-          catchUpDistancePx: 0,
           canConsume: (dx) => (clamped && dx > 0 ? { consumedX: 0, consumedY: 0 } : { consumedX: dx, consumedY: 0 }),
           onChange: (p) => moves.push(p),
         }),
@@ -488,7 +457,6 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
           axis: 'both',
           pointers: 1,
           slopPx: 10,
-          catchUpDistancePx: 30,
           onStart: () => {
             events.push('start');
           },
@@ -621,7 +589,7 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     });
   });
 
-  it('supports callback shorthand on tap, swipe, and pan alongside options-object hold and edge', () => {
+  it('supports callback shorthand on tap, swipe, and pan alongside options-object hold', () => {
     const clock = createManualClock(0);
     const hits: string[] = [];
     const session = new GestureSession({
@@ -632,8 +600,6 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
         swipe(() => hits.push('swipe')),
         hold({ onStart: () => hits.push('hold') }),
         pan(() => hits.push('pan')),
-        edge({ edge: 'left', onChange: () => hits.push('edge-change') }),
-        edge({ edge: 'left', onEnd: () => hits.push('edge-opts') }),
       ),
     });
 
@@ -650,7 +616,7 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     session.dispatch(df('up', 550, [], [pt(100, 100, 550, 2)]));
     expect(hits).toContain('hold');
 
-    // Fast swipe from left edge (x=5 -> x=160 in 40ms) fires pan, swipe, edge-change, and edge-opts
+    // Fast swipe from left edge (x=5 -> x=160 in 40ms) fires pan and swipe
     hits.length = 0;
     clock.set(700);
     session.dispatch(df('down', 700, [pt(5, 100, 700, 3)]));
@@ -659,8 +625,6 @@ describe('Pan, swipe, tap, hold, and edge cases', () => {
     session.dispatch(df('up', 745, [], [pt(160, 100, 745, 3)]));
     expect(hits).toContain('pan');
     expect(hits).toContain('swipe');
-    expect(hits).toContain('edge-change');
-    expect(hits).toContain('edge-opts');
     session.dispose();
   });
 });

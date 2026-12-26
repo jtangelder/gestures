@@ -2,8 +2,8 @@
  * 05 · Bottom Sheet & Edge Navigation Drawer
  *
  * Demonstrates two independent Surfaces in an app shell:
- * - `edge({ edge: 'inline-start' })` — a logical edge, so the drawer follows `direction` (LTR/RTL)
- *   after `session.updateMetrics({ direction })`.
+ * - `pan({ axis: 'x', slopPx: 8 })` with `elementProjector` gating drags that start within 40 px of the
+ *   leading edge (left in LTR, right in RTL) after `session.updateMetrics({ direction })`.
  * - A 3-detent bottom sheet: `withPhysics(pan({ axis: 'y' }), motion)` with `bounds` + `snap` detents
  *   + `'ios'` decay, so a fling lands on the nearest detent.
  * - `canConsume` for scroll-to-sheet handoff with the sheet's inner scrollable list.
@@ -12,8 +12,9 @@
  */
 import { attachSurface } from '@gestures/dom';
 import { bindDismiss } from '@gestures/dom/helpers';
+import { elementProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics } from '@gestures/physics';
-import { edge, pan } from '@gestures/recognizers';
+import { pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 const DETENTS = [0, 140, 260] as const; // 0 = full open, 140 = half, 260 = collapsed
@@ -95,27 +96,44 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   // --- Gestures: edge drawer ---
 
-  // Edge drawer swipe works directly on offset elements with attachSurface (originX/originY synced automatically)
+  // Edge drawer swipe starts within 40 px of the leading edge (left in LTR, right in RTL)
+  let edgeActive = false;
+  let downX = 0;
   const stageHandle = attachSurface(stage, {
-    gestures: edge({
-      // Logical edge: left in LTR, right in RTL — resolved from the Surface's direction metrics.
-      edge: 'inline-start',
-      edgeWidthPx: 40, // activation zone: contacts must start within 40 px of the edge
-      slopPx: 8, // small slop so the drawer responds almost immediately
+    projector: elementProjector(stage),
+    onFrame: (f) => {
+      if (f.kind === 'direct' && f.phase === 'down' && f.active.length === 1 && f.active[0]) {
+        downX = f.active[0].x;
+      }
+    },
+    gestures: pan({
+      axis: 'x',
+      slopPx: 8,
+      onStart: (p) => {
+        edgeActive = rtl ? stage.clientWidth - downX <= 40 : downX <= 40;
+        if (!edgeActive) return;
+        const inward = rtl ? -p.totalX : p.totalX;
+        drawerX = clamp(DRAWER_CLOSED_X + inward, DRAWER_CLOSED_X, 0);
+        updateDrawer();
+      },
       // p.totalX is cumulative physical travel since activation; flip it in RTL so "inward" is positive.
       onChange: (p) => {
+        if (!edgeActive) return;
         const inward = rtl ? -p.totalX : p.totalX;
         drawerX = clamp(DRAWER_CLOSED_X + inward, DRAWER_CLOSED_X, 0);
         updateDrawer();
       },
       // Open if released past halfway.
       onEnd: () => {
+        if (!edgeActive) return;
+        edgeActive = false;
         drawerOpen = drawerX > DRAWER_CLOSED_X / 2;
         drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
         log(`drawer -> ${drawerOpen ? 'open' : 'closed'}`);
         updateDrawer();
       },
       onCancel: ({ reason }) => {
+        edgeActive = false;
         if (reason === 'disposed') return;
         drawerX = drawerOpen ? 0 : DRAWER_CLOSED_X;
         updateDrawer();

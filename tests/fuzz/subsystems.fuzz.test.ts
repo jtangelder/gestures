@@ -49,7 +49,6 @@ import { applySurfacePolicy, type PolicyLease } from '../../packages/dom/src/pol
 import { computeContentRect, contentRectProjector } from '@gestures/dom/projectors';
 import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -1165,15 +1164,14 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
 
   // 8. GRANULAR RECOGNIZER EDGE-CASE FUZZER: Palm flattening, slop=0, partial cancel, semantic mid-gesture
 
-  it('fuzzes recognizer boundary invariants (flattening palms, slop=0 zero-move, 2F tap partial cancel, mid-gesture semantic zoom/rotate, early pan breakout)', () => {
+  it('fuzzes recognizer boundary invariants (flattening palms, slop=0 zero-move, 2F tap partial cancel, mid-gesture semantic zoom/rotate)', () => {
     fc.assert(
       fc.property(
         fc.integer({ min: 95, max: 160 }), // flattened palm width > 90
         fc.integer({ min: 5, max: 35 }), // flatten time ms
         fc.double({ min: 1.15, max: 2.5, noNaN: true, noDefaultInfinity: true }), // semantic zoomFactor
         fc.double({ min: 0.15, max: 1.0, noNaN: true, noDefaultInfinity: true }), // semantic deltaRotationRad
-        fc.integer({ min: 12, max: 24 }), // breakoutDistancePx
-        (palmWidth, flattenMs, semZoom, semRot, breakoutPx) => {
+        (palmWidth, flattenMs, semZoom, semRot) => {
           const mkPt = (id: number, x: number, y: number, t: number, width = 16, active = true): DirectContact => ({
             epoch: asContactEpoch(id),
             pointerId: id,
@@ -1227,18 +1225,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(ghostHolds).toBe(0);
           sPalm.dispose();
 
-          // 8b. Zero-move under slopPx: 0 must not fail edge() or quickScale()
-          let edgeBegan = 0;
-          const sEdge = new GestureSession({
-            metrics: { width: 320, height: 320 },
-            gestures: edge({ edge: 'left', slopPx: 0, onStart: () => edgeBegan++ }),
-          });
-          sEdge.dispatch(mkDf('down', 0, [mkPt(1, 6, 120, 0)]));
-          sEdge.dispatch(mkDf('move', 8, [mkPt(1, 6, 120, 8)]));
-          sEdge.dispatch(mkDf('move', 16, [mkPt(1, 36, 120, 16)]));
-          expect(edgeBegan).toBe(1);
-          sEdge.dispose();
-
+          // 8b. Zero-move under slopPx: 0 must not fail quickScale()
           let qsBegan = 0;
           const sQs = new GestureSession({ gestures: quickScale({ dragSlopPx: 0, onStart: () => qsBegan++ }) });
           sQs.dispatch(mkDf('down', 0, [mkPt(1, 120, 120, 0)]));
@@ -1278,23 +1265,6 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(lastPinchDelta).toBeGreaterThan(1);
           expect(lastRotDelta).toBeGreaterThan(0);
           sSem.dispose();
-
-          // 8e. Sticky-rail early breakout must never jump backwards on the orthogonal axis
-          let breakoutDy = 0;
-          const sPan = new GestureSession({
-            gestures: pan({
-              axis: 'lock',
-              slopPx: 10,
-              catchUpDistancePx: 32,
-              breakoutDistancePx: breakoutPx,
-              onChange: (p) => { breakoutDy = p.deltaY; },
-            }),
-          });
-          sPan.dispatch(mkDf('down', 0, [mkPt(1, 0, 0, 0)]));
-          sPan.dispatch(mkDf('move', 16, [mkPt(1, 10, 5, 16)]));
-          sPan.dispatch(mkDf('move', 32, [mkPt(1, 10, 5 + breakoutPx + 2, 32)]));
-          expect(breakoutDy).toBeGreaterThanOrEqual(0);
-          sPan.dispose();
         },
       ),
       fuzzOptions(80, { seedOffset: 76 }),

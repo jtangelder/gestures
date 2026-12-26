@@ -10,7 +10,6 @@ import {
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -75,17 +74,6 @@ describe('Recognizer modifiers payloads and enabled option', () => {
     clock.advance(60);
     expect(seen['hold']).toBe(MOD_ALT);
     s3.dispose();
-
-    // edge
-    const s4 = new GestureSession({
-      clock,
-      metrics: { width: 400, height: 400 },
-      gestures: edge({ edge: 'left', edgeWidthPx: 30, slopPx: 4, onStart: (p) => { seen['edge'] = p.modifiers; } }),
-    });
-    s4.dispatch(df('down', 300, [c(10, 50, 300)], MOD_SHIFT));
-    s4.dispatch(df('move', 316, [c(40, 50, 316)], MOD_SHIFT));
-    expect(seen['edge']).toBe(MOD_SHIFT);
-    s4.dispose();
 
     // pinch + rotate + transform
     const s5 = new GestureSession({

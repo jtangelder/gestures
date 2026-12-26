@@ -1,5 +1,5 @@
 import type { TouchActionMode } from '@gestures/dom';
-import type { EdgeSide, PanAxis } from '@gestures/recognizers';
+import type { PanAxis } from '@gestures/recognizers';
 import type { PlaygroundConfig } from './presets.js';
 
 type PatchFn = (patch: Partial<PlaygroundConfig>) => void;
@@ -272,20 +272,10 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
           (v) => onPatch({ panPointers: Number(v) }),
           !panActive,
         ),
-        makeNumber(
-          'cfg-pan-breakout-px',
-          'Breakout (px)',
-          cfg.panBreakoutPx,
-          10,
-          200,
-          4,
-          (v) => onPatch({ panBreakoutPx: v }),
-          !panActive || cfg.panAxis !== 'lock',
-        ),
       ),
     ),
     makeGroup(
-      'Pinch, Rotate, Transform, QuickScale & Edge',
+      'Pinch, Rotate, Transform & QuickScale',
       makeRow(
         makeCheck('cfg-pinch', 'Pinch', cfg.enablePinch, (v) => onPatch({ enablePinch: v })),
         makeCheck('cfg-rotate', 'Rotate', cfg.enableRotate, (v) => onPatch({ enableRotate: v })),
@@ -298,22 +288,6 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
         ),
         makeCheck('cfg-transform', 'Unified transform', cfg.enableTransform, (v) => onPatch({ enableTransform: v })),
         makeCheck('cfg-quick-scale', 'QuickScale', cfg.enableQuickScale, (v) => onPatch({ enableQuickScale: v })),
-        makeCheck('cfg-edge', 'Edge Swipe', cfg.enableEdge, (v) => onPatch({ enableEdge: v })),
-      ),
-      makeGrid(
-        makeSelect<EdgeSide>(
-          'cfg-edge-side',
-          'Edge Side',
-          cfg.edgeSide,
-          [
-            ['left', 'left'],
-            ['right', 'right'],
-            ['top', 'top'],
-            ['bottom', 'bottom'],
-          ],
-          (v) => onPatch({ edgeSide: v }),
-          !cfg.enableEdge,
-        ),
       ),
     ),
   ]);

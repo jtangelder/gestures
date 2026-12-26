@@ -26,7 +26,6 @@ import {
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { createMotion, withPhysics, type MotionTicker } from '@gestures/physics';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -50,7 +49,6 @@ import type { TraceAction } from '../harness/trace-ir.js';
 import { fuzzOptions } from './config.js';
 import {
   arbChaoticTrace,
-  arbEdgeIntent,
   arbHoldIntent,
   arbLongMultiTouchSessionIntent,
   arbPanIntent,
@@ -1035,46 +1033,47 @@ describe('Gesture Composition Algebra Fuzzing', () => {
   // SUITE 3: WRAPPERS (withPhysics, withPalmGuard), REAL RECOGNIZERS & HOT-SWAP
 
   it('guarantees withPhysics() respects exclusive/race/sequence arbitration with zero phantom motion and exact INV-8 delta conservation', () => {
-    // 1. withPhysics(exclusive(edge, pan), motion) AND exclusive(edge, withPhysics(pan, motion)):
-    //    - When edge wins from left edge: pan is deferred & cancelled -> zero phantom motion / zero double movement
-    //    - When edge fails from center: pan wins -> motion.state.x matches exact pan totalX
+    // 1. withPhysics(exclusive(panX, panBoth), motion) AND exclusive(panX, withPhysics(panBoth, motion)):
+    //    - Horizontal drag: panX (slop 14) wins after panBoth (slop 6) was deferred -> zero phantom motion / zero double movement
+    //    - Vertical drag: panX fails 30° cone -> panBoth wins and motion.state.y matches exact panBoth totalY
     fc.assert(
       fc.property(
         fc.boolean(),
         fc.boolean(),
         fc.integer({ min: 45, max: 110 }),
-        (wrapWholeTree, startAtEdge, dragPx) => {
+        (wrapWholeTree, dragHorizontal, dragPx) => {
           const clock = createManualClock(0);
           const { ticker } = createTestTicker();
           const motion = createMotion({ decay: false, ticker });
-          let edgeTotalX = 0;
-          let panTotalX = 0;
-          let edgeEnded = 0;
-          let panEnded = 0;
+          let p1TotalX = 0;
+          let p2TotalX = 0;
+          let p2TotalY = 0;
+          let p1Ended = 0;
+          let p2Ended = 0;
 
-          const eRec = edge({
-            id: 'e',
-            edge: 'left',
-            edgeWidthPx: 28,
+          const p1Rec = pan({
+            id: 'p1',
+            axis: 'x',
             slopPx: 14,
             onEnd: (p) => {
-              edgeEnded++;
-              edgeTotalX = p.totalX;
+              p1Ended++;
+              p1TotalX = p.totalX;
             },
           });
-          const pRec = pan({
-            id: 'p',
-            axis: 'x',
+          const p2Rec = pan({
+            id: 'p2',
+            axis: 'both',
             slopPx: 6,
             onEnd: (p) => {
-              panEnded++;
-              panTotalX = p.totalX;
+              p2Ended++;
+              p2TotalX = p.totalX;
+              p2TotalY = p.totalY;
             },
           });
 
           const tree = wrapWholeTree
-            ? withPhysics(exclusive(eRec, pRec), motion)
-            : exclusive(eRec, withPhysics(pRec, motion));
+            ? withPhysics(exclusive(p1Rec, p2Rec), motion)
+            : exclusive(p1Rec, withPhysics(p2Rec, motion));
 
           const oracle = new GestureOracle(tree);
           const session = new GestureSession({
@@ -1085,33 +1084,45 @@ describe('Gesture Composition Algebra Fuzzing', () => {
           });
 
           try {
-            const x0 = startAtEdge ? 8 : 120;
-            const actions: TraceAction[] = [{ kind: 'down', id: 1, x: x0, y: 160, pointerType: 'touch' }];
+            const x0 = 120;
+            const y0 = 160;
+            const actions: TraceAction[] = [{ kind: 'down', id: 1, x: x0, y: y0, pointerType: 'touch' }];
             for (let i = 1; i <= 6; i++) {
               actions.push({ kind: 'wait', ms: 16 });
-              actions.push({ kind: 'move', id: 1, x: x0 + (dragPx * i) / 6, y: 160, pointerType: 'touch' });
+              actions.push({
+                kind: 'move',
+                id: 1,
+                x: dragHorizontal ? x0 + (dragPx * i) / 6 : x0,
+                y: dragHorizontal ? y0 : y0 + (dragPx * i) / 6,
+                pointerType: 'touch',
+              });
             }
             actions.push({ kind: 'wait', ms: 16 });
-            actions.push({ kind: 'up', id: 1, x: x0 + dragPx, y: 160, pointerType: 'touch' });
+            actions.push({
+              kind: 'up',
+              id: 1,
+              x: dragHorizontal ? x0 + dragPx : x0,
+              y: dragHorizontal ? y0 : y0 + dragPx,
+              pointerType: 'touch',
+            });
 
             runCoreTrace(session, clock, actions, { autoFinish: true, settleMs: 60 });
             oracle.assertAll({ checkQuiescence: true, session });
 
-            if (startAtEdge) {
-              expect(edgeEnded).toBe(1);
-              expect(panEnded).toBe(0);
+            if (dragHorizontal) {
+              expect(p1Ended).toBe(1);
+              expect(p2Ended).toBe(0);
               if (wrapWholeTree) {
-                // Edge won -> motion moved by edgeTotalX ONLY (zero double-move from deferred pan)
-                expect(motion.state.x).toBeCloseTo(edgeTotalX, 2);
+                expect(motion.state.x).toBeCloseTo(p1TotalX, 2);
               } else {
-                // Only pan was wrapped with physics, and pan LOST -> zero phantom motion
                 expect(motion.state.x).toBe(0);
                 expect(motion.state.phase).toBe('idle');
               }
             } else {
-              expect(edgeEnded).toBe(0);
-              expect(panEnded).toBe(1);
-              expect(motion.state.x).toBeCloseTo(panTotalX, 2);
+              expect(p1Ended).toBe(0);
+              expect(p2Ended).toBe(1);
+              expect(motion.state.x).toBeCloseTo(p2TotalX, 2);
+              expect(motion.state.y).toBeCloseTo(p2TotalY, 2);
             }
           } finally {
             session.dispose();
@@ -1172,7 +1183,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
     );
   });
 
-  it('fuzzes arbitrary depth-3 real-recognizer combinator graphs (all 9 recognizers + withPalmGuard + withPhysics) across multi-stroke traces and live updateOptions()', () => {
+  it('fuzzes arbitrary depth-3 real-recognizer combinator graphs (all 8 recognizers + withPalmGuard + withPhysics) across multi-stroke traces and live updateOptions()', () => {
     const arbLeafSpec = fc.constantFrom(
       'tap1',
       'tap2',
@@ -1182,7 +1193,6 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       'pinch',
       'rotate',
       'quickScale',
-      'edge',
       'transform',
     );
     type LeafSpecName =
@@ -1194,7 +1204,6 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       | 'pinch'
       | 'rotate'
       | 'quickScale'
-      | 'edge'
       | 'transform';
 
     const makeRealLeaf = (spec: LeafSpecName, idx: number, wrapPalm: boolean, wrapPhys: boolean, ticker: MotionTicker): GestureNode => {
@@ -1225,9 +1234,6 @@ describe('Gesture Composition Algebra Fuzzing', () => {
         case 'quickScale':
           rec = quickScale({ id });
           break;
-        case 'edge':
-          rec = edge({ id, edge: 'left', edgeWidthPx: 28, slopPx: 8 });
-          break;
         case 'transform':
           rec = transform({ id, minScale: 0.2, maxScale: 10 });
           break;
@@ -1247,7 +1253,6 @@ describe('Gesture Composition Algebra Fuzzing', () => {
       arbRotateIntent().map((i) => i.actions),
       arbHoldIntent({ pointerTypes: ['touch'], delayMs: 120, allowBlur: false }).map((i) => i.actions),
       arbQuickScaleIntent({ pointerTypes: ['touch'] }).map((i) => i.actions),
-      arbEdgeIntent({ width: 320, height: 320 }).map((i) => i.actions),
       arbLongMultiTouchSessionIntent({ minPhases: 2, maxPhases: 2 }).map((i) => i.actions),
       arbChaoticTrace({ maxPointers: 3, minSteps: 4, maxSteps: 14, pointerTypes: ['touch', 'pen', 'mouse'], allowMalformed: false, includeWheel: true }),
     );

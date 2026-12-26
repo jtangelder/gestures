@@ -3,7 +3,6 @@ import fc from 'fast-check';
 import { fuzzOptions, resolveFuzzRuns } from '../fuzz/config.js';
 import {
   arbChaoticTrace,
-  arbEdgeIntent,
   arbHoldIntent,
   arbLongMultiTouchSessionIntent,
   arbPanIntent,
@@ -43,7 +42,7 @@ interface TransformReadResult {
 
 const HARNESS_STAGE_SCRIPT = `
 (() => {
-  const CONTINUOUS = new Set(['pan', 'edge', 'pinch', 'rotate', 'quick-scale', 'transform', 'hold']);
+  const CONTINUOUS = new Set(['pan', 'pinch', 'rotate', 'quick-scale', 'transform', 'hold']);
   let handle = null;
   let xMotion = null;
   let xState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
@@ -155,7 +154,7 @@ const HARNESS_STAGE_SCRIPT = `
     if (typeof p.scale === 'number' && p.scale <= 0) {
       violations.push(label + ': non-positive scale ' + p.scale);
     }
-    if (baseKind === 'pan' || baseKind === 'edge') {
+    if (baseKind === 'pan') {
       if (!(Math.abs(acc.dx - Number(p.totalX)) <= 1e-2) || !(Math.abs(acc.dy - Number(p.totalY)) <= 1e-2)) {
         violations.push('delta-continuity (' + label + '): sum(delta)=(' + acc.dx.toFixed(3) + ',' + acc.dy.toFixed(3) + ') != total=(' + p.totalX + ',' + p.totalY + ')');
       }
@@ -249,15 +248,6 @@ const HARNESS_STAGE_SCRIPT = `
         return { touchAction: getComputedStyle(el).touchAction };
       }
 
-      if (cfg.preset === 'edge') {
-        handle = dom.attachSurface(el, {
-          projector: domProjectors.elementProjector(el),
-          gestures: recognizers.edge(cfg.opts || {}),
-          onEmit: recordEmit,
-        });
-        return { touchAction: getComputedStyle(el).touchAction };
-      }
-
       if (cfg.preset === 'composition') {
         xState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
         xMotion = physics.createMotion({
@@ -267,12 +257,7 @@ const HARNESS_STAGE_SCRIPT = `
           },
         });
         let compGestures;
-        if (cfg.kind === 'excl_edge_pan') {
-          compGestures = core.exclusive(
-            recognizers.edge({ id: 'e', edge: 'left', edgeWidthPx: 28, slopPx: 14 }),
-            physics.withPhysics(recognizers.pan({ id: 'p', axis: 'x', slopPx: 6 }), xMotion),
-          );
-        } else if (cfg.kind === 'excl_hold_pan') {
+        if (cfg.kind === 'excl_hold_pan') {
           compGestures = physics.withPhysics(
             core.exclusive(
               recognizers.hold({ id: 'h', delayMs: 220, slopPx: 18 }),
@@ -428,9 +413,6 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
         arbRotateIntent({ stepMs: 14, maxSweep: 160 }).map((intent) => ({ kind: 'rotate' as const, intent })),
         arbQuickScaleIntent({ pointerTypes: ['touch', 'mouse'], stepMs: 14 })
           .map((intent) => ({ kind: 'quickScale' as const, intent })),
-        arbEdgeIntent({ width: 320, height: 320, stepMs: 14 })
-          .filter((i) => i.safeInset === 0)
-          .map((intent) => ({ kind: 'edge' as const, intent })),
       );
 
       await fc.assert(
@@ -448,7 +430,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           } else if (scenario.kind === 'pan') {
             await page.evaluate(
               (opts) => (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({ preset: 'pan', opts }),
-              { axis: scenario.intent.axis, slopPx: 10, catchUpDistancePx: 20 },
+              { axis: scenario.intent.axis, slopPx: 10 },
             );
           } else if (scenario.kind === 'swipe') {
             await page.evaluate(
@@ -473,16 +455,6 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
             await page.evaluate(
               (opts) => (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({ preset: 'quickScale', opts }),
               { sensitivity: scenario.intent.sensitivity },
-            );
-          } else {
-            await page.evaluate(
-              ({ edge, dir }) =>
-                (window as unknown as { __STAGE: { mount(c: unknown): unknown } }).__STAGE.mount({
-                  preset: 'edge',
-                  dir,
-                  opts: { edge, edgeWidthPx: 28, slopPx: 8 },
-                }),
-              { edge: scenario.intent.edge, dir: scenario.intent.direction },
             );
           }
 
@@ -562,19 +534,6 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
                 }
               } else {
                 expect(ofState('quick-scale', 'began')).toHaveLength(0);
-              }
-              break;
-            case 'edge':
-              if (scenario.intent.positive) {
-                expect(ofState('edge', 'began')).toHaveLength(1);
-                expect(ofState('edge', 'ended')).toHaveLength(1);
-              } else if (scenario.intent.reason === 'two_finger_abort') {
-                expect(ofState('edge', 'ended')).toHaveLength(0);
-                if (ofState('edge', 'began').length > 0) {
-                  expect(ofState('edge', 'cancelled')).toHaveLength(1);
-                }
-              } else {
-                expect(ofState('edge', 'began')).toHaveLength(0);
               }
               break;
           }
@@ -944,11 +903,6 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
     try {
       const arbCompScenario = fc.oneof(
         fc.record({
-          kind: fc.constant('excl_edge_pan' as const),
-          startAtEdge: fc.boolean(),
-          dragPx: fc.integer({ min: 55, max: 110 }),
-        }),
-        fc.record({
           kind: fc.constant('excl_hold_pan' as const),
           holdOnly: fc.boolean(),
           dragPx: fc.integer({ min: 55, max: 110 }),
@@ -972,16 +926,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           );
 
           const actions: TraceAction[] = [];
-          if (sc.kind === 'excl_edge_pan') {
-            const x0 = sc.startAtEdge ? 8 : 110;
-            actions.push({ kind: 'down', id: 1, x: x0, y: 160, pointerType: 'touch' });
-            for (let i = 1; i <= 6; i++) {
-              actions.push({ kind: 'wait', ms: 16 });
-              actions.push({ kind: 'move', id: 1, x: Math.round(x0 + (sc.dragPx * i) / 6), y: 160, pointerType: 'touch' });
-            }
-            actions.push({ kind: 'wait', ms: 16 });
-            actions.push({ kind: 'up', id: 1, x: x0 + sc.dragPx, y: 160, pointerType: 'touch' });
-          } else if (sc.kind === 'excl_hold_pan') {
+          if (sc.kind === 'excl_hold_pan') {
             actions.push({ kind: 'down', id: 1, x: 70, y: 160, pointerType: 'touch' });
             if (sc.holdOnly) {
               actions.push({ kind: 'wait', ms: 260 });
@@ -1030,20 +975,7 @@ test.describe('Tier-2 Real Chromium CDP Fuzzing (Unified TraceAction IR)', () =>
           const base = (k: string) => (k.startsWith('physics:') ? k.slice(8) : k);
           const ofBase = (k: string, s: string) => res.events.filter((e) => base(e.kind) === k && e.state === s);
 
-          if (sc.kind === 'excl_edge_pan') {
-            if (sc.startAtEdge) {
-              expect(ofBase('edge', 'ended')).toHaveLength(1);
-              expect(ofBase('pan', 'began')).toHaveLength(0);
-              // Lost deferred pan must produce zero phantom physics motion
-              expect(motion.x).toBe(0);
-              expect(motion.phase).toBe('idle');
-            } else {
-              expect(ofBase('edge', 'began')).toHaveLength(0);
-              expect(ofBase('pan', 'ended')).toHaveLength(1);
-              const totalX = Number(ofBase('pan', 'ended')[0]?.payload['totalX'] ?? 0);
-              expect(Math.abs(motion.x - totalX)).toBeLessThan(1.5);
-            }
-          } else if (sc.kind === 'excl_hold_pan') {
+          if (sc.kind === 'excl_hold_pan') {
             if (sc.holdOnly) {
               expect(ofBase('hold', 'ended')).toHaveLength(1);
               expect(ofBase('pan', 'began')).toHaveLength(0);

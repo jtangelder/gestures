@@ -12,7 +12,7 @@ afterEach(() => {
   if (origGlobalRoDesc) Object.defineProperty(globalThis, 'ResizeObserver', origGlobalRoDesc);
   else delete (globalThis as unknown as Record<string, unknown>)['ResizeObserver'];
 });
-import { edge, hold, pan, pinch, quickScale, tap } from '@gestures/recognizers';
+import { hold, pan, pinch, quickScale, tap } from '@gestures/recognizers';
 import { makeWheel } from './dom-test-helpers.js';
 import {
   attach,
@@ -29,7 +29,6 @@ import {
 } from '../src/index.js';
 import { getDocumentCoordinator } from '../src/coordinator.js';
 import { observeReducedMotion } from '../src/motion.js';
-import { elementProjector } from '../src/projectors.js';
 
 function pe(
   type: string,
@@ -80,7 +79,6 @@ describe('AttachPlugins and hoverSensor', () => {
         pan({
           axis: 'x',
           slopPx: 5,
-          catchUpDistancePx: 0,
           onStart: () => log.push('parent:start'),
           onChange: (p) => log.push(`parent:change:${p.modality}`),
           onCancel: () => log.push('parent:cancel'),
@@ -94,7 +92,6 @@ describe('AttachPlugins and hoverSensor', () => {
         pan({
           axis: 'x',
           slopPx: 5,
-          catchUpDistancePx: 0,
           onStart: () => log.push('child:start'),
           onChange: () => log.push('child:change'),
           onCancel: () => log.push('child:cancel'),
@@ -137,7 +134,7 @@ describe('AttachPlugins and hoverSensor', () => {
       plugins: [coordinatorPlugin()],
       gestures: [
         // Surface also has 2-finger pinch (merged policy.minContacts = 2), but 1F pan must still claim with minContacts = 1
-        pan({ axis: 'x', slopPx: 12, catchUpDistancePx: 0, onStart: () => log.push('parent:pan') }),
+        pan({ axis: 'x', slopPx: 12, onStart: () => log.push('parent:pan') }),
         pinch(),
         tap({ onRecognize: () => log.push('parent:tap') }),
       ],
@@ -149,7 +146,6 @@ describe('AttachPlugins and hoverSensor', () => {
         pan({
           axis: 'x',
           slopPx: 5,
-          catchUpDistancePx: 0,
           onStart: () => log.push('child:pan'),
           onCancel: () => log.push('child:cancel'),
         }),
@@ -183,7 +179,7 @@ describe('AttachPlugins and hoverSensor', () => {
     const handle = attach(el, {
       sensors: [pointerSensor()],
       plugins: [surfacePolicyPlugin()],
-      gestures: [pan({ axis: 'x', slopPx: 5, catchUpDistancePx: 0 })],
+      gestures: [pan({ axis: 'x', slopPx: 5 })],
     });
 
     expect(el.style.getPropertyValue('touch-action')).toBe('pan-y');
@@ -317,7 +313,6 @@ describe('AttachPlugins and hoverSensor', () => {
           pan({
             axis: 'both',
             slopPx: 5,
-            catchUpDistancePx: 0,
             onChange: (p) => inlineDeltas.push(p.logical.inlineHandle),
           }),
         ],
@@ -372,7 +367,6 @@ describe('AttachPlugins and hoverSensor', () => {
         pan({
           axis: 'x',
           slopPx: 5,
-          catchUpDistancePx: 0,
           onStart: () => events.push('start'),
           onCancel: (ev) => events.push(`cancel:${ev.reason}`),
         }),
@@ -535,39 +529,6 @@ describe('AttachPlugins and hoverSensor', () => {
       handle?.dispose();
       window.requestAnimationFrame = origRaf;
       window.cancelAnimationFrame = origCaf;
-      el.remove();
-    }
-  });
-
-  it('viewportMetricsPlugin aligns surface originX/originY so edge() works on offset elements with or without elementProjector', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    el.getBoundingClientRect = () =>
-      ({ left: 200, top: 100, right: 600, bottom: 500, width: 400, height: 400, x: 200, y: 100, toJSON: () => ({}) }) as DOMRect;
-
-    const deltas: number[] = [];
-    let handle: ReturnType<typeof attachSurface> | undefined;
-
-    try {
-      handle = attachSurface(el, {
-        gestures: edge({ edge: 'left', edgeWidthPx: 30, slopPx: 8, onChange: (p) => deltas.push(p.totalX) }),
-      });
-      // Without projector (viewport clientX): left edge of el is at x=200..230
-      el.dispatchEvent(pe('pointerdown', 210, 180, 0));
-      document.dispatchEvent(pe('pointermove', 260, 180, 16));
-      document.dispatchEvent(pe('pointerup', 260, 180, 32));
-      expect(deltas.length).toBe(1);
-      expect(deltas[0]).toBeCloseTo(42, 3);
-
-      // Switching to elementProjector(el) resets originX/originY to 0 so edge() still works identically
-      handle.update({ projector: elementProjector(el) });
-      el.dispatchEvent(pe('pointerdown', 210, 180, 100));
-      document.dispatchEvent(pe('pointermove', 260, 180, 116));
-      document.dispatchEvent(pe('pointerup', 260, 180, 132));
-      expect(deltas.length).toBe(2);
-      expect(deltas[1]).toBeCloseTo(42, 3);
-    } finally {
-      handle?.dispose();
       el.remove();
     }
   });

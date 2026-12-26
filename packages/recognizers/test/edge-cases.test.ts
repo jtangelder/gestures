@@ -10,7 +10,6 @@ import {
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
-  edge,
   hold,
   pan,
   pinch,
@@ -118,22 +117,9 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     expect(states).toContain('cancel:platform-cancel');
   });
 
-  it('covers pinch, rotate, quickScale, edge (all 4 sides), tap, hold, swipe, and PalmGuard branches', async () => {
+  it('covers pinch, rotate, quickScale, tap, hold, swipe, and PalmGuard branches', async () => {
     const clock = createManualClock(0);
     const out: string[] = [];
-
-    // All 4 edge sides + end + cancel + outward fail
-    for (const side of ['right', 'top', 'bottom'] as const) {
-      const s = new GestureSession({
-        metrics: { width: 300, height: 600, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 } },
-        gestures: edge({ edge: side, onStart: () => out.push(`edge:${side}`), onEnd: () => out.push(`edge-end:${side}`) }),
-      });
-      const start = side === 'right' ? [295, 100] : side === 'top' ? [100, 5] : [100, 595];
-      const next = side === 'right' ? [250, 100] : side === 'top' ? [100, 50] : [100, 540];
-      s.dispatch(df('down', 0, [c(start[0] as number, start[1] as number, 0, 1)]));
-      s.dispatch(df('move', 16, [c(next[0] as number, next[1] as number, 16, 1)]));
-      s.dispatch(df('up', 32, [], [c(next[0] as number, next[1] as number, 32, 1)]));
-    }
 
     // quickScale full drag + change + end + timeout fail
     const qs = new GestureSession({
@@ -185,14 +171,13 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
 
     expect(out).toEqual(
       expect.arrayContaining([
-        'edge:right', 'edge-end:right', 'edge:top', 'edge-end:top', 'edge:bottom', 'edge-end:bottom',
         'qs-start', 'qs-change', 'qs-end', 'rot-sem', 'rot-cancel', 'pinch-cancel',
         'tap2', 'hold-cancel', 'sw:down', 'pg-sem',
       ]),
     );
   });
 
-  it('cancels active hold, edge, and quickScale cleanly if a stale primary contact is replaced by a fresh down', () => {
+  it('cancels active hold and quickScale cleanly if a stale primary contact is replaced by a fresh down', () => {
     const clock = createManualClock(0);
     const events: string[] = [];
 
@@ -210,23 +195,7 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     holdS.dispatch(df('down', 220, [c(10, 10, 220, 2)]));
     expect(holdS.isActive).toBe(false);
 
-    // 2. edge: active edge swipe receives recycled primary down without intervening up
-    const edgeS = new GestureSession({
-      metrics: { width: 300, height: 300 },
-      gestures: edge({
-        edge: 'left',
-        edgeWidthPx: 24,
-        slopPx: 16,
-        onStart: () => events.push('edge:start'),
-        onCancel: () => events.push('edge:cancel'),
-      }),
-    });
-    edgeS.dispatch(df('down', 0, [c(5, 100, 0, 1)]));
-    edgeS.dispatch(df('move', 16, [c(40, 100, 16, 1)]));
-    edgeS.dispatch(df('down', 32, [c(5, 100, 32, 2)]));
-    expect(edgeS.isActive).toBe(false);
-
-    // 3. quickScale: active scaling receives recycled primary down without intervening up
+    // 2. quickScale: active scaling receives recycled primary down without intervening up
     const qsS = new GestureSession({
       clock,
       gestures: quickScale({
@@ -242,10 +211,10 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     qsS.dispatch(df('down', 140, [c(100, 100, 140, 3)]));
     expect(qsS.isActive).toBe(false);
 
-    expect(events).toEqual(['hold:start', 'hold:cancel', 'edge:start', 'edge:cancel', 'qs:start', 'qs:cancel']);
+    expect(events).toEqual(['hold:start', 'hold:cancel', 'qs:start', 'qs:cancel']);
   });
 
-  it('hardens withPalmGuard sequence cooldown, pan partial-up trust, quickScale exp bounds, transform NaN, and edge out-of-zone reset', () => {
+  it('hardens withPalmGuard sequence cooldown, pan partial-up trust, quickScale exp bounds, and transform NaN', () => {
     const clock = createManualClock(0);
 
     // 1. withPalmGuard(sequence(tap, pan)): pen tap activates cooldown that must block palm touch on unlocked pan
@@ -327,20 +296,6 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     tr.dispatch({ kind: 'semantic', action: 'nudge', deltaX: Number.NaN, deltaY: Number.NaN, timeStamp: 20, isTrusted: true });
     expect(lastCam).toEqual({ x: 15, y: 20 });
     tr.dispose();
-
-    // 5. edge resets cleanly if an out-of-zone down arrives while in possible state
-    let edgeBegan = false;
-    const ed = new GestureSession({
-      metrics: { width: 300, height: 300 },
-      gestures: edge({ edge: 'left', edgeWidthPx: 24, slopPx: 16, onStart: () => { edgeBegan = true; } }),
-    });
-    ed.dispatch(df('down', 0, [c(5, 100, 0, 1)]));
-    // Recycled fresh down OUTSIDE the left edge zone (x=200)
-    ed.dispatch(df('down', 16, [c(200, 100, 16, 2)]));
-    // Subsequent move for old epoch 1 must not trigger edge start
-    ed.dispatch(df('move', 32, [c(60, 100, 32, 1)]));
-    expect(edgeBegan).toBe(false);
-    ed.dispose();
   });
 
   it('closes active indirect gestures when acceptWheel/acceptIndirect/acceptDelta is toggled false mid-gesture and when indirect pinch end omits deltaRotationRad', () => {
@@ -707,19 +662,9 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     session.dispose();
   });
 
-  it('pan({ pointers: 2 }) declares claimPinchZoom, edge latches side on down across updateOptions, and withPalmGuard forwards shouldInterceptWheel/onMetricsChange', () => {
+  it('pan({ pointers: 2 }) declares claimPinchZoom and withPalmGuard forwards shouldInterceptWheel/onMetricsChange', () => {
     expect(pan({ pointers: 2 }).policy.claimPinchZoom).toBe(true);
     expect(pan({ pointers: 1 }).policy.claimPinchZoom).toBe(false);
-
-    const edges: string[] = [];
-    const eRec = edge({ edge: 'left', edgeWidthPx: 24, slopPx: 4, onChange: (p) => edges.push(p.edge) });
-    const sEdge = new GestureSession({ metrics: { width: 300, height: 300 }, gestures: eRec });
-    sEdge.dispatch(df('down', 0, [c(5, 100, 0, 1)]));
-    sEdge.dispatch(df('move', 16, [c(30, 100, 16, 1)]));
-    sEdge.updateOptions({ gestures: edge({ id: eRec.id, edge: 'right', edgeWidthPx: 24, slopPx: 4, onChange: (p) => edges.push(p.edge) }) });
-    sEdge.dispatch(df('move', 32, [c(50, 100, 32, 1)]));
-    expect(edges).toEqual(['left', 'left']);
-    sEdge.dispose();
 
     const metricsSeen: number[] = [];
     const custom = {
