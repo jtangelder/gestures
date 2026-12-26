@@ -976,7 +976,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#metrics.direction
         ),
         emit: (payload, isTrusted = true) => {
-          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPendingOrLive)) {
+          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPossible) && !this.#hasBlocker(slot, isWinning)) {
             const generation = this.#generation;
             const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || isPossible(this.#states[slot]) || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
             this.#runReentrantSafe(() => {
@@ -1339,7 +1339,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             const cancelledPossible = this.#claimWinner(slot, queue, historicalEnd);
             if (this.#generation !== generation) return;
-            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd && cancelledPossible)) {
+            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd)) {
               if (cancelledPossible || isTerminal(this.#states[slot])) cancelledAny = true;
               continue;
             }
@@ -7954,15 +7954,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const colNames = cols.map((c) => c.getAttribute("aria-label") ?? c.dataset["col"] ?? "");
       const handleEl = el("span", { className: "kanban-handle", role: "button", tabindex: 0 }, "\u22EE\u22EE Drag");
       const input = el("input", { type: "text", value: title, id: `input-${id}` });
+      const syncHandleLabel = (label) => {
+        handleEl.setAttribute("aria-label", `Drag to move ${label} (use Left or Right arrow keys)`);
+      };
       const syncCardLabels = (colIndex) => {
         const colLabel = colNames[colIndex] ?? `Column ${colIndex + 1}`;
         const label = input.value.trim() || title;
         input.setAttribute("aria-label", `Edit ${label} (${colLabel})`);
-        handleEl.setAttribute("aria-label", `Move ${label} (use Left or Right arrow keys)`);
+        syncHandleLabel(label);
       };
       input.addEventListener("input", () => {
-        const label = input.value.trim() || title;
-        handleEl.setAttribute("aria-label", `Move ${label} (use Left or Right arrow keys)`);
+        syncHandleLabel(input.value.trim() || title);
       });
       input.addEventListener("blur", () => {
         const currentCol = Number(card.parentElement?.getAttribute("data-col") ?? String(colIdx));

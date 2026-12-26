@@ -976,7 +976,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#metrics.direction
         ),
         emit: (payload, isTrusted = true) => {
-          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPendingOrLive)) {
+          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPossible) && !this.#hasBlocker(slot, isWinning)) {
             const generation = this.#generation;
             const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || isPossible(this.#states[slot]) || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
             this.#runReentrantSafe(() => {
@@ -1339,7 +1339,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             const cancelledPossible = this.#claimWinner(slot, queue, historicalEnd);
             if (this.#generation !== generation) return;
-            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd && cancelledPossible)) {
+            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd)) {
               if (cancelledPossible || isTerminal(this.#states[slot])) cancelledAny = true;
               continue;
             }
@@ -8192,14 +8192,21 @@ a { color: var(--accent); text-underline-offset: 3px; }
         retractTimer = null;
       }
     };
+    const setPullTransition = (listT, spinnerT) => {
+      list.style.transition = listT;
+      if (emptyEl) emptyEl.style.transition = listT;
+      spinner.style.transition = spinnerT;
+    };
     const startRefresh = () => {
       clearRetractTimer();
       refreshing = true;
       refreshes++;
       log(`pull-to-refresh #${refreshes}`);
       const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-      list.style.transition = reduced ? "" : "transform 0.25s ease-out";
-      spinner.style.transition = reduced ? "" : "transform 0.25s ease-out, opacity 0.25s";
+      setPullTransition(
+        reduced ? "" : "transform 0.25s ease-out",
+        reduced ? "" : "transform 0.25s ease-out, opacity 0.25s"
+      );
       setPull(PTR_HOLD);
       spinner.dataset["loading"] = "true";
       sync();
@@ -8212,8 +8219,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         retractTimer = setTimeout(() => {
           pendingTimers.delete(retractTimer);
           retractTimer = null;
-          list.style.transition = "";
-          spinner.style.transition = "";
+          setPullTransition("", "");
         }, 300);
         pendingTimers.add(retractTimer);
         sync();
@@ -8251,8 +8257,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         },
         onStart: () => {
           clearRetractTimer();
-          list.style.transition = "";
-          spinner.style.transition = "";
+          setPullTransition("", "");
         },
         // Read the pose *before* the spring settles back to 0 to decide whether to refresh.
         onEnd: () => {

@@ -977,7 +977,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#metrics.direction
         ),
         emit: (payload, isTrusted = true) => {
-          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPendingOrLive)) {
+          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPossible) && !this.#hasBlocker(slot, isWinning)) {
             const generation = this.#generation;
             const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || isPossible(this.#states[slot]) || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
             this.#runReentrantSafe(() => {
@@ -1340,7 +1340,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             const cancelledPossible = this.#claimWinner(slot, queue, historicalEnd);
             if (this.#generation !== generation) return;
-            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd && cancelledPossible)) {
+            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd)) {
               if (cancelledPossible || isTerminal(this.#states[slot])) cancelledAny = true;
               continue;
             }

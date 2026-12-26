@@ -1179,7 +1179,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           this.#metrics.direction
         ),
         emit: (payload, isTrusted = true) => {
-          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPendingOrLive)) {
+          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPossible) && !this.#hasBlocker(slot, isWinning)) {
             const generation = this.#generation;
             const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || isPossible(this.#states[slot]) || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
             this.#runReentrantSafe(() => {
@@ -1542,7 +1542,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else {
             const cancelledPossible = this.#claimWinner(slot, queue, historicalEnd);
             if (this.#generation !== generation) return;
-            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd && cancelledPossible)) {
+            if (!this.#prepareCommit(slot, queue, generation, !historicalEnd)) {
               if (cancelledPossible || isTerminal(this.#states[slot])) cancelledAny = true;
               continue;
             }
@@ -6041,7 +6041,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       mat.rotateAxisAngleSelf(ax, ay, az, parseAngleDeg(tokens[3]));
     }
   }
-  function offsetToDocument(el2, childPos, stopBeforeAnc) {
+  function offsetToDocument(el2) {
     let x = 0;
     let y = 0;
     let cur = el2;
@@ -6057,7 +6057,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       const root = cur.getRootNode();
       const host = root.nodeType === 11 ? root.host : void 0;
-      if (!host || cur === el2 && childPos === "fixed" && host !== stopBeforeAnc) break;
+      if (!host) break;
       x += host.clientLeft || 0;
       y += host.clientTop || 0;
       cur = host;
@@ -6069,14 +6069,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const anc = ancestor;
     let x = 0;
     let y = 0;
-    if (ch.offsetParent === anc) {
+    if (ch.offsetParent === anc || childPos === "fixed" && !ch.offsetParent) {
       x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
       y = (ch.offsetTop || 0) + (anc.clientTop || 0);
     } else if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
       x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
       y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
     } else {
-      const [cx, cy] = offsetToDocument(ch, childPos, anc);
+      const [cx, cy] = offsetToDocument(ch);
       const [ax, ay] = offsetToDocument(anc);
       x = cx - ax;
       y = cy - ay;
