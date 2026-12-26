@@ -183,7 +183,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .fader-thumb { position: absolute; left: 2px; right: 2px; height: 24px; border-radius: 6px; background: var(--accent); top: 50%; transform: translateY(-50%); }
 .dial-knob { width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--accent); display: grid; place-items: center; font-size: 0.72rem; }
 .mixer-diag { padding: 8px 12px; font-size: 0.78rem; background: #16181b; color: #9ba1ab; border-top: 1px solid #202327; }
-.dial-pan { color: #9ba1ab; font-size: 0.68rem; }
+.dial-pan, .fader-level { color: #9ba1ab; font-size: 0.68rem; }
 </style>
 </head>
 <body>
@@ -203,7 +203,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       <a class="demo-source" id="demo-source" href="https://github.com/jtangelder/gestures/blob/main/tests/demos/04-inking-canvas.ts" target="_blank" rel="noopener noreferrer">View source on GitHub <span aria-hidden="true">↗</span></a>
     </div>
   </header>
-  <main class="demo-wide demo-main" id="demo-main">
+  <main class="demo-wide demo-main" id="demo-main" tabindex="-1">
     <section class="demo-intro" id="demo-intro" aria-label="About this demo">
       <p class="demo-about">A drawing canvas that tells pens, fingers and palms apart, with a camera you move with two fingers.</p>
       <h2>Gestures to try</h2>
@@ -861,6 +861,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               this.#cancelSlot(slot, "reconfigured");
               if (isStale()) return;
               this.#states[slot] = "idle";
+              this.#untrusted[slot] = false;
               cancelledAny = true;
             }
           }
@@ -1058,6 +1059,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
     }
     #maybeResetIdle() {
+      if (this.#pendingUnlockSlots.size > 0) {
+        let lockedPred = false;
+        for (const succSlot of this.#pendingUnlockSlots) {
+          for (const predSlot of this.#sequencePredecessors[succSlot]) {
+            if (this.#unlocked[predSlot] && !isPendingOrLive(this.#states[predSlot])) {
+              this.#unlocked[predSlot] = false;
+              lockedPred = true;
+            }
+          }
+        }
+        if (lockedPred) this.#syncPolicy(true);
+      }
       if (this.#activeTimers.size === 0 && !this.#hasLive()) {
         this.#resetAllSlots(true);
       } else if (this.#hasSequence && this.#hasUnlockedSuccessor) {
@@ -1386,7 +1399,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (isDiscreteEnd && this.#activeContacts.length === 0) {
           this.#pendingUnlockSlots.add(successorSlot);
           for (const predSlot of this.#sequencePredecessors[successorSlot]) {
-            this.#unlocked[predSlot] = false;
+            if (!isPendingOrLive(this.#states[predSlot])) this.#unlocked[predSlot] = false;
           }
         }
         const recognizer = this.#leaves[successorSlot];
@@ -1475,7 +1488,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const winnerMinContacts = this.#minContactsOf(winnerSlot);
       let cancelledPossible = false;
       for (let peerSlot = 0; peerSlot < this.#leaves.length; peerSlot++) {
-        if (this.#generation !== generation) return;
+        if (this.#generation !== generation) return false;
         if (!isCompetingSlots(this.#simultaneousWith, this.#sequenceAncestors, winnerSlot, peerSlot)) continue;
         const peerState = this.#states[peerSlot];
         const peerQueue = this.#deferredQueues[peerSlot];
@@ -1488,9 +1501,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const reason = winnerMinContacts >= 2 && this.#minContactsOf(peerSlot) < winnerMinContacts ? "escalated" : "arbitration-denied";
         this.#cancelSlot(peerSlot, reason);
       }
-      if (cancelledPossible && this.#generation === generation) {
-        this.#flushDeferred();
-      }
+      return cancelledPossible;
     }
     #commitQueue(slot, queue, generation, historicalEnd) {
       for (let i = 0; i < queue.length; i++) {
@@ -1500,25 +1511,40 @@ a { color: var(--accent); text-underline-offset: 3px; }
         this.#commit(slot, ...event);
         if (historicalEnd !== void 0 && event[0] === "ended" && this.#generation === generation) {
           this.#leaves[slot].reset();
-          if (historicalEnd) this.#states[slot] = "idle";
+          if (historicalEnd) {
+            this.#states[slot] = "idle";
+            this.#untrusted[slot] = false;
+          }
         }
       }
     }
-    #flushDeferred() {
+    #flushDeferred(onlyHistorical) {
       const generation = this.#generation;
-      for (let slot = 0; slot < this.#deferredQueues.length; slot++) {
-        if (this.#generation !== generation) return;
-        const queue = this.#deferredQueues[slot];
-        if (!queue || this.#hasBlocker(slot, isPossible)) continue;
-        this.#deferredQueues[slot] = void 0;
-        if (!this.#isSlotEnabled(slot) || this.#hasBlocker(slot, isWinning)) {
-          this.#cancelSlot(slot, this.#isSlotEnabled(slot) ? "arbitration-denied" : "reconfigured");
-        } else {
+      let cancelledAny = false;
+      do {
+        cancelledAny = false;
+        for (let slot = 0; slot < this.#deferredQueues.length; slot++) {
+          if (this.#generation !== generation) return;
+          const queue = this.#deferredQueues[slot];
+          if (!queue || this.#hasBlocker(slot, isPossible)) continue;
           const historicalEnd = this.#deferredEpoch[slot] < this.#strokeEpoch && hasEnded(queue);
-          this.#claimWinner(slot, historicalEnd);
-          this.#commitQueue(slot, queue, generation, historicalEnd);
+          if (onlyHistorical && !historicalEnd) continue;
+          this.#deferredQueues[slot] = void 0;
+          if (!this.#isSlotEnabled(slot) || this.#hasBlocker(slot, isWinning)) {
+            if (isPossible(this.#states[slot])) cancelledAny = true;
+            this.#cancelSlot(slot, this.#isSlotEnabled(slot) ? "arbitration-denied" : "reconfigured");
+          } else {
+            const cancelledPossible = this.#claimWinner(slot, historicalEnd);
+            if (!historicalEnd && cancelledPossible && this.#generation === generation) {
+              this.#flushDeferred(true);
+            }
+            if (this.#generation === generation) {
+              this.#commitQueue(slot, queue, generation, historicalEnd);
+            }
+            if (cancelledPossible) cancelledAny = true;
+          }
         }
-      }
+      } while (cancelledAny && this.#generation === generation);
     }
     #applyResult(slot, result, timeStamp, isTrusted, frameCancelReason) {
       const nextState = result.state;
@@ -1553,10 +1579,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
           return;
         }
         this.#deferredQueues[slot] = void 0;
+        let cancelledPossible = false;
         if (!isLive(prevState) && (queued || nextState !== "changed")) {
-          this.#claimWinner(slot);
+          cancelledPossible = this.#claimWinner(slot);
+          if (cancelledPossible && this.#generation === generation) {
+            this.#flushDeferred(true);
+          }
         }
-        this.#commitQueue(slot, queued ?? [event], generation);
+        if (this.#generation === generation) {
+          this.#commitQueue(slot, queued ?? [event], generation);
+        }
+        if (cancelledPossible && this.#generation === generation) {
+          this.#flushDeferred();
+        }
         return;
       }
       this.#states[slot] = nextState;
@@ -2167,13 +2202,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const autoTouch = elState.autoTouch ??= [/* @__PURE__ */ new Map(), null];
     const map = autoTouch[0];
     if (entry) {
-      if (!map.size) autoTouch[1] = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
       map.set(owner, entry);
     } else {
       map.delete(owner);
     }
-    const saved = autoTouch[1];
-    if (!saved) return false;
     let cssMode = "";
     const policies = [];
     map.forEach((held) => {
@@ -2181,13 +2213,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
       policies.push(held.policy);
     });
     const computed = map.size && !editable ? computeTouchAction(mergePolicies(policies), cssMode || "auto") : "";
+    if (computed) {
+      autoTouch[1] ??= [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+    }
+    const saved = autoTouch[1];
+    if (!saved) return false;
     const [nextValue, nextPrio] = computed ? [computed, ""] : saved;
     const changed = style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio;
     if (changed) {
       if (nextValue) style.setProperty(prop, nextValue, nextPrio);
       else style.removeProperty(prop);
     }
-    if (!map.size) autoTouch[1] = null;
+    if (!computed) autoTouch[1] = null;
     return changed;
   }
 
@@ -2226,7 +2263,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         else target.removeEventListener("touchmove", onTouchMove);
       }
       if (!style) return;
-      const entry = enabled && userTouchActionMode !== "manual" ? { policy: session.policy, mode: userTouchActionMode } : null;
+      const entry = enabled && !editable && userTouchActionMode !== "manual" ? { policy: session.policy, mode: userTouchActionMode } : null;
       syncElementTouchAction(style, elState, session, entry, editable);
     };
     const notifySensors = () => elState.sync?.forEach((fn) => fn());
@@ -5240,8 +5277,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
             target.addEventListener("pointermove", onPointerMove, { passive: true, signal: listenerAc.signal });
             target.addEventListener(
               "pointerenter",
-              () => {
-                if (!elState.activeTouchCount && !elState.activePenCount) elState.projector?.sync?.();
+              (raw) => {
+                if (!raw.buttons && !elState.activeTouchCount && !elState.activePenCount) {
+                  elState.projector?.sync?.();
+                }
               },
               { passive: true, signal: listenerAc.signal }
             );
@@ -5650,8 +5689,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
             target.addEventListener("wheel", onWheel, { passive: false, signal: listenerAc.signal });
             target.addEventListener(
               "pointerenter",
-              () => {
-                if (activeMode === null) elState.projector?.sync?.();
+              (raw) => {
+                if (activeMode === null && !raw.buttons && !elState.activeTouchCount && !elState.activePenCount) {
+                  elState.projector?.sync?.();
+                }
               },
               { passive: true, signal: listenerAc.signal }
             );
@@ -6454,11 +6495,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
         cfg = { ...next };
       },
       onFrame(frame, ctx) {
-        lastCtx = ctx;
         const targetTaps = Math.max(1, cfg.taps ?? 1);
         const targetPtrs = Math.max(1, cfg.pointers ?? 1);
         if (frame.kind === "semantic") return onSemanticTap(frame, ctx, targetTaps);
-        if (frame.kind !== "direct") return idleOrPossible();
+        if (frame.kind !== "direct" || frame.phase === "hover") return idleOrPossible();
+        lastCtx = ctx;
         const maxDur = cfg.maxDurationMs ?? 500;
         const scale = Math.max(1, ctx.metrics.visualScale);
         const maxIti = cfg.maxIntervalMs ?? pickByDevice(deviceKind, 500, 400, 300);
@@ -7442,8 +7483,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       } : {},
       onFrame(frame, ctx) {
-        lastCtx = ctx;
         if (frame.kind === "direct") {
+          if (frame.phase !== "hover") lastCtx = ctx;
           const preemptTimerRes = preemptBufferedTouchesForPen(frame, ctx);
           const filtered = guard.filterFrame(frame);
           if (!filtered) return handleFilteredNull(frame, ctx, preemptTimerRes);
