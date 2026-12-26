@@ -332,8 +332,10 @@ export function formatPose(pose: Partial<MotionPose>, options: FormatPoseOptions
   const tp = options.translatePrecision ?? 1;
   const sp = options.scalePrecision ?? 3;
   const rp = options.rotatePrecision ?? 1;
+  const scaleEps = 0.5 * 10 ** -sp;
+  const rotEps = 0.5 * 10 ** -rp;
   let out = `translate3d(${x.toFixed(tp)}px, ${y.toFixed(tp)}px, 0)`;
-  if (Math.abs(scale - 1) > 1e-4) out += ` scale(${scale.toFixed(sp)})`;
-  if (Math.abs(rotDeg) > 0.05) out += ` rotate(${rotDeg.toFixed(rp)}deg)`;
+  if (Math.abs(scale - 1) >= scaleEps) out += ` scale(${scale.toFixed(sp)})`;
+  if (Math.abs(rotDeg) >= rotEps) out += ` rotate(${rotDeg.toFixed(rp)}deg)`;
   return out;
 }

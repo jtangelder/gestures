@@ -2150,6 +2150,10 @@ describe('withPhysics() composition integration', () => {
         { translatePrecision: 2, scalePrecision: 2, rotatePrecision: 0 },
       ),
     ).toBe('translate3d(1.23px, 0.00px, 0) scale(2.35) rotate(90deg)');
+    expect(formatPose({ rotationRad: (0.02 * Math.PI) / 180 })).toBe('translate3d(0.0px, 0.0px, 0)');
+    expect(formatPose({ rotationRad: (0.02 * Math.PI) / 180 }, { rotatePrecision: 2 })).toBe(
+      'translate3d(0.0px, 0.0px, 0) rotate(0.02deg)',
+    );
 
     // Pre-aborted signal returns immediately disposed controller
     const preAc = new AbortController();
