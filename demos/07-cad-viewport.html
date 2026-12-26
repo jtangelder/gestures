@@ -6064,8 +6064,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return [x, y];
   }
-  var FIXED_CB_CONTAIN_RE = /\b(?:layout|paint|strict|content)\b/;
-  var FIXED_CB_WILL_CHANGE_RE = /\b(?:transform|translate|rotate|scale|perspective|filter|backdrop-filter)\b/;
+  var FIXED_CB_CONTAIN_RE = /(?:^|\s)(?:layout|paint|strict|content)(?:\s|$)/i;
+  var FIXED_CB_WILL_CHANGE = /* @__PURE__ */ new Set([
+    "transform",
+    "translate",
+    "rotate",
+    "scale",
+    "perspective",
+    "transform-style",
+    "filter",
+    "backdrop-filter",
+    "-webkit-backdrop-filter",
+    "contain"
+  ]);
   function establishesFixedContainingBlock(cs, hasTransform) {
     if (hasTransform || cs.perspective && cs.perspective !== "none" || cs.transformStyle === "preserve-3d") {
       return true;
@@ -6073,46 +6084,72 @@ a { color: var(--accent); text-underline-offset: 3px; }
     if (cs.filter && cs.filter !== "none") return true;
     const ext = cs;
     if (ext.backdropFilter && ext.backdropFilter !== "none") return true;
+    if (ext.webkitBackdropFilter && ext.webkitBackdropFilter !== "none") return true;
     if (ext.contain && FIXED_CB_CONTAIN_RE.test(ext.contain)) return true;
-    if (cs.willChange && FIXED_CB_WILL_CHANGE_RE.test(cs.willChange)) return true;
+    if (ext.contentVisibility === "auto" || ext.contentVisibility === "hidden") return true;
+    if (cs.willChange && cs.willChange !== "auto") {
+      for (const token of cs.willChange.split(",")) {
+        if (FIXED_CB_WILL_CHANGE.has(token.trim().toLowerCase())) return true;
+      }
+    }
     return false;
   }
-  function layoutOffsetWithin(child, ancestor, childPos, fixedCb) {
-    const ch = child;
-    const anc = ancestor;
+  function flattenZ(acc) {
+    acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
+    acc.m33 = 1;
+  }
+  function layoutOffsetBetween(chain, childIdx, anchorIdx, fixedCb) {
+    const chEntry = chain[childIdx];
+    const ancEntry = chain[anchorIdx];
+    if (!chEntry || !ancEntry) return [0, 0];
+    const ch = chEntry.node;
+    const anc = ancEntry.node;
+    const childPos = chEntry.cs.position;
+    const ancPos = ancEntry.cs.position;
     let x = 0;
     let y = 0;
-    const effectiveOp = ch.offsetParent ?? (childPos === "fixed" ? fixedCb : null);
-    if (effectiveOp === anc) {
+    const chOp = ch.offsetParent ?? (childPos === "fixed" ? fixedCb : null);
+    const ancOp = anc.offsetParent ?? (ancPos === "fixed" ? fixedCb : null);
+    if (chOp === anc) {
       x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
       y = (ch.offsetTop || 0) + (anc.clientTop || 0);
-    } else if (effectiveOp && effectiveOp === anc.offsetParent) {
+    } else if (chOp && chOp === ancOp) {
       x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
       y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
     } else {
-      let cx;
-      let cy;
-      if (!ch.offsetParent && effectiveOp) {
-        const [fx, fy] = offsetToDocument(effectiveOp);
-        cx = fx + (effectiveOp.clientLeft || 0) + (ch.offsetLeft || 0);
-        cy = fy + (effectiveOp.clientTop || 0) + (ch.offsetTop || 0);
-      } else {
-        [cx, cy] = offsetToDocument(ch);
-      }
+      const [cx, cy] = offsetToDocument(ch);
       const [ax, ay] = offsetToDocument(anc);
       x = cx - ax;
       y = cy - ay;
     }
-    if (childPos !== "fixed") {
-      let passedContaining = childPos !== "absolute";
-      const offsetPar = ch.offsetParent;
-      for (let s = flatParent(ch); s; s = flatParent(s)) {
-        if (!passedContaining && s === offsetPar) passedContaining = true;
-        if (passedContaining) {
-          x -= s.scrollLeft || 0;
-          y -= s.scrollTop || 0;
+    let k = childIdx;
+    while (k < anchorIdx) {
+      const cur = chain[k];
+      if (!cur) break;
+      const pos = cur.cs.position;
+      if (pos === "fixed") break;
+      if (pos === "absolute") {
+        const op = cur.node.offsetParent;
+        let nextIdx = -1;
+        for (let j = k + 1; j <= anchorIdx; j++) {
+          if (chain[j]?.node === op) {
+            nextIdx = j;
+            break;
+          }
         }
-        if (s === anc) break;
+        if (nextIdx === -1) break;
+        const cb = chain[nextIdx]?.node;
+        if (cb) {
+          x -= cb.scrollLeft || 0;
+          y -= cb.scrollTop || 0;
+        }
+        k = nextIdx;
+      } else {
+        const parent = chain[++k]?.node;
+        if (parent) {
+          x -= parent.scrollLeft || 0;
+          y -= parent.scrollTop || 0;
+        }
       }
     }
     return [x, y];
@@ -6150,27 +6187,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     const [ox, oy, oz] = parseOrigin(cs.transformOrigin, nodeW, nodeH);
     return new DOMMat().translate(ox, oy, oz).multiply(localTransform).translate(-ox, -oy, -oz);
-  }
-  function applyAncestorPerspective(DOMMat, acc, cs, node, nextChild, nextChildPos, fixedCb, nodeW, nodeH) {
-    if (cs.transformStyle && cs.transformStyle !== "preserve-3d") {
-      acc.m13 = acc.m23 = acc.m31 = acc.m32 = acc.m34 = acc.m43 = 0;
-      acc.m33 = 1;
-    }
-    let out = acc;
-    if (cs.perspective && cs.perspective !== "none") {
-      const p = Number.parseFloat(cs.perspective);
-      if (Number.isFinite(p) && p > 0) {
-        const [px, py] = parseOrigin(cs.perspectiveOrigin, nodeW, nodeH);
-        const pMat = new DOMMat();
-        pMat.m34 = -1 / p;
-        out = out.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
-      }
-    }
-    if (nextChild && (out.m14 !== 0 || out.m24 !== 0 || out.m34 !== 0)) {
-      const [lx, ly] = layoutOffsetWithin(nextChild, node, nextChildPos, fixedCb);
-      if (lx !== 0 || ly !== 0) out = out.multiply(new DOMMat().translate(lx, ly, 0));
-    }
-    return out;
   }
   function anchorMatrixToBoundingRect(el2, acc, rect, rectZoomDivisor, rLeft, rTop) {
     const localW = el2.offsetWidth || (rect ? rect.width / rectZoomDivisor : 0);
@@ -6239,6 +6255,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     let acc = new DOMMat();
     let fixedCb = null;
+    let anchorIdx = -1;
     for (let i = chain.length - 1; i >= 0; i--) {
       const entry = chain[i];
       if (!entry) continue;
@@ -6246,11 +6263,36 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const nodeW = node.offsetWidth || 0;
       const nodeH = node.offsetHeight || 0;
       const local = composeNodeTransform(DOMMat, cs, nodeW, nodeH);
-      if (local) acc = acc.multiply(local);
+      const hasPersp = i > 0 && Boolean(cs.perspective && cs.perspective !== "none");
+      const isFixedCb = i > 0 && establishesFixedContainingBlock(cs, local !== null);
+      const needsBoundary = i === 0 || local !== null || hasPersp || isFixedCb || cs.position === "fixed";
+      if (!local && i > 0 && cs.transformStyle && cs.transformStyle !== "preserve-3d") {
+        flattenZ(acc);
+      }
+      if (needsBoundary && anchorIdx !== -1 && (acc.m14 !== 0 || acc.m24 !== 0 || acc.m34 !== 0)) {
+        const [lx, ly] = layoutOffsetBetween(chain, i, anchorIdx, fixedCb);
+        if (lx !== 0 || ly !== 0) acc = acc.multiply(new DOMMat().translate(lx, ly, 0));
+        anchorIdx = i;
+      }
+      if (local) {
+        acc = acc.multiply(local);
+        anchorIdx = i;
+      }
       if (i > 0) {
-        if (establishesFixedContainingBlock(cs, local !== null)) fixedCb = node;
-        const next = chain[i - 1];
-        acc = applyAncestorPerspective(DOMMat, acc, cs, node, next?.node, next?.cs.position, fixedCb, nodeW, nodeH);
+        if (local && cs.transformStyle && cs.transformStyle !== "preserve-3d") {
+          flattenZ(acc);
+        }
+        if (hasPersp && cs.perspective) {
+          const p = Number.parseFloat(cs.perspective);
+          if (Number.isFinite(p) && p > 0) {
+            const [px, py] = parseOrigin(cs.perspectiveOrigin, nodeW, nodeH);
+            const pMat = new DOMMat();
+            pMat.m34 = -1 / p;
+            acc = acc.multiply(new DOMMat().translate(px, py, 0).multiply(pMat).translate(-px, -py, 0));
+            anchorIdx = i;
+          }
+        }
+        if (isFixedCb) fixedCb = node;
       }
     }
     return anchorMatrixToBoundingRect(el2, acc, rect, rectZoomDivisor, rLeft, rTop);
