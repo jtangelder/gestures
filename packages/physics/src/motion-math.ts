@@ -113,6 +113,13 @@ export const MAX_FLING_VEL = 3600;
 export const MIN_DECAY_LAUNCH_VEL = 60;
 export const DECAY_STOP_VEL = 12;
 export const MIN_SCALE_FLOOR = 0.05;
+const ABS_MIN_SCALE_FLOOR = 1e-4;
+export const scaleFloorFor = (bounds?: MotionBounds): number => {
+  const min = bounds?.scale?.[0];
+  return min !== undefined && Number.isFinite(min) && min > 0 && min < MIN_SCALE_FLOOR
+    ? Math.max(ABS_MIN_SCALE_FLOOR, min)
+    : MIN_SCALE_FLOOR;
+};
 export const OVERSCROLL_RELEASE_DAMPING = 0.35;
 export const WALL_IMPACT_DAMPING = 0.45;
 export const AXES: readonly AxisKey[] = ['scale', 'rotationRad', 'x', 'y'];

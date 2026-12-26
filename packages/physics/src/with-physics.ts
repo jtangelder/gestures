@@ -226,7 +226,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         // release out of 'dragging' into snap/bound settlement immediately when a non-zero delta actually moved motion.
         const oneShot = !activeLeaves.has(leafToken);
         const boundary = payload?.['boundary'];
-        if (oneShot && (boundary === 'min' || boundary === 'max')) {
+        if (oneShot && (boundary === 'min' || boundary === 'max') && activeLeaves.size === 0) {
           const inf = boundary === 'min' ? -Infinity : Infinity;
           const axis = unwrapLeafConfig(inner.config)?.['axis'];
           getMotion().animateTo(axis === 'x' ? { x: inf } : axis === 'y' ? { y: inf } : { x: inf, y: inf });

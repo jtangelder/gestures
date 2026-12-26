@@ -13,7 +13,6 @@ import {
   isOut,
   MAX_FLING_VEL,
   MIN_DECAY_LAUNCH_VEL,
-  MIN_SCALE_FLOOR,
   OVERSCROLL_RELEASE_DAMPING,
   resolveDecay,
   resolveRubberDim,
@@ -21,6 +20,7 @@ import {
   resolveSpring,
   sameAxisBounds,
   sampleCoastFrame,
+  scaleFloorFor,
   WALL_IMPACT_DAMPING,
   type AxisBounds,
   type AxisKey,
@@ -70,9 +70,9 @@ export interface MotionOptions {
   readonly rubberBand?: RubberBandConfig;
   /** Release momentum: `true` / `'ios'` (0.998), `'fast'` (0.99), `{ rate }`, or `false`. Default: `'ios'`. */
   readonly decay?: MotionDecayOption;
-  /** Spring curve for rebounds, snaps, and `animateTo()`: `'snappy'` | `'smooth'` | `'bouncy'` | `{ durationMs, bounce, precision?, velocityPrecision? }`. Default: `'snappy'`. */
+  /** Spring curve for rebounds, snaps, and `animateTo()`: `'snappy'` | `'smooth'` | `'bouncy'` | `{ durationMs?, bounce?, precision?, velocityPrecision? }`. Default: `'snappy'`. */
   readonly spring?: MotionSpringOption;
-  /** When decaying into a bound, hand off exact impact velocity into the spring via `decayHitBoundary()`. Default: `true`. */
+  /** When decaying into a bound, hand off exact impact velocity into the spring via `decayHitBoundary()`. Default: `rubberBand > 0` for that axis. */
   readonly bounceOnBoundary?: boolean;
   /** Optional snap detents (array of stops or resolver callback) evaluated after decay projection on release. */
   readonly snap?: MotionSnap;
@@ -170,10 +170,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const curTime = () => ticker.now() + clockShift;
 
   const init = opts.initial;
+  const initFloor = scaleFloorFor(typeof opts.bounds === 'object' ? opts.bounds : undefined);
   const raw: Record<AxisKey, number> = {
     x: finiteOr(init?.x, 0),
     y: finiteOr(init?.y, 0),
-    scale: Math.max(MIN_SCALE_FLOOR, finiteOr(init?.scale, 1)),
+    scale: Math.max(initFloor, finiteOr(init?.scale, 1)),
     rotationRad: finiteOr(init?.rotationRad, 0),
   };
   const pos: Record<AxisKey, number> = { ...raw };
@@ -251,7 +252,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
           setAxisRest(axis, to);
           return false;
         }
-        pos[axis] = raw[axis] = axis === 'scale' ? Math.max(MIN_SCALE_FLOOR, sample.value) : sample.value;
+        pos[axis] = raw[axis] = axis === 'scale' ? Math.max(scaleFloorFor(resolveBounds()), sample.value) : sample.value;
         vel[axis] = sample.velocity;
         return true;
       },
@@ -263,7 +264,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     else startSpring(axis, pos[axis], target, velocity, now);
   };
 
-  const axisFloor = (axis: AxisKey) => (axis === 'scale' ? MIN_SCALE_FLOOR : undefined);
+  const axisFloor = (axis: AxisKey, b?: MotionBounds) => (axis === 'scale' ? scaleFloorFor(b) : undefined);
 
   const axisOverscroll = (value: number, bounds?: AxisBounds): number =>
     !bounds ? 0 : value > bounds[1] ? value - bounds[1] : value < bounds[0] ? value - bounds[0] : 0;
@@ -431,12 +432,12 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     const b = resolveBounds();
     for (const axis of AXES) {
       const bounds = b?.[axis];
-      raw[axis] = invertBound(pos[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
+      raw[axis] = invertBound(pos[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis, b));
     }
   };
 
   const clampTarget = (axis: AxisKey, value: number, resolvedBounds?: MotionBounds) =>
-    clampToBounds(axis === 'scale' ? clampFloor(value, MIN_SCALE_FLOOR) : value, resolvedBounds?.[axis]);
+    clampToBounds(axis === 'scale' ? clampFloor(value, scaleFloorFor(resolvedBounds)) : value, resolvedBounds?.[axis]);
 
   const resolveAxisTarget = (axis: AxisKey, target: Partial<MotionPose>, b?: MotionBounds): number | undefined => {
     const next = target[axis];
@@ -554,7 +555,7 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const applyAxisBound = (axis: AxisKey, resolved: MotionBounds | undefined): void => {
     const bounds = resolved?.[axis];
     const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
-    applyBound(raw[axis], bounds, dim, axisFloor(axis));
+    applyBound(raw[axis], bounds, dim, axisFloor(axis, resolved));
     pos[axis] = boundOut.value;
     // Under hard clamping (rubberBand: false), keep raw pinned to the bound so reversing moves immediately
     if (dim <= 0) raw[axis] = boundOut.value;
@@ -578,10 +579,10 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     const prevScale = pos.scale;
     const prevRot = pos.rotationRad;
 
-    if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
+    let resolved = resolveBounds();
+    if (ds > 0 && ds !== 1) raw.scale = Math.max(scaleFloorFor(resolved), raw.scale * ds);
     raw.rotationRad += dRot;
 
-    let resolved = resolveBounds();
     applyAxisBound('scale', resolved);
     applyAxisBound('rotationRad', resolved);
     // Re-resolve dynamic bounds once after scale/rotation if either changed, preserving 1x bounds() on pan-only moves
@@ -671,25 +672,37 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     },
     animateTo(target, velocity = {}) {
       if (disposed) return;
-      const prevVel = { ...vel };
-      clearAnims();
       const now = curTime();
-      const b = targetBoundsFor(target);
+      const b = targetBoundsFor({
+        ...target,
+        scale: target.scale ?? anims.scale?.target ?? pos.scale,
+        rotationRad: target.rotationRad ?? anims.rotationRad?.target ?? pos.rotationRad,
+      });
+      let changed = false;
 
       for (const axis of AXES) {
-        const clamped = resolveAxisTarget(axis, target, b);
-        if (clamped === undefined) continue;
-        const rawV = axis === 'x' ? (velocity.vx ?? prevVel.x) : axis === 'y' ? (velocity.vy ?? prevVel.y) : prevVel[axis];
-        settleAxisTo(axis, clamped, finiteOr(rawV, 0), now);
+        if (target[axis] !== undefined) {
+          const clamped = resolveAxisTarget(axis, target, b);
+          if (clamped === undefined) continue;
+          const rawV = axis === 'x' ? (velocity.vx ?? vel.x) : axis === 'y' ? (velocity.vy ?? vel.y) : vel[axis];
+          settleAxisTo(axis, clamped, finiteOr(rawV, 0), now);
+          changed = true;
+        } else if (reconcileAxis(axis, b, now)) {
+          changed = true;
+        }
       }
-      ensureRunning();
+      if (changed || phase === 'dragging') {
+        animGen++;
+        ensureRunning();
+      }
     },
     zoomTo(scale, focal, origin) {
       if (disposed || Number.isNaN(scale)) return;
-      const s = clampTarget('scale', scale, resolveBounds());
+      const b = resolveBounds();
+      const s = clampTarget('scale', scale, b);
       if (!Number.isFinite(s)) return;
       if (!focal || !Number.isFinite(focal.x + focal.y)) return controller.animateTo({ scale: s });
-      const ratio = s / Math.max(MIN_SCALE_FLOOR, pos.scale);
+      const ratio = s / Math.max(scaleFloorFor(b), pos.scale);
       const fx = focal.x - (origin?.x ?? 0);
       const fy = focal.y - (origin?.y ?? 0);
       controller.animateTo({ x: (pos.x - fx) * ratio + fx, y: (pos.y - fy) * ratio + fy, scale: s });

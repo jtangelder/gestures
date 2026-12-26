@@ -2281,5 +2281,95 @@ describe('withPhysics() composition integration', () => {
     wrapped.onDispose?.();
     m3.dispose();
   });
+
+  it('preserves concurrent axis animations in animateTo(), ignores unbounded -Infinity without aborting scale, respects explicit scale bounds < 0.05, and guards Home/End during active drag', () => {
+    // 1. animateTo({ rotationRad }) mid-zoomTo(2) lets scale finish to 2
+    const t1 = createTestTicker(0);
+    const m1 = createMotion({ initial: { x: 0, y: 0, scale: 1, rotationRad: 0 }, ticker: t1 });
+    m1.zoomTo(2);
+    t1.advance(48, 16);
+    expect(m1.state.scale).toBeGreaterThan(1.05);
+    expect(m1.state.scale).toBeLessThan(1.95);
+    m1.animateTo({ rotationRad: Math.PI / 2 });
+    t1.drain(200, 16);
+    expect(m1.state.scale).toBeCloseTo(2, 3);
+    expect(m1.state.rotationRad).toBeCloseTo(Math.PI / 2, 3);
+    m1.dispose();
+
+    // 2. animateTo({ x: -Infinity }) on unbounded x mid-zoom does not abort scale or emit spurious onSettle
+    const t2 = createTestTicker(0);
+    let settles = 0;
+    const m2 = createMotion({
+      bounds: { scale: [1, 4] },
+      ticker: t2,
+      onSettle: () => {
+        settles++;
+      },
+    });
+    m2.zoomTo(3);
+    t2.advance(48, 16);
+    m2.animateTo({ x: -Infinity });
+    expect(settles).toBe(0);
+    expect(m2.state.phase).toBe('settling');
+    t2.drain(200, 16);
+    expect(m2.state.scale).toBeCloseTo(3, 3);
+    expect(settles).toBe(1);
+    m2.dispose();
+
+    // 3. Explicit bounds.scale[0] < 0.05 works down to 0.01 across initial, move, zoomTo, and animateTo
+    const t3 = createTestTicker(0);
+    const m3 = createMotion({
+      initial: { scale: 0.01 },
+      bounds: { scale: [0.01, 20] },
+      rubberBand: false,
+      ticker: t3,
+    });
+    expect(m3.state.scale).toBeCloseTo(0.01, 5);
+    m3.move({ deltaScale: 0.5 });
+    expect(m3.state.scale).toBeCloseTo(0.01, 5);
+    m3.jumpTo({ scale: 1 });
+    m3.zoomTo(0.01);
+    t3.drain(200, 16);
+    expect(m3.state.scale).toBeCloseTo(0.01, 4);
+    m3.jumpTo({ scale: 1 });
+    m3.animateTo({ scale: 0.02 });
+    t3.drain(200, 16);
+    expect(m3.state.scale).toBeCloseTo(0.02, 4);
+    m3.dispose();
+
+    // 4. Semantic Home/End during an active touch drag must not yank phase out of 'dragging'
+    const t4 = createTestTicker(0);
+    const m4 = createMotion({ bounds: { x: [0, 200] }, ticker: t4 });
+    const wrapped = withPhysics(pan({ axis: 'x', slopPx: 0 }), m4);
+    const ctx = {
+      surfaceId: asSurfaceId(1),
+      metrics: { width: 200, height: 100, visualScale: 1, direction: 'ltr' as const, reducedMotion: false },
+      scheduleTimer: () => asTimerId(0),
+      cancelTimer: () => {},
+      requestCapture: () => {},
+      yieldBoundary: () => false,
+    };
+    const cDown = createDirectContact({ epoch: 1, pointerId: 1, x: 10, y: 10, timeStamp: 0 });
+    const rDown = wrapped.onFrame(
+      { kind: 'direct', phase: 'down', timeStamp: 0, active: [cDown], changed: [cDown], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 },
+      ctx,
+    );
+    if ('payload' in rDown && rDown.payload) wrapped.handlers?.onSync?.(rDown.payload, 'began');
+    const cMove = createDirectContact({ epoch: 1, pointerId: 1, x: 30, y: 10, timeStamp: 16 });
+    const rMove = wrapped.onFrame(
+      { kind: 'direct', phase: 'move', timeStamp: 16, active: [cMove], changed: [cMove], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 },
+      ctx,
+    );
+    if ('payload' in rMove && rMove.payload) wrapped.handlers?.onSync?.(rMove.payload, 'began');
+    expect(m4.state.phase).toBe('dragging');
+    const rHome = wrapped.onFrame(
+      { kind: 'semantic', action: 'nudge', deltaX: -10, deltaY: 0, boundary: 'min', timeStamp: 20, isTrusted: true },
+      ctx,
+    );
+    if ('payload' in rHome && rHome.payload) wrapped.handlers?.onSync?.(rHome.payload, 'changed');
+    expect(m4.state.phase).toBe('dragging');
+    wrapped.onDispose?.();
+    m4.dispose();
+  });
 });
 

@@ -3228,5 +3228,201 @@ describe('Algebra & GestureSession', () => {
     expect(session.metrics.direction).toBe('rtl');
     session.dispose();
   });
+
+  it('cancels abandoned possible 2F escalator on 2F->1F lift and prevents phantom timer from killing live 1F gesture', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let holdTid: TimerId | undefined;
+    let holdCancelled = 0;
+    let pan1Began = false;
+    const pan1 = makeStubRecognizer('pan1', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move') {
+          const state = pan1Began ? 'changed' : 'began';
+          pan1Began = true;
+          return { state, payload: 'p' };
+        }
+        if (f.phase === 'up' && f.active.length === 0) return { state: 'ended', payload: 'p' };
+        return { state: pan1Began ? 'unchanged' : 'possible' };
+      },
+    });
+    const hold2 = makeStubRecognizer('hold2', {
+      policy: { minContacts: 2 },
+      onFrame(f, ctx) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'down' && f.active.length >= 2) {
+          holdTid = ctx.scheduleTimer(200);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer() {
+        return { state: 'began', payload: 'h2' };
+      },
+      onCancel() {
+        holdCancelled++;
+      },
+    });
+    const session = new GestureSession({
+      clock,
+      gestures: race(pan1, hold2),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    const c1 = makeDownFrame(0, 10, 10, 1).active[0] as DirectContactFrame['active'][number];
+    const c2 = makeDownFrame(30, 80, 10, 2).active[0] as DirectContactFrame['active'][number];
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    // Finger 2 joins -> hold2 becomes possible and schedules timer
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 30, active: [c1, c2], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(holdTid).toBeDefined();
+    holdCancelled = 0;
+    // Finger 2 lifts -> hold2 is peer-blocked again and must be cancelled (no phantom timer)
+    session.dispatch({ kind: 'direct', phase: 'up', timeStamp: 50, active: [c1], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(holdCancelled).toBe(1);
+    clock.advance(250);
+    expect(events).toEqual(['pan1:began']);
+    session.dispose();
+  });
+
+  it('preserves active contact count on hover frames so 2F hover recognizers are not erroneously peer-blocked', () => {
+    let hoverSeen = 0;
+    let pan1Began = false;
+    const pan1 = makeStubRecognizer('pan1', {
+      onFrame(f) {
+        if (f.kind === 'direct' && f.phase === 'move') {
+          const state = pan1Began ? 'changed' : 'began';
+          pan1Began = true;
+          return { state, payload: 'p' };
+        }
+        return { state: pan1Began ? 'unchanged' : 'possible' };
+      },
+    });
+    const hover2 = makeStubRecognizer('hover2', {
+      policy: { minContacts: 2, requireHoverFrames: true },
+      onFrame(f) {
+        if (f.kind === 'direct' && f.phase === 'hover') hoverSeen++;
+        return { state: 'possible' };
+      },
+    });
+    const session = new GestureSession({ gestures: race(pan1, hover2) });
+    const c1 = makeDownFrame(0, 10, 10, 1).active[0] as DirectContactFrame['active'][number];
+    const c2 = makeDownFrame(10, 80, 10, 2).active[0] as DirectContactFrame['active'][number];
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 5, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 10, active: [c1, c2], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'hover', timeStamp: 15, active: [], changed: [], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(hoverSeen).toBe(1);
+    session.dispose();
+  });
+
+  it('does not taint live or possible trusted slots with ignored untrusted hover/semantic frames or one-shot untrusted semantic nudges', () => {
+    let began = false;
+    const trustedPan = makeStubRecognizer('trusted-pan', {
+      onFrame(f) {
+        if (f.kind === 'direct' && f.phase === 'hover') return { state: 'unchanged' };
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'possible' };
+        if (f.kind === 'direct' && f.phase === 'move') {
+          const state = began ? 'changed' : 'began';
+          began = true;
+          return { state, payload: 'd' };
+        }
+        if (f.kind === 'semantic' && f.action === 'nudge') return { state: 'changed', payload: 's' };
+        return { state: 'idle' };
+      },
+    });
+    const seen: { state: string; trusted: boolean }[] = [];
+    const session = new GestureSession({
+      gestures: trustedPan,
+      onEmit: (ev) => seen.push({ state: ev.state, trusted: ev.isTrusted }),
+    });
+
+    // Trusted down (possible) -> untrusted one-shot semantic nudge -> untrusted hover -> trusted move (began)
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 5, deltaY: 0, timeStamp: 10, isTrusted: false });
+    session.dispatch({ kind: 'direct', phase: 'hover', timeStamp: 15, active: [], changed: [], coalesced: [], predicted: [], isTrusted: false, modifiers: 0 });
+    session.dispatch({ ...makeDownFrame(20, 20, 0, 1), phase: 'move' });
+    // Now while live, untrusted hover returns 'unchanged' -> subsequent trusted move must remain trusted
+    session.dispatch({ kind: 'direct', phase: 'hover', timeStamp: 25, active: [], changed: [], coalesced: [], predicted: [], isTrusted: false, modifiers: 0 });
+    session.dispatch({ ...makeDownFrame(30, 30, 0, 1), phase: 'move' });
+
+    expect(seen).toEqual([
+      { state: 'changed', trusted: false },
+      { state: 'began', trusted: true },
+      { state: 'changed', trusted: true },
+    ]);
+    session.dispose();
+  });
+
+  it('defers re-entrant dispose() triggered inside onStart flushed by updateOptions() until unwind', () => {
+    const order: string[] = [];
+    const sessionRef: { current: GestureSession | null } = { current: null };
+    const makeHi = (enabled: boolean) =>
+      makeStubRecognizer('hi', {
+        config: { enabled },
+        onFrame(f) {
+          if (f.kind === 'direct' && f.phase === 'down') return { state: 'possible' };
+          return { state: 'idle' };
+        },
+      });
+    const lo = makeStubRecognizer('lo', {
+      onFrame(f) {
+        if (f.kind === 'direct' && f.phase === 'move') return { state: 'began', payload: 'lo' };
+        return { state: 'possible' };
+      },
+      handlers: {
+        onStart() {
+          order.push('start:enter');
+          sessionRef.current?.dispose();
+          order.push('start:exit');
+        },
+        onCancel({ reason }) {
+          order.push(`cancel:${reason}`);
+        },
+      },
+    });
+    const session = new GestureSession({ gestures: exclusive(makeHi(true), lo) });
+    sessionRef.current = session;
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10, 20, 0, 1), phase: 'move' });
+    session.updateOptions({ gestures: exclusive(makeHi(false), lo) });
+    expect(order).toEqual(['start:enter', 'start:exit', 'cancel:disposed']);
+  });
+
+  it('does not revive a finished 2F sequence predecessor while its successor is still live', () => {
+    let predRuns = 0;
+    const pred = makeStubRecognizer('pred2', {
+      policy: { minContacts: 2 },
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'down' && f.active.length >= 2) {
+          predRuns++;
+          return { state: 'ended', payload: 'ok' };
+        }
+        return { state: 'possible' };
+      },
+    });
+    const succ = makeStubRecognizer('succ', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'move') return { state: 'began', payload: 's' };
+        return { state: 'possible' };
+      },
+    });
+    const session = new GestureSession({ gestures: sequence(pred, succ) });
+    const c1 = makeDownFrame(0, 10, 10, 1).active[0] as DirectContactFrame['active'][number];
+    const c2 = makeDownFrame(10, 80, 10, 2).active[0] as DirectContactFrame['active'][number];
+    const c3 = makeDownFrame(40, 90, 10, 3).active[0] as DirectContactFrame['active'][number];
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 10, active: [c1, c2], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(predRuns).toBe(1);
+    // Lift c2, start succ with c1, then drop c3 -> pred2 must NOT revive while succ is live
+    session.dispatch({ kind: 'direct', phase: 'up', timeStamp: 20, active: [c1], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 30, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 40, active: [c1, c3], changed: [c3], coalesced: [c3], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(predRuns).toBe(1);
+    session.dispose();
+  });
 });
 

@@ -16,7 +16,7 @@ const makeCombinator =
 export const simultaneous = makeCombinator('simultaneous');
 /** Gives earlier children blocking priority over later children while possible or active. */
 export const exclusive = makeCombinator('exclusive');
-/** Unlocks each child step only after its predecessor completes (ends). */
+/** Unlocks each child step once its predecessor begins (continuous) or ends (discrete). */
 export const sequence = makeCombinator('sequence');
 /** Runs children concurrently; the first to begin or end cancels the others. */
 export const race = makeCombinator('race');
