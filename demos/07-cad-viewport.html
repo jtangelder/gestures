@@ -161,9 +161,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .inbox-actions { position: absolute; inset: 1px; display: flex; justify-content: space-between; background: linear-gradient(to right, #dc2626 50%, #15803d 50%); visibility: hidden; }
 .inbox-row-wrap[data-open="true"] .inbox-actions { visibility: visible; }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
+.inbox-action:focus-visible { outline-color: #ffffff; outline-offset: -3px; }
+.lightbox-viewport:focus-visible, .cad-stage:focus-visible, .wb-viewport:focus-visible, .video-screen:focus-visible, .shell-sheet:focus-visible, .inbox-row:focus-visible { outline-offset: -2px; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
-.cad-stage, .timeline-bar, .mixer-grid { --accent: #ff6b63; --accent-soft: rgba(255, 107, 99, 0.16); }
+.lightbox-viewport, .video-screen, .cad-stage, .timeline-bar, .mixer-grid { --accent: #ff6b63; --accent-soft: rgba(255, 107, 99, 0.16); }
 .cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #16181b; color: #e5e7eb; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
 .wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(var(--stage-dot) 1px, transparent 1px) 0 0 / 22px 22px var(--stage); overflow: hidden; }
@@ -1468,7 +1470,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
         }
       }
-      if (this.#generation === generation && isWinning(this.#states[slot]) && (state === "began" || state === "ended")) {
+      if (this.#generation === generation && (state === "began" && isLive(this.#states[slot]) || state === "ended" && this.#states[slot] === "ended")) {
         this.#unlockSuccessors(slot, timeStamp, state === "ended");
       }
     }
@@ -6010,35 +6012,63 @@ a { color: var(--accent); text-underline-offset: 3px; }
       mat.rotateAxisAngleSelf(ax, ay, az, parseAngleDeg(tokens[3]));
     }
   }
-  function layoutOffsetWithin(child, ancestor) {
-    const ch = child;
-    const anc = ancestor;
-    if (ch.offsetParent === anc) {
-      return [
-        (ch.offsetLeft || 0) + (anc.clientLeft || 0) - (anc.scrollLeft || 0),
-        (ch.offsetTop || 0) + (anc.clientTop || 0) - (anc.scrollTop || 0)
-      ];
-    }
-    if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
-      return [
-        (ch.offsetLeft || 0) - (anc.offsetLeft || 0) - (anc.scrollLeft || 0),
-        (ch.offsetTop || 0) - (anc.offsetTop || 0) - (anc.scrollTop || 0)
-      ];
-    }
+  function offsetFromRoot(el2) {
     let x = 0;
     let y = 0;
-    let cur = ch;
-    while (cur && cur !== anc) {
+    let cur = el2;
+    while (cur) {
       x += cur.offsetLeft || 0;
       y += cur.offsetTop || 0;
       const op = cur.offsetParent;
       if (!op) break;
-      if (op === anc) {
-        return [x + (anc.clientLeft || 0) - (anc.scrollLeft || 0), y + (anc.clientTop || 0) - (anc.scrollTop || 0)];
-      }
-      x += (op.clientLeft || 0) - (op.scrollLeft || 0);
-      y += (op.clientTop || 0) - (op.scrollTop || 0);
+      x += op.clientLeft || 0;
+      y += op.clientTop || 0;
       cur = op;
+    }
+    return [x, y];
+  }
+  function layoutOffsetWithin(child, ancestor) {
+    const ch = child;
+    const anc = ancestor;
+    let x = 0;
+    let y = 0;
+    if (ch.offsetParent === anc) {
+      x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
+      y = (ch.offsetTop || 0) + (anc.clientTop || 0);
+    } else if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
+      x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
+      y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
+    } else {
+      let cur = ch;
+      let foundAnc = false;
+      while (cur && cur !== anc) {
+        x += cur.offsetLeft || 0;
+        y += cur.offsetTop || 0;
+        const op = cur.offsetParent;
+        if (!op) break;
+        x += op.clientLeft || 0;
+        y += op.clientTop || 0;
+        if (op === anc) {
+          foundAnc = true;
+          break;
+        }
+        cur = op;
+      }
+      if (!foundAnc) {
+        if (ch.getRootNode() === anc.getRootNode()) {
+          const [ax, ay] = offsetFromRoot(anc);
+          x -= ax;
+          y -= ay;
+        } else {
+          x += anc.clientLeft || 0;
+          y += anc.clientTop || 0;
+        }
+      }
+    }
+    for (let s = flatParent(ch); s; s = flatParent(s)) {
+      x -= s.scrollLeft || 0;
+      y -= s.scrollTop || 0;
+      if (s === anc) break;
     }
     return [x, y];
   }
@@ -7880,13 +7910,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
       stage.replaceChildren();
       controls.replaceChildren();
       const cleanup = mountFn(stage, controls);
-      window.addEventListener(
-        "pagehide",
-        (ev) => {
-          if (!ev.persisted) cleanup();
-        },
-        { once: true }
-      );
+      const onPageHide = (ev) => {
+        if (!ev.persisted) {
+          window.removeEventListener("pagehide", onPageHide);
+          cleanup();
+        }
+      };
+      window.addEventListener("pagehide", onPageHide);
     };
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", boot, { once: true });
