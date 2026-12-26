@@ -608,7 +608,6 @@ export class GestureSession {
 
   #makeContext(slot: number): RecognizerContext {
     const getMetrics = () => this.#metrics;
-    const boundRecognizer = this.#leaves[slot];
     return {
       surfaceId: this.surfaceId,
       get metrics() {
@@ -655,54 +654,6 @@ export class GestureSession {
         }
       },
       projectLogical: (dx, dy) => projectLogicalAxes(dx, dy, this.#metrics.direction),
-      emit: (payload, isTrusted = true) => {
-        if (
-          boundRecognizer &&
-          !this.#isStopped() &&
-          this.#leaves[slot] === boundRecognizer &&
-          this.#isSlotEnabled(slot) &&
-          !this.#hasBlocker(slot, isPossible) &&
-          !this.#hasBlocker(slot, isWinning)
-        ) {
-          const generation = this.#generation;
-          const outOfBand =
-            this.#dispatchDepth > 0 ||
-            this.#activeContacts.length > 0 ||
-            this.#hasLive() ||
-            isPossible(this.#states[slot]) ||
-            !this.#unlocked[slot] ||
-            this.#isPeerBlocked(slot, 1, isPendingOrLive);
-          this.#runReentrantSafe(() => {
-            if (outOfBand) {
-              // Avoid corrupting live-stroke/indirect/race arbitration or unlocking sequence successors mid-gesture
-              this.#callbacks.onEmit?.({
-                recognizerId: boundRecognizer.id,
-                kind: boundRecognizer.kind,
-                state: 'ended',
-                payload,
-                timeStamp: this.#currentTime(),
-                isTrusted,
-              } as GestureSnapshot);
-              const canInvoke = () =>
-                this.#invokeHandlers &&
-                !this.#isStopped() &&
-                this.#generation === generation &&
-                this.#isSlotEnabled(slot);
-              const handlers = canInvoke() ? boundRecognizer.handlers : undefined;
-              if (handlers) {
-                handlers.onSync?.(payload, 'ended');
-                if (canInvoke()) handlers.onEnd?.(payload);
-                if (canInvoke()) handlers.onRecognize?.(payload);
-              }
-              return;
-            }
-            this.#commit(slot, 'ended', payload, this.#currentTime(), isTrusted);
-            if (this.#generation === generation && this.#activeContacts.length === 0) {
-              this.#maybeResetIdle();
-            }
-          });
-        }
-      },
       syncPolicy: () => {
         if (!this.#suppressPolicyNotify) this.#syncPolicy(true);
       },

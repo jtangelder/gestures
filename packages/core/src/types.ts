@@ -304,7 +304,6 @@ export interface RecognizerContext {
   yieldBoundary(unconsumedDx: number, unconsumedDy: number): boolean;
   requestCapture(epoch: ContactEpoch): void;
   projectLogical(dx: number, dy: number): LogicalDeltas;
-  emit(payload: unknown, isTrusted?: boolean): void;
   /** Recomputes merged surface policy when a recognizer's policy requirements change dynamically (e.g. two-step quickScale). */
   syncPolicy?(): void;
 }
@@ -340,7 +339,7 @@ export interface Recognizer<TPayload = unknown> {
   /**
    * Replaces recognizer configuration in place during live `session.updateOptions({ gestures })` updates.
    * Built-in recognizers replace optional keys wholesale (so removed options reset to defaults) while preserving
-   * required structural fields (such as `edge` or `classify`) if omitted by direct callers.
+   * required structural fields (such as `edge`) if omitted by direct callers.
    */
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
   /** Optional hook invoked when surface metrics initialize or change (e.g. reducedMotion updates before first touch). */

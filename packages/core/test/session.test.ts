@@ -1280,29 +1280,9 @@ describe('Algebra & GestureSession', () => {
     expect(clock3.pendingCount).toBe(0);
     expect(resets3).toBeGreaterThan(0);
     s3.dispose();
-
-    // 4. Stale ctx.emit() captured before a topology swap must not fire into the replacement slot
-    let savedCtx: RecognizerContext | null = null;
-    const emitted: string[] = [];
-    const rOld = makeStubRecognizer('old-async', {
-      onFrame: (_f, ctx) => {
-        savedCtx = ctx;
-        return { state: 'possible' };
-      },
-    });
-    const rSwap = makeStubRecognizer('swapped-tap');
-    const s4 = new GestureSession({
-      gestures: [rOld],
-      onEmit: (snap) => emitted.push(`${snap.recognizerId}:${String(snap.payload)}`),
-    });
-    s4.dispatch(makeDownFrame(0));
-    s4.updateOptions({ gestures: [rSwap] });
-    (savedCtx as RecognizerContext | null)?.emit('stale-payload', true);
-    expect(emitted).toEqual([]);
-    s4.dispose();
   });
 
-  it('isolates idle untrusted hover, applies same-topology updateOptions before flushing, guards re-entrant updateOptions/deferred disables, gates ctx.emit on enabled, and locks all sequence predecessors', () => {
+  it('isolates idle untrusted hover, applies same-topology updateOptions before flushing, guards re-entrant updateOptions/deferred disables, and locks all sequence predecessors', () => {
     // untrusted idle hover must not taint next trusted stroke
     let lastSnap: GestureSnapshot | undefined;
     const rTap = makeStubRecognizer('tap-r4', {
@@ -1413,36 +1393,6 @@ describe('Algebra & GestureSession', () => {
     s3b.dispatch({ ...makeDownFrame(20), phase: 'up', active: [] });
     expect(c3bEvents).toEqual(['start', 'cancel']);
     s3b.dispose();
-
-    // ctx.emit() must be ignored while slot is disabled
-    let asyncCtx: RecognizerContext | null = null;
-    let asyncEmits = 0;
-    const makeAsyncStub = (enabled: boolean) => {
-      let isEnabled = enabled;
-      return {
-        ...makeStubRecognizer('async-en', {
-          onFrame: (_f, ctx) => {
-            asyncCtx = ctx;
-            return { state: 'idle' };
-          },
-        }),
-        get config() {
-          return { enabled: isEnabled };
-        },
-        updateOptions(next: Readonly<Record<string, unknown>>) {
-          if (typeof next['enabled'] === 'boolean') isEnabled = next['enabled'];
-        },
-      };
-    };
-    const s4r = new GestureSession({
-      gestures: [makeAsyncStub(true)],
-      onEmit: () => { asyncEmits++; },
-    });
-    s4r.dispatch(makeDownFrame(0));
-    s4r.updateOptions({ gestures: [makeAsyncStub(false)] });
-    (asyncCtx as RecognizerContext | null)?.emit('late-while-disabled', true);
-    expect(asyncEmits).toBe(0);
-    s4r.dispose();
 
     // sequence(race(predA, predB), step2) discrete unlock must lock both predA and predB on Stroke 2
     let predBFiredOnStroke2 = false;
@@ -2267,38 +2217,6 @@ describe('Algebra & GestureSession', () => {
     session.dispose();
   });
 
-  it('resets idle state after async ctx.emit() so exclusive() siblings are not left blocked', () => {
-    const emitBox: { fn: ((payload: unknown, isTrusted?: boolean) => void) | null } = { fn: null };
-    const asyncRec = makeStubRecognizer('async', {
-      onFrame: (f, ctx) => {
-        if (f.kind === 'direct' && f.phase === 'down') {
-          emitBox.fn = ctx.emit;
-          return { state: 'possible' };
-        }
-        return { state: 'unchanged' };
-      },
-    });
-    const nudgeRec = makeStubRecognizer('nudge', {
-      onFrame: (f) => (f.kind === 'semantic' && f.action === 'nudge' ? { state: 'changed', payload: 'ok' } : { state: 'unchanged' }),
-    });
-    const events: string[] = [];
-    const session = new GestureSession({
-      gestures: exclusive(asyncRec, nudgeRec),
-      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
-    });
-    const down = makeDownFrame(0, 10, 10, 1);
-    session.dispatch(down);
-    session.dispatch({ ...down, phase: 'up', active: [], timeStamp: 16 });
-    // Resolve async recognizer after lift-off (session is idle)
-    emitBox.fn?.('recognized', true);
-    expect(events).toEqual(['async:ended']);
-
-    // Downstream exclusive sibling must not stay blocked by stale 'ended' state
-    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 32, isTrusted: true });
-    expect(events).toEqual(['async:ended', 'nudge:changed']);
-    session.dispose();
-  });
-
   it('calls reset() on ended slots during cancelAll() when a simultaneous sibling is still live', () => {
     let endedResets = 0;
     const endedRec = makeStubRecognizer('endedRec', {
@@ -2451,81 +2369,6 @@ describe('Algebra & GestureSession', () => {
     s3.dispose();
   });
 
-  it('emits out-of-band ctx.emit() without blocking competing peers or unlocking sequence successors mid-stroke', () => {
-    const events: string[] = [];
-    let emitAsync: ((payload: string) => void) | null = null;
-    const tapStep = makeStubRecognizer('tap-step', {
-      onFrame(f) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'up') return { state: 'ended', payload: 'tap' };
-        return { state: 'possible' };
-      },
-    });
-    const asyncStep = makeStubRecognizer('async-step', {
-      onFrame(f, ctx) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'up') {
-          emitAsync = (p) => ctx.emit(p, true);
-          return { state: 'failed' };
-        }
-        return { state: 'possible' };
-      },
-    });
-    const afterStep = makeStubRecognizer('after-step', {
-      onActivate() {
-        events.push('after:unlocked');
-      },
-      onFrame() {
-        return { state: 'idle' };
-      },
-    });
-    let rivalLive = false;
-    const rival = makeStubRecognizer('rival', {
-      onFrame(f) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'down') {
-          rivalLive = false;
-          return { state: 'possible' };
-        }
-        if (f.phase === 'move') {
-          rivalLive = true;
-          return { state: 'began', payload: 'r' };
-        }
-        if (f.phase === 'up') {
-          if (!rivalLive) return { state: 'failed' };
-          rivalLive = false;
-          return { state: 'ended', payload: 'r' };
-        }
-        return { state: 'possible' };
-      },
-    });
-
-    const session = new GestureSession({
-      gestures: race(rival, sequence(tapStep, asyncStep, afterStep)),
-      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
-    });
-
-    // Stroke 1: tap unlocks async-step
-    session.dispatch(makeDownFrame(0, 10, 10, 1));
-    session.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
-    // Stroke 2: async-step fails and returns session to idle (relocking async-step)
-    session.dispatch(makeDownFrame(32, 10, 10, 2));
-    session.dispatch({ ...makeDownFrame(48, 10, 10, 2), phase: 'up', active: [] });
-    events.length = 0;
-
-    // Stroke 3 starts: async resolves mid-stroke and must NOT block rival or unlock after-step
-    session.dispatch(makeDownFrame(64, 10, 10, 3));
-    expect(emitAsync).not.toBeNull();
-    (emitAsync as unknown as (p: string) => void)('late');
-    session.dispatch({ ...makeDownFrame(80, 40, 10, 3), phase: 'move' });
-    session.dispatch({ ...makeDownFrame(96, 40, 10, 3), phase: 'up', active: [] });
-
-    expect(events).toContain('async-step:ended');
-    expect(events).toContain('rival:began');
-    expect(events).not.toContain('after:unlocked');
-    session.dispose();
-  });
-
   it('keeps sequence() successor unlocked when a simultaneous sibling commits on the same up frame', () => {
     const events: string[] = [];
     const t1 = makeStubRecognizer('t1', {
@@ -2560,140 +2403,6 @@ describe('Algebra & GestureSession', () => {
     expect(events).toContain('p2:unlocked');
     expect(events).toContain('t3:ended');
     expect(events).toContain('p2:down');
-    session.dispose();
-  });
-
-  it('treats async ctx.emit() during live indirect gestures or pending race() ITI timers as out-of-band', () => {
-    // 1. Live indirect wheel gesture: must not unlock sequence successor mid-gesture
-    const indEvents: string[] = [];
-    let emitInd: ((p: string) => void) | null = null;
-    const wheelPan = makeStubRecognizer('wheel', {
-      onFrame: (f) =>
-        f.kind === 'indirect' && f.modality === 'scroll' && f.phase === 'start'
-          ? { state: 'began', payload: 'w' }
-          : { state: 'idle' },
-    });
-    const asyncOnly = makeStubRecognizer('async-only', {
-      onFrame(f, ctx) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'up') {
-          emitInd = (p) => ctx.emit(p, true);
-          return { state: 'failed' };
-        }
-        return { state: 'possible' };
-      },
-    });
-    const afterStep = makeStubRecognizer('after-step', {
-      onActivate: () => indEvents.push('after:unlocked'),
-      onFrame: () => ({ state: 'idle' }),
-    });
-    const s1 = new GestureSession({
-      gestures: race(wheelPan, sequence(asyncOnly, afterStep)),
-      onEmit: (ev) => indEvents.push(`${ev.recognizerId}:${ev.state}`),
-    });
-    s1.dispatch(makeDownFrame(0, 10, 10, 1));
-    s1.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
-    s1.dispatch({
-      kind: 'indirect',
-      modality: 'scroll',
-      phase: 'start',
-      timeStamp: 20,
-      deltaX: 10,
-      deltaY: 0,
-      x: 10,
-      y: 10,
-      isMomentum: false,
-      isDiscrete: false,
-      isTrusted: true,
-      modifiers: 0,
-    });
-    expect(emitInd).not.toBeNull();
-    (emitInd as unknown as (p: string) => void)('late');
-    expect(indEvents).toContain('wheel:began');
-    expect(indEvents).toContain('async-only:ended');
-    expect(indEvents).not.toContain('after:unlocked');
-    s1.dispose();
-
-    // 2. Pending race() peer waiting on ITI timer: async ctx.emit() stays out-of-band without mutating session state or deadlocking Tap 2
-    const raceEvents: string[] = [];
-    let emitRace: ((p: string) => void) | null = null;
-    let taps = 0;
-    const clock = createManualClock(0);
-    const dbl = makeStubRecognizer('dbl', {
-      onFrame(f, ctx) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'up') {
-          taps++;
-          if (taps === 1) {
-            ctx.scheduleTimer(300);
-            return { state: 'possible' };
-          }
-          return { state: 'ended', payload: 'dbl' };
-        }
-        return { state: 'possible' };
-      },
-      onTimer: () => ({ state: 'failed' }),
-    });
-    const asyncRace = makeStubRecognizer('async-race', {
-      onFrame(f, ctx) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'up') {
-          emitRace = (p) => ctx.emit(p, true);
-          return { state: 'failed' };
-        }
-        return { state: 'possible' };
-      },
-    });
-    const s2 = new GestureSession({
-      clock,
-      gestures: race(dbl, asyncRace),
-      onEmit: (ev) => raceEvents.push(`${ev.recognizerId}:${ev.state}`),
-    });
-    s2.dispatch(makeDownFrame(0, 10, 10, 1));
-    s2.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
-    expect(emitRace).not.toBeNull();
-    (emitRace as unknown as (p: string) => void)('late');
-    // Out-of-band emit must not leave s2 deadlocking Tap 2 or emitting dbl mid-stroke before Tap 2
-    expect(raceEvents).toEqual(['async-race:ended']);
-    s2.dispatch(makeDownFrame(50, 10, 10, 2));
-    s2.dispatch({ ...makeDownFrame(66, 10, 10, 2), phase: 'up', active: [] });
-    expect(raceEvents).toEqual(['async-race:ended', 'dbl:ended']);
-    s2.dispose();
-  });
-
-  it('stops invoking remaining out-of-band handlers if onEmit disables the recognizer', () => {
-    const calls: string[] = [];
-    let emitLate: ((p: string) => void) | null = null;
-    const makeAsync = (enabled: boolean) =>
-      makeStubRecognizer('async-rec', {
-        config: { enabled },
-        handlers: {
-          onSync: () => calls.push('onSync'),
-          onEnd: () => calls.push('onEnd'),
-          onRecognize: () => calls.push('onRecognize'),
-        },
-        onFrame(f, ctx) {
-          if (f.kind !== 'direct') return { state: 'idle' };
-          if (f.phase === 'up') {
-            emitLate = (p) => ctx.emit(p, true);
-            return { state: 'failed' };
-          }
-          return { state: 'possible' };
-        },
-      });
-    const session = new GestureSession({
-      gestures: makeAsync(true),
-      onEmit(ev) {
-        calls.push(`onEmit:${ev.state}`);
-        session.updateOptions({ gestures: makeAsync(false) });
-      },
-    });
-    session.dispatch(makeDownFrame(0, 10, 10, 1));
-    session.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
-    session.dispatch(makeDownFrame(32, 10, 10, 2));
-    expect(emitLate).not.toBeNull();
-    (emitLate as unknown as (p: string) => void)('late');
-    expect(calls).toEqual(['onEmit:ended']);
     session.dispose();
   });
 
@@ -2772,44 +2481,6 @@ describe('Algebra & GestureSession', () => {
     expect(log).not.toContain('B:disposed');
     expect(log.filter((entry) => entry === 'B:metrics')).toHaveLength(1);
     expect(log.filter((entry) => entry === 'E:metrics')).toHaveLength(1);
-    session.dispose();
-  });
-
-  it('suppresses async ctx.emit() while a higher-priority exclusive() blocker is possible', () => {
-    const events: string[] = [];
-    let emitLate: ((p: string) => void) | null = null;
-    const clock = createManualClock(0);
-    const blocker = makeStubRecognizer('blocker', {
-      onFrame(f, ctx) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'up') {
-          ctx.scheduleTimer(300);
-          return { state: 'possible' };
-        }
-        return { state: 'possible' };
-      },
-      onTimer: () => ({ state: 'failed' }),
-    });
-    const asyncRec = makeStubRecognizer('async-low', {
-      onFrame(f, ctx) {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'up') {
-          emitLate = (p) => ctx.emit(p, true);
-          return { state: 'failed' };
-        }
-        return { state: 'possible' };
-      },
-    });
-    const session = new GestureSession({
-      clock,
-      gestures: exclusive(blocker, asyncRec),
-      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
-    });
-    session.dispatch(makeDownFrame(0, 10, 10, 1));
-    session.dispatch({ ...makeDownFrame(16, 10, 10, 1), phase: 'up', active: [] });
-    expect(emitLate).not.toBeNull();
-    (emitLate as unknown as (p: string) => void)('late');
-    expect(events).toEqual([]);
     session.dispose();
   });
 
@@ -3477,49 +3148,6 @@ describe('Algebra & GestureSession', () => {
       changed: [c2],
     });
     expect(events).toEqual(['live:began', 'live:cancelled', 'outer:began']);
-    session.dispose();
-  });
-
-  it('suppresses async ctx.emit() while a higher-priority exclusive() blocker is ended', () => {
-    const events: string[] = [];
-    let asyncCtx: RecognizerContext | undefined;
-    const keeper = makeStubRecognizer('keeper', {
-      onFrame: (f) => {
-        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'hold' };
-        if (f.kind === 'semantic' && f.action === 'tap') return { state: 'ended', payload: 'done' };
-        return { state: 'unchanged' };
-      },
-    });
-    const singleTap = makeStubRecognizer('st', {
-      onFrame: (f) => {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        return f.phase === 'up' ? { state: 'ended', payload: 'tap' } : { state: 'possible' };
-      },
-    });
-    const asyncRec = makeStubRecognizer('async', {
-      onFrame: (f, ctx) => {
-        if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'down') asyncCtx = ctx;
-        return { state: 'possible' };
-      },
-    });
-    const session = new GestureSession({
-      gestures: simultaneous(keeper, exclusive(singleTap, asyncRec)),
-      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
-    });
-
-    session.dispatch(makeDownFrame(0));
-    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
-    expect(events).toEqual(['keeper:began', 'st:ended']);
-    expect(asyncCtx).toBeDefined();
-    if (!asyncCtx) throw new Error('expected asyncCtx');
-    // singleTap is still 'ended' (keeper keeps session non-idle), so async emit must be suppressed
-    asyncCtx.emit('late', true);
-    expect(events).toEqual(['keeper:began', 'st:ended']);
-    // Ending keeper returns the session to idle, clearing singleTap's 'ended' blocker
-    session.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 20, isTrusted: true });
-    asyncCtx.emit('after-idle', true);
-    expect(events).toEqual(['keeper:began', 'st:ended', 'keeper:ended', 'async:ended']);
     session.dispose();
   });
 

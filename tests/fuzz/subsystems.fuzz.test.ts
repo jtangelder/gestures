@@ -50,7 +50,6 @@ import { computeContentRect, contentRectProjector, planarHomographyProjector } f
 import { OneEuroFilter2D } from '@gestures/physics';
 import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics/motion';
 import {
-  asyncRecognizer,
   edge,
   hold,
   pan,
@@ -901,133 +900,6 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     });
   });
 
-  // 5. ASYNC RECOGNIZER ADAPTER: Out-of-order Promises, Decimation, & Cancels
-
-  it('fuzzes asyncRecognizer() under rapid back-to-back strokes, out-of-order promise resolution/rejection, >1024-point decimation, and mid-flight dispose()', async () => {
-    await fc.assert(
-      fc.asyncProperty(
-        fc.array(
-          fc.record({
-            pointCount: fc.oneof(fc.integer({ min: 2, max: 12 }), fc.constant(1100)),
-            cancelMid: fc.boolean(),
-            resolveOrder: fc.integer({ min: 0, max: 10 }),
-            reject: fc.boolean(),
-            result: fc.constantFrom<string | null>('circle', 'check', null),
-          }),
-          { minLength: 2, maxLength: 6 },
-        ),
-        fc.boolean(),
-        async (strokes, disposeBeforeResolve) => {
-          const pending: Array<{
-            strokeIdx: number;
-            order: number;
-            reject: boolean;
-            result: string | null;
-            resolve: (v: string | null) => void;
-            fail: (e: Error) => void;
-          }> = [];
-          const emitted: string[] = [];
-          const errors: string[] = [];
-          let currentStrokeIdx = 0;
-
-          const rec = asyncRecognizer<string>({
-            minPoints: 4,
-            classify: (pts) => {
-              expect(pts.length).toBeLessThanOrEqual(1024);
-              const idx = currentStrokeIdx;
-              const spec = strokes[idx] as (typeof strokes)[number];
-              return new Promise<string | null>((resolve, fail) => {
-                pending.push({ strokeIdx: idx, order: spec.resolveOrder, reject: spec.reject, result: spec.result, resolve, fail });
-              });
-            },
-            onRecognize: (r) => emitted.push(r),
-            onError: (err) => errors.push(String(err)),
-          });
-
-          const session = new GestureSession({ gestures: rec });
-          let t = 0;
-          let expectedLastWinning: { result: string | null; reject: boolean } | null = null;
-
-          try {
-            for (let s = 0; s < strokes.length; s++) {
-              currentStrokeIdx = s;
-              const st = strokes[s] as (typeof strokes)[number];
-              const epoch = asContactEpoch(s + 1);
-              t += 20;
-              const mk = (x: number, y: number, ts: number): DirectContact => ({
-                epoch,
-                pointerId: s + 1,
-                deviceKind: 'pen',
-                isPrimary: true,
-                x,
-                y,
-                width: 2,
-                height: 2,
-                pressure: 0.6,
-                hasPressure: true,
-                altitudeAngle: Math.PI / 2,
-                azimuthAngle: 0,
-                tiltX: 0,
-                tiltY: 0,
-                twist: 0,
-                tangentialPressure: 0,
-                button: 0,
-                buttons: 1,
-                isEraser: false,
-                timeStamp: ts,
-                isTrusted: true,
-              });
-
-              const c0 = mk(10, 10, t);
-              session.dispatch({ kind: 'direct', phase: 'down', timeStamp: t, active: [c0], changed: [c0], coalesced: [c0], predicted: [], isTrusted: true, modifiers: 0 });
-              expectedLastWinning = null;
-
-              for (let i = 1; i < st.pointCount - 1; i++) {
-                t += 2;
-                const ci = mk(10 + i, 10 + (i % 5), t);
-                session.dispatch({ kind: 'direct', phase: 'move', timeStamp: t, active: [ci], changed: [ci], coalesced: [ci], predicted: [], isTrusted: true, modifiers: 0 });
-              }
-              t += 2;
-              const endPt = mk(50, 50, t);
-              if (st.cancelMid) {
-                session.dispatch({ kind: 'direct', phase: 'cancel', timeStamp: t, active: [], changed: [endPt], coalesced: [endPt], predicted: [], isTrusted: true, modifiers: 0 });
-              } else {
-                session.dispatch({ kind: 'direct', phase: 'up', timeStamp: t, active: [], changed: [endPt], coalesced: [endPt], predicted: [], isTrusted: true, modifiers: 0 });
-                if (st.pointCount >= 4) {
-                  expectedLastWinning = { result: st.result, reject: st.reject };
-                }
-              }
-            }
-
-            if (disposeBeforeResolve) session.dispose();
-
-            const scrambled = [...pending].sort((a, b) => a.order - b.order);
-            for (const p of scrambled) {
-              if (p.reject) p.fail(new Error(`boom-${p.strokeIdx}`));
-              else p.resolve(p.result);
-            }
-            await Promise.resolve();
-            await Promise.resolve();
-
-            if (disposeBeforeResolve || !expectedLastWinning) {
-              expect(emitted).toEqual([]);
-            } else if (expectedLastWinning.reject) {
-              expect(emitted).toEqual([]);
-              expect(errors).toHaveLength(1);
-            } else if (expectedLastWinning.result !== null) {
-              expect(emitted).toEqual([expectedLastWinning.result]);
-            } else {
-              expect(emitted).toEqual([]);
-            }
-          } finally {
-            session.dispose();
-          }
-        },
-      ),
-      fuzzOptions(50, { seedOffset: 71 }),
-    );
-  });
-
   // 6. DEVTOOLS: serializeTrace / parseTrace / replayTrace Determinism & Anomalies
 
   it('fuzzes devtools serializeTrace -> parseTrace -> replayTrace exact determinism, malformed JSONL parsing, and analyzeAnomalies()', () => {
@@ -1338,13 +1210,12 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
   it('fuzzes recognizer boundary invariants (flattening palms, slop=0 zero-move, 2F tap partial cancel, mid-gesture semantic zoom/rotate, early pan breakout)', () => {
     fc.assert(
       fc.property(
-        fc.constantFrom(0, 20, 40), // touchDeferralMs
         fc.integer({ min: 95, max: 160 }), // flattened palm width > 90
         fc.integer({ min: 5, max: 35 }), // flatten time ms
         fc.double({ min: 1.15, max: 2.5, noNaN: true, noDefaultInfinity: true }), // semantic zoomFactor
         fc.double({ min: 0.15, max: 1.0, noNaN: true, noDefaultInfinity: true }), // semantic deltaRotationRad
         fc.integer({ min: 12, max: 24 }), // breakoutDistancePx
-        (deferralMs, palmWidth, flattenMs, semZoom, semRot, breakoutPx) => {
+        (palmWidth, flattenMs, semZoom, semRot, breakoutPx) => {
           const mkPt = (id: number, x: number, y: number, t: number, width = 16, active = true): DirectContact => ({
             epoch: asContactEpoch(id),
             pointerId: id,
@@ -1386,7 +1257,6 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           const sPalm = new GestureSession({
             clock,
             gestures: withPalmGuard(hold({ delayMs: 250, onStart: () => ghostHolds++ }), {
-              touchDeferralMs: deferralMs,
               maxTouchDiameterPx: 90,
             }),
           });
@@ -1890,14 +1760,13 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       });
       fc.assert(
         fc.property(
-          fc.integer({ min: 10, max: 60 }),
           fc.double({ min: 50, max: 120, noNaN: true, noDefaultInfinity: true }),
           fc.boolean(),
-          (deferMs, palmWidth, addPen) => {
+          (palmWidth, addPen) => {
             const clock = createManualClock(0);
             const gestures = withPalmGuard(
               pan({ axis: 'both', slopPx: 0 }),
-              { touchDeferralMs: deferMs, maxTouchDiameterPx: 45 },
+              { maxTouchDiameterPx: 45 },
             );
             const oracle = new GestureOracle(gestures);
             const session = new GestureSession({ clock, gestures, onEmit: oracle.onEmit });
@@ -1907,18 +1776,16 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
             const cMove = mkContact(1, 25, 10, 5);
             session.dispatch(mkFrame('move', 5, [cMove]));
             if (addPen) {
-              // Advance past touchDeferralMs so pan is live before pen hover arrives
-              clock.advance(deferMs + 1);
-              const cLive = mkContact(1, 30, 10, deferMs + 1);
-              session.dispatch(mkFrame('move', deferMs + 1, [cLive]));
+              const cLive = mkContact(1, 30, 10, 8);
+              session.dispatch(mkFrame('move', 8, [cLive]));
               expect(session.isActive).toBe(true);
-              const penHover = mkContact(2, 50, 50, deferMs + 3, { deviceKind: 'pen', buttons: 0 });
-              session.dispatch(mkFrame('hover', deferMs + 3, [cLive], [penHover]));
+              const penHover = mkContact(2, 50, 50, 10, { deviceKind: 'pen', buttons: 0 });
+              session.dispatch(mkFrame('hover', 10, [cLive], [penHover]));
             } else {
               const cPalm = mkContact(1, 30, 10, 8, { width: palmWidth, height: palmWidth });
               session.dispatch(mkFrame('move', 8, [cPalm]));
             }
-            clock.advance(deferMs + 20);
+            clock.advance(20);
             expect(session.isActive).toBe(false);
             oracle.assertAll({ checkQuiescence: true, session });
             session.dispose();

@@ -293,9 +293,8 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
               slopPx: 4,
               onStart: (p) => strokes.push({ kind: p.deviceKind, eraser: false }),
             }),
-            { touchDeferralMs: 40 },
           ),
-          withPalmGuard(tap({ onRecognize: () => palmTaps++ }), { touchDeferralMs: 40 }),
+          withPalmGuard(tap({ onRecognize: () => palmTaps++ })),
         ],
         onFrame: (f) => {
           if (f.kind === 'direct' && f.phase === 'down' && f.changed[0]?.isEraser) {
@@ -304,8 +303,8 @@ describe('Real-Life DOM & Sensor Input Scenarios', () => {
         },
       });
 
-      // 1. Resting palm touches down first, Apple Pencil lands 20ms later -> palm preempted & dropped, pen draws cleanly
-      el.dispatchEvent(pe('pointerdown', { pointerId: 10, pointerType: 'touch', isPrimary: true, width: 55, height: 55, clientX: 20, clientY: 20, timeStamp: 10 }));
+      // 1. Oversized resting palm touches down first, Apple Pencil lands 20ms later -> palm dropped, pen draws cleanly
+      el.dispatchEvent(pe('pointerdown', { pointerId: 10, pointerType: 'touch', isPrimary: true, width: 110, height: 110, clientX: 20, clientY: 20, timeStamp: 10 }));
       el.dispatchEvent(pe('pointerdown', { pointerId: 20, pointerType: 'pen', isPrimary: true, width: 1, height: 1, pressure: 0.4, clientX: 120, clientY: 120, timeStamp: 30 }));
       document.dispatchEvent(pe('pointermove', { pointerId: 20, pointerType: 'pen', isPrimary: true, clientX: 160, clientY: 120, timeStamp: 50 }));
       document.dispatchEvent(pe('pointerup', { pointerId: 20, pointerType: 'pen', isPrimary: true, clientX: 160, clientY: 120, timeStamp: 70 }));

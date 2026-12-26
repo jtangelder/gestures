@@ -12,7 +12,6 @@ import {
 import { createManualClock } from '@gestures/core/testing';
 import { describe, expect, it } from 'vitest';
 import {
-  asyncRecognizer,
   edge,
   hold,
   pan,
@@ -24,7 +23,6 @@ import {
   transform,
   type EdgePayload,
   type PanPayload,
-  type StrokePoint,
   type SwipePayload,
   type TapPayload,
   type TransformPayload,
@@ -42,7 +40,7 @@ const df = (
   extra: Partial<DirectContactFrame> = {},
 ): DirectContactFrame => makeDirectFrame(phase, t, active, changed, { coalesced: [], ...extra });
 
-describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
+describe('Pan, swipe, tap, hold, and edge cases', () => {
   it('filters non-primary mouse buttons & macOS Ctrl+Left-Drag, applies per-device slop (4/6/10) & double-tap windows (500/400/300), and exposes deviceKind', () => {
     const taps: string[] = [];
     const pans: PanPayload[] = [];
@@ -163,25 +161,6 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     const sSem = new GestureSession({ gestures: pan({ axis: 'x', onChange: (p) => semMoves.push(p) }) });
     sSem.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 24, timeStamp: 10, isTrusted: true });
     expect(semMoves).toHaveLength(0);
-
-    // chord frames recorded in asyncRecognizer and checked for slop in tap/hold
-    let stroke: readonly StrokePoint[] = [];
-    const sAsync = new GestureSession({
-      gestures: asyncRecognizer({
-        minPoints: 3,
-        classify: async (pts) => {
-          stroke = pts;
-          return 'ok';
-        },
-        onRecognize: () => {},
-      }),
-    });
-    sAsync.dispatch(df('down', 0, [pt(0, 0, 0, 1, { deviceKind: 'pen' })]));
-    sAsync.dispatch(df('chord', 16, [pt(15, 0, 16, 1, { deviceKind: 'pen', isEraser: true, buttons: 33 })]));
-    sAsync.dispatch(df('up', 32, [], [pt(30, 0, 32, 1, { deviceKind: 'pen', isEraser: true })]));
-    await Promise.resolve();
-    expect(stroke).toHaveLength(3);
-    expect(stroke[1]?.isEraser).toBe(true);
 
     // hold supports per-device delayMs (sync 0ms for mouse) and configurable suppressSelection
     const held: string[] = [];
@@ -366,57 +345,6 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     session.dispose();
   });
 
-  it('asyncRecognizer handles enabled:false in-flight suppression, stale-pointer recovery, and blocked mouse during stroke', async () => {
-    const errors: unknown[] = [];
-    let resolveClassify!: (v: string | null) => void;
-    let rejectClassify!: (e: unknown) => void;
-    let calls = 0;
-
-    const makeAsync = (enabled: boolean) =>
-      asyncRecognizer<string>({
-        id: 'stroke',
-        enabled,
-        minPoints: 2,
-        classify: () => {
-          calls++;
-          return new Promise<string | null>((res, rej) => {
-            resolveClassify = res;
-            rejectClassify = rej;
-          });
-        },
-        onError: (e) => errors.push(e),
-      });
-
-    const session = new GestureSession({ gestures: makeAsync(true) });
-    // Start touch stroke epoch 1
-    session.dispatch(df('down', 0, [pt(10, 10, 0, 1)]));
-    // Blocked right-click during active stroke must not fail/abort epoch 1
-    session.dispatch(
-      df('down', 10, [pt(10, 10, 10, 1), pt(80, 80, 10, 2, { deviceKind: 'mouse', button: 2, buttons: 2, isPrimary: false })], [
-        pt(80, 80, 10, 2, { deviceKind: 'mouse', button: 2, buttons: 2, isPrimary: false }),
-      ]),
-    );
-    session.dispatch(df('up', 20, [], [pt(20, 20, 20, 1, { buttons: 0 })]));
-    expect(calls).toBe(1);
-
-    // Disable while classify promise is in flight -> rejection must not fire onError
-    session.updateOptions({ gestures: makeAsync(false) });
-    rejectClassify(new Error('late'));
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(errors).toEqual([]);
-
-    // Re-enable and test stale-pointer recovery (down epoch 10, missed up, fresh down epoch 11)
-    session.updateOptions({ gestures: makeAsync(true) });
-    session.dispatch(df('down', 100, [pt(0, 0, 100, 10)]));
-    session.dispatch(df('down', 200, [pt(5, 5, 200, 11)]));
-    session.dispatch(df('up', 220, [], [pt(15, 15, 220, 11, { buttons: 0 })]));
-    expect(calls).toBe(2);
-    resolveClassify('ok');
-    await Promise.resolve();
-    session.dispose();
-  });
-
   it('tap semantic action defaults coordinates to metrics originX/originY + half width/height', () => {
     let hit: { x: number; y: number } | null = null;
     const session = new GestureSession({
@@ -473,7 +401,6 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
         blockAdvance: dy,
         direction: 'ltr' as const,
       }),
-      emit: () => {},
       syncPolicy: () => {},
     };
     expect(h2.onFrame(df('down', 0, [c1]), stubCtx).state).toBe('possible');
@@ -694,7 +621,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     });
   });
 
-  it('supports callback shorthand on tap, swipe, hold, pan, and edge(side, fn | opts)', () => {
+  it('supports callback shorthand on tap, swipe, and pan alongside options-object hold and edge', () => {
     const clock = createManualClock(0);
     const hits: string[] = [];
     const session = new GestureSession({
@@ -703,10 +630,10 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       gestures: simultaneous(
         tap(() => hits.push('tap')),
         swipe(() => hits.push('swipe')),
-        hold(() => hits.push('hold')),
+        hold({ onStart: () => hits.push('hold') }),
         pan(() => hits.push('pan')),
-        edge('left', () => hits.push('edge-fn')),
-        edge('left', { onEnd: () => hits.push('edge-opts') }),
+        edge({ edge: 'left', onChange: () => hits.push('edge-change') }),
+        edge({ edge: 'left', onEnd: () => hits.push('edge-opts') }),
       ),
     });
 
@@ -723,7 +650,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     session.dispatch(df('up', 550, [], [pt(100, 100, 550, 2)]));
     expect(hits).toContain('hold');
 
-    // Fast swipe from left edge (x=5 -> x=160 in 40ms) fires pan, swipe, edge-fn, and edge-opts
+    // Fast swipe from left edge (x=5 -> x=160 in 40ms) fires pan, swipe, edge-change, and edge-opts
     hits.length = 0;
     clock.set(700);
     session.dispatch(df('down', 700, [pt(5, 100, 700, 3)]));
@@ -732,7 +659,7 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
     session.dispatch(df('up', 745, [], [pt(160, 100, 745, 3)]));
     expect(hits).toContain('pan');
     expect(hits).toContain('swipe');
-    expect(hits).toContain('edge-fn');
+    expect(hits).toContain('edge-change');
     expect(hits).toContain('edge-opts');
     session.dispose();
   });

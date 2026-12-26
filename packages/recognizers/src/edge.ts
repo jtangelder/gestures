@@ -77,22 +77,8 @@ function resolvePhysicalEdge(side: EdgeSide, direction: SurfaceMetrics['directio
 }
 
 /** Safe-area-aware edge-swipe recognizer supporting physical and logical edges. */
-export function edge(options: EdgeOptions): Recognizer<EdgePayload>;
-export function edge(
-  side: EdgeSide,
-  optionsOrOnChange?: Omit<EdgeOptions, 'edge'> | ((payload: EdgePayload) => void),
-): Recognizer<EdgePayload>;
-export function edge(
-  optionsOrSide: EdgeOptions | EdgeSide,
-  optionsOrOnChange?: Omit<EdgeOptions, 'edge'> | ((payload: EdgePayload) => void),
-): Recognizer<EdgePayload> {
-  const resolved: EdgeOptions =
-    typeof optionsOrSide === 'string'
-      ? typeof optionsOrOnChange === 'function'
-        ? { edge: optionsOrSide, onChange: optionsOrOnChange }
-        : { ...(optionsOrOnChange ?? {}), edge: optionsOrSide }
-      : { ...optionsOrSide };
-  let cfg: EdgeOptions = resolved;
+export function edge(options: EdgeOptions): Recognizer<EdgePayload> {
+  let cfg: EdgeOptions = { ...options };
   const { id, explicitId } = makeRecognizerId(`edge-${cfg.edge}`, cfg.id);
   let vel = createVelocityEngine(cfg.velocityStrategy);
 

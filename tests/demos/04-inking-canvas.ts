@@ -4,10 +4,10 @@
  * Demonstrates mixing raw input with recognizers on one Surface:
  * - `onFrame` reads raw Direct Contact Input Frames (incl. `coalesced` samples, pressure, eraser) for
  *   full-fidelity strokes, smoothed by `OneEuroFilter2D`; `createDelegatedInkBridge` adds OS wet ink.
- * - `withPalmGuard(..., { penOnly, allowMultiTouchDuringCooldown, touchDeferralMs })` rejects palms
+ * - `withPalmGuard(..., { penOnly, allowMultiTouchDuringCooldown })` rejects palms
  *   while still allowing two-finger navigation.
  * - Two-finger `transform()` camera (`allowSinglePointerPan: false`) so one contact draws, two navigate.
- * - `tap({ taps: 2, pointers: 2 | 3 })` for undo/redo, `asyncRecognizer` for async shape matching.
+ * - `tap({ taps: 2, pointers: 2 | 3 })` for undo/redo and closed-loop shape matching.
  * - `hoverSensor()` adds `phase: 'hover'` frames for a pen/mouse cursor preview.
  * - `handle.update({ gestures })` to swap the gesture tree at runtime (Pen-Only toggle).
  */
@@ -15,7 +15,7 @@ import { attachSurface, hoverSensor, simultaneous } from '@gestures/dom';
 import { createDelegatedInkBridge } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
 import { OneEuroFilter2D } from '@gestures/physics';
-import { asyncRecognizer, tap, transform, withPalmGuard, type StrokePoint } from '@gestures/recognizers';
+import { tap, transform, withPalmGuard } from '@gestures/recognizers';
 import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
 interface InkSegment {
@@ -191,6 +191,12 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
       return;
     }
     if (activeStroke.length > 0) {
+      const first = activeStroke[0];
+      const last = activeStroke[activeStroke.length - 1];
+      if (activeStroke.length >= 6 && first && last && Math.hypot(last.x1 - first.x0, last.y1 - first.y0) < 30) {
+        shapeCount++;
+        log('closed loop detected');
+      }
       history.push(activeStroke);
       undone.length = 0;
       activeStroke = [];
@@ -208,25 +214,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   };
 
   // --- Gestures ---
-
-  // Collects the stroke's points and classifies them asynchronously (stand-in for ML/template matching);
-  // results from a superseded stroke are discarded by the adapter's generation guard.
-  const shapeMatcher = asyncRecognizer<{ readonly kind: 'loop' }>({
-    id: 'shape-loop',
-    classify: async (pts: readonly StrokePoint[]) => {
-      if (pts.length < 6) return null;
-      const first = pts[0];
-      const last = pts[pts.length - 1];
-      if (!first || !last) return null;
-      // "Closed loop" = stroke ends within 30 px of where it started.
-      return Math.hypot(last.x - first.x, last.y - first.y) < 30 ? { kind: 'loop' } : null;
-    },
-    onRecognize: () => {
-      shapeCount++;
-      log('asyncRecognizer -> closed loop');
-      sync();
-    },
-  });
 
   // Built as a function because palm-guard options (penOnly) are captured at construction time;
   // the Pen-Only toggle rebuilds the tree and swaps it in with handle.update().
@@ -277,12 +264,10 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
             sync();
           },
         }),
-        shapeMatcher,
       ),
       // penOnly rejects single-touch strokes; allowMultiTouchDuringCooldown still lets 2+ finger
-      // (non-palm-sized) contacts pinch/tap; touchDeferralMs buffers single touches so a resting palm's
-      // pointercancel can be absorbed before anything is recognized.
-      { penOnly, allowMultiTouchDuringCooldown: true, touchDeferralMs: 35 },
+      // (non-palm-sized) contacts pinch/tap.
+      { penOnly, allowMultiTouchDuringCooldown: true },
     );
 
   const onPointerLeave = () => {

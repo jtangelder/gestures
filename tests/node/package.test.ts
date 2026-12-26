@@ -223,7 +223,6 @@ const checks = [
   ['recognizers.quickScale', typeof recognizers.quickScale === 'function'],
   ['recognizers.edge', typeof recognizers.edge === 'function'],
   ['recognizers.PalmGuard', typeof recognizers.PalmGuard === 'function'],
-  ['recognizers.asyncRecognizer', typeof recognizers.asyncRecognizer === 'function'],
   ['dom.attach', typeof dom.attach === 'function'],
   ['dom.attachSurface', typeof dom.attachSurface === 'function'],
   ['dom.simultaneous', typeof dom.simultaneous === 'function'],
@@ -443,7 +442,6 @@ import {
 } from '@gestures/physics/motion';
 import {
   PalmGuard,
-  asyncRecognizer,
   edge,
   hold,
   pan,
@@ -608,13 +606,8 @@ export function wireConsumer(el: HTMLElement): () => void {
         transform(),
         quickScale(),
         edge({ edge: 'left', edgeWidthPx: 24 }),
-        edge('right', (e) => void e.progress),
+        edge({ edge: 'right', onChange: (e) => void e.progress }),
       ),
-      asyncRecognizer({
-        id: 'custom-async',
-        classify: async (pts) => (pts.length > 0 ? 'stroke' : null),
-        onRecognize: (result) => void result.length,
-      }),
     ],
   });
 
@@ -671,7 +664,7 @@ export function runPure(): number {
   void isCombinatorNode(seq);
   const s = new GestureSession({
     clock,
-    gestures: [withPhysics(seq, motion), pinch(), tap(), edge('left', (e) => void e.progress)],
+    gestures: [withPhysics(seq, motion), pinch(), tap(), edge({ edge: 'left', onChange: (e) => void e.progress })],
   });
   const f = new OneEuroFilter2D();
   const pt = f.filter({ x: 10, y: 20, timeStamp: 16 });

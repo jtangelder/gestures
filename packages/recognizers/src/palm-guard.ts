@@ -10,7 +10,6 @@ import type {
   RecognizerContext,
   RecognizerResult,
   RecognizerState,
-  TimerId,
 } from '@gestures/core';
 import { mapGestureTree } from '@gestures/core/algebra';
 
@@ -23,21 +22,10 @@ export interface PalmGuardOptions {
   readonly allowMultiTouchDuringCooldown?: boolean;
 }
 
-export interface WithPalmGuardOptions extends PalmGuardOptions {
-  /**
-   * Optional 30-50ms temporal deferral buffer for single-touch strokes to atomically absorb resting-palm pointercancels.
-   * Continuous strokes that both begin and lift (or cancel) entirely within `touchDeferralMs` are discarded without
-   * firing `onStart`, whereas discrete recognizers (`tap`, `swipe`) still recognize when replayed on lift.
-   */
-  readonly touchDeferralMs?: number;
-}
-
 interface PenActivityState {
   lastPenTime: number;
   penActive: boolean;
 }
-
-const MAX_DEFERRED_FRAMES = 256;
 
 /** Rejects palm touches during active stylus use (+cooldown), pen-only mode, and >90px contact area with epoch latching. */
 export class PalmGuard {
@@ -190,25 +178,25 @@ export class PalmGuard {
 
 interface WrappedPalmGuardConfig {
   readonly innerConfig?: Readonly<Record<string, unknown>> | undefined;
-  readonly palmGuard: WithPalmGuardOptions;
+  readonly palmGuard: PalmGuardOptions;
 }
 
 /** Wraps any Recognizer or combinator subtree (`simultaneous`, `sequence`, `exclusive`, `race`) with a PalmGuard filter. */
 export function withPalmGuard<TPayload>(
   inner: Recognizer<TPayload>,
-  options?: WithPalmGuardOptions,
+  options?: PalmGuardOptions,
 ): Recognizer<TPayload>;
 export function withPalmGuard<TNode extends GestureCombinatorNode>(
   inner: TNode,
-  options?: WithPalmGuardOptions,
+  options?: PalmGuardOptions,
 ): TNode;
 export function withPalmGuard(
   inner: GestureNode,
-  options?: WithPalmGuardOptions,
+  options?: PalmGuardOptions,
 ): GestureNode;
 export function withPalmGuard(
   inner: GestureNode,
-  options: WithPalmGuardOptions = {},
+  options: PalmGuardOptions = {},
 ): GestureNode {
   const sharedPen: PenActivityState = { lastPenTime: -Infinity, penActive: false };
   return mapGestureTree(inner, (leaf) => wrapPalmGuardLeaf(leaf, options, sharedPen));
@@ -216,17 +204,12 @@ export function withPalmGuard(
 
 function wrapPalmGuardLeaf<TPayload>(
   inner: Recognizer<TPayload>,
-  options: WithPalmGuardOptions = {},
+  options: PalmGuardOptions = {},
   sharedPen?: PenActivityState,
 ): Recognizer<TPayload> {
   const guard = new PalmGuard(options, sharedPen);
-  let guardOpts: WithPalmGuardOptions = { ...options };
-  let deferralMs = Math.max(0, guardOpts.touchDeferralMs ?? 0);
+  let guardOpts: PalmGuardOptions = { ...options };
   let innerState: RecognizerState = 'idle';
-  let deferTimer: TimerId | undefined;
-  let buffered: DirectContactFrame[] = [];
-  let deferredInnerTimers: Array<{ readonly tid: TimerId; readonly now: number }> = [];
-  let lastCtx: RecognizerContext | null = null;
   const passedEpochs = new Set<number>();
 
   const isLive = (s: RecognizerState) => s === 'began' || s === 'changed';
@@ -243,88 +226,8 @@ function wrapPalmGuardLeaf<TPayload>(
     }
   };
 
-  const clearDefer = (ctx?: RecognizerContext) => {
-    const cancelCtx = ctx ?? lastCtx;
-    if (cancelCtx && deferTimer !== undefined) cancelCtx.cancelTimer(deferTimer);
-    deferTimer = undefined;
-    buffered = [];
-  };
-
-  const drainDeferredTimers = (ctx: RecognizerContext, fallback: RecognizerResult<TPayload>): RecognizerResult<TPayload> => {
-    const timers = deferredInnerTimers;
-    deferredInnerTimers = [];
-    if (!timers.length || !inner.onTimer) return fallback;
-    let res = fallback;
-    for (const entry of timers) {
-      if (innerState !== 'possible' && !isLive(innerState)) break;
-      res = track(inner.onTimer(entry.tid, entry.now, ctx));
-    }
-    return res;
-  };
-
-  const mergeBufferedPayload = (prev: TPayload | undefined, next: TPayload): TPayload => {
-    if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return next;
-    const p = prev as Record<string, unknown>;
-    const n = next as Record<string, unknown>;
-    const out: Record<string, unknown> = { ...n };
-    for (const k of ['deltaX', 'deltaY', 'deltaRotationRad']) {
-      if (typeof p[k] === 'number' && typeof n[k] === 'number') out[k] = p[k] + n[k];
-    }
-    if (typeof p['deltaScale'] === 'number' && typeof n['deltaScale'] === 'number') {
-      out['deltaScale'] = p['deltaScale'] * n['deltaScale'];
-    }
-    const pl = p['logical'] as Record<string, unknown> | undefined;
-    const nl = n['logical'] as Record<string, unknown> | undefined;
-    if (pl && nl) {
-      const l: Record<string, unknown> = { ...nl };
-      for (const k of ['inlineHandle', 'blockHandle', 'inlineAdvance', 'blockAdvance']) {
-        if (typeof pl[k] === 'number' && typeof nl[k] === 'number') l[k] = pl[k] + nl[k];
-      }
-      out['logical'] = l;
-    }
-    return out as TPayload;
-  };
-
-  const flushBuffered = (ctx: RecognizerContext, extra?: DirectContactFrame): RecognizerResult<TPayload> => {
-    const queue = extra ? [...buffered, extra] : buffered.slice();
-    const pendingTimers = deferredInnerTimers;
-    deferredInnerTimers = [];
-    clearDefer(ctx);
-    let sawBegan = false;
-    let mergedPayload: TPayload | undefined;
-    let last: RecognizerResult<TPayload> = { state: 'idle' };
-    for (const f of queue) {
-      recordForwarded(f);
-      last = track(inner.onFrame(f, ctx));
-      if (last.state === 'began') {
-        sawBegan = true;
-        mergedPayload = last.payload;
-      } else if (last.state === 'changed' && sawBegan) {
-        mergedPayload = mergeBufferedPayload(mergedPayload, last.payload);
-      }
-      if (last.state === 'failed' || last.state === 'cancelled') return last;
-    }
-    // Only replay deferred inner timers if inner did not already consume/cancel them during buffered replay
-    if (pendingTimers.length > 0 && inner.onTimer && (innerState === 'possible' || isLive(innerState)) && !sawBegan && last.state !== 'ended') {
-      for (const entry of pendingTimers) {
-        if (innerState !== 'possible' && !isLive(innerState)) break;
-        const timerRes = track(inner.onTimer(entry.tid, entry.now, ctx));
-        if (timerRes.state !== 'possible' && timerRes.state !== 'unchanged') last = timerRes;
-      }
-    }
-    if (sawBegan && (last.state === 'changed' || last.state === 'unchanged') && mergedPayload !== undefined) {
-      return track({ state: 'began', payload: mergedPayload });
-    }
-    if (sawBegan && last.state === 'ended') {
-      inner.reset();
-      innerState = 'idle';
-      return { state: 'failed' };
-    }
-    return last;
-  };
-
   const holdCurrentState = (): RecognizerResult<TPayload> => ({
-    state: isLive(innerState) ? 'unchanged' : innerState === 'possible' || buffered.length > 0 ? 'possible' : 'idle',
+    state: isLive(innerState) ? 'unchanged' : innerState === 'possible' ? 'possible' : 'idle',
   });
 
   const makeCancelFrame = (
@@ -340,29 +243,25 @@ function wrapPalmGuardLeaf<TPayload>(
     coalesced: changed,
   });
 
-  const clearInternalState = (ctx?: RecognizerContext, forceClearSharedPen = false) => {
-    clearDefer(ctx);
-    deferredInnerTimers = [];
+  const clearInternalState = (forceClearSharedPen = false) => {
     passedEpochs.clear();
     innerState = 'idle';
     guard.resetActive(forceClearSharedPen);
-    lastCtx = null;
   };
 
   const handleFilteredNull = (
     frame: DirectContactFrame,
     ctx: RecognizerContext,
-    preemptTimerRes?: RecognizerResult<TPayload>,
   ): RecognizerResult<TPayload> => {
     const validCount = guard.countValidTouches(frame.active);
     const survivors = frame.active.filter((c) => !guard.isPalm(c, frame.timeStamp, validCount));
     if (survivors.length > 0) {
       const rejectedPassed = frame.changed.filter((c) => passedEpochs.has(c.epoch));
-      if (rejectedPassed.length === 0) return preemptTimerRes ?? holdCurrentState();
+      if (rejectedPassed.length === 0) return holdCurrentState();
       const survivingPassed = survivors.filter((c) => passedEpochs.has(c.epoch));
       if (survivingPassed.length > 0) {
         for (const c of rejectedPassed) passedEpochs.delete(c.epoch);
-        if (!isLive(innerState) && innerState !== 'possible') return preemptTimerRes ?? holdCurrentState();
+        if (!isLive(innerState) && innerState !== 'possible') return holdCurrentState();
         const cancelRes = track(inner.onFrame(makeCancelFrame(frame, survivingPassed, rejectedPassed), ctx));
         if (cancelRes.state === 'cancelled' || cancelRes.state === 'failed') passedEpochs.clear();
         return cancelRes;
@@ -371,20 +270,6 @@ function wrapPalmGuardLeaf<TPayload>(
 
     const touchedKnown =
       frame.changed.some((c) => passedEpochs.has(c.epoch)) || frame.active.some((c) => passedEpochs.has(c.epoch));
-    const touchedBuffered =
-      buffered.length > 0 &&
-      buffered.some((bf) =>
-        bf.active.some(
-          (c) => frame.changed.some((ch) => ch.epoch === c.epoch) || frame.active.some((ac) => ac.epoch === c.epoch),
-        ),
-      );
-    if (buffered.length > 0 && (touchedBuffered || touchedKnown || frame.phase === 'cancel' || frame.active.length === 0)) {
-      clearDefer(ctx);
-      if (touchedKnown) passedEpochs.clear();
-      const fallback: RecognizerResult<TPayload> =
-        touchedKnown || (touchedBuffered && innerState === 'idle') ? { state: 'failed' } : holdCurrentState();
-      return drainDeferredTimers(ctx, fallback);
-    }
     if (isLive(innerState) && touchedKnown) {
       innerState = 'idle';
       passedEpochs.clear();
@@ -397,7 +282,7 @@ function wrapPalmGuardLeaf<TPayload>(
       inner.onCancel('platform-cancel', ctx);
       return { state: 'failed' };
     }
-    return preemptTimerRes ?? holdCurrentState();
+    return holdCurrentState();
   };
 
   // Detect previously forwarded contacts stripped out of a non-null filtered frame (e.g. pen landing during an
@@ -431,62 +316,6 @@ function wrapPalmGuardLeaf<TPayload>(
     return null;
   };
 
-  const handleDeferral = (
-    filtered: DirectContactFrame,
-    ctx: RecognizerContext,
-  ): RecognizerResult<TPayload> | null => {
-    if (buffered.length > 0) {
-      if (filtered.phase === 'hover') return { state: 'possible' };
-      if (filtered.phase === 'cancel') {
-        clearDefer(ctx);
-        return drainDeferredTimers(
-          ctx,
-          innerState === 'idle' && filtered.active.length === 0 ? { state: 'failed' } : holdCurrentState(),
-        );
-      }
-      if (deferralMs === 0 || filtered.phase === 'up' || filtered.active.length >= 2 || buffered.length >= MAX_DEFERRED_FRAMES) {
-        return flushBuffered(ctx, filtered);
-      }
-      buffered.push(filtered);
-      return { state: 'possible' };
-    }
-    if (
-      deferralMs > 0 &&
-      filtered.phase === 'down' &&
-      filtered.active.length === 1 &&
-      filtered.active[0]?.deviceKind === 'touch' &&
-      !isLive(innerState)
-    ) {
-      buffered.push(filtered);
-      deferTimer = ctx.scheduleTimer(deferralMs);
-      return { state: 'possible' };
-    }
-    return null;
-  };
-
-  const preemptBufferedTouchesForPen = (
-    frame: DirectContactFrame,
-    ctx: RecognizerContext,
-  ): RecognizerResult<TPayload> | undefined => {
-    if (buffered.length === 0) return undefined;
-    const hasPen = frame.active.some((c) => c.deviceKind === 'pen') || frame.changed.some((c) => c.deviceKind === 'pen');
-    if (!hasPen) return undefined;
-
-    for (const bf of buffered) {
-      for (const c of bf.active) {
-        if (c.deviceKind === 'touch') guard.rejectEpoch(c.epoch);
-      }
-    }
-    clearDefer(ctx);
-    const timerRes = drainDeferredTimers(ctx, holdCurrentState());
-    return timerRes.state === 'failed' ||
-      timerRes.state === 'cancelled' ||
-      timerRes.state === 'began' ||
-      timerRes.state === 'ended'
-      ? timerRes
-      : undefined;
-  };
-
   let lastInnerConfig: Readonly<Record<string, unknown>> | undefined;
   let cachedConfig: Readonly<Record<string, unknown>> | undefined;
   const buildConfig = (): Readonly<Record<string, unknown>> => {
@@ -499,6 +328,7 @@ function wrapPalmGuardLeaf<TPayload>(
     return cachedConfig;
   };
 
+  const innerOnTimer = inner.onTimer;
   const wrapped: Recognizer<TPayload> = {
     ...inner,
     kind: `palm-guard:${inner.kind}`,
@@ -515,14 +345,9 @@ function wrapPalmGuardLeaf<TPayload>(
       const wrappedNext = next as unknown as WrappedPalmGuardConfig;
       if (wrappedNext && 'palmGuard' in wrappedNext) {
         guardOpts = { ...wrappedNext.palmGuard };
-        deferralMs = Math.max(0, guardOpts.touchDeferralMs ?? 0);
         guard.updateOptions(guardOpts);
         if (wrappedNext.innerConfig !== undefined) inner.updateOptions?.(wrappedNext.innerConfig);
         cachedConfig = undefined;
-        if (deferralMs === 0 && buffered.length > 0 && lastCtx && deferTimer !== undefined) {
-          lastCtx.cancelTimer(deferTimer);
-          deferTimer = lastCtx.scheduleTimer(0);
-        }
       } else {
         inner.updateOptions?.(next);
       }
@@ -530,7 +355,6 @@ function wrapPalmGuardLeaf<TPayload>(
     ...(inner.onActivate
       ? {
           onActivate(seed: ActivationSeed, ctx) {
-            lastCtx = ctx;
             const validCount = guard.countValidTouches(seed.activeContacts);
             const activeContacts = seed.activeContacts.filter((c) => !guard.isPalm(c, seed.timeStamp, validCount));
             for (const c of activeContacts) passedEpochs.add(c.epoch);
@@ -555,68 +379,33 @@ function wrapPalmGuardLeaf<TPayload>(
           },
         }
       : {}),
+    ...(innerOnTimer
+      ? {
+          onTimer(tid, now, ctx) {
+            return track(innerOnTimer(tid, now, ctx));
+          },
+        }
+      : {}),
     onFrame(frame: InputFrame, ctx) {
       if (frame.kind === 'direct') {
-        if (frame.phase !== 'hover') lastCtx = ctx;
-        const preemptTimerRes = preemptBufferedTouchesForPen(frame, ctx);
-
         const filtered = guard.filterFrame(frame);
-        if (!filtered) return handleFilteredNull(frame, ctx, preemptTimerRes);
-        if (
-          preemptTimerRes &&
-          (preemptTimerRes.state === 'began' ||
-            preemptTimerRes.state === 'ended' ||
-            preemptTimerRes.state === 'cancelled')
-        ) {
-          return preemptTimerRes;
-        }
+        if (!filtered) return handleFilteredNull(frame, ctx);
 
         const strippedRes = handleStrippedPassed(frame, filtered, ctx);
         if (strippedRes) return strippedRes;
 
-        const deferRes = handleDeferral(filtered, ctx);
-        if (deferRes) return deferRes;
-
         recordForwarded(filtered);
-        const res = track(inner.onFrame(filtered, ctx));
-        if (preemptTimerRes && res.state === 'idle') return preemptTimerRes;
-        return res;
+        return track(inner.onFrame(filtered, ctx));
       }
 
-      // While a single-touch deferral buffer is pending (`buffered.length > 0`), `inner` has not received `down` yet.
-      // Keep reporting `'possible'` if `inner` stays idle/possible/unchanged on interleaved indirect/semantic frames
-      // so `race()`/`exclusive()` siblings still preempt `deferTimer` without dropping buffered tap #2; only cancel
-      // `deferTimer` when `inner` actually acts (began/changed/ended/failed/cancelled).
-      const res = track(inner.onFrame(frame, ctx));
-      if (buffered.length > 0) {
-        if (res.state === 'idle' || res.state === 'possible' || res.state === 'unchanged') {
-          return { state: 'possible' };
-        }
-        clearDefer(ctx);
-        deferredInnerTimers = [];
-      }
-      return res;
-    },
-    onTimer(tid: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<TPayload> {
-      lastCtx = ctx;
-      if (tid === deferTimer) {
-        return buffered.length > 0 ? flushBuffered(ctx) : holdCurrentState();
-      }
-      // Defer inner timer expiry (e.g. double-tap ITI) while a touch down is buffered so Tap #2 landing inside
-      // the final touchDeferralMs window is evaluated at its true down timestamp once deferral resolves.
-      if (buffered.length > 0) {
-        deferredInnerTimers.push({ tid, now });
-        return { state: 'possible' };
-      }
-      return inner.onTimer ? track(inner.onTimer(tid, now, ctx)) : holdCurrentState();
+      return track(inner.onFrame(frame, ctx));
     },
     onCancel(reason, ctx) {
-      lastCtx = ctx;
       // Only session-wide cancels (blur/disposed/platform-cancel/yielded) clear shared penActive;
       // sibling arbitration/escalation/reconfigure cancels leave sharedPen.penActive driven by live frames.
       const isSessionCancel =
         reason !== 'arbitration-denied' && reason !== 'escalated' && reason !== 'reconfigured';
-      clearInternalState(ctx, isSessionCancel);
+      clearInternalState(isSessionCancel);
       inner.onCancel(reason, ctx);
     },
     reset() {

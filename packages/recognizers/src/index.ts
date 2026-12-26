@@ -7,5 +7,4 @@ export { rotate, type RotateOptions, type RotatePayload } from './rotate.js';
 export { transform, type TransformOptions, type TransformOrigin, type TransformPayload, type TransformState } from './transform.js';
 export { quickScale, type QuickScaleOptions, type QuickScalePayload } from './quick-scale.js';
 export { edge, type EdgeOptions, type EdgePayload, type EdgeSide, type PhysicalEdgeSide } from './edge.js';
-export { PalmGuard, withPalmGuard, type PalmGuardOptions, type WithPalmGuardOptions } from './palm-guard.js';
-export { asyncRecognizer, type AsyncRecognizerOptions, type StrokePoint } from './async-adapter.js';
+export { PalmGuard, withPalmGuard, type PalmGuardOptions } from './palm-guard.js';

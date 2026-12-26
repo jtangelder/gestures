@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { asContactEpoch, GestureSession, sequence, simultaneous, type DirectContact, type DirectContactFrame } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import {
-  asyncRecognizer,
   edge,
   PalmGuard,
   pan,
@@ -96,69 +95,9 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     expect(moves).toEqual([]);
   });
 
-  it('AsyncRecognizerAdapter caps stroke buffer at 1024 points, drops stale completions, and stays silent after dispose', async () => {
-    let capturedLen = 0;
-    let lastX = 0;
-    const results: string[] = [];
-    const snapshots: string[] = [];
-    let resolveFirst: ((v: string | null) => void) | undefined;
-
-    const rec = asyncRecognizer<string>({
-      classify: (points) => {
-        capturedLen = points.length;
-        lastX = points.at(-1)?.x ?? 0;
-        return new Promise((r) => {
-          resolveFirst = r;
-        });
-      },
-      onRecognize: (r) => results.push(r),
-    });
-
-    const session = new GestureSession({
-      gestures: rec,
-      onEmit: (snap) => snapshots.push(`${snap.state}:${String(snap.payload)}`),
-    });
-    session.dispatch(df('down', 0, [c(0, 0, 0)]));
-    for (let i = 1; i <= 1500; i++) {
-      session.dispatch(df('move', i, [c(i, i, i)]));
-    }
-    session.dispatch(df('up', 1600, [c(1500, 1500, 1600)]));
-    expect(capturedLen).toBeGreaterThan(512);
-    expect(capturedLen).toBeLessThanOrEqual(1024);
-    expect(lastX).toBe(1500);
-
-    // Start a new gesture (bumps generation) before first promise resolves -> stale result ignored
-    session.dispatch(df('down', 2000, [c(0, 0, 2000)]));
-    resolveFirst?.('stale-circle');
-    await Promise.resolve();
-    expect(results).toEqual([]);
-
-    // Complete second stroke (>= default 4 points) and let it resolve -> fires both onRecognize and session onEmit
-    session.dispatch(df('move', 2016, [c(10, 10, 2016)]));
-    session.dispatch(df('move', 2024, [c(15, 15, 2024)]));
-    session.dispatch(df('up', 2032, [c(20, 20, 2032)]));
-    resolveFirst?.('fresh-circle');
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(results).toEqual(['fresh-circle']);
-    expect(snapshots).toEqual(['ended:fresh-circle']);
-
-    // Dispose while a third classification is in flight -> promise resolution after dispose emits nothing
-    session.dispatch(df('down', 3000, [c(0, 0, 3000)]));
-    session.dispatch(df('move', 3016, [c(10, 10, 3016)]));
-    session.dispatch(df('move', 3024, [c(15, 15, 3024)]));
-    session.dispatch(df('up', 3032, [c(20, 20, 3032)]));
-    session.dispose();
-    resolveFirst?.('after-dispose');
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(results).toEqual(['fresh-circle']);
-  });
-
-  it('withPalmGuard({ touchDeferralMs }) preserves full accumulated deltaX/deltaY on flush and forwards updated handlers', () => {
+  it('withPalmGuard forwards updated handlers across live updateOptions()', () => {
     const clock = createManualClock(0);
-    let sumDx = 0;
-    let finalTotalX = 0;
+    let updatedCalls = 0;
     const session = new GestureSession({
       clock,
       gestures: withPalmGuard(
@@ -166,30 +105,11 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
           id: 'pg-pan',
           axis: 'x',
           slopPx: 8,
-          onChange: (p) => {
-            sumDx += p.deltaX;
-          },
-          onEnd: (p) => {
-            sumDx += p.deltaX;
-            finalTotalX = p.totalX;
-          },
+          onChange: () => {},
         }),
-        { touchDeferralMs: 30 },
       ),
     });
 
-    // 3 rapid move frames inside the 30ms deferral buffer -> flush must preserve all deltas
-    session.dispatch(df('down', 0, [c(160, 160, 0, { deviceKind: 'touch' })]));
-    session.dispatch(df('move', 8, [c(128, 160, 8, { deviceKind: 'touch' })]));
-    session.dispatch(df('move', 16, [c(96, 160, 16, { deviceKind: 'touch' })]));
-    session.dispatch(df('move', 24, [c(64, 160, 24, { deviceKind: 'touch' })]));
-    clock.advance(40);
-    session.dispatch(df('up', 50, [c(64, 160, 50, { deviceKind: 'touch' })]));
-    expect(finalTotalX).toBeLessThan(-50);
-    expect(sumDx).toBeCloseTo(finalTotalX, 4);
-
-    // Live updateOptions() must forward the new onChange handler dynamically through withPalmGuard
-    let updatedCalls = 0;
     session.updateOptions({
       gestures: withPalmGuard(
         pan({
@@ -200,7 +120,6 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
             updatedCalls++;
           },
         }),
-        { touchDeferralMs: 0 },
       ),
     });
     session.dispatch(df('down', 100, [c(100, 100, 100, { deviceKind: 'touch' })]));
@@ -367,16 +286,10 @@ describe('edge, PalmGuard, and AsyncRecognizerAdapter', () => {
     session.dispose();
   });
 
-  it('guards required edge and classify fields when updateOptions is called with partial options', () => {
+  it('guards required edge field when updateOptions is called with partial options', () => {
     const edgeRec = edge({ edge: 'left', edgeWidthPx: 24 });
     edgeRec.updateOptions?.({ edgeWidthPx: 40 });
     expect(edgeRec.config?.['edge']).toBe('left');
     expect(edgeRec.config?.['edgeWidthPx']).toBe(40);
-
-    const classify = async () => 'ok';
-    const asyncRec = asyncRecognizer({ classify, minPoints: 2 });
-    asyncRec.updateOptions?.({ minPoints: 5 });
-    expect(asyncRec.config?.['classify']).toBe(classify);
-    expect(asyncRec.config?.['minPoints']).toBe(5);
   });
 });

@@ -7,7 +7,7 @@ const contact = (epoch: number, pointerId: number, x: number, y: number, deviceK
   createDirectContact({ epoch: asContactEpoch(epoch), pointerId, deviceKind, isPrimary, x, y });
 
 describe('Recognizer palm-rejection, multi-touch, and disambiguation quirks', () => {
-  it('rolls back a resting-palm touch stroke on pointercancel and keeps a concurrent active pen stroke uninterrupted', () => {
+  it('rejects oversized resting palms and keeps a concurrent active pen stroke uninterrupted', () => {
     const clock = createManualClock();
     const panChanges: number[] = [];
     const panCancels: number[] = [];
@@ -20,14 +20,14 @@ describe('Recognizer palm-rejection, multi-touch, and disambiguation quirks', ()
           onChange: (e) => panChanges.push(e.totalX),
           onCancel: () => panCancels.push(1),
         }),
-        { touchDeferralMs: 40 },
       ),
     });
 
-    const palm = (x: number, epoch = 1) => contact(epoch, 10, x, 50, 'touch', true);
+    const palm = (x: number, epoch = 1) =>
+      createDirectContact({ epoch: asContactEpoch(epoch), pointerId: 10, deviceKind: 'touch', isPrimary: true, x, y: 50, width: 120, height: 120 });
     const pen = (x: number, epoch = 2) => contact(epoch, 20, x, 100, 'pen', true);
 
-    // 1. Standalone resting palm arrives, moves slightly, and cancels within deferral window -> zero stray pan events
+    // 1. Standalone oversized palm arrives, moves, and cancels -> zero stray pan events
     session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, changed: [palm(0)], active: [palm(0)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
     session.dispatch({ kind: 'direct', phase: 'move', timeStamp: 20, changed: [palm(15)], active: [palm(15)], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
     expect(panChanges).toHaveLength(0);

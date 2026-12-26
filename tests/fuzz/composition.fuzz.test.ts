@@ -1232,7 +1232,7 @@ describe('Gesture Composition Algebra Fuzzing', () => {
           rec = transform({ id, minScale: 0.2, maxScale: 10 });
           break;
       }
-      if (wrapPalm) rec = withPalmGuard(rec as Recognizer<unknown>, { touchDeferralMs: 25, penCooldownMs: 80 });
+      if (wrapPalm) rec = withPalmGuard(rec as Recognizer<unknown>, { penCooldownMs: 80 });
       if (wrapPhys && spec !== 'tap1' && spec !== 'tap2' && spec !== 'hold' && spec !== 'swipe') {
         rec = withPhysics(rec, { bounds: { x: [-200, 200], y: [-200, 200], scale: [0.3, 4] }, decay: false, ticker });
       }
