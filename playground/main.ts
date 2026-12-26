@@ -250,7 +250,7 @@ function boot(): void {
 
     lastPayloadJson = JSON.stringify(
       { gesture: name, state, modality, payload },
-      (_k, v: unknown) => (typeof v === 'number' ? round(v, 3) : v),
+      (k, v: unknown) => (k === 'nativeEvent' ? undefined : typeof v === 'number' ? round(v, 3) : v),
       2,
     );
     lastPayloadMeta = `${name} (${state}) @ +${Math.round(performance.now() - startEpochMs)}ms`;
@@ -492,8 +492,11 @@ function boot(): void {
             pushLog('lifecycle', 'Pinch:end', `scale=${p.scale.toFixed(2)}×`);
             settleIfNotPersisting();
           },
-          onCancel: () => {
+          onCancel: ({ reason }) => {
             settleIfNotPersisting();
+            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+              showDetected('Pinch', 'cancelled', 'direct', { reason });
+            }
           },
         })
       : null;
@@ -518,8 +521,11 @@ function boot(): void {
             pushLog('lifecycle', 'Rotate:end', `rot=${p.rotationDeg.toFixed(1)}°`);
             settleIfNotPersisting();
           },
-          onCancel: () => {
+          onCancel: ({ reason }) => {
             settleIfNotPersisting();
+            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+              showDetected('Rotate', 'cancelled', 'direct', { reason });
+            }
           },
         })
       : null;
@@ -545,8 +551,11 @@ function boot(): void {
             pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
             settleIfNotPersisting();
           },
-          onCancel: () => {
+          onCancel: ({ reason }) => {
             settleIfNotPersisting();
+            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+              showDetected('QuickScale', 'cancelled', 'direct', { reason });
+            }
           },
         }),
       );
@@ -573,8 +582,11 @@ function boot(): void {
             pushLog('lifecycle', `Edge:${p.edge}:end`, `progress=${Math.round(p.progress * 100)}%`);
             settleIfNotPersisting(p.vx, p.vy);
           },
-          onCancel: () => {
+          onCancel: ({ reason }) => {
             settleIfNotPersisting();
+            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+              showDetected(`Edge (${cfg.edgeSide})`, 'cancelled', 'direct', { reason });
+            }
           },
         }),
       );
@@ -724,7 +736,8 @@ function boot(): void {
         } else if (frame.kind === 'indirect') {
           pushLog('frame', `indirect:${frame.modality}`, `phase=${frame.phase}`);
           if (frame.modality === 'force') {
-            showDetected(`Force Touch (Stage ${frame.stage})`, frame.phase === 'end' ? 'ended' : 'changed', 'force', frame, {
+            const forceState = frame.phase === 'end' ? 'ended' : frame.phase === 'cancel' ? 'cancelled' : 'changed';
+            showDetected(`Force Touch (Stage ${frame.stage})`, forceState, 'force', frame, {
               delta: `stage=${frame.stage} (${Math.round(frame.stageProgress * 100)}%)`,
             });
           }

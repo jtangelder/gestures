@@ -404,8 +404,14 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
             setHud('Quick Scale ended', 'ended', 'recognized');
             settleIfIdle(0, 0, true);
           },
-          onCancel: () => {
-            if (activeContacts.length === 0) springToRest();
+          onCancel: ({ reason }) => {
+            if (activeContacts.length === 0) {
+              springToRest();
+              if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+                setHud('Quick Scale cancelled', 'cancelled', 'idle');
+                scheduleIdleHud();
+              }
+            }
           },
         }),
         simultaneous(
@@ -426,8 +432,14 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
               setHud(`Pan ended (${Math.round(e.speed)} px/s)`, 'ended', 'recognized');
               settleIfIdle(e.vx * 0.15, e.vy * 0.15);
             },
-            onCancel: () => {
-              if (activeContacts.length === 0) springToRest();
+            onCancel: ({ reason }) => {
+              if (activeContacts.length === 0) {
+                springToRest();
+                if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+                  setHud('Pan cancelled', 'cancelled', 'idle');
+                  scheduleIdleHud();
+                }
+              }
             },
           }),
           swipe({
@@ -450,8 +462,14 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
               setHud(`Pinch ended (${pose.scale.toFixed(2)}×)`, 'ended', 'recognized');
               settleIfIdle();
             },
-            onCancel: () => {
-              if (activeContacts.length === 0) springToRest();
+            onCancel: ({ reason }) => {
+              if (activeContacts.length === 0) {
+                springToRest();
+                if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+                  setHud('Pinch cancelled', 'cancelled', 'idle');
+                  scheduleIdleHud();
+                }
+              }
             },
           }),
           rotate({
@@ -466,8 +484,14 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
               setHud(`Rotate ended (${pose.rotDeg.toFixed(1)}°)`, 'ended', 'recognized');
               settleIfIdle();
             },
-            onCancel: () => {
-              if (activeContacts.length === 0) springToRest();
+            onCancel: ({ reason }) => {
+              if (activeContacts.length === 0) {
+                springToRest();
+                if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+                  setHud('Rotate cancelled', 'cancelled', 'idle');
+                  scheduleIdleHud();
+                }
+              }
             },
           }),
         ),
@@ -598,7 +622,7 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
       projector: stageProjector,
       gestures: buildStageGestures(nextMode),
       onFrame: (frame) => {
-        if (frame.kind === 'direct') {
+        if (frame.kind === 'direct' && frame.phase !== 'hover') {
           activeContacts = frame.active;
           renderPointerOverlay(overlaySvg, stageWidth, stageHeight, activeContacts);
         }

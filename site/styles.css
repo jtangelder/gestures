@@ -105,6 +105,13 @@ html {
   html {
     scroll-behavior: auto;
   }
+
+  .install-btn,
+  .stage-card,
+  .fling-puck,
+  .demo-card {
+    transition: none;
+  }
 }
 
 body {
@@ -551,7 +558,7 @@ a {
   max-inline-size: calc(100% - 2.5rem);
   padding: 1.15rem 1.45rem;
   border-radius: 8px;
-  border: 1px solid rgba(20, 40, 50, 0.1);
+  border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: 0 6px 20px rgba(15, 35, 45, 0.09);
   text-align: center;
@@ -617,7 +624,7 @@ a {
   display: grid;
   place-items: center;
   border-radius: 8px;
-  border: 1px solid rgba(20, 40, 50, 0.1);
+  border: 1px solid var(--border);
   background: var(--surface);
   overflow: hidden;
   overflow: clip;
@@ -730,7 +737,7 @@ a {
   color: var(--text);
 }
 
-@media (max-width: 440px) {
+@media (max-width: 520px) {
   .fling-readout {
     flex: 1 0 100%;
     margin-inline-start: 0;
