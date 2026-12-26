@@ -15,6 +15,16 @@ export function makeRecognizerId(kind: string, explicit?: string): { readonly id
   return { id: asRecognizerId(explicit ?? `${kind}#${++seq}`), explicitId: explicit !== undefined };
 }
 
+/** Normalizes either an options object or a bare primary-event callback into a cloned options object. */
+export function normalizeOptions<TOpts extends object, TPayload>(
+  optionsOrCallback: TOpts | ((payload: TPayload) => void) | undefined,
+  callbackKey: keyof TOpts,
+): TOpts {
+  return typeof optionsOrCallback === 'function'
+    ? ({ [callbackKey]: optionsOrCallback } as TOpts)
+    : ({ ...(optionsOrCallback ?? {}) } as TOpts);
+}
+
 /** Creates a VelocityEngine preconfigured with the standard 80ms mouse lift-off gap. */
 export function createVelocityEngine(strategy?: VelocityStrategy): VelocityEngine {
   return new VelocityEngine({ ...(strategy ? { strategy } : {}), mouseLiftGapMs: 80 });

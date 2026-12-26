@@ -25,6 +25,7 @@ import {
   isDirectFrameTrusted,
   isMouseBlocked,
   makeRecognizerId,
+  normalizeOptions,
   surfaceCenter,
 } from './shared.js';
 
@@ -101,9 +102,9 @@ const ZERO_VEL: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
 const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
 
 /** Unified 2D affine pan+pinch+rotate camera manipulator with pre-clamped focal math (zero zoom-limit drift). */
-export function transform(options: TransformOptions = {}): Recognizer<TransformPayload> {
-  const { id, explicitId } = makeRecognizerId('transform', options.id);
-  let cfg: TransformOptions = { ...options };
+export function transform(optionsOrOnChange?: TransformOptions | ((payload: TransformPayload) => void)): Recognizer<TransformPayload> {
+  let cfg: TransformOptions = normalizeOptions<TransformOptions, TransformPayload>(optionsOrOnChange, 'onChange');
+  const { id, explicitId } = makeRecognizerId('transform', cfg.id);
   const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
   let vel = createVelocityEngine(cfg.velocityStrategy);
 

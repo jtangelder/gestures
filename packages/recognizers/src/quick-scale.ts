@@ -10,7 +10,15 @@ import type {
   RecognizerResult,
   TimerId,
 } from '@gestures/core';
-import { defaultSlop, isDirectFrameTrusted, isMouseBlocked, isTrackedContactEnded, makeRecognizerId, pickByDevice } from './shared.js';
+import {
+  defaultSlop,
+  isDirectFrameTrusted,
+  isMouseBlocked,
+  isTrackedContactEnded,
+  makeRecognizerId,
+  normalizeOptions,
+  pickByDevice,
+} from './shared.js';
 
 export interface QuickScalePayload {
   readonly scale: number;
@@ -48,9 +56,11 @@ export interface QuickScaleOptions {
 }
 
 /** One-handed tap-and-a-half vertical zoom (40..300ms ITI); aborts if released without dragging. */
-export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickScalePayload> {
-  const { id, explicitId } = makeRecognizerId('quick-scale', options.id);
-  let cfg: QuickScaleOptions = { ...options };
+export function quickScale(
+  optionsOrOnChange?: QuickScaleOptions | ((payload: QuickScalePayload) => void),
+): Recognizer<QuickScalePayload> {
+  let cfg: QuickScaleOptions = normalizeOptions<QuickScaleOptions, QuickScalePayload>(optionsOrOnChange, 'onChange');
+  const { id, explicitId } = makeRecognizerId('quick-scale', cfg.id);
 
   let stage: 'idle' | 'tap1-down' | 'await-tap2' | 'tap2-down' | 'scaling' = 'idle';
   let trackedEpoch: ContactEpoch | undefined;

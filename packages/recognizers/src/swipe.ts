@@ -14,7 +14,7 @@ import type {
   VelocityStrategy,
 } from '@gestures/core';
 import { impulse, VelocityEngine } from '@gestures/core/velocity';
-import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId, normalizeOptions } from './shared.js';
 
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
@@ -58,9 +58,9 @@ export interface SwipeOptions {
 }
 
 /** 4-gate swipe recognizer (distance, velocity, duration, cone + reversal abort), with `mode: 'fling'` preset for pan composition. */
-export function swipe(options: SwipeOptions = {}): Recognizer<SwipePayload> {
-  const { id, explicitId } = makeRecognizerId('swipe', options.id);
-  let cfg: SwipeOptions = { ...options };
+export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayload) => void)): Recognizer<SwipePayload> {
+  let cfg: SwipeOptions = normalizeOptions<SwipeOptions, SwipePayload>(optionsOrOnRecognize, 'onRecognize');
+  const { id, explicitId } = makeRecognizerId('swipe', cfg.id);
   const makeVel = (strategy?: VelocityStrategy) =>
     new VelocityEngine({
       strategy: strategy ?? impulse(),

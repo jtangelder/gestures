@@ -307,4 +307,36 @@ describe('pinch, rotate, transform, and quickScale', () => {
     expect(rotBegan).toBe(1);
     session.dispose();
   });
+
+  it('supports callback shorthand on pinch, rotate, transform, and quickScale', () => {
+    const clock = createManualClock(0);
+    const hits: string[] = [];
+    const session = new GestureSession({
+      clock,
+      gestures: simultaneous(
+        pinch(() => hits.push('pinch')),
+        rotate(() => hits.push('rotate')),
+        transform(() => hits.push('transform')),
+        quickScale(() => hits.push('quickScale')),
+      ),
+    });
+
+    // 2-finger spread + rotate triggers pinch, rotate, and transform
+    session.dispatch(df('down', 0, [c(100, 100, 0, 1), c(200, 100, 0, 2)]));
+    session.dispatch(df('move', 16, [c(50, 70, 16, 1), c(250, 130, 16, 2)]));
+    session.dispatch(df('up', 32, [], [c(50, 70, 32, 1), c(250, 130, 32, 2)]));
+    expect(hits).toContain('pinch');
+    expect(hits).toContain('rotate');
+    expect(hits).toContain('transform');
+
+    // Tap + tap-down + drag down triggers quickScale
+    hits.length = 0;
+    clock.set(500);
+    session.dispatch(df('down', 500, [c(100, 100, 500, 3)]));
+    session.dispatch(df('up', 540, [], [c(100, 100, 540, 3)]));
+    session.dispatch(df('down', 620, [c(100, 100, 620, 4)]));
+    session.dispatch(df('move', 650, [c(100, 160, 650, 4)]));
+    expect(hits).toContain('quickScale');
+    session.dispose();
+  });
 });

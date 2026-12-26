@@ -17,6 +17,7 @@ import {
   isDirectFrameTrusted,
   isMouseBlocked,
   makeRecognizerId,
+  normalizeOptions,
   pickByDevice,
   surfaceCenter,
 } from './shared.js';
@@ -59,9 +60,9 @@ export interface TapOptions {
 }
 
 /** Multi-tap recognizer with touch bounce minIntervalMs, SC 2.5.2 bounds abort, and semantic tap support. */
-export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
-  const { id, explicitId } = makeRecognizerId('tap', options.id);
-  let cfg: TapOptions = { ...options };
+export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) => void)): Recognizer<TapPayload> {
+  let cfg: TapOptions = normalizeOptions<TapOptions, TapPayload>(optionsOrOnRecognize, 'onRecognize');
+  const { id, explicitId } = makeRecognizerId('tap', cfg.id);
   let tapCount = 0;
   let downActive = false;
   let downTime = 0;

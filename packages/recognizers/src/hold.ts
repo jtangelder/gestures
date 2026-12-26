@@ -12,7 +12,7 @@ import type {
   RecognizerResult,
   TimerId,
 } from '@gestures/core';
-import { centroidOf, defaultSlop, exceedsOriginLimit, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import { centroidOf, defaultSlop, exceedsOriginLimit, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId, normalizeOptions } from './shared.js';
 
 export interface HoldPayload {
   readonly x: number;
@@ -49,9 +49,9 @@ export interface HoldOptions {
 }
 
 /** Two-stage hold recognizer: 100ms non-claiming highlight followed by 400ms (or per-device) active hold. */
-export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
-  const { id, explicitId } = makeRecognizerId('hold', options.id);
-  let cfg: HoldOptions = { ...options };
+export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) => void)): Recognizer<HoldPayload> {
+  let cfg: HoldOptions = normalizeOptions<HoldOptions, HoldPayload>(optionsOrOnStart, 'onStart');
+  const { id, explicitId } = makeRecognizerId('hold', cfg.id);
   let active = false;
   let highlighted = false;
   let held = false;

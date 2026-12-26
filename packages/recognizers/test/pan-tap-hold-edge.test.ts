@@ -6,6 +6,7 @@ import {
   MOD_CTRL,
   race,
   sequence,
+  simultaneous,
   type IndirectScrollFrame,
   type SurfacePolicyRequirements,
 } from '@gestures/core';
@@ -713,5 +714,48 @@ describe('Pan, swipe, tap, hold, edge, and asyncRecognizer edge cases', () => {
       s.dispatch(df('up', 1320, [], [pt(300, 50, 1320, 6)]));
       expect(log).toEqual(['sgl@50', 'sgl@300']);
     });
+  });
+
+  it('supports callback shorthand on tap, swipe, hold, pan, and edge(side, fn | opts)', () => {
+    const clock = createManualClock(0);
+    const hits: string[] = [];
+    const session = new GestureSession({
+      clock,
+      metrics: { width: 400, height: 300 },
+      gestures: simultaneous(
+        tap(() => hits.push('tap')),
+        swipe(() => hits.push('swipe')),
+        hold(() => hits.push('hold')),
+        pan(() => hits.push('pan')),
+        edge('left', () => hits.push('edge-fn')),
+        edge('left', { onEnd: () => hits.push('edge-opts') }),
+      ),
+    });
+
+    // Quick tap at x=100
+    session.dispatch(df('down', 0, [pt(100, 100, 0, 1)]));
+    session.dispatch(df('up', 40, [], [pt(100, 100, 40, 1)]));
+    expect(hits).toEqual(['tap']);
+
+    // Hold for 450ms at x=100
+    hits.length = 0;
+    clock.set(100);
+    session.dispatch(df('down', 100, [pt(100, 100, 100, 2)]));
+    clock.advance(450);
+    session.dispatch(df('up', 550, [], [pt(100, 100, 550, 2)]));
+    expect(hits).toContain('hold');
+
+    // Fast swipe from left edge (x=5 -> x=160 in 40ms) fires pan, swipe, edge-fn, and edge-opts
+    hits.length = 0;
+    clock.set(700);
+    session.dispatch(df('down', 700, [pt(5, 100, 700, 3)]));
+    session.dispatch(df('move', 720, [pt(80, 100, 720, 3)]));
+    session.dispatch(df('move', 740, [pt(160, 100, 740, 3)]));
+    session.dispatch(df('up', 745, [], [pt(160, 100, 745, 3)]));
+    expect(hits).toContain('pan');
+    expect(hits).toContain('swipe');
+    expect(hits).toContain('edge-fn');
+    expect(hits).toContain('edge-opts');
+    session.dispose();
   });
 });

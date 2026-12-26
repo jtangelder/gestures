@@ -25,6 +25,7 @@ import {
   isDirectFrameTrusted,
   isMouseBlocked,
   makeRecognizerId,
+  normalizeOptions,
 } from './shared.js';
 
 export type PanAxis = 'x' | 'y' | 'both' | 'lock';
@@ -90,9 +91,9 @@ const EPS = 1e-6;
  * Multi-modal pan recognizer with anchor-rebased multi-finger translation, smoothstep slop catch-up,
  * sticky-rail axis lock/breakout, Tick-#1 wheel interception, logical axes, and boundary yield.
  */
-export function pan(options: PanOptions = {}): Recognizer<PanPayload> {
-  const { id, explicitId } = makeRecognizerId('pan', options.id);
-  let cfg: PanOptions = { ...options };
+export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => void)): Recognizer<PanPayload> {
+  let cfg: PanOptions = normalizeOptions<PanOptions, PanPayload>(optionsOrOnChange, 'onChange');
+  const { id, explicitId } = makeRecognizerId('pan', cfg.id);
   // Chromium Aura/Android uses an 80ms UP stop tolerance for mouse (button-release micro-pause) vs 40ms for touch
   let velocity = createVelocityEngine(cfg.velocityStrategy);
 
