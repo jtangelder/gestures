@@ -11,7 +11,6 @@
     "packages/core/src/testing.ts",
     "packages/recognizers/src/index.ts",
     "packages/physics/src/index.ts",
-    "packages/physics/src/motion.ts",
     "packages/dom/src/index.ts",
     "packages/dom/src/projectors.ts",
     "packages/dom/src/helpers.ts",

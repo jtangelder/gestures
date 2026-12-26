@@ -176,7 +176,6 @@ const coreTesting = await import('@gestures/core/testing');
 const coreGeometry = await import('@gestures/core/geometry');
 const coreVelocity = await import('@gestures/core/velocity');
 const physics = await import('@gestures/physics');
-const physicsMotion = await import('@gestures/physics/motion');
 const recognizers = await import('@gestures/recognizers');
 const dom = await import('@gestures/dom');
 const domProjectors = await import('@gestures/dom/projectors');
@@ -210,9 +209,8 @@ const checks = [
   ['physics.projectDecay', typeof physics.projectDecay === 'function'],
   ['physics.rubberBand', typeof physics.rubberBand === 'function'],
   ['physics.Spring', typeof physics.Spring === 'function'],
-  ['physics.OneEuroFilter2D', typeof physics.OneEuroFilter2D === 'function'],
-  ['physics/motion.createMotion', typeof physicsMotion.createMotion === 'function'],
-  ['physics/motion.withPhysics', typeof physicsMotion.withPhysics === 'function'],
+  ['physics.createMotion', typeof physics.createMotion === 'function'],
+  ['physics.withPhysics', typeof physics.withPhysics === 'function'],
   ['recognizers.pan', typeof recognizers.pan === 'function'],
   ['recognizers.hold', typeof recognizers.hold === 'function'],
   ['recognizers.tap', typeof recognizers.tap === 'function'],
@@ -287,7 +285,7 @@ clock.advance(260);
 session.dispatch(frame('move', [c1], [c1], 280));
 session.dispatch(frame('up', [], [c2], 300));
 session.dispose();
-const motion = physicsMotion.createMotion();
+const motion = physics.createMotion();
 motion.dispose();
 if (!session.isDisposed) {
   throw new Error('Expected GestureSession to be disposed via dispose()');
@@ -419,7 +417,6 @@ import {
 import { createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import {
-  OneEuroFilter2D,
   Spring,
   applyFocalTransform,
   projectDecay,
@@ -429,7 +426,7 @@ import {
   createMotion,
   withPhysics,
   type MotionState,
-} from '@gestures/physics/motion';
+} from '@gestures/physics';
 import {
   PalmGuard,
   edge,
@@ -489,7 +486,6 @@ export function wireReactTypes(): void {
 }
 
 export function wireConsumer(el: HTMLElement): () => void {
-  const filter = new OneEuroFilter2D({ minCutoff: 1.0, beta: 0.05 });
   const spring = new Spring({ from: 0, to: 100, durationMs: 400, bounce: 0.1 });
   const guard = new PalmGuard();
   const geometry = new MultiTouchGeometry();
@@ -540,9 +536,8 @@ export function wireConsumer(el: HTMLElement): () => void {
           pan({
             axis: 'both',
             onChange: (p: PanPayload) => {
-              const pt = filter.filter(p);
-              void rubberBand(pt.x, 200);
-              void projectDecay(pt.x, p.vx);
+              void rubberBand(p.x, 200);
+              void projectDecay(p.x, p.vx);
               void spring.evaluate(100);
             },
           }),
@@ -622,8 +617,7 @@ import { MultiTouchGeometry, normalizeStylusContact, projectLogicalAxes } from '
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
-import { OneEuroFilter2D, projectDecay } from '@gestures/physics';
-import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { createMotion, projectDecay, withPhysics } from '@gestures/physics';
 import { edge, hold, pan, pinch, tap } from '@gestures/recognizers';
 
 export function runPure(): number {
@@ -635,18 +629,16 @@ export function runPure(): number {
     clock,
     gestures: [withPhysics(seq, motion), pinch(), tap(), edge({ edge: 'left', onChange: (e) => void e.progress })],
   });
-  const f = new OneEuroFilter2D();
-  const pt = f.filter({ x: 10, y: 20, timeStamp: 16 });
-  void normalizeStylusContact(createDirectContact({ x: pt.x, y: pt.y, timeStamp: 16 }));
+  void normalizeStylusContact(createDirectContact({ x: 10, y: 20, timeStamp: 16 }));
   void new MultiTouchGeometry();
   void new VelocityEngine();
-  void projectLogicalAxes(pt.x, pt.y, 'ltr');
+  void projectLogicalAxes(10, 20, 'ltr');
   const frames = parseTrace(serializeTrace([]));
   replayTrace(frames, s, clock, { flushMs: 20 });
   void analyzeAnomalies(parseDomTrace('').entries);
   motion.dispose();
   s.dispose();
-  return projectDecay(pt.x, 250);
+  return projectDecay(10, 250);
 }
 `,
       );
@@ -747,7 +739,7 @@ export function runPure(): number {
         },
         {
           name: 'invalid-physics-motion.ts',
-          code: `import { createMotion } from '@gestures/physics/motion';\ncreateMotion({ nonExistentPhysicsOption: 1 });\n`,
+          code: `import { createMotion } from '@gestures/physics';\ncreateMotion({ nonExistentPhysicsOption: 1 });\n`,
           expectedCode: 'TS2353',
         },
       ];

@@ -10,7 +10,7 @@
  * - **Algebra**: `simultaneous(pan, exclusive(hold, tap))` so press-and-hold and tap share one row.
  */
 import { attachSurface, exclusive, simultaneous, type GestureHandle } from '@gestures/dom';
-import { createMotion, withPhysics, type MotionController } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionController } from '@gestures/physics';
 import { hold, pan, tap } from '@gestures/recognizers';
 import { autoMount, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 

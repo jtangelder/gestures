@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { createMotion, type MotionController, type MotionOptions } from '@gestures/physics/motion';
+import { createMotion, type MotionController, type MotionOptions } from '@gestures/physics';
 
 function buildOptionsPatch(prev: MotionOptions, next: MotionOptions): MotionOptions {
   const patch: Record<string, unknown> = {};

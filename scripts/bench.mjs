@@ -24,8 +24,7 @@ import {
   transform,
   withPalmGuard,
 } from '../packages/recognizers/dist/index.mjs';
-import { OneEuroFilter2D, Spring } from '../packages/physics/dist/index.mjs';
-import { createMotion, withPhysics } from '../packages/physics/dist/motion.mjs';
+import { createMotion, Spring, withPhysics } from '../packages/physics/dist/index.mjs';
 import {
   attach,
   attachSurface,
@@ -502,13 +501,6 @@ function collectBenchmarks() {
   {
     const sp = new Spring({ durationMs: 400, bounce: 0.2, from: 0, to: 300, velocity: 800 });
     add(bench('physics: Spring.evaluate', (i) => sp.evaluate((i & 511) * 1.5), { iters: 50000 }));
-
-    const euro = new OneEuroFilter2D();
-    add(
-      bench('physics: OneEuroFilter2D.filter', (i) => euro.filter({ x: i * 0.5, y: i * 0.25, timeStamp: i * 4 }), {
-        iters: 50000,
-      }),
-    );
 
     const mStatic = createMotion({ bounds: { x: [0, 500], y: [0, 500], scale: [1, 4] } });
     mStatic.grab();

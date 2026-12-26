@@ -11,7 +11,6 @@ export const alias = {
   '@gestures/core/geometry': resolve(root, 'packages/core/dist/geometry.mjs'),
   '@gestures/core/velocity': resolve(root, 'packages/core/dist/velocity.mjs'),
   '@gestures/core': resolve(root, 'packages/core/dist/index.mjs'),
-  '@gestures/physics/motion': resolve(root, 'packages/physics/dist/motion.mjs'),
   '@gestures/physics': resolve(root, 'packages/physics/dist/index.mjs'),
   '@gestures/recognizers': resolve(root, 'packages/recognizers/dist/index.mjs'),
   '@gestures/dom/projectors': resolve(root, 'packages/dom/dist/projectors.mjs'),
@@ -28,13 +27,13 @@ export const BUDGETS = [
     limitBytes: 5939, // 5.80 KB (guideline)
   },
   {
-    name: '@gestures/physics (full)',
-    stdin: `export * from '@gestures/physics';`,
+    name: '@gestures/physics (math)',
+    stdin: `export { projectDecay, sampleDecay, decayHitBoundary, IOS_DECEL_NORMAL, IOS_DECEL_FAST, rubberBand, rubberBandInverse, applyFocalTransform, Spring, SPRING_SNAPPY, SPRING_SMOOTH, SPRING_BOUNCY } from '@gestures/physics';`,
     limitBytes: 1843, // 1.80 KB (guideline)
   },
   {
-    name: '@gestures/physics/motion',
-    stdin: `export * from '@gestures/physics/motion';`,
+    name: '@gestures/physics (motion)',
+    stdin: `export { createMotion, withPhysics } from '@gestures/physics';`,
     limitBytes: 6246, // 6.10 KB (guideline)
   },
   {

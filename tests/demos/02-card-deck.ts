@@ -11,7 +11,7 @@
  */
 import { attachSurface, simultaneous, type GestureHandle } from '@gestures/dom';
 import { regrabAnimation, releaseAnimation, scrubAnimation } from '@gestures/dom/helpers';
-import { createMotion, withPhysics, type MotionController } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionController } from '@gestures/physics';
 import { pan, swipe, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 

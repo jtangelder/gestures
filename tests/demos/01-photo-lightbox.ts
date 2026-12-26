@@ -12,7 +12,7 @@
  */
 import { attachSurface, exclusive, simultaneous } from '@gestures/dom';
 import { elementProjector } from '@gestures/dom/projectors';
-import { createMotion, withPhysics, type MotionState } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionState } from '@gestures/physics';
 import { quickScale, swipe, tap, transform } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 

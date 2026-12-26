@@ -16,7 +16,7 @@ import {
   withPhysics,
   type MotionState,
   type MotionTicker,
-} from '../src/motion.js';
+} from '../src/index.js';
 
 afterEach(() => {
   vi.useRealTimers();

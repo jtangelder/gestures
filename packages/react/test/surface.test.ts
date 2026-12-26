@@ -3,7 +3,7 @@ import { createElement, createRef, StrictMode, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GestureHandle } from '@gestures/dom';
 import { bindTransform } from '@gestures/dom/helpers';
-import { withPhysics, type MotionController, type MotionTicker } from '@gestures/physics/motion';
+import { withPhysics, type MotionController, type MotionTicker } from '@gestures/physics';
 import { pan, tap } from '@gestures/recognizers';
 import { GestureSurface, useMotion, useSurface } from '@gestures/react';
 import { cleanupMountedTrees, makePointer, mountReact } from './react-test-helpers.js';

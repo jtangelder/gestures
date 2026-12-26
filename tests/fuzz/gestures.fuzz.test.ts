@@ -35,7 +35,7 @@ import {
   type TapPayload,
   type TransformPayload,
 } from '@gestures/recognizers';
-import { createMotion, withPhysics, type MotionTicker } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionTicker } from '@gestures/physics';
 import { runCoreTrace, type ActiveCorePointer } from '../harness/trace.js';
 import { fuzzOptions } from './config.js';
 import {

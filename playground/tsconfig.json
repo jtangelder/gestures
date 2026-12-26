@@ -9,7 +9,6 @@
       "@gestures/core/geometry": ["../packages/core/dist/geometry.d.ts"],
       "@gestures/core/velocity": ["../packages/core/dist/velocity.d.ts"],
       "@gestures/core": ["../packages/core/dist/index.d.ts"],
-      "@gestures/physics/motion": ["../packages/physics/dist/motion.d.ts"],
       "@gestures/physics": ["../packages/physics/dist/index.d.ts"],
       "@gestures/recognizers": ["../packages/recognizers/dist/index.d.ts"],
       "@gestures/dom/projectors": ["../packages/dom/dist/projectors.d.ts"],

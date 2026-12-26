@@ -199,7 +199,7 @@ const HARNESS_STAGE_SCRIPT = `
 
       const el = document.querySelector(cfg.selector || '#box');
       if (el) el.dir = cfg.dir || 'ltr';
-      const { core, recognizers, dom, domProjectors, physicsMotion } = window.__G;
+      const { core, recognizers, dom, domProjectors } = window.__G;
 
       if (cfg.preset === 'transformCard') {
         xCard = document.querySelector('#card');
@@ -207,14 +207,14 @@ const HARNESS_STAGE_SCRIPT = `
         renderCard();
         let gestures;
         if (cfg.mode === 'physics') {
-          xMotion = physicsMotion.createMotion({
+          xMotion = physics.createMotion({
             decay: false,
             onUpdate: (s) => {
               xState = { x: s.x, y: s.y, scale: s.scale, rotationRad: s.rotationRad };
               renderCard();
             },
           });
-          gestures = physicsMotion.withPhysics(
+          gestures = physics.withPhysics(
             recognizers.transform({
               id: 'xform',
               origin: cfg.origin || 'center',
@@ -260,7 +260,7 @@ const HARNESS_STAGE_SCRIPT = `
 
       if (cfg.preset === 'composition') {
         xState = { x: 0, y: 0, scale: 1, rotationRad: 0 };
-        xMotion = physicsMotion.createMotion({
+        xMotion = physics.createMotion({
           decay: false,
           onUpdate: (s) => {
             xState = { x: s.x, y: s.y, scale: s.scale, rotationRad: s.rotationRad };
@@ -270,10 +270,10 @@ const HARNESS_STAGE_SCRIPT = `
         if (cfg.kind === 'excl_edge_pan') {
           compGestures = core.exclusive(
             recognizers.edge({ id: 'e', edge: 'left', edgeWidthPx: 28, slopPx: 14 }),
-            physicsMotion.withPhysics(recognizers.pan({ id: 'p', axis: 'x', slopPx: 6 }), xMotion),
+            physics.withPhysics(recognizers.pan({ id: 'p', axis: 'x', slopPx: 6 }), xMotion),
           );
         } else if (cfg.kind === 'excl_hold_pan') {
-          compGestures = physicsMotion.withPhysics(
+          compGestures = physics.withPhysics(
             core.exclusive(
               recognizers.hold({ id: 'h', delayMs: 220, slopPx: 18 }),
               recognizers.pan({ id: 'p', axis: 'x', slopPx: 6 }),
@@ -283,7 +283,7 @@ const HARNESS_STAGE_SCRIPT = `
         } else if (cfg.kind === 'seq_hold_pan') {
           compGestures = core.sequence(
             recognizers.hold({ id: 'h', delayMs: 140, slopPx: 12 }),
-            physicsMotion.withPhysics(recognizers.pan({ id: 'p', axis: 'both', slopPx: 4 }), xMotion),
+            physics.withPhysics(recognizers.pan({ id: 'p', axis: 'both', slopPx: 4 }), xMotion),
           );
         } else {
           compGestures = core.exclusive(

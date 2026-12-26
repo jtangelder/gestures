@@ -24,10 +24,30 @@ export {
   type SpringSample,
 } from './spring.js';
 export {
-  OneEuroFilter,
-  OneEuroFilter2D,
-  type FilteredPoint,
-  type FilterSample,
-  type OneEuroFilter2DOptions,
-  type OneEuroFilterOptions,
-} from './one-euro.js';
+  createMotion,
+  type AxisBounds,
+  type MotionAbortSignal,
+  type MotionBounds,
+  type MotionBoundsOption,
+  type MotionController,
+  type MotionDecayOption,
+  type MotionDelta,
+  type MotionOptions,
+  type MotionPhase,
+  type MotionPose,
+  type MotionSnap,
+  type MotionSpringConfig,
+  type MotionSpringOption,
+  type MotionState,
+  type MotionTicker,
+  type MotionVelocity,
+  type RubberBandConfig,
+  type SnapAxis,
+} from './motion-controller.js';
+export {
+  withPhysics,
+  type PhysicsCombinatorLike,
+  type PhysicsGestureNodeLike,
+  type PhysicsRecognizerLike,
+  type WithPhysicsOptions,
+} from './with-physics.js';

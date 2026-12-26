@@ -61,7 +61,7 @@ attachSurface(cardEl, {
     label: 'Physics',
     install: 'pnpm add @gestures/dom @gestures/recognizers @gestures/physics',
     code: `import { attachSurface, simultaneous } from '@gestures/dom';
-import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { createMotion, withPhysics } from '@gestures/physics';
 import { pan, pinch } from '@gestures/recognizers';
 
 // Inline: wrap any recognizer with rubber-band bounds, fling decay & springs
@@ -119,7 +119,7 @@ attach(cardEl, {
     code: `import { useRef } from 'react';
 import { GestureSurface, useMotion, useSurface } from '@gestures/react';
 import { simultaneous } from '@gestures/dom';
-import { withPhysics } from '@gestures/physics/motion';
+import { withPhysics } from '@gestures/physics';
 import { pan, pinch } from '@gestures/recognizers';
 
 // Hook wrapper — updates in place without tearing down live drags

@@ -4,8 +4,6 @@ import {
   decayHitBoundary,
   IOS_DECEL_FAST,
   IOS_DECEL_NORMAL,
-  OneEuroFilter,
-  OneEuroFilter2D,
   projectDecay,
   rubberBand,
   rubberBandInverse,
@@ -80,7 +78,7 @@ describe('Decay, Rubber-Band & Focal Camera', () => {
   });
 });
 
-describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
+describe('Analytical Spring', () => {
   it('evaluates underdamped, critical, and overdamped springs stably in ms across large dt stalls', () => {
     const smooth = new Spring({ ...SPRING_SMOOTH, from: 0, to: 100, velocity: 0 });
     const snappy = new Spring({ ...SPRING_SNAPPY, from: 0, to: 100, velocity: 200 });
@@ -118,26 +116,6 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(rm.evaluate(1)).toEqual({ value: 100, velocity: 0, done: true });
   });
 
-  it('guards dt <= 0 without poisoning 2D 1-Euro filter state and couples X/Y isotropically', () => {
-    const f = new OneEuroFilter2D({ minCutoff: 1.0, beta: 0.005 });
-    expect(f.filter({ x: 10, y: 10, timeStamp: 0 })).toEqual({ x: 10, y: 10 });
-    // Duplicate / negative timestamps return prior state cleanly
-    expect(f.filter({ x: 50, y: 50, timeStamp: 0 })).toEqual({ x: 10, y: 10 });
-    expect(f.filter({ x: 80, y: 80, timeStamp: -5 })).toEqual({ x: 10, y: 10 });
-
-    // 45 deg diagonal movement yields identical X and Y filtered coordinates (isotropic)
-    let out = { x: 10, y: 10 };
-    for (let i = 1; i <= 10; i++) {
-      out = f.filter({ x: 10 + i * 20, y: 10 + i * 20, timeStamp: i * 16 });
-      expect(out.x).toBeCloseTo(out.y, 10);
-      expect(Number.isFinite(out.x)).toBe(true);
-    }
-
-    // reset() clears filter state so next sample becomes fresh anchor
-    f.reset();
-    expect(f.filter({ x: 42, y: 43, timeStamp: 0 })).toEqual({ x: 42, y: 43 });
-  });
-
   it('covers boundary/degenerate inputs across decay, rubber-band, camera, and spring', () => {
     expect(sampleDecay(5, 100, -1000)).toEqual({ value: 5, velocity: 100 });
     expect(decayHitBoundary(10, 50, 10)).toEqual({ hit: true, timeMs: 0, velocity: 50 });
@@ -159,10 +137,9 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
     expect(settled.evaluate(0)).toEqual({ value: 10, velocity: 0, done: true });
     const mid = new Spring({ from: 0, to: 100 }).evaluate(50);
     expect(mid.done).toBe(false);
-    expect(new OneEuroFilter2D().filter({ x: 1, y: 2, timeStamp: 10 })).toEqual({ x: 1, y: 2 });
   });
 
-  it('matches frozen WWDC23 presets and handles long idle stalls, high-rate dt, and minScale clamps cleanly', () => {
+  it('matches frozen WWDC23 presets and handles long idle stalls and minScale clamps cleanly', () => {
     // Apple WWDC23 SwiftUI .snappy default is durationMs=500, bounce=0.15 and frozen
     expect(SPRING_SNAPPY).toEqual({ durationMs: 500, bounce: 0.15 });
     expect(Object.isFrozen(SPRING_SMOOTH)).toBe(true);
@@ -180,14 +157,6 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
       expect(s.evaluate(-10)).toEqual({ value: 0, velocity: 0, done: false });
     }
 
-    // OneEuroFilter2D handles high-refresh sub-ms dt and non-positive cutoff fallbacks cleanly
-    const euroTiny = new OneEuroFilter2D({ minCutoff: 0, beta: -1, dCutoff: 0 });
-    euroTiny.filter({ x: 0, y: 0, timeStamp: 0 });
-    const tinyOut = euroTiny.filter({ x: 100, y: 100, timeStamp: 0.001 });
-    expect(Number.isFinite(tinyOut.x) && Number.isFinite(tinyOut.y)).toBe(true);
-    const nextOut = euroTiny.filter({ x: 100, y: 100, timeStamp: 16 });
-    expect(nextOut.x).toBeGreaterThan(0);
-
     // applyFocalTransform clamps negative minScale and ignores non-positive deltaScale
     const camNegScale = applyFocalTransform(
       { x: 0, y: 0, scale: 1, rotationRad: 0 },
@@ -195,29 +164,6 @@ describe('Analytical Spring & Vector-Coupled 2D 1-Euro Filter', () => {
       { minScale: -5 },
     );
     expect(camNegScale.scale).toBe(1);
-
-    // 1D OneEuroFilter smooths noisy scalar streams, handles dt <= 0, and resets cleanly
-    const f1d = new OneEuroFilter({ minCutoff: 1.0, beta: 0.01 });
-    expect(f1d.filter(10, 0)).toBe(10);
-    expect(f1d.filter(99, 0)).toBe(10); // dt <= 0 ignored
-    const smooth = f1d.filter(20, 16);
-    expect(smooth).toBeGreaterThan(10);
-    expect(smooth).toBeLessThan(20);
-    f1d.reset();
-    expect(f1d.filter(42, 100)).toBe(42);
-
-    // Non-finite options and samples must never poison or freeze OneEuroFilter2D
-    const euroInf = new OneEuroFilter2D({ dCutoff: Infinity, minCutoff: Infinity, beta: Infinity });
-    euroInf.filter({ x: 0, y: 0, timeStamp: 0 });
-    expect(euroInf.filter({ x: 10, y: 0, timeStamp: 16 }).x).toBeGreaterThan(0);
-
-    const euroNan = new OneEuroFilter2D();
-    euroNan.filter({ x: 0, y: 0, timeStamp: 0 });
-    expect(euroNan.filter({ x: NaN, y: 0, timeStamp: 16 })).toEqual({ x: 0, y: 0 });
-    expect(euroNan.filter({ x: 5, y: 5, timeStamp: Infinity })).toEqual({ x: 0, y: 0 });
-    const recovered = euroNan.filter({ x: 10, y: 5, timeStamp: 32 });
-    expect(Number.isFinite(recovered.x) && recovered.x > 0).toBe(true);
-    expect(Number.isFinite(recovered.y) && recovered.y > 0).toBe(true);
   });
 
   it('guards Spring and applyFocalTransform against NaN/Infinity inputs and zero precision spin', () => {

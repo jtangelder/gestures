@@ -12,7 +12,7 @@
  */
 import { attachSurface } from '@gestures/dom';
 import { bindDismiss } from '@gestures/dom/helpers';
-import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { createMotion, withPhysics } from '@gestures/physics';
 import { edge, pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 

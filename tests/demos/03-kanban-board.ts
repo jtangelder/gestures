@@ -12,7 +12,7 @@
  * - `handle.adopt()` after reparenting a card into a new column.
  */
 import { attachSurface, selectionArbiterPlugin, sequence, viewportStabilizerPlugin, type GestureHandle } from '@gestures/dom';
-import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { createMotion, withPhysics } from '@gestures/physics';
 import { hold, pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 

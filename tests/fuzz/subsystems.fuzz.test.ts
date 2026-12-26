@@ -47,8 +47,7 @@ import {
 import { DocumentCoordinator } from '../../packages/dom/src/coordinator.js';
 import { applySurfacePolicy, type PolicyLease } from '../../packages/dom/src/policy.js';
 import { computeContentRect, contentRectProjector } from '@gestures/dom/projectors';
-import { OneEuroFilter2D } from '@gestures/physics';
-import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics';
 import {
   edge,
   hold,
@@ -1395,35 +1394,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
   // 10.
   //     PalmGuard ITI, ContentRect cover/NaN, Coordinator re-entrancy
 
-  it('fuzzes OneEuroFilter2D non-finite resilience, VelocityEngine sub-gap tails, MultiTouchGeometry N>=3 reflections & ±90° tilt, contentRect cover/NaN, and DocumentCoordinator re-entrant ownership', () => {
-    // 10a. OneEuroFilter2D with chaotic options + NaN/Infinity injections never outputs non-finite values
-    const arbMaybeBad = fc.oneof(
-      { weight: 5, arbitrary: fc.double({ min: -500, max: 500, noNaN: true, noDefaultInfinity: true }) },
-      { weight: 1, arbitrary: fc.constantFrom(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY) },
-    );
-    fc.assert(
-      fc.property(
-        arbMaybeBad,
-        arbMaybeBad,
-        arbMaybeBad,
-        fc.array(fc.tuple(arbMaybeBad, arbMaybeBad, fc.double({ min: 0, max: 500, noNaN: true, noDefaultInfinity: true })), {
-          minLength: 2,
-          maxLength: 25,
-        }),
-        (minCutoff, beta, dCutoff, samples) => {
-          const f = new OneEuroFilter2D({ minCutoff, beta, dCutoff });
-          let t = 0;
-          for (const [x, y, dt] of samples) {
-            t += dt;
-            const out = f.filter({ x, y, timeStamp: t });
-            expect(Number.isFinite(out.x)).toBe(true);
-            expect(Number.isFinite(out.y)).toBe(true);
-          }
-        },
-      ),
-      fuzzOptions(80, { seedOffset: 78 }),
-    );
-
+  it('fuzzes VelocityEngine sub-gap tails, MultiTouchGeometry N>=3 reflections & ±90° tilt, contentRect cover/NaN, and DocumentCoordinator re-entrant ownership', () => {
     // 10b. VelocityEngine with minSampleGapMs in [0..5] and sub-gap burst samples always stays finite
     fc.assert(
       fc.property(

@@ -12,7 +12,7 @@ import {
 import { observeReducedMotion } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
 import { IOS_DECEL_NORMAL, projectDecay, Spring } from '@gestures/physics';
-import { createMotion, withPhysics, type MotionController, type MotionState } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionController, type MotionState } from '@gestures/physics';
 import { hold, pan, pinch, quickScale, rotate, swipe, tap } from '@gestures/recognizers';
 import { createPoliteAnnouncer, renderPointerOverlay } from '../playground/overlay.js';
 import { mountCodeTabs } from './examples.js';
@@ -279,7 +279,7 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
     renderPose();
   };
 
-  // --- Spring fling rendering helpers (driven by @gestures/physics/motion) ---
+  // --- Spring fling rendering helpers (driven by @gestures/physics) ---
 
   const renderPuck = (s: MotionState, syncHud = true) => {
     setTransformX(els.flingPuck, clamp(s.x, -trackLimit - RUBBER_DIM, trackLimit + RUBBER_DIM));

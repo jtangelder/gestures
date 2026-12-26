@@ -24,7 +24,7 @@ import {
   type TimerId,
 } from '@gestures/core';
 import { createDirectContact, createManualClock } from '@gestures/core/testing';
-import { createMotion, withPhysics, type MotionTicker } from '@gestures/physics/motion';
+import { createMotion, withPhysics, type MotionTicker } from '@gestures/physics';
 import {
   edge,
   hold,

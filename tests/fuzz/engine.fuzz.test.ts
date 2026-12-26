@@ -13,7 +13,6 @@ import { createManualClock } from '@gestures/core/testing';
 import {
   applyFocalTransform,
   decayHitBoundary,
-  OneEuroFilter2D,
   projectDecay,
   rubberBand,
   rubberBandInverse,
@@ -258,14 +257,6 @@ describe('10,000-run fast-check property fuzzing (Real-Life Multi-Modal & Physic
           if (hit.hit) {
             expect(Number.isFinite(hit.timeMs) && Number.isFinite(hit.velocity)).toBe(true);
           }
-
-          // 5. OneEuroFilter2D duplicate timestamp & monotonic follow-up stability
-          const f = new OneEuroFilter2D();
-          const p1 = f.filter({ x: offset, y: dim, timeStamp: t * 100 });
-          const p2 = f.filter({ x: offset + 10, y: dim + 10, timeStamp: t * 100 });
-          const p3 = f.filter({ x: offset + 20, y: dim + 20, timeStamp: t * 100 + 16 });
-          expect(p2).toEqual(p1);
-          expect(Number.isFinite(p1.x) && Number.isFinite(p3.x)).toBe(true);
         },
       ),
       fuzzOptions(5000, { seedOffset: 1 }),

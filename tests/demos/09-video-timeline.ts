@@ -11,7 +11,7 @@
  */
 import { attachSurface, exclusive, race, simultaneous } from '@gestures/dom';
 import { contentRectProjector } from '@gestures/dom/projectors';
-import { createMotion, withPhysics } from '@gestures/physics/motion';
+import { createMotion, withPhysics } from '@gestures/physics';
 import { hold, pan, pinch, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
