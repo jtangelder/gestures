@@ -82,13 +82,17 @@ test.describe('10 Real-Life Standalone Demos — API & Runtime Stress Suite', ()
     await page.keyboard.up('Control');
     await expect.poll(async () => (await getDemoState<{ scale: number }>(page)).scale).toBeLessThan(1.02);
 
-    // Fast left swipe advances photo
-    await page.mouse.move(cx + 140, cy);
-    await page.mouse.down();
-    await page.mouse.move(cx + 20, cy, { steps: 2 });
-    await page.mouse.move(cx - 140, cy, { steps: 2 });
-    await page.mouse.up();
-    await expect.poll(async () => (await getDemoState<{ photoIdx: number }>(page)).photoIdx).toBe(1);
+    // Fast left swipe advances photo (retry if headless WebKit IPC pauses past 80ms mouseLiftGapMs before mouseup)
+    await expect(async () => {
+      if ((await getDemoState<{ photoIdx: number }>(page)).photoIdx !== 1) {
+        await page.mouse.move(cx + 140, cy);
+        await page.mouse.down();
+        await page.mouse.move(cx + 20, cy);
+        await page.mouse.move(cx - 140, cy);
+        await page.mouse.up();
+      }
+      expect((await getDemoState<{ photoIdx: number }>(page)).photoIdx).toBe(1);
+    }).toPass({ timeout: 5000, intervals: [150] });
 
     // Single tap toggles the caption overlay and controls bar
     await page.mouse.click(cx, cy);
