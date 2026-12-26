@@ -313,7 +313,7 @@ describe('AttachPlugins and hoverSensor', () => {
           pan({
             axis: 'both',
             slopPx: 5,
-            onChange: (p) => inlineDeltas.push(p.logical.inlineHandle),
+            onChange: (p) => inlineDeltas.push(p.direction === 'rtl' ? -p.deltaX : p.deltaX),
           }),
         ],
       });

@@ -7,7 +7,7 @@ import {
   type RecognizerId,
   type SurfaceMetrics,
 } from '@gestures/core';
-import { VelocityEngine, type VelocityStrategy } from '@gestures/core/velocity';
+import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
 
 let seq = 0;
 
@@ -25,9 +25,9 @@ export function normalizeOptions<TOpts extends object, TPayload>(
     : ({ ...(optionsOrCallback ?? {}) } as TOpts);
 }
 
-/** Creates a VelocityEngine preconfigured with the standard 80ms mouse lift-off gap. */
-export function createVelocityEngine(strategy?: VelocityStrategy): VelocityEngine {
-  return new VelocityEngine({ ...(strategy ? { strategy } : {}), mouseLiftGapMs: 80 });
+/** Creates a VelocityEngine preconfigured with lsq2Restricted() and the standard 80ms mouse lift-off gap. */
+export function createVelocityEngine(): VelocityEngine {
+  return new VelocityEngine({ strategy: lsq2Restricted(), mouseLiftGapMs: 80 });
 }
 
 /** Returns the viewport center point of a surface from its cached metrics (fallback focal point for semantic frames). */

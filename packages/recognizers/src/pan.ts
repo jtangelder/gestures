@@ -8,14 +8,13 @@ import type {
   IndirectPinchFrame,
   IndirectScrollFrame,
   InputFrame,
-  LogicalDeltas,
   ModifierMask,
   Recognizer,
   RecognizerContext,
   RecognizerResult,
   SurfacePolicyRequirements,
+  TextDirection,
   VelocityEstimate,
-  VelocityStrategy,
 } from '@gestures/core';
 import {
   centroidOf,
@@ -41,8 +40,7 @@ export interface PanPayload {
   readonly vy: number;
   readonly speed: number;
   readonly lockedAxis: 'x' | 'y' | 'both' | null;
-  readonly logical: LogicalDeltas;
-  readonly physical: boolean;
+  readonly direction: TextDirection;
   readonly reducedMotion: boolean;
   readonly pointers: number;
   readonly modality: 'direct' | 'wheel' | 'delta' | 'semantic';
@@ -59,7 +57,6 @@ export interface PanOptions {
   readonly axis?: PanAxis;
   readonly slopPx?: number;
   readonly preservePinchZoom?: boolean;
-  readonly physical?: boolean;
   readonly pointers?: number;
   readonly maxPointers?: number;
   /** Allowed mouse button indices (default: [0] primary button only). */
@@ -70,7 +67,6 @@ export interface PanOptions {
   readonly acceptMomentum?: boolean;
   readonly acceptDelta?: boolean;
   readonly acceptSemantic?: boolean;
-  readonly velocityStrategy?: VelocityStrategy;
   readonly canConsume?: (dx: number, dy: number) => { readonly consumedX: number; readonly consumedY: number };
   readonly onStart?: (payload: PanPayload) => void;
   readonly onChange?: (payload: PanPayload) => void;
@@ -87,13 +83,13 @@ const EPS = 1e-6;
 
 /**
  * Multi-modal pan recognizer with anchor-rebased multi-finger translation, smoothstep slop catch-up,
- * axis locking, Tick-#1 wheel interception, logical axes, and boundary yield.
+ * axis locking, Tick-#1 wheel interception, and boundary yield.
  */
 export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => void)): Recognizer<PanPayload> {
   let cfg: PanOptions = normalizeOptions<PanOptions, PanPayload>(optionsOrOnChange, 'onChange');
   const { id, explicitId } = makeRecognizerId('pan', cfg.id);
   // Chromium Aura/Android uses an 80ms UP stop tolerance for mouse (button-release micro-pause) vs 40ms for touch
-  let velocity = createVelocityEngine(cfg.velocityStrategy);
+  const velocity = createVelocityEngine();
 
   let epochs: number[] = [];
   let anchorX = 0;
@@ -210,7 +206,6 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     readonly isTrusted: boolean;
     readonly boundary?: 'min' | 'max' | undefined;
   }): RecognizerResult<PanPayload> => {
-    const physical = Boolean(cfg.physical);
     projectAxis(p.vel.vx, p.vel.vy);
     let vx = projX;
     let vy = projY;
@@ -232,10 +227,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
         vy,
         speed: Math.hypot(vx, vy),
         lockedAxis,
-        logical: physical
-          ? { inlineHandle: p.deltaX, blockHandle: p.deltaY, inlineAdvance: -p.deltaX, blockAdvance: -p.deltaY, direction }
-          : p.ctx.projectLogical(p.deltaX, p.deltaY),
-        physical,
+        direction,
         reducedMotion,
         pointers: p.pointers,
         modality: p.modality,
@@ -605,9 +597,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      const nextCfg: PanOptions = { ...(next as PanOptions) };
-      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) velocity = createVelocityEngine(nextCfg.velocityStrategy);
-      cfg = nextCfg;
+      cfg = { ...(next as PanOptions) };
     },
     shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {
       const axis = cfg.axis ?? 'both';

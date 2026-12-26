@@ -276,7 +276,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           const isVerticalSlider = isSlider && target.getAttribute('aria-orientation') === 'vertical';
           const isHorizSlider = isSlider && !isVerticalSlider;
           // In RTL horizontal sliders, max is on the physical left (-X): semantic increase (ArrowUp / PageUp) moves -X,
-          // while physical ArrowLeft (-X = increase) and ArrowRight (+X = decrease) keep physical screen sign so projectLogicalAxes projects them once.
+          // while physical ArrowLeft (-X = increase) and ArrowRight (+X = decrease) keep physical screen sign.
           const increaseSign = isHorizSlider && readTextDirection(target) === 'rtl' ? -1 : 1;
           const pageStep = stepPx * shiftMult;
           const step = ev.shiftKey ? pageStep : stepPx;

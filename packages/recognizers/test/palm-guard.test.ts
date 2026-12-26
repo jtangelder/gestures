@@ -336,12 +336,11 @@ describe('PalmGuard & withPalmGuard', () => {
       const sw2 = swipe({ pointers: 2 });
       const stubCtx = {
         surfaceId: 1 as never,
-        metrics: { width: 400, height: 400, visualScale: 1, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, direction: 'ltr' as const },
+        metrics: { width: 400, height: 400, visualScale: 1, reducedMotion: false, direction: 'ltr' as const },
         scheduleTimer: () => 1 as never,
         cancelTimer: () => {},
         yieldBoundary: () => false,
         requestCapture: () => {},
-        projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: -dx, blockAdvance: -dy, direction: 'ltr' as const }),
         syncPolicy: () => {},
       };
       const fOne = pt(10, 10, 0, 61);

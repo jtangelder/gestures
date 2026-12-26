@@ -732,7 +732,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       hShadow = attachSurface(shadowSlider, {
         gestures: pan({
           axis: 'x',
-          onChange: (p) => { logicalStep += p.logical.inlineHandle; },
+          onChange: (p) => { logicalStep += p.direction === 'rtl' ? -p.deltaX : p.deltaX; },
         }),
       });
       shadowSlider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));

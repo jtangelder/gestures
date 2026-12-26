@@ -18,32 +18,30 @@ const directFrame = (phase: 'down' | 'move' | 'up', timeStamp: number, pt: Retur
   modifiers: 0,
 });
 
-describe('RTL physical-axis pan quirks', () => {
-  it('keeps pan({ physical: true }) media scrubbers physically left-to-right in RTL while default pan mirrors logical inlineHandle', () => {
+describe('RTL direction metadata on pan()', () => {
+  it('exposes physical deltaX alongside direction on LTR and RTL surfaces', () => {
     const clock = createManualClock();
-    const logicalEvents: PanPayload[] = [];
-    const physicalEvents: PanPayload[] = [];
+    const rtlEvents: PanPayload[] = [];
+    const ltrEvents: PanPayload[] = [];
 
-    const logicalSession = new GestureSession({
+    const rtlSession = new GestureSession({
       clock,
       metrics: { width: 400, height: 200, direction: 'rtl' },
       gestures: pan({
         axis: 'x',
-        onChange: (e) => logicalEvents.push(e),
+        onChange: (e) => rtlEvents.push(e),
       }),
     });
 
-    const physicalSession = new GestureSession({
+    const ltrSession = new GestureSession({
       clock,
-      metrics: { width: 400, height: 200, direction: 'rtl' },
+      metrics: { width: 400, height: 200, direction: 'ltr' },
       gestures: pan({
         axis: 'x',
-        physical: true,
-        onChange: (e) => physicalEvents.push(e),
+        onChange: (e) => ltrEvents.push(e),
       }),
     });
 
-    // Drag physically rightward (+deltaX) in an RTL surface
     const frames = [
       directFrame('down', 0, touch(1, 100, 100)),
       directFrame('move', 16, touch(1, 140, 100)),
@@ -51,30 +49,18 @@ describe('RTL physical-axis pan quirks', () => {
       directFrame('up', 48, touch(1, 180, 100)),
     ];
     for (const f of frames) {
-      logicalSession.dispatch(f);
-      physicalSession.dispatch(f);
+      rtlSession.dispatch(f);
+      ltrSession.dispatch(f);
     }
 
-    const logSample = logicalEvents.at(-1);
-    const physSample = physicalEvents.at(-1);
-    expect(logSample).toBeDefined();
-    expect(physSample).toBeDefined();
+    const rtlSample = rtlEvents.at(-1);
+    const ltrSample = ltrEvents.at(-1);
+    expect(rtlSample?.direction).toBe('rtl');
+    expect(rtlSample?.deltaX).toBeGreaterThan(0);
+    expect(ltrSample?.direction).toBe('ltr');
+    expect(ltrSample?.deltaX).toBeGreaterThan(0);
 
-    // Default RTL pan mirrors logical inline axes (rightward drag moves backward in RTL inline flow)
-    expect(logSample?.physical).toBe(false);
-    expect(logSample?.deltaX).toBeGreaterThan(0);
-    expect(logSample?.logical.direction).toBe('rtl');
-    expect(logSample?.logical.inlineHandle).toBeCloseTo(-(logSample?.deltaX ?? 0), 5);
-    expect(logSample?.logical.inlineAdvance).toBeCloseTo(logSample?.deltaX ?? 0, 5);
-
-    // physical: true keeps media scrubbers / timelines strictly left-to-right even in RTL
-    expect(physSample?.physical).toBe(true);
-    expect(physSample?.deltaX).toBeGreaterThan(0);
-    expect(physSample?.logical.direction).toBe('rtl');
-    expect(physSample?.logical.inlineHandle).toBeCloseTo(physSample?.deltaX ?? 0, 5);
-    expect(physSample?.logical.inlineAdvance).toBeCloseTo(-(physSample?.deltaX ?? 0), 5);
-
-    logicalSession.dispose();
-    physicalSession.dispose();
+    rtlSession.dispose();
+    ltrSession.dispose();
   });
 });

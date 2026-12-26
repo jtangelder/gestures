@@ -15,7 +15,7 @@ import {
 } from '../src/index.js';
 import { MultiTouchGeometry } from '../src/geometry.js';
 import { createManualClock } from '../src/testing.js';
-import { impulse, lsq2Restricted, VelocityEngine, wlsq2Central } from '../src/velocity.js';
+import { impulse, lsq2Restricted, VelocityEngine } from '../src/velocity.js';
 
 function contact(epoch: number, x: number, y: number, t = 0): DirectContact {
   return {
@@ -44,24 +44,23 @@ function contact(epoch: number, x: number, y: number, t = 0): DirectContact {
 }
 
 describe('Core branch & edge-case coverage', () => {
-  it('covers VelocityEngine edge cases: out-of-order timestamps, singular det, wlsq2 age brackets, empty endSample', () => {
-    const ve = new VelocityEngine({ strategy: wlsq2Central(), minSpeedPxPerSec: 0 });
+  it('covers VelocityEngine edge cases: out-of-order timestamps, singular det, linear fallback, empty endSample', () => {
+    const ve = new VelocityEngine({ strategy: lsq2Restricted(), minSpeedPxPerSec: 0 });
     ve.endSample(10); // empty no-op
     ve.addSample(20, 0, 0);
     ve.addSample(10, 50, 0); // out-of-order dt < 0 ignored cleanly
     expect(ve.compute().speed).toBe(0);
     ve.reset();
 
-    // Cover all wlsq2Central age brackets: >60ms, 50-60ms, 10-50ms, <10ms
     const times = [0, 20, 35, 50, 65, 80, 92, 98];
     for (const t of times) {
       ve.addSample(t, t * 2, 0); // 2000 px/s
     }
     expect(ve.compute().vx).toBeCloseTo(2000, -1);
 
-    // M <= 4 linear fallback on wlsq2Central and impulse <2 samples
-    expect(wlsq2Central().compute(new Float64Array([0, 10, 20]), new Float64Array([0, 10, 20]), 3, 20)).toBeCloseTo(1000, 1);
-    expect(wlsq2Central().compute(new Float64Array([0]), new Float64Array([0]), 1, 0)).toBe(0);
+    // M <= 4 linear fallback on lsq2Restricted and impulse <2 samples
+    expect(lsq2Restricted().compute(new Float64Array([0, 10, 20]), new Float64Array([0, 10, 20]), 3, 20)).toBeCloseTo(1000, 1);
+    expect(lsq2Restricted().compute(new Float64Array([0]), new Float64Array([0]), 1, 0)).toBe(0);
     expect(impulse().compute(new Float64Array([0]), new Float64Array([0]), 1, 0)).toBe(0);
     expect(impulse().compute(new Float64Array([10, 10, 20]), new Float64Array([0, 5, 15]), 3, 20)).toBeCloseTo(1000, 1);
 
@@ -99,7 +98,6 @@ describe('Core branch & edge-case coverage', () => {
     const cancels: string[] = [];
     const captures: number[] = [];
     let yielded = false;
-    let logicalInline = 0;
 
     const pan1f: Recognizer<string> = {
       id: asRecognizerId('pan'),
@@ -111,7 +109,6 @@ describe('Core branch & edge-case coverage', () => {
         if (f.kind === 'direct' && f.phase === 'move') {
           const first = f.active[0];
           if (first) ctx.requestCapture(first.epoch);
-          logicalInline = ctx.projectLogical(10, 0).inlineHandle;
           yielded = ctx.yieldBoundary(5, 0);
           return { state: 'began', payload: 'p1' };
         }
@@ -177,7 +174,6 @@ describe('Core branch & edge-case coverage', () => {
     expect(session.isActive).toBe(true);
     expect(captures).toEqual([1]);
     expect(yielded).toBe(true);
-    expect(logicalInline).toBe(-10); // RTL projection
 
     // 2nd finger lands -> 1F->2F escalation cancels pan with 'escalated'
     const c2 = contact(2, 100, 0, 30);

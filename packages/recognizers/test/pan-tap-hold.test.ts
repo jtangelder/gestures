@@ -356,7 +356,6 @@ describe('Pan, swipe, tap, and hold cases', () => {
         width: 300,
         height: 300,
         visualScale: 1,
-        safeInsets: { top: 0, right: 0, bottom: 0, left: 0 },
         reducedMotion: false,
         direction: 'ltr' as const,
       },
@@ -364,13 +363,6 @@ describe('Pan, swipe, tap, and hold cases', () => {
       cancelTimer: () => {},
       yieldBoundary: () => false,
       requestCapture: () => {},
-      projectLogical: (dx: number, dy: number) => ({
-        inlineHandle: dx,
-        blockHandle: dy,
-        inlineAdvance: dx,
-        blockAdvance: dy,
-        direction: 'ltr' as const,
-      }),
       syncPolicy: () => {},
     };
     expect(h2.onFrame(df('down', 0, [c1]), stubCtx).state).toBe('possible');

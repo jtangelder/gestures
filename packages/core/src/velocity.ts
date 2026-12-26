@@ -5,25 +5,16 @@ const RING_CAPACITY = 32;
 const RING_MASK = RING_CAPACITY - 1;
 const ZERO_VELOCITY: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
 
-const centralWeight = (ageMs: number): number =>
-  ageMs <= 0 ? 0.5 : ageMs < 10 ? 0.5 + 0.05 * ageMs : ageMs <= 50 ? 1 : ageMs < 60 ? 1 - 0.05 * (ageMs - 50) : 0.5;
-
 /**
  * Solves centered least-squares velocity at the newest sample (tRef = times[count - 1]).
  * Downgrades to linear OLS for count <= 4 (3-4 sample quadratic fits ring under capacitive digitizer
- * quantization) and uses squared weights (w_i^2) matching AOSP `VelocityTracker`.
+ * quantization).
  */
-function solveLsq(
-  times: Float64Array,
-  values: Float64Array,
-  count: number,
-  weightForAge?: (ageMs: number) => number,
-): number {
+function solveLsq(times: Float64Array, values: Float64Array, count: number): number {
   if (count < 2) return 0;
   const latestTime = times[count - 1] as number;
   const baseValue = values[count - 1] as number;
   const useQuadratic = count > 4;
-  let sumW = 0;
   let sumX = 0;
   let sumX2 = 0;
   let sumX3 = 0;
@@ -33,26 +24,21 @@ function solveLsq(
   let sumX2Y = 0;
 
   for (let i = 0; i < count; i++) {
-    const ageMs = latestTime - (times[i] as number);
-    const rawW = weightForAge ? weightForAge(ageMs) : 1;
-    const weight = rawW * rawW;
-    const dtSec = -ageMs * 0.001;
+    const dtSec = -((latestTime - (times[i] as number)) * 0.001);
     const value = (values[i] as number) - baseValue;
-    const wx = weight * dtSec;
-    const wx2 = wx * dtSec;
-    sumW += weight;
-    sumX += wx;
-    sumX2 += wx2;
-    sumY += weight * value;
-    sumXY += wx * value;
+    const x2 = dtSec * dtSec;
+    sumX += dtSec;
+    sumX2 += x2;
+    sumY += value;
+    sumXY += dtSec * value;
     if (useQuadratic) {
-      sumX3 += wx2 * dtSec;
-      sumX4 += wx2 * dtSec * dtSec;
-      sumX2Y += wx2 * value;
+      sumX3 += x2 * dtSec;
+      sumX4 += x2 * x2;
+      sumX2Y += x2 * value;
     }
   }
 
-  const invW = 1 / sumW;
+  const invW = 1 / count;
   const sxx = sumX2 - sumX * sumX * invW;
   const sxy = sumXY - sumX * sumY * invW;
   const linearSlope = sxx <= 1e-15 ? 0 : sxy / sxx;
@@ -107,14 +93,6 @@ export function impulse(): VelocityStrategy {
       const velocity = Math.sign(work) * Math.sqrt(2 * Math.abs(work));
       return Number.isFinite(velocity) ? velocity : 0;
     },
-  };
-}
-
-/** Trapezoidal central-weighted quadratic OLS (AOSP WLSQ2_CENTRAL). */
-export function wlsq2Central(): VelocityStrategy {
-  return {
-    name: 'wlsq2-central',
-    compute: (times, values, count) => solveLsq(times, values, count, centralWeight),
   };
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asContactEpoch, asRecognizerId, exclusive, GestureSession, race, simultaneous, type Recognizer } from '../../src/index.js';
-import { MultiTouchGeometry, projectLogicalAxes } from '../../src/geometry.js';
+import { MultiTouchGeometry } from '../../src/geometry.js';
 import { VelocityEngine } from '../../src/velocity.js';
 import { createDirectContact, createManualClock } from '../../src/testing.js';
 
@@ -143,16 +143,6 @@ describe('Core geometry, velocity, and arbitration browser/OS quirks', () => {
 
     expect(Number.isFinite(out.vx)).toBe(true);
     expect(Number.isFinite(out.vy)).toBe(true);
-  });
-
-  it('projects horizontal logical axes consistently for LTR and RTL surfaces', () => {
-    const ltr = projectLogicalAxes(10, 5, 'ltr');
-    expect(ltr.inlineHandle).toBe(10);
-    expect(ltr.blockHandle).toBe(5);
-
-    const rtl = projectLogicalAxes(10, 5, 'rtl');
-    expect(rtl.inlineHandle).toBe(-10);
-    expect(rtl.blockHandle).toBe(5);
   });
 
   it('defers exclusive lower-priority emissions while blocker is possible, flushing on blocker failure and dropping on blocker commit', () => {

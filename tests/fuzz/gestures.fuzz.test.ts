@@ -10,9 +10,7 @@ import {
   simultaneous,
   type GestureNode,
   type SurfacePolicyRequirements,
-  type TextDirection,
 } from '@gestures/core';
-import { projectLogicalAxes } from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
 import { computeTouchAction } from '@gestures/dom';
 import type { TraceAction } from '../harness/trace-ir.js';
@@ -607,23 +605,6 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
         }
       }),
       fuzzOptions(100, { seedOffset: 22 }),
-    );
-
-    // 4. projectLogicalAxes norm preservation & handle/advance negation across LTR and RTL
-    const arbDir = fc.constantFrom<TextDirection>('ltr', 'rtl');
-    fc.assert(
-      fc.property(
-        fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }),
-        fc.double({ min: -1000, max: 1000, noNaN: true, noDefaultInfinity: true }),
-        arbDir,
-        (dx, dy, dir) => {
-          const l = projectLogicalAxes(dx, dy, dir);
-          expect(l.inlineAdvance).toBeCloseTo(-l.inlineHandle, 9);
-          expect(l.blockAdvance).toBeCloseTo(-l.blockHandle, 9);
-          expect(Math.hypot(l.inlineHandle, l.blockHandle)).toBeCloseTo(Math.hypot(dx, dy), 7);
-        },
-      ),
-      fuzzOptions(100, { seedOffset: 23 }),
     );
   });
 

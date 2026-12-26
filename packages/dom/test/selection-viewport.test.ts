@@ -1135,14 +1135,12 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
 
       el.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, buttons: 1, timeStamp: 0 }));
       document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 10, clientY: 0, buttons: 1, timeStamp: 4 }));
-      // Two moves before rAF fires: +5 then +7 -> accumulated deltaX and logical.inlineHandle must be 12
+      // Two moves before rAF fires: +5 then +7 -> accumulated deltaX must be 12
       document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 15, clientY: 0, buttons: 1, timeStamp: 8 }));
       document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 1, timeStamp: 12 }));
       // Lifting before rAF must flush pending change before onEnd
       document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 22, clientY: 0, buttons: 0, timeStamp: 16 }));
       expect(changes.at(-1)?.deltaX).toBeCloseTo(12, 4);
-      expect(changes.at(-1)?.logical.inlineHandle).toBeCloseTo(12, 4);
-      expect(changes.at(-1)?.logical.inlineAdvance).toBeCloseTo(-12, 4);
       expect(events).toEqual(['start:10', 'change:10', 'change:12', 'end']);
     } finally {
       h?.dispose();

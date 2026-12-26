@@ -216,7 +216,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.addScriptTag({ content: bundleJs });
 
     await page.evaluate(() => {
-      const { core, dom, recognizers } = (window as unknown as { __G: { core: Record<string, (...a: unknown[]) => unknown>; dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
+      const { dom, recognizers } = (window as unknown as { __G: { dom: Record<string, (...a: unknown[]) => unknown>; recognizers: Record<string, (...a: unknown[]) => unknown> } }).__G;
       const wheelStage = document.getElementById('wheel-stage') as HTMLElement;
       const rtlStage = document.getElementById('rtl-stage') as HTMLElement;
       const state = {
@@ -246,25 +246,15 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
 
       dom['attachSurface']?.(rtlStage, {
         gestures: [
-          core['simultaneous']?.(
-            recognizers['pan']?.({
-              id: 'rtl-logical',
-              axis: 'x',
-              slopPx: 6,
-              onChange: (p: { logical: { inlineHandle: number } }) => {
-                state.rtlLogicalInline += p.logical.inlineHandle;
-              },
-            }),
-            recognizers['pan']?.({
-              id: 'rtl-physical',
-              axis: 'x',
-              physical: true,
-              slopPx: 6,
-              onChange: (p: { logical: { inlineHandle: number } }) => {
-                state.rtlPhysicalInline += p.logical.inlineHandle;
-              },
-            }),
-          ),
+          recognizers['pan']?.({
+            id: 'rtl-pan',
+            axis: 'x',
+            slopPx: 6,
+            onChange: (p: { deltaX: number; direction: string }) => {
+              state.rtlLogicalInline += p.deltaX;
+              state.rtlPhysicalInline = p.direction === 'rtl' ? 1 : -1;
+            },
+          }),
         ],
       });
     });
@@ -279,7 +269,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
     await page.keyboard.up('Control');
     await page.waitForTimeout(40);
 
-    // 2. Real RTL dir="rtl": rightward drag tests logical vs physical axes
+    // 2. Real RTL dir="rtl": rightward drag reports direction === 'rtl' and physical deltaX > 0
     const rBox = await page.locator('#rtl-stage').boundingBox();
     expect(rBox).not.toBeNull();
     const rx = (rBox?.x ?? 20) + 80;
@@ -300,7 +290,7 @@ test.describe('Cross-Browser Engine Quirk Matrix (Blink, Gecko, WebKit)', () => 
 
     expect(Math.abs(res.wheelPanDeltaY)).toBeGreaterThan(0);
     expect(res.wheelPinchScale).toBeGreaterThan(1);
-    expect(res.rtlLogicalInline).toBeLessThan(0);
-    expect(res.rtlPhysicalInline).toBeGreaterThan(0);
+    expect(res.rtlLogicalInline).toBeGreaterThan(0);
+    expect(res.rtlPhysicalInline).toBe(1);
   });
 });

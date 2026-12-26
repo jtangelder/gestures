@@ -447,14 +447,14 @@ describe('Algebra & GestureSession', () => {
     expect(bFired).toBe(true);
   });
 
-  it('propagates isTrusted=false through timers & cancels, handles semantic cancel, and supports rtl default projectLogical', () => {
+  it('propagates isTrusted=false through timers & cancels and handles semantic cancel', () => {
     const clock = createManualClock(0);
     const events: Array<{ state: string; isTrusted: boolean; timeStamp: number }> = [];
-    let logicalOut: unknown;
+    let dirOut: unknown;
     const rec = makeStubRecognizer('hold', {
       onFrame(f, ctx) {
         if (f.kind === 'direct' && f.phase === 'down') {
-          logicalOut = ctx.projectLogical(-10, 20);
+          dirOut = ctx.metrics.direction;
           ctx.scheduleTimer(100);
           return { state: 'possible' };
         }
@@ -478,7 +478,7 @@ describe('Algebra & GestureSession', () => {
       changed: [{ ...c, isTrusted: false }],
     };
     s.dispatch(untrustedDown);
-    expect(logicalOut).toMatchObject({ inlineHandle: 10, blockHandle: 20, direction: 'rtl' });
+    expect(dirOut).toBe('rtl');
 
     clock.advance(100);
     expect(events[0]).toMatchObject({ state: 'began', isTrusted: false });
@@ -2310,23 +2310,7 @@ describe('Algebra & GestureSession', () => {
     expect(resets).toBe(0);
     s1.dispose();
 
-    // 2. Phaseless frame during an active direct stroke must NOT reset already-done slots
-    let doneResets = 0;
-    const doneRec = makeStubRecognizer('done', {
-      reset: () => { doneResets++; },
-      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'failed' } : { state: 'idle' }),
-    });
-    const liveRec = makeStubRecognizer('live', {
-      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'ok' } : { state: 'unchanged' }),
-    });
-    const s2 = new GestureSession({ gestures: simultaneous(doneRec, liveRec) });
-    s2.dispatch(makeDownFrame(0, 10, 10, 1));
-    doneResets = 0;
-    s2.dispatch({ kind: 'custom', sensorType: 'test', data: {}, timeStamp: 10, isTrusted: true });
-    expect(doneResets).toBe(0);
-    s2.dispose();
-
-    // 3. Re-entrant terminal cancel before deferred queue item 0 commits stops stale emission
+    // 2. Re-entrant terminal cancel before deferred queue item 0 commits stops stale emission
     const seen: string[] = [];
     const s3Ref: { current?: GestureSession } = {};
     const peer = makeStubRecognizer('peer', {

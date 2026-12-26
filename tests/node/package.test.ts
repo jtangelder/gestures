@@ -201,10 +201,6 @@ const checks = [
   ['core/testing.createManualClock', typeof coreTesting.createManualClock === 'function'],
   ['core/testing.createDirectContact', typeof coreTesting.createDirectContact === 'function'],
   ['core/geometry.MultiTouchGeometry', typeof coreGeometry.MultiTouchGeometry === 'function'],
-  ['core/geometry.projectLogicalAxes', typeof coreGeometry.projectLogicalAxes === 'function'],
-  ['core/geometry.tiltToSpherical', typeof coreGeometry.tiltToSpherical === 'function'],
-  ['core/geometry.sphericalToTilt', typeof coreGeometry.sphericalToTilt === 'function'],
-  ['core/geometry.normalizeStylusContact', typeof coreGeometry.normalizeStylusContact === 'function'],
   ['core/velocity.VelocityEngine', typeof coreVelocity.VelocityEngine === 'function'],
   ['physics.projectDecay', typeof physics.projectDecay === 'function'],
   ['physics.rubberBand', typeof physics.rubberBand === 'function'],
@@ -406,13 +402,7 @@ import {
   type InputFrame,
 } from '@gestures/core';
 import { isCombinatorNode, mapGestureTree } from '@gestures/core/algebra';
-import {
-  MultiTouchGeometry,
-  normalizeStylusContact,
-  projectLogicalAxes,
-  sphericalToTilt,
-  tiltToSpherical,
-} from '@gestures/core/geometry';
+import { MultiTouchGeometry } from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import {
@@ -488,16 +478,11 @@ export function wireConsumer(el: HTMLElement): () => void {
   const guard = new PalmGuard();
   const geometry = new MultiTouchGeometry();
   const velocity = new VelocityEngine();
-  const sph = tiltToSpherical(15, -10);
-  void sphericalToTilt(sph.altitudeAngle, sph.azimuthAngle);
-  void projectLogicalAxes(10, 5, 'ltr');
   const ac = new AbortController();
   const projector = contentRectProjector(el);
   void elementProjector(el);
   const stopDpr = observeDevicePixelRatio(el.ownerDocument.defaultView, () => {});
   const stopDismiss = bindDismiss(el.ownerDocument.defaultView, () => {}, { signal: ac.signal });
-  const normStylus: (c: DirectContact) => DirectContact = normalizeStylusContact;
-  void normStylus;
   const motion = createMotion({
     bounds: { x: [-120, 120], scale: [0.5, 3] },
     snap: { x: [-120, 0, 120] },
@@ -609,8 +594,8 @@ export function wireConsumer(el: HTMLElement): () => void {
         `
 import { GestureSession, sequence } from '@gestures/core';
 import { isCombinatorNode, mapGestureTree } from '@gestures/core/algebra';
-import { MultiTouchGeometry, normalizeStylusContact, projectLogicalAxes } from '@gestures/core/geometry';
-import { createDirectContact, createManualClock } from '@gestures/core/testing';
+import { MultiTouchGeometry } from '@gestures/core/geometry';
+import { createManualClock } from '@gestures/core/testing';
 import { VelocityEngine } from '@gestures/core/velocity';
 import { analyzeAnomalies, parseDomTrace, parseTrace, replayTrace, serializeTrace } from '@gestures/devtools/trace';
 import { createMotion, projectDecay, withPhysics } from '@gestures/physics';
@@ -625,10 +610,8 @@ export function runPure(): number {
     clock,
     gestures: [withPhysics(seq, motion), pinch(), tap()],
   });
-  void normalizeStylusContact(createDirectContact({ x: 10, y: 20, timeStamp: 16 }));
   void new MultiTouchGeometry();
   void new VelocityEngine();
-  void projectLogicalAxes(10, 20, 'ltr');
   const frames = parseTrace(serializeTrace([]));
   replayTrace(frames, s, clock, { flushMs: 20 });
   void analyzeAnomalies(parseDomTrace('').entries);

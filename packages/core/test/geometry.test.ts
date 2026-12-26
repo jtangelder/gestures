@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asContactEpoch, type DirectContact } from '../src/index.js';
-import { MultiTouchGeometry, normalizeStylusContact, shortestAngleDelta } from '../src/geometry.js';
+import { MultiTouchGeometry, shortestAngleDelta } from '../src/geometry.js';
 
 function makeContact(epoch: number, x: number, y: number, t = 0): DirectContact {
   return {
@@ -176,41 +176,6 @@ describe('MultiTouchGeometry', () => {
     expect(joined.totalX).toBeCloseTo(40, 6);
   });
 
-  it('roundtrips W3C PE L3 tiltToSpherical and sphericalToTilt cleanly across quadrants and poles', async () => {
-    const { tiltToSpherical, sphericalToTilt } = await import('../src/geometry.js');
-    for (const [tx, ty] of [
-      [0, 0],
-      [30, 45],
-      [-30, -45],
-      [45, -20],
-      [-15, 60],
-      [90, 0],
-      [0, -90],
-    ] as const) {
-      const sph = tiltToSpherical(tx, ty);
-      expect(Number.isFinite(sph.altitudeAngle)).toBe(true);
-      expect(Number.isFinite(sph.azimuthAngle)).toBe(true);
-      expect(sph.altitudeAngle).toBeGreaterThanOrEqual(0);
-      expect(sph.altitudeAngle).toBeLessThanOrEqual(Math.PI / 2 + 1e-9);
-      const back = sphericalToTilt(sph.altitudeAngle, sph.azimuthAngle);
-      expect(Math.abs(back.tiltX - tx)).toBeLessThanOrEqual(1);
-      expect(Math.abs(back.tiltY - ty)).toBeLessThanOrEqual(1);
-      expect(Object.is(back.tiltX, -0)).toBe(false);
-      expect(Object.is(back.tiltY, -0)).toBe(false);
-    }
-    const flat = sphericalToTilt(0, Math.PI / 4);
-    expect(flat).toEqual({ tiltX: 90, tiltY: 90 });
-    const perp = tiltToSpherical(0, 0);
-    expect(perp.altitudeAngle).toBeCloseTo(Math.PI / 2, 6);
-    expect(perp.azimuthAngle).toBe(0);
-
-    // Flat stylus with exactly one axis at ±90° must align azimuth strictly along that axis
-    expect(tiltToSpherical(90, 45)).toEqual({ altitudeAngle: 0, azimuthAngle: 0 });
-    expect(tiltToSpherical(-90, 45).azimuthAngle).toBeCloseTo(Math.PI, 6);
-    expect(tiltToSpherical(30, 90).azimuthAngle).toBeCloseTo(Math.PI / 2, 6);
-    expect(tiltToSpherical(30, -90).azimuthAngle).toBeCloseTo((Math.PI * 3) / 2, 6);
-  });
-
   it('holds rigid scale steady under N>=3 anti-correlated reflection/shear with tiny floating-point asymmetry', () => {
     const geom = new MultiTouchGeometry();
     geom.update([
@@ -266,51 +231,6 @@ describe('MultiTouchGeometry', () => {
       { epoch: asContactEpoch(2), x: 200, y: 0 },
     ]);
     expect(scaled.scale).toBeCloseTo(2, 5);
-  });
-
-  it('normalizes stylus tilt and spherical angles bidirectionally via normalizeStylusContact', () => {
-    const baseContact: DirectContact = {
-      epoch: asContactEpoch(1),
-      pointerId: 1,
-      deviceKind: 'pen',
-      isPrimary: true,
-      isEraser: false,
-      x: 0,
-      y: 0,
-      width: 1,
-      height: 1,
-      pressure: 0.5,
-      hasPressure: true,
-      altitudeAngle: Math.PI / 2,
-      azimuthAngle: 0,
-      tiltX: 0,
-      tiltY: 0,
-      twist: 0,
-      tangentialPressure: 0,
-      button: 0,
-      buttons: 1,
-      timeStamp: 0,
-      isTrusted: true,
-    };
-    const fromTilt = normalizeStylusContact({ ...baseContact, tiltX: 30, tiltY: 0, pressure: 0.5 });
-    expect(fromTilt.altitudeAngle).toBeCloseTo((60 * Math.PI) / 180, 5);
-    expect(fromTilt.azimuthAngle).toBeCloseTo(0, 5);
-
-    const fromSpherical = normalizeStylusContact({
-      ...baseContact,
-      altitudeAngle: Math.PI / 4,
-      azimuthAngle: Math.PI / 2,
-      pressure: 0.75,
-    });
-    expect(fromSpherical.tiltX).toBeCloseTo(0, 4);
-    expect(fromSpherical.tiltY).toBeCloseTo(45, 4);
-
-    const neutral = normalizeStylusContact(baseContact);
-    expect(neutral).toBe(baseContact);
-    expect(neutral.altitudeAngle).toBeCloseTo(Math.PI / 2, 5);
-    expect(neutral.azimuthAngle).toBe(0);
-    expect(neutral.tiltX).toBe(0);
-    expect(neutral.tiltY).toBe(0);
   });
 });
 

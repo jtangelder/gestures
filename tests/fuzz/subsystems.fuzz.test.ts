@@ -16,12 +16,10 @@ import {
 import {
   MultiTouchGeometry,
   shortestAngleDelta,
-  sphericalToTilt,
-  tiltToSpherical,
   type ContactPosition,
 } from '@gestures/core/geometry';
 import { createManualClock } from '@gestures/core/testing';
-import { impulse, lsq2Restricted, VelocityEngine, wlsq2Central } from '@gestures/core/velocity';
+import { impulse, lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
 import {
   analyzeAnomalies,
   parseDomTrace,
@@ -237,38 +235,26 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     // 1c. shortestAngleDelta wraparound & W3C stylus tilt <-> spherical round-trip
     fc.assert(
       fc.property(
-        fc.integer({ min: -85, max: 85 }),
-        fc.integer({ min: -85, max: 85 }),
         fc.double({ min: -Math.PI * 10, max: Math.PI * 10, noNaN: true, noDefaultInfinity: true }),
-        (tx, ty, rawAngle) => {
+        (rawAngle) => {
           const d = shortestAngleDelta(rawAngle);
           expect(d).toBeGreaterThan(-Math.PI);
           expect(d).toBeLessThanOrEqual(Math.PI);
-
-          const sph = tiltToSpherical(tx, ty);
-          expect(sph.altitudeAngle).toBeGreaterThanOrEqual(0);
-          expect(sph.altitudeAngle).toBeLessThanOrEqual(Math.PI / 2 + 1e-9);
-          expect(sph.azimuthAngle).toBeGreaterThanOrEqual(0);
-          expect(sph.azimuthAngle).toBeLessThan(Math.PI * 2 + 1e-9);
-
-          const back = sphericalToTilt(sph.altitudeAngle, sph.azimuthAngle);
-          expect(Math.abs(back.tiltX - tx)).toBeLessThanOrEqual(1);
-          expect(Math.abs(back.tiltY - ty)).toBeLessThanOrEqual(1);
         },
       ),
       fuzzOptions(120, { seedOffset: 62 }),
     );
   });
 
-  // 2. CORE VELOCITY: VelocityEngine + lsq2Restricted / impulse / wlsq2Central
+  // 2. CORE VELOCITY: VelocityEngine + lsq2Restricted / impulse
 
-  it('fuzzes VelocityEngine & all 3 strategies across 30-240 Hz constant velocity, pauses, duplicate timestamps, direction reversals, and ring wraparound', () => {
-    const strategies = [lsq2Restricted, impulse, wlsq2Central] as const;
+  it('fuzzes VelocityEngine & both strategies across 30-240 Hz constant velocity, pauses, duplicate timestamps, direction reversals, and ring wraparound', () => {
+    const strategies = [lsq2Restricted, impulse] as const;
 
     // 2a. Constant 2D velocity recovery across 30-240 Hz & ring buffer wraparound (>32 samples)
     fc.assert(
       fc.property(
-        fc.constantFrom(0, 1, 2),
+        fc.constantFrom(0, 1),
         fc.double({ min: -2400, max: 2400, noNaN: true, noDefaultInfinity: true }),
         fc.double({ min: -2400, max: 2400, noNaN: true, noDefaultInfinity: true }),
         fc.integer({ min: 4, max: 20 }),
@@ -296,7 +282,7 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     // 2b. Realistic irregular digitizer streams: 1ms quantized duplicate timestamps, mid-drag pauses, mouse lift gaps, reversals
     fc.assert(
       fc.property(
-        fc.constantFrom(0, 1, 2),
+        fc.constantFrom(0, 1),
         fc.array(
           fc.record({
             dt: fc.oneof(fc.integer({ min: 0, max: 25 }), fc.constant(0), fc.constant(55), fc.constant(120)),
@@ -1398,13 +1384,11 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
       fuzzOptions(80, { seedOffset: 79 }),
     );
 
-    // 10c. MultiTouchGeometry N>=3 reflections/permutations stay finite & positive scale; tiltToSpherical(±90, *) stays valid
+    // 10c. MultiTouchGeometry N>=3 reflections/permutations stay finite & positive scale
     fc.assert(
       fc.property(
         fc.integer({ min: 3, max: 5 }),
-        fc.constantFrom(-90, 90),
-        fc.double({ min: -90, max: 90, noNaN: true, noDefaultInfinity: true }),
-        (n, extremeTilt, otherTilt) => {
+        (n) => {
           const geom = new MultiTouchGeometry({ minSpanPx: 10 });
           const base: ContactPosition[] = [];
           for (let i = 0; i < n; i++) {
@@ -1418,11 +1402,6 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
           expect(Number.isFinite(st.scale) && st.scale > 0).toBe(true);
           expect(Number.isFinite(st.deltaScale) && st.deltaScale > 0).toBe(true);
           expect(Number.isFinite(st.rotationRad)).toBe(true);
-
-          const s1 = tiltToSpherical(extremeTilt, otherTilt);
-          const s2 = tiltToSpherical(otherTilt, extremeTilt);
-          expect(Number.isFinite(s1.altitudeAngle) && Number.isFinite(s1.azimuthAngle)).toBe(true);
-          expect(Number.isFinite(s2.altitudeAngle) && Number.isFinite(s2.azimuthAngle)).toBe(true);
         },
       ),
       fuzzOptions(60, { seedOffset: 80 }),

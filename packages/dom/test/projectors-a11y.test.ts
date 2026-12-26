@@ -1,13 +1,12 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import type { SemanticActionFrame } from '@gestures/core';
-import { projectLogicalAxes } from '@gestures/core/geometry';
 import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { a11ySensor, attach, pointerSensor } from '../src/index.js';
 import { elementProjector, viewportProjector } from '../src/projectors.js';
 
 describe('Projectors', () => {
-  it('elementProjector caches rect with zero move reflows and projectLogicalAxes preserves right-handed coords', () => {
+  it('elementProjector caches rect with zero move reflows', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -40,9 +39,6 @@ describe('Projectors', () => {
     elProj.sync?.();
     expect(rectSpy).toHaveBeenCalledTimes(2);
     expect(elProj.projectPoint(100, 50)).toEqual({ x: 90, y: 30 });
-
-    // RTL logical projection maps positive physical X to negative inlineHandle
-    expect(projectLogicalAxes(10, 5, 'rtl').inlineHandle).toBe(-10);
 
     el.remove();
   });

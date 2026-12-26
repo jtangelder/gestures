@@ -3,10 +3,8 @@ import {
   asContactEpoch,
   asRecognizerId,
   mergePolicies,
-  type TextDirection,
 } from '../src/index.js';
 import { createRuntimeClock } from '../src/clock.js';
-import { projectLogicalAxes } from '../src/geometry.js';
 import { asSurfaceId, asTimerId, createDirectContact, createManualClock } from '../src/testing.js';
 
 afterEach(() => {
@@ -58,24 +56,6 @@ describe('Branded helpers & mergePolicies', () => {
       minContacts: 2,
     });
   });
-});
-
-describe('projectLogicalAxes for horizontal LTR and RTL', () => {
-  const cases: ReadonlyArray<readonly [TextDirection, number, number, number, number]> = [
-    ['ltr', 10, 20, 10, 20],
-    ['rtl', 10, 20, -10, 20],
-  ];
-
-  for (const [dir, dx, dy, expInline, expBlock] of cases) {
-    it(`projects ${dir} with inverse contentAdvance deltas`, () => {
-      const out = projectLogicalAxes(dx, dy, dir);
-      expect(out.inlineHandle).toBe(expInline);
-      expect(out.blockHandle).toBe(expBlock);
-      expect(out.inlineAdvance).toBe(-expInline);
-      expect(out.blockAdvance).toBe(-expBlock);
-      expect(out.direction).toBe(dir);
-    });
-  }
 });
 
 describe('ClockScheduler edge cases', () => {

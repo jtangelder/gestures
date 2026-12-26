@@ -39,7 +39,7 @@ export class TraceParseError extends Error {
   }
 }
 
-const VALID_FRAME_KINDS = new Set(['direct', 'indirect', 'semantic', 'custom']);
+const VALID_FRAME_KINDS = new Set(['direct', 'indirect', 'semantic']);
 const VALID_DIRECT_PHASES = new Set(['hover', 'down', 'move', 'chord', 'up', 'cancel']);
 const VALID_INDIRECT_MODALITIES = new Set(['scroll', 'pinch', 'rotate', 'delta']);
 const VALID_INDIRECT_PHASES = new Set(['start', 'move', 'end', 'cancel']);
@@ -168,8 +168,6 @@ function validateInputFrame(value: unknown): string | null {
     if (action === 'rotate' && !isFiniteNum(f['deltaRotationRad'])) {
       return 'semantic rotate frame requires finite deltaRotationRad';
     }
-  } else if (kind === 'custom') {
-    if (typeof f['sensorType'] !== 'string') return 'custom frame requires string sensorType';
   }
   return null;
 }
@@ -244,7 +242,7 @@ export function forEachJsonlObject(
 
 /**
  * Parses JSONL trace text back into canonical InputFrames for deterministic replay.
- * Validates schema version, frame kind (`direct`, `indirect`, `semantic`, `custom`),
+ * Validates schema version, frame kind (`direct`, `indirect`, `semantic`),
  * finite timestamps, and per-kind required fields.
  */
 export function parseTrace(jsonl: string, options: ParseTraceOptions = {}): InputFrame[] {

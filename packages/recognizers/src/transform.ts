@@ -15,7 +15,6 @@ import type {
   SemanticActionFrame,
   SurfacePolicyRequirements,
   VelocityEstimate,
-  VelocityStrategy,
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
 import {
@@ -80,7 +79,6 @@ export interface TransformOptions {
   /** Direct-pointer activation slop in CSS px (default: per-device 4 mouse / 6 pen / 10 touch). */
   readonly slopPx?: number;
   readonly scaleSlop?: number;
-  readonly velocityStrategy?: VelocityStrategy;
   /** Allowed mouse button indices for single-pointer pan (default: [0] primary only). */
   readonly buttons?: readonly number[];
   /** Allow macOS Ctrl + Left-Drag to pan (default: false). */
@@ -106,7 +104,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
   let cfg: TransformOptions = normalizeOptions<TransformOptions, TransformPayload>(optionsOrOnChange, 'onChange');
   const { id, explicitId } = makeRecognizerId('transform', cfg.id);
   const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
-  let vel = createVelocityEngine(cfg.velocityStrategy);
+  const vel = createVelocityEngine();
 
   let camX = finiteOr(cfg.initial?.x, 0);
   let camY = finiteOr(cfg.initial?.y, 0);
@@ -271,9 +269,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      const nextCfg: TransformOptions = { ...(next as TransformOptions) };
-      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = createVelocityEngine(nextCfg.velocityStrategy);
-      cfg = nextCfg;
+      cfg = { ...(next as TransformOptions) };
       geom.setMinSpanPx(cfg.minSpanPx ?? 16);
     },
     shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {

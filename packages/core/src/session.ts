@@ -1,6 +1,5 @@
 import { compileGestureTree, type CompiledGesturePlan } from './algebra.js';
 import { createRuntimeClock, type ClockScheduler } from './clock.js';
-import { projectLogicalAxes } from './geometry.js';
 import {
   allTrusted,
   hasBlockerState,
@@ -181,7 +180,6 @@ export class GestureSession {
       width: 0,
       height: 0,
       visualScale: 1,
-      safeInsets: { top: 0, right: 0, bottom: 0, left: 0 },
       reducedMotion: false,
       direction: 'ltr',
       ...options.metrics,
@@ -328,9 +326,8 @@ export class GestureSession {
 
     // Reset finished slots on a fresh stroke or semantic action (even when a simultaneous hover/wheel recognizer
     // is live), or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry.
-    const resetPhaseless = isSemantic || (!phase && this.#activeContacts.length === 0);
-    const resetAllDone = (resetPhaseless || freshDirect || isIndirectStart) && !this.#hasLive();
-    const resetUnblockedDone = resetPhaseless || freshDirect || isIndirectStart;
+    const resetAllDone = (isSemantic || freshDirect || isIndirectStart) && !this.#hasLive();
+    const resetUnblockedDone = isSemantic || freshDirect || isIndirectStart;
     if (resetUnblockedDone || (isDirect && phase === 'down')) {
       this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
     }
@@ -377,7 +374,7 @@ export class GestureSession {
         try {
           const result = recognizer.onFrame(frame, this.#contexts[slot] as RecognizerContext);
           if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
-          // Do not taint an idle slot when an untrusted hover/custom frame leaves it idle
+          // Do not taint an idle slot when an untrusted hover frame leaves it idle
           if (!frameTrusted && (currentState !== 'idle' || (result.state !== 'idle' && result.state !== 'unchanged'))) {
             this.#untrusted[slot] = true;
           }
@@ -403,7 +400,7 @@ export class GestureSession {
           if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
             this.#resetSlots('non-idle');
           }
-        } else if ((isEndPhase || this.#frameEnded || frame.kind === 'custom') && this.#activeContacts.length === 0) {
+        } else if ((isEndPhase || this.#frameEnded) && this.#activeContacts.length === 0) {
           this.#maybeResetIdle();
         }
       }
@@ -653,7 +650,6 @@ export class GestureSession {
           (this.#pendingCaptures[slot] ??= []).push(epoch);
         }
       },
-      projectLogical: (dx, dy) => projectLogicalAxes(dx, dy, this.#metrics.direction),
       syncPolicy: () => {
         if (!this.#suppressPolicyNotify) this.#syncPolicy(true);
       },

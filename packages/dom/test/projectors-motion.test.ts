@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { asContactEpoch, type CoordinateProjector, type DirectContact } from '@gestures/core';
+import { type CoordinateProjector } from '@gestures/core';
 
 const origOnScrollEndDesc = Object.getOwnPropertyDescriptor(window, 'onscrollend');
 const origVisualViewportDesc = Object.getOwnPropertyDescriptor(window, 'visualViewport');
@@ -20,7 +20,6 @@ afterEach(() => {
   if (origVirtualKeyboardDesc) Object.defineProperty(window.navigator, 'virtualKeyboard', origVirtualKeyboardDesc);
   else delete (window.navigator as unknown as Record<string, unknown>)['virtualKeyboard'];
 });
-import { normalizeStylusContact } from '@gestures/core/geometry';
 import { pan } from '@gestures/recognizers';
 import { attach, pointerSensor, surfacePolicyPlugin } from '../src/index.js';
 import {
@@ -186,34 +185,6 @@ describe('Projectors, attach lifecycle, and motion helpers', () => {
     expect(rectSpy).toHaveBeenCalledTimes(1);
     proj.sync?.();
     expect(rectSpy).toHaveBeenCalledTimes(2);
-  });
-
-  it('normalizeStylusContact cross-derives spherical angles from tiltX/tiltY', () => {
-    const sample: DirectContact = {
-      epoch: asContactEpoch(1),
-      pointerId: 1,
-      deviceKind: 'pen',
-      isPrimary: true,
-      x: 10,
-      y: 20,
-      width: 1,
-      height: 1,
-      pressure: 0.6,
-      hasPressure: true,
-      altitudeAngle: Math.PI / 2,
-      azimuthAngle: 0,
-      tiltX: 30,
-      tiltY: 0,
-      twist: 0,
-      tangentialPressure: 0,
-      button: 0,
-      buttons: 1,
-      isEraser: false,
-      timeStamp: 100,
-      isTrusted: true,
-    };
-    const normalized = normalizeStylusContact(sample);
-    expect(normalized.altitudeAngle).toBeCloseTo(Math.PI / 3, 2);
   });
 
   it('contentRectProjector rejects NaN even with clamp=true and rejects out-of-container points under fit:cover', () => {

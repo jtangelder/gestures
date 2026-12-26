@@ -14,7 +14,7 @@ export const asTimerId: (n: number) => TimerId = identity as (n: number) => Time
 export const asSurfaceId: (n: number) => SurfaceId = identity as (n: number) => SurfaceId;
 export const asRecognizerId: (s: string) => RecognizerId = identity as (s: string) => RecognizerId;
 
-export type KnownDeviceKind = 'touch' | 'pen' | 'mouse' | 'xr' | 'tuio';
+export type KnownDeviceKind = 'touch' | 'pen' | 'mouse';
 export type DeviceKind = KnownDeviceKind | (string & {});
 
 /** Bitmask: 1=Shift, 2=Control, 4=Alt, 8=Meta */
@@ -26,21 +26,6 @@ export const MOD_META = 8;
 
 export type TextDirection = 'ltr' | 'rtl';
 
-export interface LogicalDeltas {
-  readonly inlineHandle: number;
-  readonly blockHandle: number;
-  readonly inlineAdvance: number;
-  readonly blockAdvance: number;
-  readonly direction: TextDirection;
-}
-
-export interface SafeInsets {
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly left: number;
-}
-
 export interface SurfaceMetrics {
   readonly width: number;
   readonly height: number;
@@ -49,7 +34,6 @@ export interface SurfaceMetrics {
   /** Surface top-left Y in active frame coordinates (rect.top for viewport coords, 0 for element-local projectors). */
   readonly originY?: number;
   readonly visualScale: number;
-  readonly safeInsets: SafeInsets;
   readonly reducedMotion: boolean;
   readonly direction: TextDirection;
 }
@@ -63,8 +47,6 @@ export interface DirectContact {
   readonly x: number;
   /** CSS px coordinate. */
   readonly y: number;
-  /** Optional spatial depth in CSS px / meters for XR sensors. */
-  readonly z?: number;
   /** Contact geometry width in CSS px. */
   readonly width: number;
   /** Contact geometry height in CSS px. */
@@ -218,19 +200,10 @@ export type SemanticActionFrame =
       readonly isTrusted: boolean;
     };
 
-export interface CustomSensorFrame<TType extends string = string, TData = unknown> {
-  readonly kind: 'custom';
-  readonly sensorType: TType;
-  readonly timeStamp: number;
-  readonly data: TData;
-  readonly isTrusted: boolean;
-}
-
 export type InputFrame =
   | DirectContactFrame
   | IndirectManipulationFrame
-  | SemanticActionFrame
-  | CustomSensorFrame;
+  | SemanticActionFrame;
 
 export type RecognizerState =
   | 'idle'
@@ -288,7 +261,6 @@ export interface RecognizerContext {
   cancelTimer(id: TimerId): void;
   yieldBoundary(unconsumedDx: number, unconsumedDy: number): boolean;
   requestCapture(epoch: ContactEpoch): void;
-  projectLogical(dx: number, dy: number): LogicalDeltas;
   /** Recomputes merged surface policy when a recognizer's policy requirements change dynamically (e.g. two-step quickScale). */
   syncPolicy?(): void;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createManualClock } from '../src/testing.js';
-import { impulse, lsq2Restricted, VelocityEngine, wlsq2Central } from '../src/velocity.js';
+import { impulse, lsq2Restricted, VelocityEngine } from '../src/velocity.js';
 
 describe('ClockScheduler (ManualClock)', () => {
   it('fires timers in strict chronological order and supports cancellation', () => {
@@ -27,7 +27,7 @@ describe('ClockScheduler (ManualClock)', () => {
 
 describe('VelocityEngine', () => {
   it('estimates constant 1000 px/s across 60, 120, and 240 Hz for all strategies', () => {
-    for (const strategy of [lsq2Restricted(), impulse(), wlsq2Central()]) {
+    for (const strategy of [lsq2Restricted(), impulse()]) {
       for (const hz of [60, 120, 240]) {
         const dt = 1000 / hz;
         const tracker = new VelocityEngine({ strategy });
@@ -44,7 +44,7 @@ describe('VelocityEngine', () => {
   });
 
   it('handles duplicate timestamps (dt === 0) without NaN or Infinity', () => {
-    for (const strategy of [lsq2Restricted(), impulse(), wlsq2Central()]) {
+    for (const strategy of [lsq2Restricted(), impulse()]) {
       const tracker = new VelocityEngine({ strategy });
       tracker.addSample(10, 0, 0);
       tracker.addSample(10, 5, 0);
@@ -159,19 +159,6 @@ describe('VelocityEngine', () => {
       tracker.addSample(i * 0.5, i * 1, 0); // 2000 px/s at 2000 Hz
     }
     expect(tracker.compute().vx).toBeCloseTo(2000, 0);
-  });
-
-  it('uses AOSP squared weights w^2 and ageMs<=0 clamping in wlsq2Central()', () => {
-    const w = wlsq2Central();
-    const times = new Float64Array([0, 8, 16, 24, 32, 40, 48, 56, 64, 72]);
-    const vals = new Float64Array([0, 8, 16, 24, 32, 40, 48, 56, 64, 67]);
-    // Exact AOSP squared-weight WLSQ2_CENTRAL yields 904.224 px/s (linear weight yielded 870.984)
-    expect(w.compute(times, vals, 10, 72)).toBeCloseTo(904.224, 1);
-
-    // Negative age (unsorted input) clamps weight to 0.5 instead of going negative
-    const unsortedT = new Float64Array([120, 10, 20, 30, 40]);
-    const unsortedV = new Float64Array([120, 10, 20, 30, 40]);
-    expect(w.compute(unsortedT, unsortedV, 5, 40)).toBeCloseTo(1000, 0);
   });
 
   it('applies 2D dot-product anti-whiplash in VelocityEngine so curved J-flings preserve tangential heading', () => {

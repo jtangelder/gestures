@@ -26,14 +26,13 @@ const c = (x: number, y: number, t: number, epoch = 1, deviceKind: DirectContact
   makeContact(x, y, t, epoch, { deviceKind });
 
 describe('Recognizer full lifecycle & edge-case coverage', () => {
-  it('covers pan wheel, delta, physical, axis=y, updateOptions, cancel, and multi-finger rebase', () => {
+  it('covers pan wheel, delta, axis=y, updateOptions, cancel, and multi-finger rebase', () => {
     const log: string[] = [];
     const s = new GestureSession({
       gestures: pan({
         axis: 'both',
-        physical: true,
         maxPointers: 2,
-        onStart: (p) => log.push(`start:${p.modality}:${p.physical}`),
+        onStart: (p) => log.push(`start:${p.modality}:${p.direction}`),
         onChange: (p) => log.push(`change:${p.modality}`),
         onEnd: (p) => log.push(`end:${p.modality}`),
         onCancel: (r) => log.push(`cancel:${r.reason}`),
@@ -74,9 +73,9 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     s.dispatch(df('move', 216, [c(0, 30, 216, 3)]));
     s.dispatch(df('up', 232, [], [c(0, 30, 232, 3)]));
 
-    expect(log).toContain('start:wheel:true');
+    expect(log).toContain('start:wheel:ltr');
     expect(log).toContain('end:wheel');
-    expect(log).toContain('start:delta:true');
+    expect(log).toContain('start:delta:ltr');
     expect(log).toContain('end:delta');
     expect(log).toContain('cancel:platform-cancel');
     expect(log).toContain('updated-y');
@@ -377,12 +376,11 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     // Direct unit check on idle up frame returning 'idle' (not 'possible')
     const dummyCtx = {
       surfaceId: 's' as never,
-      metrics: { width: 300, height: 300, dpr: 1, visualScale: 1, direction: 'ltr' as const, reducedMotion: false, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 } },
+      metrics: { width: 300, height: 300, dpr: 1, visualScale: 1, direction: 'ltr' as const, reducedMotion: false },
       scheduleTimer: () => 0 as never,
       cancelTimer: () => {},
       yieldBoundary: () => false,
       requestCapture: () => {},
-      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: -dx, blockAdvance: -dy, direction: 'ltr' as const }),
     };
     const up3to2 = df('up', 10, [c(0, 0, 10, 1), c(50, 0, 10, 2)], [c(100, 0, 10, 3)]);
     expect(pinch().onFrame(up3to2, dummyCtx).state).toBe('idle');
@@ -680,12 +678,11 @@ describe('Recognizer full lifecycle & edge-case coverage', () => {
     const guarded = withPalmGuard(custom);
     const stubWheelCtx = {
       surfaceId: 1 as never,
-      metrics: { width: 320, height: 240, visualScale: 1, safeInsets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, direction: 'ltr' as const },
+      metrics: { width: 320, height: 240, visualScale: 1, reducedMotion: false, direction: 'ltr' as const },
       scheduleTimer: () => 1 as never,
       cancelTimer: () => {},
       yieldBoundary: () => false,
       requestCapture: () => {},
-      projectLogical: (dx: number, dy: number) => ({ inlineHandle: dx, blockHandle: dy, inlineAdvance: dx, blockAdvance: dy, direction: 'ltr' as const }),
       syncPolicy: () => {},
     };
     expect(guarded.shouldInterceptWheel?.({ kind: 'indirect', modality: 'scroll', phase: 'move', timeStamp: 0, x: 0, y: 0, deltaX: 0, deltaY: 10, isMomentum: false, isDiscrete: false, isTrusted: true, modifiers: 0 }, stubWheelCtx)).toBe('intercept');

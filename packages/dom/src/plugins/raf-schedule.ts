@@ -1,8 +1,8 @@
-import type { LogicalDeltas, RecognizerId } from '@gestures/core';
+import type { RecognizerId } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { tagPlugin } from '../plugin-util.js';
 
-/** Accumulates incremental deltas (including logical axes) when coalescing multiple continuous change payloads into one rAF tick. */
+/** Accumulates incremental deltas when coalescing multiple continuous change payloads into one rAF tick. */
 function mergeChangePayload(prev: unknown, next: unknown): unknown {
   if (!prev || !next || typeof prev !== 'object' || typeof next !== 'object') return next;
   const p = prev as Record<string, unknown>;
@@ -20,23 +20,12 @@ function mergeChangePayload(prev: unknown, next: unknown): unknown {
   if (typeof p['deltaRotationRad'] === 'number' && typeof n['deltaRotationRad'] === 'number') {
     merged['deltaRotationRad'] = p['deltaRotationRad'] + n['deltaRotationRad'];
   }
-  const pLog = p['logical'] as LogicalDeltas | undefined;
-  const nLog = n['logical'] as LogicalDeltas | undefined;
-  if (pLog && nLog && typeof pLog === 'object' && typeof nLog === 'object') {
-    merged['logical'] = {
-      ...nLog,
-      inlineHandle: pLog.inlineHandle + nLog.inlineHandle,
-      blockHandle: pLog.blockHandle + nLog.blockHandle,
-      inlineAdvance: pLog.inlineAdvance + nLog.inlineAdvance,
-      blockAdvance: pLog.blockAdvance + nLog.blockAdvance,
-    };
-  }
   return merged;
 }
 
 /**
  * Coalesces continuous `onChange` callbacks (on `'changed'` frames) into a single requestAnimationFrame tick
- * while keeping `'began'` and semantic frames synchronous, accumulating incremental & logical deltas,
+ * while keeping `'began'` and semantic frames synchronous, accumulating incremental deltas,
  * and flushing before `onEnd` (works in any plugin order, including `standardPlugins()`).
  */
 export function rafSchedulePlugin(): AttachPlugin {

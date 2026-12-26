@@ -5,13 +5,10 @@ import type {
   DirectContactFrame,
   GestureEmitState,
   InputFrame,
-  LogicalDeltas,
   ModifierMask,
   Recognizer,
-  RecognizerContext,
   RecognizerResult,
   SurfacePolicyRequirements,
-  VelocityStrategy,
 } from '@gestures/core';
 import { impulse, VelocityEngine } from '@gestures/core/velocity';
 import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId, normalizeOptions } from './shared.js';
@@ -27,7 +24,6 @@ export interface SwipePayload {
   readonly speed: number;
   readonly durationMs: number;
   readonly pointers: number;
-  readonly logical: LogicalDeltas;
   readonly deviceKind: DeviceKind;
   readonly modifiers: ModifierMask;
   readonly timeStamp: number;
@@ -52,7 +48,6 @@ export interface SwipeOptions {
   readonly requireDisplacementAlignment?: boolean;
   readonly buttons?: readonly number[];
   readonly allowCtrlPrimary?: boolean;
-  readonly velocityStrategy?: VelocityStrategy;
   readonly onRecognize?: (payload: SwipePayload) => void;
   readonly onSync?: (payload: SwipePayload, state: GestureEmitState) => void;
 }
@@ -61,13 +56,11 @@ export interface SwipeOptions {
 export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayload) => void)): Recognizer<SwipePayload> {
   let cfg: SwipeOptions = normalizeOptions<SwipeOptions, SwipePayload>(optionsOrOnRecognize, 'onRecognize');
   const { id, explicitId } = makeRecognizerId('swipe', cfg.id);
-  const makeVel = (strategy?: VelocityStrategy) =>
-    new VelocityEngine({
-      strategy: strategy ?? impulse(),
-      minSpeedPxPerSec: 0,
-      mouseLiftGapMs: 80,
-    });
-  let vel = makeVel(cfg.velocityStrategy);
+  const vel = new VelocityEngine({
+    strategy: impulse(),
+    minSpeedPxPerSec: 0,
+    mouseLiftGapMs: 80,
+  });
 
   let tracking = false;
   let waiting = false;
@@ -117,7 +110,6 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
 
   const evaluateSwipeRelease = (
     frame: DirectContactFrame,
-    ctx: RecognizerContext,
     targetPtrs: number,
     isFling: boolean,
     maxDur: number,
@@ -177,7 +169,6 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
         speed: v.speed,
         durationMs: dur,
         pointers: targetPtrs,
-        logical: ctx.projectLogical(dx, dy),
         deviceKind: kind,
         modifiers: frame.modifiers,
         timeStamp: frame.timeStamp,
@@ -222,7 +213,6 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
 
   const onUp = (
     frame: DirectContactFrame,
-    ctx: RecognizerContext,
     targetPtrs: number,
     isFling: boolean,
     maxDur: number,
@@ -250,7 +240,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
       freezeTime = frame.timeStamp;
     }
     if (frame.active.length > 0) return { state: 'possible' };
-    return evaluateSwipeRelease(frame, ctx, targetPtrs, isFling, maxDur);
+    return evaluateSwipeRelease(frame, targetPtrs, isFling, maxDur);
   };
 
   return {
@@ -279,9 +269,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
       return cfg as Readonly<Record<string, unknown>>;
     },
     updateOptions(next) {
-      const nextCfg: SwipeOptions = { ...(next as SwipeOptions) };
-      if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
-      cfg = nextCfg;
+      cfg = { ...(next as SwipeOptions) };
     },
     onActivate(seed: ActivationSeed) {
       reset();
@@ -289,7 +277,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
         startTracking(seed.activeContacts, seed.timeStamp, seed.activeContacts.every((c) => c.isTrusted));
       }
     },
-    onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<SwipePayload> {
+    onFrame(frame: InputFrame): RecognizerResult<SwipePayload> {
       if (frame.kind !== 'direct') return { state: tracking || waiting ? 'possible' : 'idle' };
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const isFling = cfg.mode === 'fling';
@@ -297,7 +285,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
 
       if (frame.phase === 'down') return onDown(frame, targetPtrs);
       if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, targetPtrs, maxDur);
-      if (frame.phase === 'up') return onUp(frame, ctx, targetPtrs, isFling, maxDur);
+      if (frame.phase === 'up') return onUp(frame, targetPtrs, isFling, maxDur);
       if (frame.phase === 'cancel') {
         if (tracking && frame.active.length === targetPtrs) return { state: 'possible' };
         reset();

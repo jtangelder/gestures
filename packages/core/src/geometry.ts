@@ -1,107 +1,17 @@
-import type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection } from './types.js';
-export type { ContactEpoch, DirectContact, LogicalDeltas, TextDirection };
+import type { ContactEpoch, DirectContact } from './types.js';
+export type { ContactEpoch, DirectContact };
 
 const CROSS_EPS = 1e-6;
-const ANGLE_EPS = 1e-6;
 
 export type ContactPosition = Pick<DirectContact, 'epoch' | 'x' | 'y'>;
 
 const byEpoch = (a: ContactPosition, b: ContactPosition) => (a.epoch as number) - (b.epoch as number);
-
-/** Projects physical CSS-px deltas into logical LTR/RTL axes. */
-export function projectLogicalAxes(
-  dx: number,
-  dy: number,
-  direction: TextDirection = 'ltr',
-): LogicalDeltas {
-  const inlineHandle = direction === 'rtl' ? -dx : dx;
-  return {
-    inlineHandle,
-    blockHandle: dy,
-    inlineAdvance: -inlineHandle,
-    blockAdvance: -dy,
-    direction,
-  };
-}
 
 /** Branch-free shortest signed angular delta mapped into (-pi, pi]. */
 export function shortestAngleDelta(deltaRad: number): number {
   const twoPi = Math.PI * 2;
   const r = (((deltaRad + Math.PI) % twoPi) + twoPi) % twoPi - Math.PI;
   return r === -Math.PI ? Math.PI : r;
-}
-
-/** Converts W3C Pointer Events Cartesian tiltX/tiltY (degrees in [-90, 90]) to spherical altitude/azimuth (radians). */
-export function tiltToSpherical(
-  tiltX: number,
-  tiltY: number,
-): { readonly altitudeAngle: number; readonly azimuthAngle: number } {
-  const d2r = Math.PI / 180;
-  const twoPi = Math.PI * 2;
-  const tx = Math.max(-90, Math.min(90, tiltX));
-  const ty = Math.max(-90, Math.min(90, tiltY));
-  const absTx = Math.abs(tx);
-  const absTy = Math.abs(ty);
-  if (absTx >= 90 || absTy >= 90) {
-    // tan(±90°) = ±∞ dominates any finite orthogonal tilt, aligning azimuth strictly along that axis
-    const az =
-      absTx >= 90 && absTy < 90
-        ? tx > 0
-          ? 0
-          : Math.PI
-        : absTy >= 90 && absTx < 90
-          ? ty > 0
-            ? Math.PI / 2
-            : (Math.PI * 3) / 2
-          : (Math.atan2(ty, tx) + twoPi) % twoPi;
-    return { altitudeAngle: 0, azimuthAngle: az };
-  }
-  const tanX = Math.tan(tx * d2r);
-  const tanY = Math.tan(ty * d2r);
-  const altitudeAngle = Math.atan2(1, Math.hypot(tanX, tanY));
-  const azimuthAngle = tanX === 0 && tanY === 0 ? 0 : (Math.atan2(tanY, tanX) + twoPi) % twoPi;
-  return { altitudeAngle, azimuthAngle };
-}
-
-/** Converts W3C Pointer Events spherical altitudeAngle/azimuthAngle (radians) to Cartesian tiltX/tiltY (degrees in [-90, 90]). */
-export function sphericalToTilt(
-  altitudeAngle: number,
-  azimuthAngle: number,
-): { readonly tiltX: number; readonly tiltY: number } {
-  const halfPi = Math.PI / 2;
-  const r2d = 180 / Math.PI;
-  const alt = Math.max(0, Math.min(halfPi, altitudeAngle));
-  if (alt >= halfPi - 1e-6) return { tiltX: 0, tiltY: 0 };
-  const tanAlt = Math.tan(alt);
-  const c = Math.cos(azimuthAngle);
-  const s = Math.sin(azimuthAngle);
-  const rawX = Math.abs(c) <= 1e-6 ? 0 : Math.round(Math.atan2(c, tanAlt) * r2d);
-  const rawY = Math.abs(s) <= 1e-6 ? 0 : Math.round(Math.atan2(s, tanAlt) * r2d);
-  const clamp = (v: number) => {
-    const clamped = Math.max(-90, Math.min(90, v));
-    return clamped === 0 ? 0 : clamped;
-  };
-  return { tiltX: clamp(rawX), tiltY: clamp(rawY) };
-}
-
-/**
- * Pure ES2022 W3C Pointer Events L3 stylus contact normalizer cross-deriving `(tiltX, tiltY)`
- * and `(altitudeAngle, azimuthAngle)` when a browser or OS driver supplies only one pair:
- * Windows Ink / WinPointer drivers often populate `(tiltX, tiltY)` while leaving `altitudeAngle === pi/2`,
- * whereas iPadOS WebKit Apple Pencil populates spherical `(altitudeAngle, azimuthAngle)` directly.
- */
-export function normalizeStylusContact(contact: DirectContact): DirectContact {
-  const hasTilt = Math.abs(contact.tiltX) > ANGLE_EPS || Math.abs(contact.tiltY) > ANGLE_EPS;
-  const hasSpherical = Math.abs(contact.altitudeAngle - Math.PI / 2) > ANGLE_EPS || Math.abs(contact.azimuthAngle) > ANGLE_EPS;
-  if (hasTilt && !hasSpherical) {
-    const derived = tiltToSpherical(contact.tiltX, contact.tiltY);
-    return { ...contact, altitudeAngle: derived.altitudeAngle, azimuthAngle: derived.azimuthAngle };
-  }
-  if (!hasTilt && hasSpherical) {
-    const derived = sphericalToTilt(contact.altitudeAngle, contact.azimuthAngle);
-    return { ...contact, tiltX: derived.tiltX, tiltY: derived.tiltY };
-  }
-  return contact;
 }
 
 export interface GeometrySnapshot {

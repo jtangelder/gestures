@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   asContactEpoch,
   GestureSession,
-  type CustomSensorFrame,
   type DirectContactFrame,
   type InputFrame,
 } from '@gestures/core';
@@ -23,7 +22,7 @@ import {
 import * as traceSubpath from '../src/trace.js';
 
 describe('@gestures/devtools', () => {
-  it('serializes zero-PII JSONL (including custom frames), validates strict/lenient modes, and replays with flushMs', () => {
+  it('serializes zero-PII JSONL, validates strict/lenient modes, and replays with flushMs', () => {
     const down: DirectContactFrame = {
       kind: 'direct',
       phase: 'down',
@@ -85,21 +84,13 @@ describe('@gestures/devtools', () => {
       nativeEvent: { secretPii: 'must-not-serialize' },
     };
     const up: DirectContactFrame = { ...down, phase: 'up', timeStamp: 150, active: [] };
-    const custom: CustomSensorFrame = {
-      kind: 'custom',
-      sensorType: 'gamepad-stick',
-      timeStamp: 175,
-      data: { axis: 0.5 },
-      isTrusted: false,
-    };
 
-    const jsonl = serializeTrace([down, up, custom]);
+    const jsonl = serializeTrace([down, up]);
     expect(jsonl).not.toContain('secretPii');
     expect(jsonl).not.toContain('nativeEvent');
 
     const parsed: InputFrame[] = parseTrace(jsonl, { mode: 'strict' });
-    expect(parsed).toHaveLength(3);
-    expect(parsed[2]?.kind).toBe('custom');
+    expect(parsed).toHaveLength(2);
 
     // Pure-Node trace subpath exposes identical functions
     expect(traceSubpath.parseTrace).toBe(parseTrace);

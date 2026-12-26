@@ -53,7 +53,7 @@ describe('pan recognizer', () => {
     expect(moves[2]?.totalX).toBeCloseTo(50, 5);
   });
 
-  it('supports dominant axis lock and RTL logical deltas', () => {
+  it('supports dominant axis lock and reports RTL direction', () => {
     const moves: PanPayload[] = [];
     const session = new GestureSession({
       metrics: { direction: 'rtl' },
@@ -68,8 +68,8 @@ describe('pan recognizer', () => {
     session.dispatch(df('move', 16, [c(20, 3, 16)])); // locks to X
     expect(moves[0]?.lockedAxis).toBe('x');
     expect(moves[0]?.deltaY).toBe(0);
-    // RTL logical inlineHandle flips +X into negative inlineHandle
-    expect(moves[0]?.logical.inlineHandle).toBeLessThan(0);
+    expect(moves[0]?.direction).toBe('rtl');
+    expect(moves[0]?.deltaX).toBeGreaterThan(0);
 
     // Axis remains locked to X even on later orthogonal excursion
     session.dispatch(df('move', 32, [c(35, 45, 32)]));
