@@ -151,6 +151,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     }
     if (active && frame.active.length === frame.changed.length) {
       abort(ctx, 'platform-cancel', false);
+      lastCtx = ctx;
     }
     if (frame.active.length !== targetPtrs) {
       modifiers = frame.modifiers;
@@ -158,7 +159,10 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       return { state: 'possible' };
     }
 
-    if (highlighted && !committedHeld) abort(ctx, 'platform-cancel', false);
+    if (highlighted && !committedHeld) {
+      abort(ctx, 'platform-cancel', false);
+      lastCtx = ctx;
+    }
     modifiers = frame.modifiers;
     const pos = centroidOf(frame.active);
     const first = frame.active[0];

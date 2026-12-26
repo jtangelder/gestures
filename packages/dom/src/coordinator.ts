@@ -44,7 +44,7 @@ function hasThirdPartyBarrier(barriers: ReadonlySet<SurfaceId>, ownerId: Surface
   return false;
 }
 
-/** Per-ownerDocument Transferable Ownership Coordinator (zero stopPropagation, GC-safe WeakRef surfaces, 64-epoch LRU). */
+/** Per-ownerDocument Transferable Ownership Coordinator (zero stopPropagation, GC-safe WeakRef surfaces, 64-epoch FIFO). */
 export class DocumentCoordinator {
   #byEl = new WeakMap<Element, Set<SurfaceEntry>>();
   #byId = new Map<SurfaceId, WeakRef<SurfaceEntry>>();

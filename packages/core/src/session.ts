@@ -159,6 +159,7 @@ export class GestureSession {
   #frameCommitted = false;
   #suppressPolicyNotify = false;
   #committingBeganSlot = -1;
+  #dispatchSlot = -1;
   /** Incremented whenever the recognizer list is replaced or the session stops/disposes to invalidate stale callbacks. */
   #generation = 0;
   /** Incremented on every gesture-tree updateOptions() call to abort stale outer calls after re-entrant updates. */
@@ -376,20 +377,26 @@ export class GestureSession {
           continue;
         }
         const recognizer = this.#leaves[slot] as Recognizer<unknown>;
-        const result = recognizer.onFrame(frame, this.#contexts[slot] as RecognizerContext);
-        if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
-        // Do not taint an idle slot when an untrusted hover/custom frame leaves it idle
-        if (!frameTrusted && (currentState !== 'idle' || (result.state !== 'idle' && result.state !== 'unchanged'))) {
-          this.#untrusted[slot] = true;
+        const prevDispatchSlot = this.#dispatchSlot;
+        this.#dispatchSlot = slot;
+        try {
+          const result = recognizer.onFrame(frame, this.#contexts[slot] as RecognizerContext);
+          if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
+          // Do not taint an idle slot when an untrusted hover/custom frame leaves it idle
+          if (!frameTrusted && (currentState !== 'idle' || (result.state !== 'idle' && result.state !== 'unchanged'))) {
+            this.#untrusted[slot] = true;
+          }
+          this.#applyResult(
+            slot,
+            result,
+            frame.timeStamp,
+            !this.#untrusted[slot],
+            frameCancelReason,
+          );
+          if (result.state === 'ended' && isDone(this.#states[slot])) endedThisFrame = true;
+        } finally {
+          this.#dispatchSlot = prevDispatchSlot;
         }
-        this.#applyResult(
-          slot,
-          result,
-          frame.timeStamp,
-          !this.#untrusted[slot],
-          frameCancelReason,
-        );
-        if (result.state === 'ended' && isDone(this.#states[slot])) endedThisFrame = true;
       }
 
       if (this.#generation === generation) {
@@ -924,7 +931,9 @@ export class GestureSession {
       if (isDiscreteEnd && this.#activeContacts.length === 0) {
         this.#pendingUnlockSlots.add(successorSlot);
         for (const predSlot of this.#sequencePredecessors[successorSlot] as ReadonlySet<number>) {
-          if (!isPendingOrLive(this.#states[predSlot])) this.#unlocked[predSlot] = false;
+          if (!isPendingOrLive(this.#states[predSlot]) && !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot)) {
+            this.#unlocked[predSlot] = false;
+          }
         }
       }
       const recognizer = this.#leaves[successorSlot] as Recognizer<unknown>;
@@ -1184,6 +1193,7 @@ export class GestureSession {
     } else if (isPossible(prevState) && nextState === 'idle') {
       this.#deferredQueues[slot] = undefined;
       this.#clearTimers(slot);
+      this.#untrusted[slot] = false;
       if (this.#generation === generation) this.#flushDeferred();
     }
   }

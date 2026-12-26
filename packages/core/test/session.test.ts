@@ -3033,6 +3033,63 @@ describe('Algebra & GestureSession', () => {
     expect(events).toEqual(['W:ended', 'G:began']);
     session.dispose();
   });
+
+  it('keeps later-slot simultaneous sequence predecessors unlocked for the rest of the frame when an earlier sibling ends', () => {
+    const clock = createManualClock(0);
+    let timerFired = false;
+    const tapLike = makeStubRecognizer('tap-like', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 't' } : { state: 'possible' }),
+    });
+    const pendingOnUp = makeStubRecognizer('pending-on-up', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'up') {
+          ctx.scheduleTimer(200);
+          return { state: 'possible' };
+        }
+        return { state: 'idle' };
+      },
+      onTimer: () => {
+        timerFired = true;
+        return { state: 'failed' };
+      },
+    });
+    const step2 = makeStubRecognizer('step-2', {
+      onFrame: () => ({ state: 'idle' }),
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: sequence(simultaneous(tapLike, pendingOnUp), step2),
+    });
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(20), phase: 'up', active: [] });
+    clock.advance(250);
+    expect(timerFired).toBe(true);
+    session.dispose();
+  });
+
+  it('clears #untrusted when a possible slot returns idle', () => {
+    const trustedFlags: boolean[] = [];
+    let phaseStep = 0;
+    const rec = makeStubRecognizer('r', {
+      onFrame: () => {
+        phaseStep++;
+        if (phaseStep === 1) return { state: 'possible' };
+        if (phaseStep === 2) return { state: 'idle' };
+        return { state: 'began', payload: 'ok' };
+      },
+    });
+    const session = new GestureSession({
+      gestures: [rec],
+      onEmit: (ev) => trustedFlags.push(ev.isTrusted),
+    });
+    session.dispatch({ ...makeDownFrame(0), isTrusted: false });
+    session.dispatch({ ...makeDownFrame(10), phase: 'move', isTrusted: true });
+    // Non-fresh trusted move while idle does not run resetUnblockedDone
+    session.dispatch({ ...makeDownFrame(20), phase: 'move', isTrusted: true });
+    expect(trustedFlags).toEqual([true]);
+    session.dispose();
+  });
 });
 
 

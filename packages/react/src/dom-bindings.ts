@@ -110,12 +110,19 @@ export function bindHoverListener(ctx: EmitterContext, tracker: HoverTracker): v
     if (ret !== undefined) tracker.memo = ret;
   };
 
+  let lastTouchTime = -Infinity;
   const handlePointer = (entering: boolean) => (raw: Event) => {
     const ev = raw as PointerEvent;
     const snapshot = ctx.getSnapshot();
     const mouseOnly = snapshot.config.hover?.mouseOnly !== false;
     const deviceKind = (ev.pointerType || 'unknown') as DeviceKind;
-    if (mouseOnly && deviceKind === 'touch') return;
+    if (deviceKind === 'touch') {
+      lastTouchTime = ev.timeStamp;
+      if (mouseOnly) return;
+    } else if (mouseOnly && entering && deviceKind === 'mouse') {
+      const dt = ev.timeStamp - lastTouchTime;
+      if (dt >= 0 && dt < 500) return;
+    }
     if (entering === tracker.active) return;
 
     tracker.active = entering;

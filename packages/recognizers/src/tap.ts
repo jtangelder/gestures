@@ -166,7 +166,10 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
     maxIti: number,
   ): RecognizerResult<TapPayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return fail(ctx);
-    if (downActive && frame.active.length === frame.changed.length) reset(ctx);
+    if (downActive && frame.active.length === frame.changed.length) {
+      reset(ctx);
+      lastCtx = ctx;
+    }
     if (frame.active.length > targetPtrs) return fail(ctx);
     const first = frame.active[0];
     if (!first) return { state: 'idle' };

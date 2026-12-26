@@ -227,12 +227,13 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     const tree = mountReact(createElement(HoverBox));
     const el = tree.container.querySelector('[data-testid="hover-box"]') as HTMLDivElement;
 
-    // Touch pointerenter is ignored by default
+    // Touch pointerenter is ignored by default (and suppresses synthetic mouse hover within 500ms)
     el.dispatchEvent(makePointer('pointerenter', { pointerType: 'touch', clientX: 10, clientY: 10, timeStamp: 5 }));
+    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 10, clientY: 10, timeStamp: 10 }));
     expect(states).toHaveLength(0);
 
-    // Mouse enter -> hovering: true
-    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 10 }));
+    // Real mouse enter after the 500ms post-touch window -> hovering: true
+    el.dispatchEvent(makePointer('pointerenter', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 600 }));
     expect(states).toHaveLength(1);
     expect(states[0]?.hovering).toBe(true);
     expect(states[0]?.active).toBe(true);
@@ -240,7 +241,7 @@ describe('@gestures/react — @use-gesture compatible hooks', () => {
     expect(states[0]?.xy).toEqual([12, 18]);
 
     // Mouse leave -> hovering: false
-    el.dispatchEvent(makePointer('pointerleave', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 50 }));
+    el.dispatchEvent(makePointer('pointerleave', { pointerType: 'mouse', clientX: 12, clientY: 18, timeStamp: 650 }));
     expect(states).toHaveLength(2);
     expect(states[1]?.hovering).toBe(false);
     expect(states[1]?.active).toBe(false);

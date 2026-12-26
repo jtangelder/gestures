@@ -117,6 +117,7 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
     // Stale-pointer recovery: fresh single-contact down replaces stale tap1-down/tap2-down state
     if ((stage === 'tap1-down' || stage === 'tap2-down') && frame.active.length === frame.changed.length) {
       reset(ctx);
+      lastCtx = ctx;
     }
 
     if (stage === 'idle') {
