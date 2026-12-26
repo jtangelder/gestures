@@ -121,7 +121,7 @@ export class MultiTouchGeometry {
 
   update(contacts: readonly ContactPosition[]): GeometrySnapshot {
     const n = contacts.length;
-    if (n === 0) return this.#snap(0, this.#acx, this.#acy, 0, 0, 0, 1, 1, 0);
+    if (n === 0) return this.#snap(0, this.#scx, this.#scy, 0, 0, 0, 1, 1, 0);
 
     let isSorted = true;
     for (let i = 1; i < n; i++) {

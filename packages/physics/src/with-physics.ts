@@ -81,7 +81,7 @@ const unwrapLeafConfig = (cfg?: Readonly<Record<string, unknown>>): Readonly<Rec
 
 /**
  * Composable physics wrapper matching `withPalmGuard()` and the gesture combinators.
- * Wraps any recognizer (`pan`, `pinch`, `rotate`, `transform`, `edge`, `quickScale`) or combinator
+ * Wraps any recognizer (`pan`, `pinch`, `rotate`, `transform`, `quickScale`) or combinator
  * subtree (`simultaneous`, `sequence`, `exclusive`, `race`) with rubber-band bounds, fling decay,
  * snap detents, and spring settlement.
  *
@@ -123,8 +123,8 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
     if (!metrics) return;
     if (metrics.width !== undefined) metricW = metrics.width;
     if (metrics.height !== undefined) metricH = metrics.height;
-    if (metrics.originX !== undefined) metricOriginX = metrics.originX;
-    if (metrics.originY !== undefined) metricOriginY = metrics.originY;
+    metricOriginX = metrics.originX ?? 0;
+    metricOriginY = metrics.originY ?? 0;
     const metricRm = metrics.reducedMotion;
     if (metricRm !== undefined && metricRm !== syncedRm) {
       syncedRm = metricRm;
@@ -246,7 +246,8 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
     const onCancelHandler = (cancelPayload: { readonly reason: string }) => {
       const wasLive = activeLeaves.delete(leafToken);
       if (cancelPayload?.reason === 'disposed') {
-        motion?.stop();
+        if (sharedOpts) motion?.stop();
+        else if (wasLive && activeLeaves.size === 0) motion?.release();
       } else if (wasLive && activeLeaves.size === 0) {
         motion?.release();
       }
@@ -364,11 +365,11 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         inner.reset();
       },
       onDispose() {
-        activeLeaves.delete(leafToken);
+        const wasActive = activeLeaves.delete(leafToken);
         inner.onDispose?.();
         if (--liveLeaves <= 0) {
           if (sharedOpts) motion?.dispose();
-          else motion?.stop();
+          else if (wasActive && activeLeaves.size === 0) motion?.release();
         }
       },
     };

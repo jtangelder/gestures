@@ -8,7 +8,7 @@ import {
   type DirectContact,
   type DirectContactFrame,
 } from '@gestures/core';
-import { createDirectContact, createManualClock } from '@gestures/core/testing';
+import { asSurfaceId, asTimerId, createDirectContact, createManualClock } from '@gestures/core/testing';
 import { hold, pan, pinch, quickScale, rotate, tap, transform, withPalmGuard } from '@gestures/recognizers';
 import { SPRING_BOUNCY, SPRING_SNAPPY } from '../src/index.js';
 import {
@@ -976,10 +976,12 @@ describe('withPhysics() composition integration', () => {
     expect(ticker2.pendingCount).toBe(1);
 
     s2.dispose();
-    // Explicit dispose reset must still stop the fling
+    // Caller-owned external motion stays alive across surface dispose; caller controls stop/dispose
+    expect(motion2.state.phase).toBe('decaying');
+    expect(ticker2.pendingCount).toBe(1);
+    motion2.dispose();
     expect(motion2.state.phase).toBe('idle');
     expect(ticker2.pendingCount).toBe(0);
-    motion2.dispose();
   });
 
   it('rebounds idle out-of-bounds axes on updateOptions({ bounds }), cancels old ticker on swap, and caches withPhysics handlers', () => {
@@ -1353,11 +1355,13 @@ describe('withPhysics() composition integration', () => {
     expect(motion.state.phase).toBe('settling');
     expect(ticker.pendingCount).toBe(1);
 
-    // 3. Explicit session.dispose() must still stop the running animation
+    // 3. Caller-owned external motion stays alive across session.dispose(); motion.dispose() stops it
     session.dispose();
+    expect(motion.state.phase).toBe('settling');
+    expect(ticker.pendingCount).toBe(1);
+    motion.dispose();
     expect(motion.state.phase).toBe('idle');
     expect(ticker.pendingCount).toBe(0);
-    motion.dispose();
 
     // 4. Removing explicit reducedMotion: true via updateOptions() restores auto-synced metrics.reducedMotion: false
     const t2 = createTestTicker(0);
@@ -2139,4 +2143,143 @@ describe('withPhysics() composition integration', () => {
     dispMotion.move({ deltaX: 20 });
     expect(dispMotion.state.x).toBe(0);
   });
+
+  it('never stops or disposes a caller-owned MotionController on withPhysics dispose or topology swap', () => {
+    const ticker = createTestTicker(0);
+    const external = createMotion({ bounds: { x: [0, 100] }, rubberBand: 60, spring: 'snappy', ticker });
+
+    // 1. Disposing mid-overscroll releases the external controller so it springs back instead of freezing
+    const s1 = new GestureSession({
+      gestures: withPhysics(pan({ slopPx: 0 }), external),
+    });
+    s1.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+    s1.dispatch(directFrame('move', 16, [makeContact(1, 180, 0, 16)]));
+    expect(external.state.x).toBeGreaterThan(100);
+    s1.dispose();
+    expect(external.state.phase).toBe('settling');
+    ticker.advance(1500, 16);
+    expect(external.state.phase).toBe('idle');
+    expect(external.state.x).toBe(100);
+
+    // 2. Disposing an idle surface sharing external must NOT stop an in-flight animation
+    external.animateTo({ x: 50 });
+    expect(external.state.phase).toBe('settling');
+    const s2 = new GestureSession({
+      gestures: withPhysics(pan({ slopPx: 0 }), external),
+    });
+    s2.dispose();
+    expect(external.state.phase).toBe('settling');
+    expect(ticker.pendingCount).toBe(1);
+    external.dispose();
+
+    // 3. Owned inline controller IS stopped and disposed on session.dispose()
+    const ownedTicker = createTestTicker(0);
+    let ownedUpdates = 0;
+    const s3 = new GestureSession({
+      gestures: withPhysics(pan({ slopPx: 0 }), {
+        bounds: { x: [0, 100] },
+        rubberBand: 60,
+        ticker: ownedTicker,
+        onUpdate: () => ownedUpdates++,
+      }),
+    });
+    s3.dispatch(directFrame('down', 0, [makeContact(1, 0, 0, 0)]));
+    s3.dispatch(directFrame('move', 16, [makeContact(1, 180, 0, 16)]));
+    const beforeDispose = ownedUpdates;
+    s3.dispose();
+    expect(ownedTicker.pendingCount).toBe(0);
+    ownedTicker.advance(1000, 16);
+    expect(ownedUpdates).toBe(beforeDispose);
+  });
+
+  it('enters springing immediately on outward fling at bound and hard-clamps when rubberBand is false by default', () => {
+    // bounceOnBoundary: true starting ON max bound must not transiently enter 'decaying'
+    const tBounce = createTestTicker(0);
+    const phases: string[] = [];
+    const bouncing = createMotion({
+      initial: { x: 100 },
+      bounds: { x: [0, 100] },
+      bounceOnBoundary: true,
+      ticker: tBounce,
+      onUpdate: (st) => phases.push(st.phase),
+    });
+    bouncing.fling({ vx: 1500 });
+    expect(bouncing.state.phase).toBe('settling');
+    expect(phases).not.toContain('decaying');
+    tBounce.advance(16);
+    expect(bouncing.state.x).toBeGreaterThan(100);
+    bouncing.dispose();
+
+    // rubberBand: false with bounceOnBoundary omitted hard-clamps at bound
+    const tClamp = createTestTicker(0);
+    const clamped = createMotion({
+      initial: { x: 100 },
+      bounds: { x: [0, 100] },
+      rubberBand: false,
+      ticker: tClamp,
+    });
+    clamped.fling({ vx: 1500 });
+    expect(clamped.state.phase).toBe('idle');
+    expect(clamped.state.x).toBe(100);
+    clamped.dispose();
+
+    // Explicit bounceOnBoundary: true still bounces even when rubberBand: false
+    const tExplicit = createTestTicker(0);
+    const explicit = createMotion({
+      initial: { x: 100 },
+      bounds: { x: [0, 100] },
+      rubberBand: false,
+      bounceOnBoundary: true,
+      ticker: tExplicit,
+    });
+    explicit.fling({ vx: 1500 });
+    expect(explicit.state.phase).toBe('settling');
+    tExplicit.advance(16);
+    expect(explicit.state.x).toBeGreaterThan(100);
+    explicit.dispose();
+  });
+
+  it('accepts partial MotionSpringConfig overrides and resets metric origins when undefined', () => {
+    const t1 = createTestTicker(0);
+    const m1 = createMotion({ spring: { durationMs: 300 }, ticker: t1 });
+    m1.animateTo({ x: 100 });
+    t1.advance(1500, 16);
+    expect(m1.state.phase).toBe('idle');
+    expect(m1.state.x).toBe(100);
+    m1.dispose();
+
+    const t2 = createTestTicker(0);
+    const m2 = createMotion({ spring: { precision: 0.01 }, ticker: t2 });
+    m2.animateTo({ x: 50 });
+    t2.advance(1500, 16);
+    expect(m2.state.phase).toBe('idle');
+    expect(m2.state.x).toBe(50);
+    m2.dispose();
+
+    // Resetting originX/originY to undefined restores focal anchor origin to 0 (not stale 100/50)
+    const t3 = createTestTicker(0);
+    const m3 = createMotion({ initial: { x: 0, y: 0, scale: 1 }, bounds: { x: [-500, 500], y: [-500, 500], scale: [0.5, 4] }, ticker: t3 });
+    const wrapped = withPhysics(transform({ origin: 'top-left' }), m3);
+    const makeCtx = (origin?: { originX: number; originY: number }) => ({
+      surfaceId: asSurfaceId(1),
+      metrics: { width: 0, height: 0, visualScale: 1, direction: 'ltr' as const, reducedMotion: false, ...origin },
+      scheduleTimer: () => asTimerId(0),
+      cancelTimer: () => {},
+      requestCapture: () => {},
+      yieldBoundary: () => false,
+    });
+    wrapped.onMetricsChange?.(makeCtx({ originX: 100, originY: 50 }).metrics);
+    const res = wrapped.onFrame(
+      { kind: 'semantic', action: 'zoom', scaleFactor: 2, x: 40, y: 20, timeStamp: 0, isTrusted: true },
+      makeCtx(),
+    );
+    if ('payload' in res && res.payload) wrapped.handlers?.onSync?.(res.payload, 'changed');
+    // With origin (0, 0) and focal (40, 20), scaling 1 -> 2 shifts x = (0 - 40)*2 + 40 = -40, y = -20
+    expect(m3.state.scale).toBeCloseTo(2, 4);
+    expect(m3.state.x).toBeCloseTo(-40, 4);
+    expect(m3.state.y).toBeCloseTo(-20, 4);
+    wrapped.onDispose?.();
+    m3.dispose();
+  });
 });
+

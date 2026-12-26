@@ -383,6 +383,7 @@ export class GestureSession {
         prevStates?.forEach((prev, slot) => {
           if (!isLive(prev) && isLive(this.#states[slot])) {
             this.#states[slot] = prev;
+            if (prev === 'idle') this.#untrusted[slot] = false;
           }
         });
         if (isSemantic && this.#activeContacts.length === 0) {
@@ -583,7 +584,10 @@ export class GestureSession {
         const policy = leaf.policy;
         nextMinContacts[slot] = policy.minContacts ?? 1;
         if (this.#unlocked[slot]) return policy;
-        return (this.#sequencePredecessors[slot] as ReadonlySet<number>).size > 0 ? { deferTouch: true } : {};
+        return (this.#sequencePredecessors[slot] as ReadonlySet<number>).size > 0 &&
+          (policy.claimPanX || policy.claimPanY || policy.claimPinchZoom)
+          ? { deferTouch: true }
+          : {};
       }),
     );
     this.#leafMinContacts = nextMinContacts;

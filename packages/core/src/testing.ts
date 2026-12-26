@@ -1,9 +1,17 @@
 import { compileGestureTree, type CompiledGesturePlan } from './algebra.js';
 import type { ClockScheduler } from './clock.js';
-import { asContactEpoch, asSurfaceId, asTimerId, type DirectContact, type SurfaceId, type TimerId } from './types.js';
+import {
+  asContactEpoch,
+  asSurfaceId,
+  asTimerId,
+  type ContactEpoch,
+  type DirectContact,
+  type SurfaceId,
+  type TimerId,
+} from './types.js';
 
-export { asSurfaceId, asTimerId, compileGestureTree };
-export type { ClockScheduler, CompiledGesturePlan, SurfaceId, TimerId };
+export { asContactEpoch, asSurfaceId, asTimerId, compileGestureTree };
+export type { ClockScheduler, CompiledGesturePlan, ContactEpoch, SurfaceId, TimerId };
 
 export interface ManualClock extends ClockScheduler {
   advance(deltaMs: number): void;
@@ -67,9 +75,12 @@ export function createManualClock(initialTimeMs = 0): ManualClock {
 }
 
 /** Creates a complete canonical DirectContact with sensible defaults for headless tests. */
-export function createDirectContact(overrides: Partial<DirectContact> = {}): DirectContact {
+export function createDirectContact(
+  overrides: Omit<Partial<DirectContact>, 'epoch'> & { readonly epoch?: ContactEpoch | number } = {},
+): DirectContact {
+  const { epoch, ...rest } = overrides;
   return {
-    epoch: asContactEpoch(1),
+    epoch: epoch !== undefined ? asContactEpoch(epoch) : asContactEpoch(1),
     pointerId: 1,
     deviceKind: 'touch',
     isPrimary: true,
@@ -90,6 +101,6 @@ export function createDirectContact(overrides: Partial<DirectContact> = {}): Dir
     isEraser: false,
     timeStamp: 0,
     isTrusted: true,
-    ...overrides,
+    ...rest,
   };
 }

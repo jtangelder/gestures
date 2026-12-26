@@ -232,5 +232,19 @@ describe('MultiTouchGeometry', () => {
     ]);
     expect(scaled.scale).toBeCloseTo(2, 5);
   });
-});
 
+  it('returns the last observed centroid when updated with an empty contact array', () => {
+    const geom = new MultiTouchGeometry();
+    geom.update([
+      { epoch: asContactEpoch(1), x: 0, y: 0 },
+      { epoch: asContactEpoch(2), x: 10, y: 0 },
+    ]);
+    geom.update([
+      { epoch: asContactEpoch(1), x: 100, y: 200 },
+      { epoch: asContactEpoch(2), x: 110, y: 200 },
+    ]);
+    const empty = geom.update([]);
+    expect(empty.centroidX).toBe(105);
+    expect(empty.centroidY).toBe(200);
+  });
+});

@@ -12,9 +12,13 @@ const makeCombinator =
   (combinator: CombinatorKind) =>
   (...children: [GestureNode, ...GestureNode[]]): GestureCombinatorNode => ({ combinator, children });
 
+/** Runs all child gestures concurrently without mutual blocking. */
 export const simultaneous = makeCombinator('simultaneous');
+/** Gives earlier children blocking priority over later children while possible or active. */
 export const exclusive = makeCombinator('exclusive');
+/** Unlocks each child step only after its predecessor completes (ends). */
 export const sequence = makeCombinator('sequence');
+/** Runs children concurrently; the first to begin or end cancels the others. */
 export const race = makeCombinator('race');
 
 /** Type guard distinguishing a combinator node (`simultaneous`, `exclusive`, `sequence`, `race`) from a leaf `Recognizer`. */
@@ -45,7 +49,7 @@ export function mapGestureTree(
   const seen = new Set<GestureCombinatorNode>();
   const walk = (n: GestureNode): GestureNode => {
     if (!isCombinatorNode(n)) return mapLeaf(n);
-    if (seen.has(n)) throw new GestureGraphCycleError('Cycle');
+    if (seen.has(n)) throw new GestureGraphCycleError(`Cycle detected in gesture combinator graph at "${n.combinator}"`);
     seen.add(n);
     const children = n.children.map(walk);
     seen.delete(n);
@@ -170,7 +174,7 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
   const visit = (node: GestureNode): number[] => {
     if (!isCombinatorNode(node)) {
       if (seenRecognizers.has(node) || seenIds.has(node.id)) {
-        throw new DuplicateRecognizerError(`Duplicate: ${node.id}`);
+        throw new DuplicateRecognizerError(`Duplicate recognizer instance or id "${node.id}" in gesture graph`);
       }
       seenRecognizers.add(node);
       seenIds.add(node.id);
@@ -181,7 +185,7 @@ export function compileGestureTree(root: GestureNode | readonly GestureNode[]): 
     }
 
     if (activeAncestors.has(node)) {
-      throw new GestureGraphCycleError('Cycle');
+      throw new GestureGraphCycleError(`Cycle detected in gesture combinator graph at "${node.combinator}"`);
     }
 
     activeAncestors.add(node);

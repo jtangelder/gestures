@@ -279,8 +279,7 @@ export interface Recognizer<TPayload = unknown> {
   onActivate?(seed: ActivationSeed, ctx: RecognizerContext): void;
   /**
    * Replaces recognizer configuration in place during live `session.updateOptions({ gestures })` updates.
-   * Built-in recognizers replace optional keys wholesale (so removed options reset to defaults) while preserving
-   * required structural fields (such as `edge`) if omitted by direct callers.
+   * Built-in recognizers replace optional keys wholesale so removed options reset to defaults.
    */
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
   /** Optional hook invoked when surface metrics initialize or change (e.g. reducedMotion updates before first touch). */

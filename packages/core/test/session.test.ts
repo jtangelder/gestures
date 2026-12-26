@@ -3168,4 +3168,48 @@ describe('Algebra & GestureSession', () => {
     expect(events).toEqual(['st:ended', 'outer:began']);
     session.dispose();
   });
+
+  it('does not set deferTouch for locked sequence() successors that do not claim touch scrolling', () => {
+    const holdStub = makeStubRecognizer('seq-hold');
+    const tapStub = makeStubRecognizer('seq-tap');
+    const panStub = makeStubRecognizer('seq-pan', { policy: { claimPanX: true } });
+
+    const nonPanSession = new GestureSession({ gestures: sequence(holdStub, tapStub) });
+    expect(nonPanSession.policy.deferTouch).toBeUndefined();
+    nonPanSession.dispose();
+
+    const panSession = new GestureSession({ gestures: sequence(holdStub, panStub) });
+    expect(panSession.policy.deferTouch).toBe(true);
+    panSession.dispose();
+  });
+
+  it('clears #untrusted when a one-shot untrusted semantic action restores an idle slot', () => {
+    const otherLive = makeStubRecognizer('other-live', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'live' };
+        return { state: 'unchanged' };
+      },
+    });
+    const tapLike = makeStubRecognizer('tap-like', {
+      onFrame: (f) => {
+        if (f.kind === 'semantic' && f.action === 'nudge') return { state: 'began', payload: 'sem' };
+        if (f.kind === 'direct' && f.phase === 'move' && f.timeStamp === 20) return { state: 'began', payload: 'dir' };
+        return { state: 'idle' };
+      },
+    });
+    const seen: { id: string; state: string; trusted: boolean }[] = [];
+    const session = new GestureSession({
+      gestures: simultaneous(otherLive, tapLike),
+      onEmit: (ev) => seen.push({ id: ev.recognizerId, state: ev.state, trusted: ev.isTrusted }),
+    });
+
+    // Keep otherLive active so #resetSlots does not wipe tapLike after the untrusted semantic action
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 10, deltaY: 0, timeStamp: 10, isTrusted: false });
+    session.dispatch({ ...makeDownFrame(20, 15, 0, 1), phase: 'move' });
+
+    expect(seen.filter((e) => e.id === 'tap-like').map((e) => e.trusted)).toEqual([false, true]);
+    session.dispose();
+  });
 });
+

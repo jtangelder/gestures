@@ -105,10 +105,15 @@ const MOTION_BRIDGES = /* @__PURE__ */ new WeakMap<MotionController, MotionInter
 
 export interface MotionController {
   readonly state: MotionState;
+  /** Cancels active animations and marks the controller as actively held by the user. */
   grab(): void;
+  /** Applies an incremental gesture delta with rubber-band overscroll resistance. */
   move(delta: MotionDelta): void;
+  /** Ends a hold and settles via snap detents, exponential decay, or rubber-band spring return. */
   release(velocity?: MotionVelocity): void;
+  /** Alias for `release(velocity)` for imperative fling gestures. */
   fling(velocity: MotionVelocity): void;
+  /** Springs the given pose axes to target values within bounds. */
   animateTo(target: Partial<MotionPose>, velocity?: MotionVelocity): void;
   /** Animates to `scale` while keeping `focal` stationary relative to `origin` (default `{ x: 0, y: 0 }`). */
   zoomTo(
@@ -116,9 +121,13 @@ export interface MotionController {
     focal?: { readonly x: number; readonly y: number },
     origin?: { readonly x: number; readonly y: number },
   ): void;
+  /** Immediately moves the given pose axes without animation. */
   jumpTo(target: Partial<MotionPose>): void;
-  updateOptions(options: MotionOptions): void;
+  /** Updates motion options in place (excluding `initial`, which applies only at creation). */
+  updateOptions(options: Omit<MotionOptions, 'initial'>): void;
+  /** Cancels any running decay or spring animation and transitions to `'idle'`. */
   stop(): void;
+  /** Stops animations, detaches the AbortSignal, and ignores subsequent calls. */
   dispose(): void;
 }
 
@@ -379,9 +388,13 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     }
 
     const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate) : null;
-    const bounce = opts.bounceOnBoundary !== false;
-    if (impact && impact.timeMs === 0 && !bounce) {
-      setAxisRest(axis, impact.bound);
+    const bounce = opts.bounceOnBoundary ?? resolveRubberDim(opts.rubberBand, axis, bounds) > 0;
+    if (impact && impact.timeMs === 0) {
+      if (bounce) {
+        startSpring(axis, impact.bound, impact.bound, impact.velocity * WALL_IMPACT_DAMPING, startMs, 0);
+      } else {
+        setAxisRest(axis, impact.bound);
+      }
       return impact.bound;
     }
     vel[axis] = v;

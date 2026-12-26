@@ -62,7 +62,7 @@ export type MotionDecayOption =
   | 'fast'
   | { readonly rate: number };
 
-export interface MotionSpringConfig extends SpringPreset {
+export interface MotionSpringConfig extends Partial<SpringPreset> {
   readonly precision?: number;
   readonly velocityPrecision?: number;
 }
@@ -159,8 +159,11 @@ export function createDefaultTicker(): MotionTicker {
   };
 }
 
-export function resolveSpring(opt?: MotionSpringOption): MotionSpringConfig {
-  return !opt || opt === 'snappy' ? SPRING_SNAPPY : opt === 'smooth' ? SPRING_SMOOTH : opt === 'bouncy' ? SPRING_BOUNCY : opt;
+export function resolveSpring(opt?: MotionSpringOption): SpringPreset & MotionSpringConfig {
+  if (!opt || opt === 'snappy') return SPRING_SNAPPY;
+  if (opt === 'smooth') return SPRING_SMOOTH;
+  if (opt === 'bouncy') return SPRING_BOUNCY;
+  return { ...SPRING_SNAPPY, ...opt };
 }
 
 /** Returns 0 for disabled or >0 exponential decel rate. */
