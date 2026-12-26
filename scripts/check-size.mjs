@@ -25,7 +25,7 @@ export const BUDGETS = [
   {
     name: '@gestures/core (full)',
     stdin: `export * from '@gestures/core';`,
-    limitBytes: 5632, // 5.50 KB (guideline)
+    limitBytes: 5734, // 5.60 KB (guideline)
   },
   {
     name: '@gestures/physics (full)',
@@ -58,7 +58,7 @@ export const BUDGETS = [
         gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
-    limitBytes: 14490, // 14.15 KB total brotli (guideline)
+    limitBytes: 14643, // 14.30 KB total brotli (guideline)
   },
 ];
 

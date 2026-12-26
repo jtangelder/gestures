@@ -13,7 +13,7 @@ import {
 } from '../packages/core/dist/index.mjs';
 import { MultiTouchGeometry } from '../packages/core/dist/geometry.mjs';
 import { createDirectContact } from '../packages/core/dist/testing.mjs';
-import { VelocityEngine } from '../packages/core/dist/velocity.mjs';
+import { lsq2Restricted, VelocityEngine, wlsq2Central } from '../packages/core/dist/velocity.mjs';
 import {
   hold,
   pan,
@@ -92,7 +92,8 @@ function runGC() {
 function bench(name, fn, { warmup = 1500, iters = 25000 } = {}) {
   if (!matchesFilter(name)) return null;
 
-  for (let i = 0; i < warmup; i++) fn(i);
+  let seq = 0;
+  for (let i = 0; i < warmup; i++) fn(seq++);
 
   const trialMeans = [];
   const trialP95s = [];
@@ -109,7 +110,10 @@ function bench(name, fn, { warmup = 1500, iters = 25000 } = {}) {
     const t0 = performance.now();
     for (let s = 0; s < slices; s++) {
       const s0 = performance.now();
-      for (let j = 0; j < chunk; j++) fn(ops++);
+      for (let j = 0; j < chunk; j++) {
+        fn(seq++);
+        ops++;
+      }
       const s1 = performance.now();
       sliceUs.push(((s1 - s0) * 1000) / chunk);
     }
@@ -372,7 +376,7 @@ function collectBenchmarks() {
 
   // --- Core ---
   {
-    const ve = new VelocityEngine('lsq2Restricted');
+    const ve = new VelocityEngine({ strategy: lsq2Restricted() });
     add(
       bench('core: VelocityEngine (lsq2Restricted)', (i) => {
         const t = i * 4;
@@ -380,7 +384,7 @@ function collectBenchmarks() {
         ve.compute(t);
       }, { iters: 40000 }),
     );
-    const veW = new VelocityEngine('wlsq2Central');
+    const veW = new VelocityEngine({ strategy: wlsq2Central() });
     add(
       bench('core: VelocityEngine (wlsq2Central)', (i) => {
         const t = i * 4;
@@ -573,40 +577,42 @@ function collectBenchmarks() {
     win.document.body.appendChild(el);
     let domX = 0;
 
+    let domTs = 0;
     const hLean = attach(el, {
       sensors: [pointerSensor()],
       gestures: pan({ slopPx: 5, onChange: (p) => (domX = p.x) }),
     });
-    el.dispatchEvent(makePe('pointerdown', 0, 0, 0));
-    win.document.dispatchEvent(makePe('pointermove', 20, 0, 8));
+    el.dispatchEvent(makePe('pointerdown', 0, 0, domTs));
+    win.document.dispatchEvent(makePe('pointermove', 20, 0, (domTs += 8)));
     add(
       bench('dom: attach() lean pointermove', (i) => {
-        win.document.dispatchEvent(makePe('pointermove', 20 + (i & 255), i & 63, 16 + i * 4));
+        win.document.dispatchEvent(makePe('pointermove', 20 + (i & 255), i & 63, (domTs += 4)));
       }, { warmup: 300, iters: 4000 }),
     );
-    win.document.dispatchEvent(makePe('pointerup', 20, 0, 100000));
+    win.document.dispatchEvent(makePe('pointerup', 20, 0, (domTs += 8)));
     hLean.dispose();
 
     const hFull = attachSurface(el, {
       gestures: pan({ slopPx: 5, onChange: (p) => (domX = p.x) }),
     });
-    el.dispatchEvent(makePe('pointerdown', 0, 0, 200000));
-    win.document.dispatchEvent(makePe('pointermove', 20, 0, 200008));
+    el.dispatchEvent(makePe('pointerdown', 0, 0, (domTs += 1000)));
+    win.document.dispatchEvent(makePe('pointermove', 20, 0, (domTs += 8)));
     add(
       bench('dom: attachSurface() full pointermove', (i) => {
-        win.document.dispatchEvent(makePe('pointermove', 20 + (i & 255), i & 63, 200016 + i * 4));
+        win.document.dispatchEvent(makePe('pointermove', 20 + (i & 255), i & 63, (domTs += 4)));
       }, { warmup: 300, iters: 4000 }),
     );
-    win.document.dispatchEvent(makePe('pointerup', 20, 0, 400000));
+    win.document.dispatchEvent(makePe('pointerup', 20, 0, (domTs += 8)));
     hFull.dispose();
 
     const hWheel = attach(el, {
       sensors: [trackpadSensor({ idleTimeoutMs: 5000 })],
       gestures: pan({ acceptWheel: true, onChange: (p) => (domX = p.x) }),
     });
+    domTs += 1000;
     add(
-      bench('dom: trackpadSensor wheel', (i) => {
-        el.dispatchEvent(makeWheel(2, 8, 500000 + i * 8));
+      bench('dom: trackpadSensor wheel', () => {
+        el.dispatchEvent(makeWheel(2, 8, (domTs += 8)));
       }, { warmup: 300, iters: 4000 }),
     );
     hWheel.dispose();

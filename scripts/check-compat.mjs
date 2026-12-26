@@ -42,7 +42,12 @@ const GLOBAL_REGEXP_ROOTS = new Set(['globalThis', 'window', 'self']);
 function isGlobalRegExpExpr(expr) {
   while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
   if (ts.isIdentifier(expr)) return expr.text === 'RegExp';
-  if (ts.isPropertyAccessExpression(expr) && expr.name.text === 'RegExp') {
+  const isRegExpProp =
+    (ts.isPropertyAccessExpression(expr) && expr.name.text === 'RegExp') ||
+    (ts.isElementAccessExpression(expr) &&
+      ts.isStringLiteralLike(expr.argumentExpression) &&
+      expr.argumentExpression.text === 'RegExp');
+  if (isRegExpProp) {
     let base = expr.expression;
     while (ts.isParenthesizedExpression(base)) base = base.expression;
     return ts.isIdentifier(base) && GLOBAL_REGEXP_ROOTS.has(base.text);

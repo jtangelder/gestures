@@ -889,6 +889,8 @@ export function runPure(): number {
       'export const r = globalThis?.RegExp("a", "v");',
       'export const r = window?.RegExp("a", "v");',
       'export const r = self?.RegExp("a", "v");',
+      'export const r = new globalThis["RegExp"]("a", "v");',
+      'export const r = window?.["RegExp"]("a", "v");',
       'export const r = globalThis?.RegExp?.("a", "v");',
     ];
     for (const sample of cases) {

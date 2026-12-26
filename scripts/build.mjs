@@ -62,7 +62,7 @@ function rewriteRelativeSpecifiers(src, fileName) {
     if (
       ts.isCallExpression(node) &&
       node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      node.arguments.length === 1
+      node.arguments.length >= 1
     ) {
       check(node.arguments[0]);
     }
