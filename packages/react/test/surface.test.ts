@@ -1,10 +1,24 @@
 // @vitest-environment happy-dom
 import { createElement, createRef, StrictMode, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GestureHandle } from '@gestures/dom';
+import {
+  exclusive as domExclusive,
+  race as domRace,
+  sequence as domSequence,
+  simultaneous as domSimultaneous,
+  type GestureHandle,
+} from '@gestures/dom';
 import { withPhysics, type MotionController, type MotionTicker } from '@gestures/physics';
 import { pan, tap } from '@gestures/recognizers';
-import { GestureSurface, useMotion, useSurface } from '@gestures/react';
+import {
+  exclusive,
+  GestureSurface,
+  race,
+  sequence,
+  simultaneous,
+  useMotion,
+  useSurface,
+} from '@gestures/react';
 import { cleanupMountedTrees, makePointer, mountReact } from './react-test-helpers.js';
 
 afterEach(() => {
@@ -621,5 +635,12 @@ describe('@gestures/react — useSurface and <GestureSurface>', () => {
     const xAfterUnmount = firstMotion.state.x;
     firstMotion.move({ deltaX: 100 });
     expect(firstMotion.state.x).toBe(xAfterUnmount);
+  });
+
+  it('re-exports DAG combinators identically from @gestures/dom', () => {
+    expect(simultaneous).toBe(domSimultaneous);
+    expect(exclusive).toBe(domExclusive);
+    expect(sequence).toBe(domSequence);
+    expect(race).toBe(domRace);
   });
 });

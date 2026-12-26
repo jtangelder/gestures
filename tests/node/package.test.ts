@@ -229,6 +229,10 @@ const checks = [
   ['react.useSurface', typeof reactAdapter.useSurface === 'function'],
   ['react.useMotion', typeof reactAdapter.useMotion === 'function'],
   ['react.GestureSurface', typeof reactAdapter.GestureSurface === 'object'],
+  ['react.simultaneous', reactAdapter.simultaneous === dom.simultaneous],
+  ['react.exclusive', reactAdapter.exclusive === dom.exclusive],
+  ['react.sequence', reactAdapter.sequence === dom.sequence],
+  ['react.race', reactAdapter.race === dom.race],
   ['devtools.serializeTrace', typeof devtools.serializeTrace === 'function'],
   ['devtools.DomTraceRecorder', typeof devtools.DomTraceRecorder === 'function'],
   ['devtools/trace.parseTrace', typeof devtoolsTrace.parseTrace === 'function'],
@@ -430,6 +434,10 @@ import {
 } from '@gestures/dom';
 import {
   GestureSurface,
+  exclusive as reactExclusive,
+  race as reactRace,
+  sequence as reactSequence,
+  simultaneous as reactSimultaneous,
   useMotion,
   useSurface,
 } from '@gestures/react';
@@ -443,8 +451,10 @@ import { replayTrace as traceSubpathReplay } from '@gestures/devtools/trace';
 
 export function wireReactTypes(): void {
   void GestureSurface;
-  void useSurface({ gestures: pan((p) => void p.totalX) });
-  void useSurface({ gestures: pan(() => {}), enabled: true });
+  void useSurface({ gestures: reactSimultaneous(pan((p) => void p.totalX), tap(() => {})) });
+  void useSurface({ gestures: reactExclusive(tap({ taps: 2 }), tap({ taps: 1 })), enabled: true });
+  void useSurface({ gestures: reactSequence(hold(), pan()) });
+  void useSurface({ gestures: reactRace(swipe(), pan()) });
   void useMotion({ bounds: { x: [-50, 50] } });
 }
 
