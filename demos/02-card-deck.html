@@ -163,6 +163,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.cad-stage, .timeline-bar, .mixer-grid { --accent: #ff6b63; --accent-soft: rgba(255, 107, 99, 0.16); }
 .cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #16181b; color: #e5e7eb; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
 .wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(var(--stage-dot) 1px, transparent 1px) 0 0 / 22px 22px var(--stage); overflow: hidden; }
@@ -547,6 +548,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #pendingDispose = false;
     #semanticDispatch = false;
     #frameCommitted = false;
+    #frameEnded = false;
     #suppressPolicyNotify = false;
     #committingBeganSlot = -1;
     #dispatchSlot = -1;
@@ -714,10 +716,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const frameCancelReason = isDirect ? frame.cancelReason : void 0;
       const prevSemantic = this.#semanticDispatch;
       const prevCommitted = this.#frameCommitted;
+      const prevEnded = this.#frameEnded;
       this.#semanticDispatch = isSemantic;
       this.#frameCommitted = false;
+      this.#frameEnded = false;
       this.#dispatchDepth++;
-      let endedThisFrame = false;
       try {
         for (let slot = 0; slot < this.#leaves.length; slot++) {
           const currentState = this.#states[slot];
@@ -740,7 +743,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
               !this.#untrusted[slot],
               frameCancelReason
             );
-            if (result.state === "ended" && isDone(this.#states[slot])) endedThisFrame = true;
           } finally {
             this.#dispatchSlot = prevDispatchSlot;
           }
@@ -755,7 +757,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
               this.#resetNonIdleSlots();
             }
-          } else if ((isEndPhase || endedThisFrame || frame.kind === "custom") && this.#activeContacts.length === 0) {
+          } else if ((isEndPhase || this.#frameEnded || frame.kind === "custom") && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
           }
         }
@@ -763,6 +765,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       } finally {
         this.#semanticDispatch = prevSemantic;
         this.#frameCommitted = prevCommitted;
+        this.#frameEnded = prevEnded;
         this.#exitDispatch();
       }
     }
@@ -1191,7 +1194,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (isDiscreteEnd && this.#activeContacts.length === 0) {
           this.#pendingUnlockSlots.add(successorSlot);
           for (const predSlot of this.#sequencePredecessors[successorSlot]) {
-            if (!isPendingOrLive(this.#states[predSlot]) && !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot)) {
+            if (!isPendingOrLive(this.#states[predSlot]) && !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot && predSlot !== slot)) {
               this.#unlocked[predSlot] = false;
             }
           }
@@ -1215,6 +1218,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#pendingUnlockSlots.delete(slot);
       this.#states[slot] = state;
       if (state === "ended") {
+        this.#frameEnded = true;
         this.#clearTimers(slot);
         this.#pendingCaptures[slot] = void 0;
       }
@@ -1303,7 +1307,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (this.#generation !== generation || !this.#isSlotEnabled(slot)) return;
         if (i === 0 ? isTerminal(this.#states[slot]) : !isLive(this.#states[slot])) break;
         this.#commit(slot, ...event);
-        if (historicalEnd !== void 0 && event[0] === "ended" && this.#generation === generation) {
+        if (historicalEnd !== void 0 && event[0] === "ended" && this.#isStillCurrent(slot, generation, "ended")) {
           this.#leaves[slot].reset();
           if (historicalEnd) {
             this.#states[slot] = "idle";
@@ -2512,10 +2516,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (current.size === 0) this.#byEl.delete(el2);
         }
         const live = this.#byId.get(id)?.deref();
-        if (live === entry) {
+        if (live === entry || live === void 0) {
           this.#byId.delete(id);
-          this.#purgeSurfaceFromEpochs(id);
-        } else if (live === void 0) {
           this.#purgeSurfaceFromEpochs(id);
         }
       };
@@ -8163,7 +8165,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       }
       const stamp = el("div", { className: "deck-stamp", "aria-hidden": "true" }, "LIKE");
-      const card = el("div", { className: "deck-card", id: "deck-top-card", tabindex: 0, "aria-label": currentLabel }, stamp, el("strong", {}, currentLabel));
+      const card = el("div", { className: "deck-card", id: "deck-top-card", role: "group", tabindex: 0, "aria-label": currentLabel }, stamp, el("strong", {}, currentLabel));
       stage.append(card);
       if (hadStageFocus) card.focus();
       let committed = false;

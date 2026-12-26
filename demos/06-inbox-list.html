@@ -163,6 +163,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 .inbox-action { width: 80px; border: 0; padding: 0; color: #fff; font: 600 0.85rem/1 inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; background: transparent; }
 .inbox-row { position: relative; z-index: 1; background: var(--surface); padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; will-change: transform; }
 .inbox-row[data-selected="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.cad-stage, .timeline-bar, .mixer-grid { --accent: #ff6b63; --accent-soft: rgba(255, 107, 99, 0.16); }
 .cad-stage { height: 380px; perspective: 700px; display: grid; place-items: center; background: #16181b; color: #e5e7eb; }
 .cad-cube { width: 160px; height: 160px; border: 2px solid var(--accent); border-radius: 14px; background: var(--accent-soft); display: grid; place-items: center; font-weight: 700; transform-style: preserve-3d; }
 .wb-viewport { position: relative; width: 100%; height: 380px; background: radial-gradient(var(--stage-dot) 1px, transparent 1px) 0 0 / 22px 22px var(--stage); overflow: hidden; }
@@ -547,6 +548,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #pendingDispose = false;
     #semanticDispatch = false;
     #frameCommitted = false;
+    #frameEnded = false;
     #suppressPolicyNotify = false;
     #committingBeganSlot = -1;
     #dispatchSlot = -1;
@@ -714,10 +716,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const frameCancelReason = isDirect ? frame.cancelReason : void 0;
       const prevSemantic = this.#semanticDispatch;
       const prevCommitted = this.#frameCommitted;
+      const prevEnded = this.#frameEnded;
       this.#semanticDispatch = isSemantic;
       this.#frameCommitted = false;
+      this.#frameEnded = false;
       this.#dispatchDepth++;
-      let endedThisFrame = false;
       try {
         for (let slot = 0; slot < this.#leaves.length; slot++) {
           const currentState = this.#states[slot];
@@ -740,7 +743,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
               !this.#untrusted[slot],
               frameCancelReason
             );
-            if (result.state === "ended" && isDone(this.#states[slot])) endedThisFrame = true;
           } finally {
             this.#dispatchSlot = prevDispatchSlot;
           }
@@ -755,7 +757,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
               this.#resetNonIdleSlots();
             }
-          } else if ((isEndPhase || endedThisFrame || frame.kind === "custom") && this.#activeContacts.length === 0) {
+          } else if ((isEndPhase || this.#frameEnded || frame.kind === "custom") && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
           }
         }
@@ -763,6 +765,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       } finally {
         this.#semanticDispatch = prevSemantic;
         this.#frameCommitted = prevCommitted;
+        this.#frameEnded = prevEnded;
         this.#exitDispatch();
       }
     }
@@ -1191,7 +1194,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (isDiscreteEnd && this.#activeContacts.length === 0) {
           this.#pendingUnlockSlots.add(successorSlot);
           for (const predSlot of this.#sequencePredecessors[successorSlot]) {
-            if (!isPendingOrLive(this.#states[predSlot]) && !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot)) {
+            if (!isPendingOrLive(this.#states[predSlot]) && !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot && predSlot !== slot)) {
               this.#unlocked[predSlot] = false;
             }
           }
@@ -1215,6 +1218,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       this.#pendingUnlockSlots.delete(slot);
       this.#states[slot] = state;
       if (state === "ended") {
+        this.#frameEnded = true;
         this.#clearTimers(slot);
         this.#pendingCaptures[slot] = void 0;
       }
@@ -1303,7 +1307,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (this.#generation !== generation || !this.#isSlotEnabled(slot)) return;
         if (i === 0 ? isTerminal(this.#states[slot]) : !isLive(this.#states[slot])) break;
         this.#commit(slot, ...event);
-        if (historicalEnd !== void 0 && event[0] === "ended" && this.#generation === generation) {
+        if (historicalEnd !== void 0 && event[0] === "ended" && this.#isStillCurrent(slot, generation, "ended")) {
           this.#leaves[slot].reset();
           if (historicalEnd) {
             this.#states[slot] = "idle";
@@ -2486,10 +2490,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (current.size === 0) this.#byEl.delete(el2);
         }
         const live = this.#byId.get(id)?.deref();
-        if (live === entry) {
+        if (live === entry || live === void 0) {
           this.#byId.delete(id);
-          this.#purgeSurfaceFromEpochs(id);
-        } else if (live === void 0) {
           this.#purgeSurfaceFromEpochs(id);
         }
       };
@@ -8298,11 +8300,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const archiveBtn = el("button", { type: "button", className: "inbox-action inbox-action-archive", id: `row-archive-${i}`, "aria-label": `Archive ${title}`, tabindex: -1 }, "Archive");
       const actions = el("div", { className: "inbox-actions" }, deleteBtn, archiveBtn);
       const row = el("div", { className: "inbox-row", id: `row-${i}`, role: "button", "aria-pressed": "false", tabindex: 0 }, el("span", {}, title), el("small", {}, time));
-      const setOpen = (open) => {
-        if (open) rowWrap.dataset["open"] = "true";
+      const setOpen = (side) => {
+        if (side !== "none") rowWrap.dataset["open"] = "true";
         else delete rowWrap.dataset["open"];
-        deleteBtn.tabIndex = open ? 0 : -1;
-        archiveBtn.tabIndex = open ? 0 : -1;
+        const showArchive = side === "archive";
+        const showDelete = side === "delete";
+        archiveBtn.tabIndex = showArchive ? 0 : -1;
+        archiveBtn.style.visibility = showArchive ? "visible" : "hidden";
+        deleteBtn.tabIndex = showDelete ? 0 : -1;
+        deleteBtn.style.visibility = showDelete ? "visible" : "hidden";
       };
       const setSelected = (isSelected) => {
         if (isSelected) {
@@ -8327,7 +8333,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const nextRow = (rowWrap.nextElementSibling ?? rowWrap.previousElementSibling)?.querySelector(".inbox-row") ?? null;
         (action === "archive" ? archived : deleted).add(i);
         setSelected(false);
-        setOpen(false);
+        setOpen("none");
         if (openRowIdx === i) openRowIdx = null;
         rowWrap.remove();
         rowEntries.delete(i);
@@ -8341,41 +8347,45 @@ a { color: var(--accent); text-underline-offset: 3px; }
       archiveBtn.addEventListener("click", () => removeRow("archive"));
       deleteBtn.addEventListener("click", () => removeRow("delete"));
       const closeRow = () => {
-        setOpen(false);
+        setOpen("none");
         rowMotion.animateTo({ x: 0 });
         if (openRowIdx === i) openRowIdx = null;
         sync();
       };
-      const openAction = (targetBtn, detentX) => {
+      const openAction = (side, targetBtn, detentX) => {
         if (openRowIdx !== null && openRowIdx !== i) {
           const prevEntry = rowEntries.get(openRowIdx);
-          prevEntry?.setOpen(false);
+          prevEntry?.setOpen("none");
           prevEntry?.motion.animateTo({ x: 0 });
         }
         openRowIdx = i;
-        setOpen(true);
+        setOpen(side);
         rowMotion.animateTo({ x: detentX });
         targetBtn.focus();
         sync();
       };
-      rowWrap.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && openRowIdx === i) {
-          e.preventDefault();
-          closeRow();
-          row.focus();
-        } else if (e.target === row && e.key === "ArrowLeft") {
-          e.preventDefault();
-          openAction(archiveBtn, -80);
-        } else if (e.target === row && e.key === "ArrowRight") {
-          e.preventDefault();
-          openAction(deleteBtn, 80);
-        } else if (e.target === row && (e.key === " " || e.key === "Enter")) {
-          e.preventDefault();
-          selectMode = true;
-          setSelected(!selected.has(i));
-          sync();
-        }
-      });
+      rowWrap.addEventListener(
+        "keydown",
+        (e) => {
+          if (e.key === "Escape" && openRowIdx === i) {
+            e.preventDefault();
+            closeRow();
+            row.focus();
+          } else if (e.target === row && e.key === "ArrowLeft") {
+            e.preventDefault();
+            openAction("archive", archiveBtn, -80);
+          } else if (e.target === row && e.key === "ArrowRight") {
+            e.preventDefault();
+            openAction("delete", deleteBtn, 80);
+          } else if (e.target === row && (e.key === " " || e.key === "Enter")) {
+            e.preventDefault();
+            selectMode = true;
+            setSelected(!selected.has(i));
+            sync();
+          }
+        },
+        { capture: true }
+      );
       const rowMotion = createMotion({
         bounds: { x: [-160, 160] },
         snap: { x: [-160, -80, 0, 80, 160] },
@@ -8383,7 +8393,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         rubberBand: 45,
         onUpdate: (s) => {
           row.style.transform = `translate3d(${s.x.toFixed(1)}px, 0, 0)`;
-          if (Math.abs(s.x) > 10) setOpen(true);
+          if (Math.abs(s.x) > 10 && (s.phase === "dragging" || openRowIdx === i)) {
+            setOpen(s.x < 0 ? "archive" : "delete");
+          }
         },
         // Commit side effects only once the spring has settled on a detent.
         onSettle: (s) => {
@@ -8392,11 +8404,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else if (s.x >= 150) {
             removeRow("delete");
           } else if (Math.abs(s.x) > 10) {
-            setOpen(true);
+            setOpen(s.x < 0 ? "archive" : "delete");
             openRowIdx = i;
             sync();
           } else {
-            setOpen(false);
+            setOpen("none");
             if (openRowIdx === i) {
               openRowIdx = null;
               sync();
@@ -8420,7 +8432,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               onStart: () => {
                 if (openRowIdx !== null && openRowIdx !== i) {
                   const prevEntry = rowEntries.get(openRowIdx);
-                  prevEntry?.setOpen(false);
+                  prevEntry?.setOpen("none");
                   prevEntry?.motion.animateTo({ x: 0 });
                   openRowIdx = null;
                 }
