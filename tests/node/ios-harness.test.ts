@@ -174,6 +174,7 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
         'DELETE /wd/hub/session/sess-42',
       ]);
     } finally {
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
@@ -450,6 +451,7 @@ describe('iOS Safari / Remote WebDriver Harness Infrastructure', () => {
     const drFirstUp = drF1.findIndex((a) => a.type === 'pointerUp');
     const drSecondDown = drF1.findIndex((a, idx) => idx > drFirstUp && a.type === 'pointerDown');
     expect(drF1.slice(0, drFirstUp).filter((a) => a.type === 'pointerDown')).toHaveLength(1);
+    expect(drF1.slice(0, drFirstUp).some((a) => a.type === 'pointerMove' && a.x === 24 && a.y === 10)).toBe(true);
     expect(drSecondDown).toBeGreaterThan(drFirstUp);
   });
 

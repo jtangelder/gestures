@@ -217,7 +217,7 @@ describe('Golden JSONL trace deterministic replay & snapshot diffing (tests/trac
     session.dispose();
   });
 
-  it('replays zeroed-cancel.jsonl without (0, 0) coordinate teleportation or leaked state (INV-4)', () => {
+  it('replays zeroed-cancel.jsonl with valid cancel reason and clean quiescence', () => {
     const frames = loadTrace('zeroed-cancel.jsonl');
     expect(frames).toHaveLength(4);
     const clock = createManualClock(0);

@@ -371,6 +371,7 @@ export function compileToW3cSegments(
         if (pt.x !== prevPos.x || pt.y !== prevPos.y) {
           if (events.some((e) => e.id === act.id && e.timeMs === upTimeMs && (e.kind === 'move' || e.kind === 'down'))) {
             upTimeMs += minMoveMs;
+            segTimeMs = upTimeMs;
           }
           events.push({ id: act.id, timeMs: upTimeMs, kind: 'move', x: pt.x, y: pt.y });
           endPos = pt;

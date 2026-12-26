@@ -88,7 +88,7 @@ export interface OracleOptions {
  * 2. Scoped payload field isolation across all recognizer kinds (including `transform` and `edge`)
  * 3. Strict FSM lifecycle grammar (`began -> changed* -> ended|cancelled`, zero post-dispose emits — `INV-3`)
  * 4. Pairwise combinator exclusivity, exclusive priority, & sequence causal validation
- * 5. Zero `(0, 0)` teleportation on browser-zeroed `pointercancel` (`INV-4`)
+ * 5. Cancel payload `reason` string validation (sensor-layer `INV-4` zeroed-cancel coordinate check lives in `dom-model.fuzz.test.ts`)
  * 6. Post-emit payload immutability, active-contact quiescence (`INV-2`), rebase continuity (`INV-5`), and lifecycle teardown (`INV-7`)
  * 7. Incremental-to-cumulative continuity (`INV-8`: `sum(delta) === total`, `prod(deltaScale) === scale`, `rotationDeg === rad * 180/pi`)
  */
@@ -96,7 +96,6 @@ export class GestureOracle {
   readonly records: RecordedEmit[] = [];
   readonly violations: string[] = [];
   readonly #activeContinuous = new Map<RecognizerId, string>();
-  readonly #lastActiveCoords = new Map<RecognizerId, { x: number; y: number }>();
   readonly #deltaAccum = new Map<RecognizerId, DeltaAccum>();
   readonly #preSemantic = new Map<RecognizerId, { scale: number; rot: number }>();
   readonly #plan: CompiledGesturePlan;
@@ -121,7 +120,6 @@ export class GestureOracle {
   markMounted(): void {
     this.#disposed = false;
     this.#activeContinuous.clear();
-    this.#lastActiveCoords.clear();
     this.#deltaAccum.clear();
     this.#preSemantic.clear();
   }
@@ -160,9 +158,6 @@ export class GestureOracle {
 
     const p = ev.payload && typeof ev.payload === 'object' ? (ev.payload as Record<string, unknown>) : null;
     if (p && ev.state !== 'cancelled') {
-      if (typeof p['x'] === 'number' && typeof p['y'] === 'number') {
-        this.#lastActiveCoords.set(ev.recognizerId, { x: p['x'], y: p['y'] });
-      }
       if (typeof p['speed'] === 'number') {
         if (p['speed'] < 0) this.violations.push(`${label}: negative speed=${p['speed']}`);
         if (typeof p['vx'] === 'number' && typeof p['vy'] === 'number') {
@@ -278,7 +273,6 @@ export class GestureOracle {
       if (!p || typeof p['reason'] !== 'string') {
         this.violations.push(`${label}: cancel payload missing string reason`);
       }
-      this.#lastActiveCoords.delete(ev.recognizerId);
       this.#deltaAccum.delete(ev.recognizerId);
     }
 
@@ -323,7 +317,6 @@ export class GestureOracle {
         }
         if (ev.state === 'ended' && p) this.#checkDeltaContinuity(baseKind, ev.recognizerId, label, 'ended', p);
         this.#activeContinuous.delete(ev.recognizerId);
-        this.#lastActiveCoords.delete(ev.recognizerId);
         this.#deltaAccum.delete(ev.recognizerId);
       }
     } else if (DISCRETE_KINDS.has(baseKind)) {

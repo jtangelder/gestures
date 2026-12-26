@@ -1242,7 +1242,7 @@ describe('Tier-1 Deep Fuzzing: Intent Oracles, Combinator Graphs, Metamorphic In
               cy = y0 + (firstAxis === 'y' ? dirPrimary * (primaryDist * i) / 4 : 0);
               actions.push({ kind: 'move', id: 1, x: cx, y: cy, pointerType: 'touch' });
             }
-            // Leg 2: veer purely orthogonally by orthoDist (either staying locked or breaking out past breakoutPx & 45° cone)
+            // Leg 2: veer purely orthogonally by orthoDist (either staying locked or breaking out past breakoutPx & 55° cone)
             const leg2StartX = cx;
             const leg2StartY = cy;
             for (let i = 1; i <= 5; i++) {

@@ -94,7 +94,11 @@ const HARNESS_STAGE_SCRIPT = `
         activeLifecycles.add(ev.recognizerId);
         const dx = typeof p.deltaX === 'number' ? p.deltaX : 0;
         const dy = typeof p.deltaY === 'number' ? p.deltaY : 0;
-        const dScale = typeof p.deltaScale === 'number' && p.deltaScale > 0 ? p.deltaScale : 1;
+        let dScale = 1;
+        if (typeof p.deltaScale === 'number') {
+          if (p.deltaScale <= 0) violations.push(label + ': non-positive deltaScale ' + p.deltaScale);
+          else dScale = p.deltaScale;
+        }
         const dRot = typeof p.deltaRotationRad === 'number' ? p.deltaRotationRad : 0;
         const initX = baseKind === 'transform' ? Number(p.x) - dx : 0;
         const initY = baseKind === 'transform' ? Number(p.y) - dy : 0;
