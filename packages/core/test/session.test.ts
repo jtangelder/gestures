@@ -2843,7 +2843,9 @@ describe('Algebra & GestureSession', () => {
   });
 
   it('clears stale deferred queue and timers when a possible slot returns idle', () => {
+    const clock = createManualClock(0);
     const events: string[] = [];
+    let timerFired = false;
     let blockerDone = false;
     let followerResetToIdle = false;
     const blocker = makeStubRecognizer('blocker', {
@@ -2853,17 +2855,25 @@ describe('Algebra & GestureSession', () => {
       },
     });
     const follower = makeStubRecognizer('follower', {
-      onFrame(f) {
+      onFrame(f, ctx) {
         if (f.kind !== 'direct') return { state: 'idle' };
-        if (f.phase === 'down') return { state: 'began', payload: 'stale' };
+        if (f.phase === 'down') {
+          ctx.scheduleTimer(100);
+          return { state: 'began', payload: 'stale' };
+        }
         if (f.phase === 'move' && !followerResetToIdle) {
           followerResetToIdle = true;
           return { state: 'idle' };
         }
         return { state: 'idle' };
       },
+      onTimer() {
+        timerFired = true;
+        return { state: 'failed' };
+      },
     });
     const session = new GestureSession({
+      clock,
       gestures: exclusive(blocker, follower),
       onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
     });
@@ -2871,7 +2881,9 @@ describe('Algebra & GestureSession', () => {
     session.dispatch({ ...makeDownFrame(16, 20, 10, 1), phase: 'move' });
     blockerDone = true;
     session.dispatch({ ...makeDownFrame(32, 30, 10, 1), phase: 'move' });
+    clock.advance(200);
     expect(events).toEqual([]);
+    expect(timerFired).toBe(false);
     session.dispose();
   });
 
@@ -2906,6 +2918,119 @@ describe('Algebra & GestureSession', () => {
     // Follow-up wheel move without explicit start must still begin cleanly
     session.dispatch({ ...base, phase: 'move', deltaX: 14, deltaY: 0, isMomentum: false, timeStamp: 100 });
     expect(events).toContain('began');
+    session.dispose();
+  });
+
+  it('keeps pending simultaneous sequence predecessors unlocked until their timer fires, then re-locks them', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let timerFired = false;
+    let pendingCalledOnStroke2 = false;
+    let stroke = 1;
+
+    const tapLike = makeStubRecognizer('tap-like', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        return f.phase === 'up' ? { state: 'ended', payload: 'tap1' } : { state: 'possible' };
+      },
+    });
+    const pendingTimer = makeStubRecognizer('pending-timer', {
+      onFrame(f, ctx) {
+        if (stroke === 2) pendingCalledOnStroke2 = true;
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          ctx.scheduleTimer(200);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer() {
+        timerFired = true;
+        return { state: 'failed' };
+      },
+    });
+    const step2 = makeStubRecognizer('step-2', {
+      onFrame(f) {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        return f.phase === 'down' ? { state: 'began', payload: 's2' } : { state: 'possible' };
+      },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: sequence(simultaneous(tapLike, pendingTimer), step2),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(20), phase: 'up', active: [] });
+    clock.advance(250);
+    expect(timerFired).toBe(true);
+
+    stroke = 2;
+    session.dispatch(makeDownFrame(300));
+    expect(pendingCalledOnStroke2).toBe(false);
+    expect(events).toEqual(['tap-like:ended', 'step-2:began']);
+    session.dispose();
+  });
+
+  it('commits a completed historical-end winner before flushing a competing Stroke-2 queue', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let failX = false;
+    let stroke = 1;
+
+    const X = makeStubRecognizer('X', {
+      onFrame: (f, ctx) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (f.phase === 'up') {
+          ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        if (f.phase === 'move') return failX ? { state: 'failed' } : { state: 'possible' };
+        return { state: 'possible' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const W = makeStubRecognizer('W', {
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (stroke === 1 && f.phase === 'up') return { state: 'ended', payload: 'w-end' };
+        return { state: 'idle' };
+      },
+    });
+    const F = makeStubRecognizer('F', {
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (stroke === 1 && f.phase === 'up') return { state: 'ended', payload: 'f-end' };
+        return { state: 'idle' };
+      },
+    });
+    const G = makeStubRecognizer('G', {
+      onFrame: (f) => {
+        if (f.kind !== 'direct') return { state: 'idle' };
+        if (stroke === 2 && f.phase === 'down') return { state: 'began', payload: 'g-start' };
+        return { state: 'idle' };
+      },
+    });
+
+    const session = new GestureSession({
+      clock,
+      gestures: exclusive(X, race(W, exclusive(F, G))),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    // Stroke 1: X schedules timer and stays possible; W and F both complete and queue as historical ends
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(20), phase: 'up', active: [] });
+
+    // Stroke 2: G emits began blocked by X and F; X then fails -> W commits BEFORE G flushes
+    stroke = 2;
+    session.dispatch(makeDownFrame(50));
+    failX = true;
+    session.dispatch({ ...makeDownFrame(60), phase: 'move' });
+
+    expect(events).toEqual(['W:ended', 'G:began']);
     session.dispose();
   });
 });

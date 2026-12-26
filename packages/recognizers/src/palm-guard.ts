@@ -552,8 +552,8 @@ function wrapPalmGuardLeaf<TPayload>(
         }
       : {}),
     onFrame(frame: InputFrame, ctx) {
-      lastCtx = ctx;
       if (frame.kind === 'direct') {
+        if (frame.phase !== 'hover') lastCtx = ctx;
         const preemptTimerRes = preemptBufferedTouchesForPen(frame, ctx);
 
         const filtered = guard.filterFrame(frame);

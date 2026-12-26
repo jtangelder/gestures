@@ -124,7 +124,7 @@ export function attach(target: Element, options: AttachOptions): GestureHandle {
     }
     if (!style) return;
     const entry =
-      enabled && userTouchActionMode !== 'manual'
+      enabled && !editable && userTouchActionMode !== 'manual'
         ? { policy: session.policy, mode: userTouchActionMode }
         : null;
     syncElementTouchAction(style, elState, session, entry, editable);

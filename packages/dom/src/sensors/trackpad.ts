@@ -368,8 +368,15 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           // Cold-boundary projector sync on cursor entry so wheel never forces a layout reflow
           target.addEventListener(
             'pointerenter',
-            () => {
-              if (activeMode === null) elState.projector?.sync?.();
+            (raw) => {
+              if (
+                activeMode === null &&
+                !(raw as PointerEvent).buttons &&
+                !elState.activeTouchCount &&
+                !elState.activePenCount
+              ) {
+                elState.projector?.sync?.();
+              }
             },
             { passive: true, signal: listenerAc.signal },
           );

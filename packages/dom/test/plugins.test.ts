@@ -12,7 +12,7 @@ afterEach(() => {
   if (origGlobalRoDesc) Object.defineProperty(globalThis, 'ResizeObserver', origGlobalRoDesc);
   else delete (globalThis as unknown as Record<string, unknown>)['ResizeObserver'];
 });
-import { edge, pan, pinch, quickScale, tap } from '@gestures/recognizers';
+import { edge, hold, pan, pinch, quickScale, tap } from '@gestures/recognizers';
 import { makeWheel } from './dom-test-helpers.js';
 import {
   attach,
@@ -1659,5 +1659,53 @@ describe('AttachPlugins and hoverSensor', () => {
       handle.dispose();
       el.remove();
     }
+  });
+
+  it('does not clobber post-mount inline touch-action on editable elements or non-writing surfaces on dispose', () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    const hInput = attach(input, { gestures: [pan({ axis: 'both' })] });
+    expect(input.style.getPropertyValue('touch-action')).toBe('');
+    input.style.setProperty('touch-action', 'manipulation');
+    hInput.dispose();
+    expect(input.style.getPropertyValue('touch-action')).toBe('manipulation');
+    input.remove();
+
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    const hHold = attach(div, { gestures: [hold()] });
+    expect(div.style.getPropertyValue('touch-action')).toBe('');
+    div.style.setProperty('touch-action', 'manipulation');
+    hHold.dispose();
+    expect(div.style.getPropertyValue('touch-action')).toBe('manipulation');
+    div.remove();
+  });
+
+  it('skips pointerenter projector.sync() while a mouse button is held on hoverSensor and trackpadSensor', async () => {
+    const { trackpadSensor } = await import('../src/sensors/trackpad.js');
+    const { getElementState } = await import('../src/sensor-state.js');
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let syncs = 0;
+    getElementState(el).projector = {
+      id: 'test',
+      projectPoint: (x, y) => ({ x, y }),
+      projectDelta: (_x0, _y0, x1, y1) => ({ dx: x1 - _x0, dy: y1 - _y0 }),
+      invalidate: () => {},
+      sync: () => {
+        syncs++;
+      },
+    };
+    const ac = new AbortController();
+    hoverSensor().connect(el, () => {}, ac.signal);
+    trackpadSensor().connect(el, () => {}, ac.signal);
+
+    el.dispatchEvent(pe('pointerenter', 10, 10, 1, { buttons: 1 }));
+    expect(syncs).toBe(0);
+    el.dispatchEvent(pe('pointerenter', 10, 10, 2, { buttons: 0 }));
+    expect(syncs).toBe(2);
+
+    ac.abort();
+    el.remove();
   });
 });

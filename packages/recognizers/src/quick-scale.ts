@@ -315,8 +315,8 @@ export function quickScale(options: QuickScaleOptions = {}): Recognizer<QuickSca
       cfg = { ...(next as QuickScaleOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
+      if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
       lastCtx = ctx;
-      if (frame.kind !== 'direct') return holdState();
 
       const maxTapDur = cfg.maxTapDurationMs ?? 500;
       const scaleFactor = Math.max(1, ctx.metrics.visualScale);

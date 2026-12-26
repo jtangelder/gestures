@@ -293,8 +293,8 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
       cachedHandlers = { ...cfg, onSync };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
-      lastCtx = ctx;
       if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
+      lastCtx = ctx;
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const hlDelay = cfg.highlightDelayMs ?? 100;
 

@@ -39,13 +39,10 @@ export function syncElementTouchAction(
   const autoTouch = (elState.autoTouch ??= [new Map(), null]);
   const map = autoTouch[0];
   if (entry) {
-    if (!map.size) autoTouch[1] = [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
     map.set(owner, entry);
   } else {
     map.delete(owner);
   }
-  const saved = autoTouch[1];
-  if (!saved) return false;
   let cssMode: Exclude<TouchActionMode, 'manual'> | '' = '';
   const policies: SurfacePolicyRequirements[] = [];
   map.forEach((held) => {
@@ -53,12 +50,17 @@ export function syncElementTouchAction(
     policies.push(held.policy);
   });
   const computed = map.size && !editable ? computeTouchAction(mergePolicies(policies), cssMode || 'auto') : '';
+  if (computed) {
+    autoTouch[1] ??= [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
+  }
+  const saved = autoTouch[1];
+  if (!saved) return false;
   const [nextValue, nextPrio] = computed ? [computed, ''] : saved;
   const changed = style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio;
   if (changed) {
     if (nextValue) style.setProperty(prop, nextValue, nextPrio);
     else style.removeProperty(prop);
   }
-  if (!map.size) autoTouch[1] = null;
+  if (!computed) autoTouch[1] = null;
   return changed;
 }

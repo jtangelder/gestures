@@ -306,12 +306,12 @@ export function tap(options: TapOptions = {}): Recognizer<TapPayload> {
       cfg = { ...(next as TapOptions) };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TapPayload> {
-      lastCtx = ctx;
       const targetTaps = Math.max(1, cfg.taps ?? 1);
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
 
       if (frame.kind === 'semantic') return onSemanticTap(frame, ctx, targetTaps);
-      if (frame.kind !== 'direct') return idleOrPossible();
+      if (frame.kind !== 'direct' || frame.phase === 'hover') return idleOrPossible();
+      lastCtx = ctx;
 
       // 500ms default accommodates Android Accessibility triple-tap magnification's 250ms OS latency floor
       const maxDur = cfg.maxDurationMs ?? 500;

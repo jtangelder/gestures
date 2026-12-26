@@ -105,8 +105,10 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
           target.addEventListener('pointermove', onPointerMove, { passive: true, signal: listenerAc.signal });
           target.addEventListener(
             'pointerenter',
-            () => {
-              if (!elState.activeTouchCount && !elState.activePenCount) elState.projector?.sync?.();
+            (raw) => {
+              if (!(raw as PointerEvent).buttons && !elState.activeTouchCount && !elState.activePenCount) {
+                elState.projector?.sync?.();
+              }
             },
             { passive: true, signal: listenerAc.signal },
           );
