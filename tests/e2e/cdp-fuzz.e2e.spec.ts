@@ -198,7 +198,7 @@ const HARNESS_STAGE_SCRIPT = `
 
       const el = document.querySelector(cfg.selector || '#box');
       if (el) el.dir = cfg.dir || 'ltr';
-      const { core, recognizers, dom } = window.__G;
+      const { core, physics, recognizers, dom } = window.__G;
 
       if (cfg.preset === 'transformCard') {
         xCard = document.querySelector('#card');
