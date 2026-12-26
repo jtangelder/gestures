@@ -343,11 +343,8 @@ export function mount(el) {
       for (const excludedMarker of [
         'quick-scale',
         'webkit-gesture',
-        'pointer-lock',
         'PalmGuard',
-        'selectionchange',
         'visualViewport',
-        'contentRect',
         'MultiTouchGeometry',
         'a11ySensor',
         'trackpadSensor',
