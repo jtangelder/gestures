@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { DirectContactFrame, InputFrame } from '@gestures/core';
 import { hoverSensor, pointerSensor } from '../../src/index.js';
-import { createDelegatedInkBridge } from '../../src/helpers.js';
 import { pe } from '../dom-test-helpers.js';
 
 function createRecorder() {
@@ -152,29 +151,5 @@ describe('Stylus, pen, and delegated ink browser quirks', () => {
 
     ac.abort();
     rec.cleanup();
-  });
-
-  it('clamps delegated ink diameter to at least 1 so Blink does not throw NotSupportedError when pressure === 0', async () => {
-    const updateInkTrailStartPoint = vi.fn();
-    const presenter = { updateInkTrailStartPoint };
-    const inkApi = {
-      requestPresenter: vi.fn(async () => presenter),
-    };
-    const canvas = document.createElement('canvas');
-    document.body.appendChild(canvas);
-    const bridge = createDelegatedInkBridge(canvas, { inkApi });
-    const attached = await bridge.attach();
-
-    expect(attached).toBe(true);
-    expect(bridge.isActive).toBe(true);
-    const ev = pe('pointermove', { pointerId: 1, pointerType: 'pen', pressure: 0, clientX: 10, clientY: 20 });
-    Object.defineProperty(ev, 'isTrusted', { value: true, configurable: true });
-    bridge.update(ev, '#000', 0);
-
-    expect(updateInkTrailStartPoint).toHaveBeenCalledTimes(1);
-    const styleArg = updateInkTrailStartPoint.mock.calls[0]?.[1] as { diameter: number } | undefined;
-    expect(styleArg?.diameter).toBeGreaterThanOrEqual(1);
-    bridge.dispose();
-    canvas.remove();
   });
 });

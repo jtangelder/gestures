@@ -3,7 +3,7 @@
  *
  * Demonstrates mixing raw input with recognizers on one Surface:
  * - `onFrame` reads raw Direct Contact Input Frames (incl. `coalesced` samples, pressure, eraser) for
- *   full-fidelity strokes, smoothed by `OneEuroFilter2D`; `createDelegatedInkBridge` adds OS wet ink.
+ *   full-fidelity strokes, smoothed by `OneEuroFilter2D`.
  * - `withPalmGuard(..., { penOnly, allowMultiTouchDuringCooldown })` rejects palms
  *   while still allowing two-finger navigation.
  * - Two-finger `transform()` camera (`allowSinglePointerPan: false`) so one contact draws, two navigate.
@@ -12,7 +12,6 @@
  * - `handle.update({ gestures })` to swap the gesture tree at runtime (Pen-Only toggle).
  */
 import { attachSurface, hoverSensor, simultaneous } from '@gestures/dom';
-import { createDelegatedInkBridge } from '@gestures/dom/helpers';
 import { elementProjector } from '@gestures/dom/projectors';
 import { OneEuroFilter2D } from '@gestures/physics';
 import { tap, transform, withPalmGuard } from '@gestures/recognizers';
@@ -37,9 +36,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   root.append(wrap);
 
   const ctx2d = canvas.getContext('2d');
-  // Progressive Web Ink API: OS-composited "wet ink" ahead of our canvas paint (no-op where unsupported).
-  const inkBridge = createDelegatedInkBridge(canvas);
-  void inkBridge.attach();
   // One Euro filter: strong smoothing at low speed (removes jitter), little lag at high speed.
   const filter = new OneEuroFilter2D({ minCutoff: 1.5, beta: 0.01 });
 
@@ -319,13 +315,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           strokes++;
           sync();
         } else if (drawing && frame.phase === 'move' && ctx2d) {
-          if (frame.nativeEvent instanceof PointerEvent) {
-            inkBridge.update(
-              frame.nativeEvent,
-              c.isEraser ? eraserColor() : inkColor(),
-              Math.max(2, (c.pressure || 0.5) * 6),
-            );
-          }
           // `coalesced` holds every hardware sample since the last frame (high-rate pens report >60 Hz).
           for (const sample of frame.coalesced) {
             const raw = toCanvasPt(sample.x, sample.y);
@@ -381,7 +370,6 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     wrap.removeEventListener('pointerleave', onPointerLeave);
     darkMq?.removeEventListener('change', onThemeChange);
     resizeObserver.disconnect();
-    inkBridge.dispose();
     handle.dispose();
   };
 }

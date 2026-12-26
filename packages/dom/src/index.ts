@@ -28,7 +28,6 @@ export type { SurfacePolicyOptions } from './policy.js';
 export { computeTouchAction, type TouchActionMode } from './touch-action.js';
 export { selectionArbiterPlugin, type SelectionArbiterOptions } from './selection.js';
 export { a11ySensor, type A11ySensorOptions } from './sensors/a11y.js';
-export { forceTouchSensor } from './sensors/force-touch.js';
 export { hoverSensor, type HoverSensorOptions } from './sensors/hover.js';
 export { pointerLockSensor } from './sensors/pointer-lock.js';
 export { pointerSensor, type PointerSensorOptions } from './sensors/pointer.js';

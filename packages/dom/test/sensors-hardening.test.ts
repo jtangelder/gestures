@@ -27,7 +27,6 @@ import {
   a11ySensor,
   attach,
   attachSurface,
-  forceTouchSensor,
   hoverSensor,
   pointerLockSensor,
   pointerSensor,
@@ -403,7 +402,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el2.remove();
   });
 
-  it('pointerLockSensor & forceTouchSensor: NaN/(0,0) guard, moveBefore lock check, blur/pagehide cancel', () => {
+  it('pointerLockSensor: NaN/(0,0) guard, moveBefore lock check, blur cancel', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     let lockedEl: Element | null = el;
@@ -454,21 +453,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     expect(deltaFrames.at(-1)?.phase).toBe('end');
 
     hLock.dispose();
-
-    // Force Touch pagehide cancel
-    const forceFrames: InputFrame[] = [];
-    const hForce = attach(el, {
-      sensors: [forceTouchSensor()],
-      gestures: tap(),
-      onFrame: (f) => forceFrames.push(f),
-    });
-    const fStart = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
-    Object.defineProperty(fStart, 'webkitForce', { value: 1.5 });
-    el.dispatchEvent(fStart);
-    window.dispatchEvent(new Event('pagehide'));
-    expect(forceFrames.at(-1)).toMatchObject({ kind: 'indirect', modality: 'force', phase: 'cancel' });
-
-    hForce.dispose();
     el.remove();
     delete (document as { pointerLockElement?: Element | null }).pointerLockElement;
   });
@@ -687,35 +671,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
       expect(directFrames.at(-1)?.active).toHaveLength(0);
     } finally {
       hPtr?.dispose();
-      surface.remove();
-    }
-  });
-
-  it('forceTouchSensor ignores untrusted window mouseup while a trusted force-touch session is active', () => {
-    const surface = document.createElement('div');
-    document.body.appendChild(surface);
-    const forceFrames: InputFrame[] = [];
-    let hForce: ReturnType<typeof attach> | undefined;
-    try {
-      hForce = attach(surface, {
-        sensors: [forceTouchSensor()],
-        gestures: tap(),
-        onFrame: (f) => forceFrames.push(f),
-      });
-      const fDown = new MouseEvent('webkitmouseforcedown', { bubbles: true, buttons: 1, clientX: 20, clientY: 20 });
-      Object.defineProperty(fDown, 'webkitForce', { value: 2 });
-      Object.defineProperty(fDown, 'isTrusted', { value: true });
-      surface.dispatchEvent(fDown);
-      expect(forceFrames).toHaveLength(1);
-      // Untrusted synthetic mouseup on window must not kill active trusted Force Touch
-      window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      expect(forceFrames).toHaveLength(1);
-      const trustedUp = new MouseEvent('mouseup', { bubbles: true });
-      Object.defineProperty(trustedUp, 'isTrusted', { value: true });
-      window.dispatchEvent(trustedUp);
-      expect(forceFrames.at(-1)).toMatchObject({ kind: 'indirect', modality: 'force', phase: 'end' });
-    } finally {
-      hForce?.dispose();
       surface.remove();
     }
   });
@@ -1150,47 +1105,12 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     slider.remove();
   });
 
-  it('forceTouchSensor uses capture release, ignores non-mouse/auxiliary release, preserves cancel coords; pointerLockSensor uses capture move and checks lock on pointerlockerror; dispatcher skips deactivated listeners', () => {
-    // forceTouchSensor
+  it('pointerLockSensor uses capture move and checks lock on pointerlockerror; dispatcher skips deactivated listeners', () => {
     const el = document.createElement('div');
     const child = document.createElement('div');
     el.appendChild(child);
     document.body.appendChild(el);
-    // Child stops propagation on pointerup/pointercancel
     const thirdPartyHalt = Event.prototype.stopPropagation;
-    child.addEventListener('pointerup', (e) => thirdPartyHalt.call(e));
-    child.addEventListener('pointercancel', (e) => thirdPartyHalt.call(e));
-
-    const fFrames: IndirectManipulationFrame[] = [];
-    const ac = new AbortController();
-    forceTouchSensor().connect(
-      el,
-      (f) => {
-        if (f.kind === 'indirect') fFrames.push(f);
-      },
-      ac.signal,
-    );
-    el.dispatchEvent(
-      Object.assign(new Event('webkitmouseforcechanged', { bubbles: true }), {
-        webkitForce: 1.5,
-        buttons: 1,
-        clientX: 123,
-        clientY: 456,
-      }),
-    );
-    // Touch pointerup must not end mouse force touch
-    window.dispatchEvent(makePointer('pointerup', { pointerType: 'touch', button: 0, buttons: 0 }));
-    expect(fFrames.some((f) => f.phase === 'end')).toBe(false);
-    // Auxiliary button mouseup while primary (buttons & 1) is still held must not end force touch
-    window.dispatchEvent(makePointer('pointerup', { pointerType: 'mouse', button: 2, buttons: 1 }));
-    expect(fFrames.some((f) => f.phase === 'end')).toBe(false);
-    // pointercancel with zeroed (0,0) coordinates (stopped by child) must cancel via capture AND preserve (123, 456)
-    child.dispatchEvent(makePointer('pointercancel', { pointerType: 'mouse', clientX: 0, clientY: 0 }));
-    const cancelFrame = fFrames.at(-1);
-    expect(cancelFrame?.phase).toBe('cancel');
-    expect(cancelFrame?.modality === 'force' && cancelFrame.x).toBe(123);
-    expect(cancelFrame?.modality === 'force' && cancelFrame.y).toBe(456);
-    ac.abort();
 
     // pointerLockSensor capture-phase move & pointerlockerror while still locked
     const plFrames: IndirectManipulationFrame[] = [];
@@ -1236,7 +1156,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el.remove();
   });
 
-  it('sensors guard signal.aborted after re-entrant sink() disposal (pointer, force-touch, webkit-gesture, trackpad)', () => {
+  it('sensors guard signal.aborted after re-entrant sink() disposal (pointer, webkit-gesture, trackpad)', () => {
     // 3a: pointerSensor re-entrant dispose inside cancelContacts on duplicate primary down
     const el1 = document.createElement('div');
     document.body.appendChild(el1);
@@ -1255,27 +1175,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el1.dispatchEvent(touchPe('pointerdown', { pointerId: 2, isPrimary: true, clientX: 20, clientY: 20 }));
     expect(frames1.map((f) => (f.kind === 'direct' ? f.phase : ''))).toEqual(['down', 'cancel']);
     el1.remove();
-
-    // 3b: forceTouchSensor re-entrant dispose inside emit('start') must not arm lingering release listeners
-    const el2 = document.createElement('div');
-    document.body.appendChild(el2);
-    const frames2: InputFrame[] = [];
-    const ac2 = new AbortController();
-    forceTouchSensor().connect(
-      el2,
-      (f) => {
-        frames2.push(f);
-        ac2.abort();
-      },
-      ac2.signal,
-    );
-    const fe = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
-    Object.defineProperty(fe, 'webkitForce', { value: 1.5 });
-    el2.dispatchEvent(fe);
-    // Window pointerup must not trigger an 'end' frame because releaseAc was never armed after abort
-    window.dispatchEvent(touchPe('pointerup', { pointerType: 'mouse', button: 0, buttons: 0 }));
-    expect(frames2.length).toBe(1);
-    el2.remove();
 
     // 3c: webkitGestureSensor re-entrant dispose inside cancelActive on overlapping gesturestart
     const prevGE = (window as unknown as Record<string, unknown>)['GestureEvent'];
@@ -1322,55 +1221,6 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el4.dispatchEvent(ctrlWheel);
     expect(frames4.map((f) => (f.kind === 'indirect' ? `${f.modality}:${f.phase}` : ''))).toEqual(['scroll:start', 'scroll:end']);
     el4.remove();
-  });
-
-  it('forceTouchSensor ignores zero-force webkitmouseforcechanged when idle and finishes cleanly when active without primary button', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    const frames: InputFrame[] = [];
-    const ac = new AbortController();
-    forceTouchSensor().connect(el, (f) => frames.push(f), ac.signal);
-
-    // Zero-force hover/release event while idle must not start a session
-    const zeroIdle = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 0 });
-    Object.defineProperty(zeroIdle, 'webkitForce', { value: 0 });
-    el.dispatchEvent(zeroIdle);
-    expect(frames).toEqual([]);
-
-    // Start real force touch, then receive zero-force with buttons === 0 -> must emit 'end', not 'move'
-    const press = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
-    Object.defineProperty(press, 'webkitForce', { value: 1.2 });
-    el.dispatchEvent(press);
-    const release = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 0 });
-    Object.defineProperty(release, 'webkitForce', { value: 0 });
-    el.dispatchEvent(release);
-    expect(frames.map((f) => (f.kind === 'indirect' ? f.phase : ''))).toEqual(['start', 'end']);
-
-    ac.abort();
-    el.remove();
-  });
-
-  it('nested forceTouchSensor deduplicates bubbling webkitmouseforce* events via claimedIndirect', () => {
-    const parent = document.createElement('div');
-    const child = document.createElement('div');
-    parent.appendChild(child);
-    document.body.appendChild(parent);
-
-    const parentFrames: InputFrame[] = [];
-    const childFrames: InputFrame[] = [];
-    const ac = new AbortController();
-    forceTouchSensor().connect(parent, (f) => parentFrames.push(f), ac.signal);
-    forceTouchSensor().connect(child, (f) => childFrames.push(f), ac.signal);
-
-    const ev = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
-    Object.defineProperty(ev, 'webkitForce', { value: 1.5 });
-    child.dispatchEvent(ev);
-
-    expect(childFrames.length).toBe(1);
-    expect(parentFrames.length).toBe(0);
-
-    ac.abort();
-    parent.remove();
   });
 
   it('nested a11ySensor deduplicates committed AT clicks while letting non-tap children bubble to parent tap', () => {
@@ -1657,7 +1507,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     el.remove();
   });
 
-  it('hoverSensor excludes touch by default, forceTouchSensor ends on window pointerup, and pointerLockSensor drops late first warp & handles void requestPointerLock', async () => {
+  it('hoverSensor excludes touch by default and pointerLockSensor drops late first warp & handles void requestPointerLock', async () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
     const ac = new AbortController();
@@ -1670,15 +1520,7 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     expect(hoverFrames).toHaveLength(1);
     expect(hoverFrames[0]?.kind === 'direct' && hoverFrames[0].changed[0]?.deviceKind).toBe('mouse');
 
-    // 2. forceTouchSensor emits end on window pointerup while active
-    const forceFrames: InputFrame[] = [];
-    forceTouchSensor().connect(el, (f) => forceFrames.push(f), ac.signal);
-    el.dispatchEvent(Object.assign(new Event('webkitmouseforcechanged', { bubbles: true }), { webkitForce: 1.5, buttons: 1, clientX: 5, clientY: 5 }));
-    window.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', buttons: 0, timeStamp: 50 }));
-    const lastForce = forceFrames.at(-1);
-    expect(lastForce?.kind === 'indirect' && lastForce.phase).toBe('end');
-
-    // 3. requestSmartPointerLock handles Safari void return cleanly
+    // 2. requestSmartPointerLock handles Safari void return cleanly
     (el as unknown as { requestPointerLock: () => void }).requestPointerLock = vi.fn(() => undefined);
     await expect(requestSmartPointerLock(el)).resolves.toBeUndefined();
 

@@ -464,13 +464,11 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
     });
     session.dispatch({
       kind: 'indirect',
-      modality: 'force',
+      modality: 'delta',
       phase: 'cancel',
       timeStamp: 12,
-      x: 50,
-      y: 50,
-      stage: 0,
-      stageProgress: 0,
+      deltaX: 0,
+      deltaY: 0,
       isTrusted: true,
       modifiers: 0,
     });

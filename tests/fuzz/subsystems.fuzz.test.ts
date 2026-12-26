@@ -46,7 +46,7 @@ import {
 } from '@gestures/dom';
 import { DocumentCoordinator } from '../../packages/dom/src/coordinator.js';
 import { applySurfacePolicy, type PolicyLease } from '../../packages/dom/src/policy.js';
-import { computeContentRect, contentRectProjector, planarHomographyProjector } from '@gestures/dom/projectors';
+import { computeContentRect, contentRectProjector } from '@gestures/dom/projectors';
 import { OneEuroFilter2D } from '@gestures/physics';
 import { createMotion, withPhysics, type MotionState, type MotionTicker } from '@gestures/physics/motion';
 import {
@@ -343,50 +343,9 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
     );
   });
 
-  // 3. DOM PROJECTORS: planarHomographyProjector & contentRectProjector
+  // 3. DOM PROJECTORS: contentRectProjector
 
-  it('fuzzes planarHomographyProjector 3D perspective + zoom round-trips and contentRectProjector contain/cover/fill edge & clamp accuracy', () => {
-    const dummyEl = document.createElement('div');
-
-    // 3a. Planar Homography: realistic CSS 3D perspective + affine + CSS zoom round-trip
-    fc.assert(
-      fc.property(
-        fc.double({ min: 0.5, max: 2.5, noNaN: true, noDefaultInfinity: true }), // zoom
-        fc.double({ min: 0.5, max: 2.5, noNaN: true, noDefaultInfinity: true }), // scaleX
-        fc.double({ min: 0.5, max: 2.5, noNaN: true, noDefaultInfinity: true }), // scaleY
-        fc.double({ min: -Math.PI, max: Math.PI, noNaN: true, noDefaultInfinity: true }), // rotZ
-        fc.double({ min: -1e-3, max: 1e-3, noNaN: true, noDefaultInfinity: true }), // perspX (m14)
-        fc.double({ min: -1e-3, max: 1e-3, noNaN: true, noDefaultInfinity: true }), // perspY (m24)
-        fc.double({ min: -300, max: 300, noNaN: true, noDefaultInfinity: true }), // tx
-        fc.double({ min: -300, max: 300, noNaN: true, noDefaultInfinity: true }), // ty
-        fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }), // u
-        fc.double({ min: -180, max: 180, noNaN: true, noDefaultInfinity: true }), // v
-        (zoom, sx, sy, rot, m14, m24, tx, ty, u, v) => {
-          const cos = Math.cos(rot);
-          const sin = Math.sin(rot);
-          const m11 = cos * sx;
-          const m12 = sin * sx;
-          const m21 = -sin * sy;
-          const m22 = cos * sy;
-          const m44 = 1;
-          const wFwd = m14 * u + m24 * v + m44;
-          fc.pre(wFwd > 0.15);
-
-          const m = [m11, m12, 0, m14, m21, m22, 0, m24, 0, 0, 1, 0, tx, ty, 0, m44];
-          const proj = planarHomographyProjector(dummyEl, { getMatrix: () => m, getZoom: () => zoom });
-
-          const clientX = ((m11 * u + m21 * v + tx) / wFwd) * zoom;
-          const clientY = ((m12 * u + m22 * v + ty) / wFwd) * zoom;
-
-          const back = proj.projectPoint(clientX, clientY);
-          expect(back).not.toBeNull();
-          expect(back?.x).toBeCloseTo(u, 4);
-          expect(back?.y).toBeCloseTo(v, 4);
-        },
-      ),
-      fuzzOptions(120, { seedOffset: 65 }),
-    );
-
+  it('fuzzes contentRectProjector contain/cover/fill edge & clamp accuracy', () => {
     // 3b. contentRectProjector & computeContentRect: realistic media boxes, exact border hits, gutter hits, & clamping
     fc.assert(
       fc.property(

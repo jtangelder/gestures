@@ -2,7 +2,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { IndirectManipulationFrame, InputFrame } from '@gestures/core';
 import { getElementState } from '../src/sensor-state.js';
-import { forceTouchSensor } from '../src/sensors/force-touch.js';
 import { pointerLockSensor, requestSmartPointerLock } from '../src/sensors/pointer-lock.js';
 import { trackpadSensor } from '../src/sensors/trackpad.js';
 import { webkitGestureSensor } from '../src/sensors/webkit-gesture.js';
@@ -142,34 +141,6 @@ describe('Trackpad, WebKit Gesture, Force Touch & Pointer Lock Sensors', () => {
     ac.abort();
     if (prevGesture === undefined) delete win['GestureEvent'];
     else win['GestureEvent'] = prevGesture;
-    el.remove();
-  });
-
-  it('ForceTouchSensor prevents Look Up and ignores MouseForceUp zero-spike while buttons & 1 is held', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    const ac = new AbortController();
-    const frames: IndirectManipulationFrame[] = [];
-
-    forceTouchSensor().connect(el, (f) => {
-      if (f.kind === 'indirect') frames.push(f);
-    }, ac.signal);
-
-    const willBegin = new Event('webkitmouseforcewillbegin', { bubbles: true, cancelable: true });
-    el.dispatchEvent(willBegin);
-    expect(willBegin.defaultPrevented).toBe(true);
-
-    // Force down to stage 2
-    el.dispatchEvent(Object.assign(new Event('webkitmouseforcechanged', { bubbles: true }), { webkitForce: 2.2, buttons: 1, clientX: 10, clientY: 10 }));
-    const fForce = frames.at(-1);
-    expect(fForce?.modality === 'force' && fForce.stage).toBe(2);
-
-    // webkitmouseforceup with webkitForce === 0 while buttons & 1 is STILL pressed -> ignored
-    const countBefore = frames.length;
-    el.dispatchEvent(Object.assign(new Event('webkitmouseforceup', { bubbles: true }), { webkitForce: 0, buttons: 1, clientX: 10, clientY: 10 }));
-    expect(frames.length).toBe(countBefore);
-
-    ac.abort();
     el.remove();
   });
 

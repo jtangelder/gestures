@@ -9,7 +9,6 @@ export interface PlaygroundConfig {
   pointerMouse: boolean;
   enableTrackpad: boolean;
   enableWebKitGesture: boolean;
-  enableForceTouch: boolean;
   enableA11y: boolean;
   enablePalmGuard: boolean;
   schedule: 'sync' | 'raf';
@@ -58,7 +57,6 @@ export const BASE_CONFIG: PlaygroundConfig = {
   pointerMouse: true,
   enableTrackpad: true,
   enableWebKitGesture: true,
-  enableForceTouch: true,
   enableA11y: true,
   enablePalmGuard: false,
   schedule: 'sync',

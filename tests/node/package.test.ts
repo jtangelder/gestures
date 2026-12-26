@@ -238,10 +238,8 @@ const checks = [
   ['dom.viewportStabilizerPlugin', typeof dom.viewportStabilizerPlugin === 'function'],
   ['dom/projectors.elementProjector', typeof domProjectors.elementProjector === 'function'],
   ['dom/projectors.contentRectProjector', typeof domProjectors.contentRectProjector === 'function'],
-  ['dom/projectors.planarHomographyProjector', typeof domProjectors.planarHomographyProjector === 'function'],
   ['dom/helpers.applyTransform', typeof domHelpers.applyTransform === 'function'],
   ['dom/helpers.bindTransform', typeof domHelpers.bindTransform === 'function'],
-  ['dom/helpers.createDelegatedInkBridge', typeof domHelpers.createDelegatedInkBridge === 'function'],
   ['dom/helpers.bindDismiss', typeof domHelpers.bindDismiss === 'function'],
   ['dom/helpers.formatTransform', typeof domHelpers.formatTransform === 'function'],
   ['dom/helpers.observeDevicePixelRatio', typeof domHelpers.observeDevicePixelRatio === 'function'],
@@ -469,13 +467,11 @@ import {
 import {
   contentRectProjector,
   elementProjector,
-  planarHomographyProjector,
 } from '@gestures/dom/projectors';
 import {
   applyTransform,
   bindDismiss,
   bindTransform,
-  createDelegatedInkBridge,
   formatTransform,
   observeDevicePixelRatio,
 } from '@gestures/dom/helpers';
@@ -528,8 +524,6 @@ export function wireConsumer(el: HTMLElement): () => void {
   const ac = new AbortController();
   const projector = contentRectProjector(el);
   void elementProjector(el);
-  void planarHomographyProjector(el);
-  const ink = createDelegatedInkBridge(el);
   const stopDpr = observeDevicePixelRatio(el.ownerDocument.defaultView, () => {});
   const stopDismiss = bindDismiss(el.ownerDocument.defaultView, () => {}, { signal: ac.signal });
   const normStylus: (c: DirectContact) => DirectContact = normalizeStylusContact;
@@ -631,7 +625,6 @@ export function wireConsumer(el: HTMLElement): () => void {
   handle.adopt();
   return () => {
     stopRec();
-    ink.dispose();
     stopDpr();
     stopDismiss();
     motion.dispose();

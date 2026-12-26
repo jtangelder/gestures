@@ -106,10 +106,9 @@ test('deferred setPointerCapture preserves child <button> click and popover="aut
   expect(res.popOpen).toBe(false);
 });
 
-test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom and real planarHomographyProjector(el) inverts CSS 3D transform', async ({ page }) => {
+test('Shadow DOM elementProjector projects element-local coordinates and deltas', async ({ page }) => {
   await page.setContent(`
-    <div id="host" style="zoom:2;"></div>
-    <div id="stage3d" style="width:200px;height:200px;margin:80px;transform:perspective(600px) rotateY(25deg) scale(1.2);transform-origin:center;background:#ddd;"></div>
+    <div id="host"></div>
   `);
   await page.addScriptTag({ content: bundleJs });
 
@@ -120,37 +119,23 @@ test('Shadow DOM + CSS zoom: 2 projects coordinates via native currentCSSZoom an
     const inner = document.createElement('div');
     inner.style.cssText = 'width:100px;height:100px;';
     sr.appendChild(inner);
-    const zoomProj = g['domProjectors']?.['planarHomographyProjector']?.(inner, {
-      getMatrix: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-    }) as { projectDelta(a: number, b: number, c: number, d: number): { dx: number; dy: number } };
-
-    // Real planarHomographyProjector(el) without mocked getMatrix on a CSS 3D perspective + rotateY + scale element
-    const stage3d = document.getElementById('stage3d') as HTMLElement;
-    const rect3d = stage3d.getBoundingClientRect();
-    const realProj = g['domProjectors']?.['planarHomographyProjector']?.(stage3d) as {
+    const rect = inner.getBoundingClientRect();
+    const proj = g['domProjectors']?.['elementProjector']?.(inner) as {
       projectPoint(x: number, y: number): { x: number; y: number } | null;
+      projectDelta(a: number, b: number, c: number, d: number): { dx: number; dy: number };
     };
-    const center = realProj.projectPoint(rect3d.left + rect3d.width / 2, rect3d.top + rect3d.height / 2);
-    const rightPt = realProj.projectPoint(rect3d.left + rect3d.width * 0.75, rect3d.top + rect3d.height / 2);
-
+    const pt = proj.projectPoint(rect.left + 100, rect.top + 60);
     return {
-      nativeZoom: (inner as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom,
-      delta: zoomProj.projectDelta(0, 0, 100, 60),
-      center,
-      rightPt,
+      pt,
+      delta: proj.projectDelta(0, 0, 100, 60),
     };
   });
 
-  if (localPt.nativeZoom !== undefined) {
-    expect(localPt.nativeZoom).toBe(2);
-  }
-  expect(localPt.delta.dx).toBeCloseTo(50, 3);
-  expect(localPt.delta.dy).toBeCloseTo(30, 3);
-  expect(localPt.center).not.toBeNull();
-  expect(localPt.rightPt).not.toBeNull();
-  expect((localPt.center?.x ?? -1)).toBeGreaterThan(70);
-  expect((localPt.center?.x ?? 999)).toBeLessThan(130);
-  expect((localPt.rightPt?.x ?? 0)).toBeGreaterThan(localPt.center?.x ?? 999);
+  expect(localPt.pt).not.toBeNull();
+  expect(localPt.pt?.x).toBeCloseTo(100, 3);
+  expect(localPt.pt?.y).toBeCloseTo(60, 3);
+  expect(localPt.delta.dx).toBeCloseTo(100, 3);
+  expect(localPt.delta.dy).toBeCloseTo(60, 3);
 });
 
 test('popover drag-out light-dismiss & cross-iframe pointer capture continuity', async ({ page }) => {

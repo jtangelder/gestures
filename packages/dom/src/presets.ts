@@ -2,7 +2,6 @@ import type { Sensor } from '@gestures/core';
 import { attach, type AttachOptions, type GestureHandle } from './attach.js';
 import { standardPlugins, type StandardPluginsOptions } from './plugins.js';
 import { a11ySensor, type A11ySensorOptions } from './sensors/a11y.js';
-import { forceTouchSensor } from './sensors/force-touch.js';
 import { hoverSensor, type HoverSensorOptions } from './sensors/hover.js';
 import { pointerLockSensor } from './sensors/pointer-lock.js';
 import { pointerSensor, type PointerSensorOptions } from './sensors/pointer.js';
@@ -16,13 +15,12 @@ export interface StandardSensorsOptions {
   readonly a11y?: boolean | A11ySensorOptions;
   readonly hover?: boolean | HoverSensorOptions;
   readonly pointerLock?: boolean;
-  readonly forceTouch?: boolean;
 }
 
 /**
  * Standard multi-device + WCAG 2.2 sensor bundle (pointer + trackpad + Safari GestureEvent + A11y + lazy hover).
  * Pass options to configure or disable default sensors (e.g. `hover: false`, or `hover: true` for eager hover)
- * or enable opt-in sensors (`pointerLock`, `forceTouch`).
+ * or enable opt-in sensors (`pointerLock`).
  */
 export function standardSensors(options: StandardSensorsOptions = {}): readonly Sensor<Element>[] {
   const list: Sensor<Element>[] = [];
@@ -48,7 +46,6 @@ export function standardSensors(options: StandardSensorsOptions = {}): readonly 
     );
   }
   if (options.pointerLock) list.push(pointerLockSensor());
-  if (options.forceTouch) list.push(forceTouchSensor());
   return list;
 }
 

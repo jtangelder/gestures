@@ -968,8 +968,8 @@ describe('AttachPlugins and hoverSensor', () => {
     }
   });
 
-  it('shares webkitGestureSensor, a11ySensor, and forceTouchSensor across sibling handles on the same element', async () => {
-    const { forceTouchSensor, webkitGestureSensor } = await import('../src/index.js');
+  it('shares webkitGestureSensor and a11ySensor across sibling handles on the same element', async () => {
+    const { webkitGestureSensor } = await import('../src/index.js');
     const sibEl = document.createElement('div');
     document.body.appendChild(sibEl);
     const origGestureEvent = (window as unknown as Record<string, unknown>)['GestureEvent'];
@@ -980,47 +980,15 @@ describe('AttachPlugins and hoverSensor', () => {
       let sibPinches = 0;
       let sibTapsA = 0;
       let sibTapsB = 0;
-      let sibForcesA = 0;
-      let sibForcesB = 0;
       hSibA = attachSurface(sibEl, {
-        sensors: [webkitGestureSensor(), forceTouchSensor()],
-        gestures: [
-          tap({ onRecognize: () => { sibTapsA++; } }),
-          {
-            id: 'fA' as never,
-            kind: 'force',
-            policy: {},
-            reset() {},
-            onCancel() {},
-            onFrame(f: InputFrame) {
-              if (f.kind === 'indirect' && f.modality === 'force') {
-                sibForcesA++;
-                return { state: 'began' as const, payload: f.stageProgress };
-              }
-              return { state: 'idle' as const };
-            },
-          },
-        ],
+        sensors: [webkitGestureSensor()],
+        gestures: [tap({ onRecognize: () => { sibTapsA++; } })],
       });
       hSibB = attachSurface(sibEl, {
-        sensors: [webkitGestureSensor(), forceTouchSensor()],
+        sensors: [webkitGestureSensor()],
         gestures: [
           pinch({ scaleSlop: 0.01, onChange: () => { sibPinches++; } }),
           tap({ onRecognize: () => { sibTapsB++; } }),
-          {
-            id: 'fB' as never,
-            kind: 'force',
-            policy: {},
-            reset() {},
-            onCancel() {},
-            onFrame(f: InputFrame) {
-              if (f.kind === 'indirect' && f.modality === 'force') {
-                sibForcesB++;
-                return { state: 'began' as const, payload: f.stageProgress };
-              }
-              return { state: 'idle' as const };
-            },
-          },
         ],
       });
 
@@ -1040,13 +1008,6 @@ describe('AttachPlugins and hoverSensor', () => {
       sibEl.dispatchEvent(atClick);
       expect(sibTapsA).toBe(1);
       expect(sibTapsB).toBe(1);
-
-      // Force touch reaches both sibling handles on the same element
-      const fc = new MouseEvent('webkitmouseforcechanged', { bubbles: true, buttons: 1 });
-      Object.defineProperty(fc, 'webkitForce', { value: 1.5 });
-      sibEl.dispatchEvent(fc);
-      expect(sibForcesA).toBeGreaterThan(0);
-      expect(sibForcesB).toBeGreaterThan(0);
     } finally {
       hSibA?.dispose();
       hSibB?.dispose();

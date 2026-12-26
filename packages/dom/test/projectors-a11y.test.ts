@@ -4,89 +4,12 @@ import type { SemanticActionFrame } from '@gestures/core';
 import { projectLogicalAxes } from '@gestures/core/geometry';
 import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { a11ySensor, attach, pointerSensor } from '../src/index.js';
-import { elementProjector, planarHomographyProjector, viewportProjector } from '../src/projectors.js';
+import { elementProjector, viewportProjector } from '../src/projectors.js';
 
 describe('Projectors', () => {
-  it('PlanarHomographyProjector inverts 3D perspective + affine transforms accurately with zero move reflows', () => {
+  it('elementProjector caches rect with zero move reflows and projectLogicalAxes preserves right-handed coords', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
-
-    // 2x scale + (100, 50) translation + slight perspective m14 = 0.001
-    // Column-major 4x4: x' = 2u + 100, y' = 2v + 50, w' = 0.001u + 1
-    const mat = [
-      2, 0, 0, 0.001,
-      0, 2, 0, 0,
-      0, 0, 1, 0,
-      100, 50, 0, 1,
-    ];
-    const getMatrix = vi.fn(() => mat);
-    const proj = planarHomographyProjector(el, { getMatrix, getZoom: () => 1 });
-    expect(getMatrix).toHaveBeenCalledTimes(1);
-
-    // Forward map local (40, 25): x' = 180, y' = 100, w' = 1.04 -> screen (180/1.04, 100/1.04)
-    const sx = 180 / 1.04;
-    const sy = 100 / 1.04;
-    const inv = proj.projectPoint(sx, sy);
-    expect(inv).not.toBeNull();
-    expect(inv?.x).toBeCloseTo(40, 6);
-    expect(inv?.y).toBeCloseTo(25, 6);
-
-    // Endpoint-subtraction delta under perspective: zero hot-path matrix reads even after invalidate()
-    proj.invalidate();
-    const sx2 = 220 / 1.06;
-    const sy2 = 120 / 1.06;
-    const d = proj.projectDelta(sx, sy, sx2, sy2);
-    expect(d.dx).toBeCloseTo(20, 5);
-    expect(d.dy).toBeCloseTo(10, 5);
-    expect(getMatrix).toHaveBeenCalledTimes(1);
-
-    // Cold-boundary sync() refreshes matrix when dirty
-    proj.sync?.();
-    expect(getMatrix).toHaveBeenCalledTimes(2);
-
-    el.remove();
-  });
-
-  it('PlanarHomographyProjector returns null cleanly for singular rotateY(90deg), horizon, and behind-camera points', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-
-    // Edge-on rotateY(90deg): m11 = 0, m12 = 0, m14 = 0 -> singular 3x3 det === 0
-    const singularMat = [
-      0, 0, -1, 0,
-      0, 1, 0, 0,
-      1, 0, 0, 0,
-      0, 0, 0, 1,
-    ];
-    const singularProj = planarHomographyProjector(el, { getMatrix: () => singularMat, getZoom: () => 1 });
-    expect(singularProj.projectPoint(50, 50)).toBeNull();
-    expect(singularProj.projectDelta(0, 0, 50, 50)).toEqual({ dx: 0, dy: 0 });
-
-    // Perspective plane where point lies behind camera (w_fwd <= 0)
-    const behindMat = [
-      1, 0, 0, 0.01,
-      0, 1, 0, 0,
-      0, 0, 1, 0,
-      0, 0, 0, 1,
-    ];
-    const perspProj = planarHomographyProjector(el, { getMatrix: () => behindMat, getZoom: () => 1 });
-    // At sx = 100 (horizon: s = 1 - 0.01*100 = 0) -> null
-    expect(perspProj.projectPoint(100, 0)).toBeNull();
-    // Past horizon sx = 200 (behind camera: w_fwd < 0) -> null
-    expect(perspProj.projectPoint(200, 0)).toBeNull();
-
-    el.remove();
-  });
-
-  it('PlanarHomographyProjector respects currentCSSZoom, elementProjector caches rect with zero move reflows, and projectLogicalAxes preserves right-handed coords', () => {
-    const el = document.createElement('div');
-    document.body.appendChild(el);
-    Object.defineProperty(el, 'currentCSSZoom', { value: 2, configurable: true });
-
-    const proj = planarHomographyProjector(el, {
-      getMatrix: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-    });
-    expect(proj.projectPoint(200, 100)).toEqual({ x: 100, y: 50 });
 
     const vp = viewportProjector();
     expect(vp.projectDelta(10, 20, 35, 50)).toEqual({ dx: 25, dy: 30 });

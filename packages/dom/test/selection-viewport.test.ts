@@ -58,7 +58,7 @@ import { getDocumentCoordinator } from '../src/coordinator.js';
 import { getDocumentDispatcher } from '../src/dispatcher.js';
 import { dismissKeyboardWithoutJump, focusInputSynchronously, isPointInOrNearActiveSelection } from '../src/helpers.js';
 import { applySurfacePolicy } from '../src/policy.js';
-import { planarHomographyProjector } from '../src/projectors.js';
+import { elementProjector } from '../src/projectors.js';
 import { getCaretPoint, isPointDirectlyOnTextGlyph } from '../src/selection.js';
 import { getElementState } from '../src/sensor-state.js';
 import { createViewportKeyboardStabilizer } from '../src/viewport-stabilizer.js';
@@ -1209,7 +1209,7 @@ describe('Selection arbiter, viewport metrics, keyboard stabilizer, and rAF sche
     const hStd = attach(host, {
       sensors: [pointerSensor()],
       plugins: [...standardPlugins()],
-      projector: planarHomographyProjector(host),
+      projector: elementProjector(host),
       gestures: edge({ edge: 'inline-start' }),
     });
     expect(hStd.session.policy.claimPanX).toBe(true);

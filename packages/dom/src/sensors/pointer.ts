@@ -92,7 +92,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const cy = shift ? event.clientY + shift.y : event.clientY;
         // pass clamp=true on move/up so active drags stay clamped inside letterboxed content rects
         const projected = elState.projector?.projectPoint(cx, cy, !!prev);
-        // Guard null homography / out-of-content-rect projection: retain previous coords on move/up or drop down
+        // Guard null projection (e.g. out-of-content-rect): retain previous coords on move/up or drop down
         if (projected === null && !prev) return null;
         const pt = projected === null ? prev : projected;
         const rawPressure = Number.isFinite(event.pressure) ? Math.max(0, Math.min(1, event.pressure)) : 0;

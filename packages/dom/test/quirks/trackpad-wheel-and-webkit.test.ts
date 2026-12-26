@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { IndirectPinchFrame, IndirectScrollFrame, InputFrame } from '@gestures/core';
 import { pan, pinch, tap } from '@gestures/recognizers';
-import { attach, attachSurface, forceTouchSensor, trackpadSensor, webkitGestureSensor } from '../../src/index.js';
+import { attach, attachSurface, trackpadSensor, webkitGestureSensor } from '../../src/index.js';
 import { acquireKeyModifiers } from '../../src/sensor-state.js';
 import { pe, we } from '../dom-test-helpers.js';
 
@@ -311,66 +311,6 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
     window.dispatchEvent(new Event('blur'));
     expect(getMask()).toBe(0);
     release();
-  });
-
-  it('does not treat webkitForce === 0 on webkitmouseforceup as releasing an active mouse press', () => {
-    const s = createSurface();
-    const phases: string[] = [];
-    const ac = new AbortController();
-    forceTouchSensor().connect(s.el, (frame) => {
-      if (frame.kind === 'indirect' && frame.modality === 'force') phases.push(`${frame.phase}:${frame.stage}:${frame.stageProgress}`);
-    }, ac.signal);
-
-    const makeForce = (type: string, webkitForce: number) =>
-      Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, buttons: 1, clientX: 50, clientY: 50 }), {
-        webkitForce,
-      });
-
-    s.el.dispatchEvent(makeForce('webkitmouseforcechanged', 1.2));
-    s.el.dispatchEvent(makeForce('webkitmouseforceup', 0));
-    expect(phases.some((p) => p.startsWith('end:'))).toBe(false);
-
-    // Session must still be active and emit continuous moves until actual pointerup
-    s.el.dispatchEvent(makeForce('webkitmouseforcechanged', 1.5));
-    expect(phases.at(-1)?.startsWith('move:1:')).toBe(true);
-
-    window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', pointerId: 1, buttons: 0 }));
-    expect(phases.at(-1)?.startsWith('end:')).toBe(true);
-
-    ac.abort();
-    s.cleanup();
-  });
-
-  it('suppresses macOS Safari Look Up synchronously on webkitmouseforcewillbegin and treats stage 2 -> stage 1 step-down as continuous move', () => {
-    const s = createSurface();
-    const phases: string[] = [];
-    const ac = new AbortController();
-    forceTouchSensor().connect(s.el, (frame) => {
-      if (frame.kind === 'indirect' && frame.modality === 'force') phases.push(`${frame.phase}:${frame.stage}`);
-    }, ac.signal);
-
-    const willBegin = Object.assign(new MouseEvent('webkitmouseforcewillbegin', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }), {
-      webkitForce: 0.2,
-    });
-    s.el.dispatchEvent(willBegin);
-    expect(willBegin.defaultPrevented).toBe(true);
-
-    const makeForce = (type: string, webkitForce: number, buttons: number) =>
-      Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, buttons, clientX: 50, clientY: 50 }), {
-        webkitForce,
-      });
-
-    // Deep press (stage 2), then step back to stage 1 while primary button remains pressed -> continuous 'move', not 'end'
-    s.el.dispatchEvent(makeForce('webkitmouseforcedown', 2.2, 1));
-    s.el.dispatchEvent(makeForce('webkitmouseforceup', 1.1, 1));
-    expect(phases).toEqual(['start:2', 'move:1']);
-
-    // Releasing primary button (buttons: 0) ends the Force Touch session
-    s.el.dispatchEvent(makeForce('webkitmouseforceup', 0, 0));
-    expect(phases.at(-1)).toBe('end:0');
-
-    ac.abort();
-    s.cleanup();
   });
 
   it('suppresses paired synthetic ctrl+wheel during GestureEvent and for 200 ms after gestureend without blocking later wheel zoom', () => {

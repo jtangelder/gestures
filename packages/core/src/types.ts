@@ -157,20 +157,6 @@ export interface IndirectRotateFrame {
   readonly nativeEvent?: unknown;
 }
 
-export interface IndirectForceFrame {
-  readonly kind: 'indirect';
-  readonly modality: 'force';
-  readonly phase: 'start' | 'move' | 'end' | 'cancel';
-  readonly timeStamp: number;
-  readonly x: number;
-  readonly y: number;
-  readonly stage: 0 | 1 | 2;
-  readonly stageProgress: number;
-  readonly isTrusted: boolean;
-  readonly modifiers: ModifierMask;
-  readonly nativeEvent?: unknown;
-}
-
 export interface IndirectDeltaFrame {
   readonly kind: 'indirect';
   readonly modality: 'delta';
@@ -187,7 +173,6 @@ export type IndirectManipulationFrame =
   | IndirectScrollFrame
   | IndirectPinchFrame
   | IndirectRotateFrame
-  | IndirectForceFrame
   | IndirectDeltaFrame;
 
 export type SemanticActionFrame =

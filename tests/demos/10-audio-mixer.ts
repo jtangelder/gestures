@@ -5,13 +5,12 @@
  * - One Surface per control: each finger becomes its own **Contact**, so six faders can move
  *   concurrently with no cross-talk (sibling Surfaces don't compete for ownership).
  * - `payload.modifiers & MOD_SHIFT` for fine-control dragging.
- * - Opt-in `forceTouchSensor()` and `onFrame` to react to raw **Indirect Manipulation** force frames.
  * - `simultaneous(pan, doubleTap)` for drag + double-tap-to-reset on the same control.
  * - `@gestures/devtools`: a passive `DomTraceRecorder` (**Trace Log**) and `auditSurface()` warnings.
  */
 import { MOD_SHIFT } from '@gestures/core';
 import { auditSurface, DomTraceRecorder } from '@gestures/devtools';
-import { attachSurface, forceTouchSensor, simultaneous, standardSensors, type GestureHandle } from '@gestures/dom';
+import { attachSurface, simultaneous, type GestureHandle } from '@gestures/dom';
 import { pan, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
@@ -147,11 +146,8 @@ export function mount(root: HTMLElement): DemoCleanup {
     );
 
     // --- Gestures: pan dial (vertical drag on a knob) ---
-    let forceResetDone = false;
     handles.push(
       attachSurface(dial, {
-        // attachSurface already includes standardSensors(); this adds the opt-in Safari Force Touch sensor.
-        sensors: [...standardSensors(), forceTouchSensor()],
         gestures: simultaneous(
           pan({
             axis: 'y',
@@ -181,19 +177,6 @@ export function mount(root: HTMLElement): DemoCleanup {
             },
           }),
         ),
-        // No recognizer for force, so observe raw frames: edge-trigger stage 2 deep "force click" once per press.
-        onFrame: (f) => {
-          if (f.kind !== 'indirect' || f.modality !== 'force') return;
-          if (f.phase === 'end' || f.phase === 'cancel' || f.stage < 2) {
-            forceResetDone = false;
-          } else if (f.stage === 2 && !forceResetDone) {
-            forceResetDone = true;
-            pans[idx] = 0;
-            paintDial();
-            log(`force-click reset ${name} dial`);
-            runDiagnostics();
-          }
-        },
       }),
     );
   });

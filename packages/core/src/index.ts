@@ -23,7 +23,6 @@ export {
   type GestureHandlers,
   type GestureNode,
   type IndirectDeltaFrame,
-  type IndirectForceFrame,
   type IndirectManipulationFrame,
   type IndirectPinchFrame,
   type IndirectRotateFrame,

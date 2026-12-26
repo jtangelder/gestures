@@ -165,7 +165,6 @@ export function renderConfigPanel(container: HTMLElement, cfg: PlaygroundConfig,
       makeRow(
         makeCheck('cfg-trackpad', 'Trackpad Wheel', cfg.enableTrackpad, (v) => onPatch({ enableTrackpad: v })),
         makeCheck('cfg-webkit-gesture', 'Safari GestureEvent', cfg.enableWebKitGesture, (v) => onPatch({ enableWebKitGesture: v })),
-        makeCheck('cfg-force-touch', 'Force Touch', cfg.enableForceTouch, (v) => onPatch({ enableForceTouch: v })),
         makeCheck('cfg-a11y', 'A11y / Keyboard', cfg.enableA11y, (v) => onPatch({ enableA11y: v })),
       ),
     ),

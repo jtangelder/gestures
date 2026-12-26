@@ -506,25 +506,7 @@ describe('@gestures/devtools', () => {
     expect(parseDomTrace(midStreamHeader).entries).toHaveLength(2);
     expect(() => parseDomTrace(`{"type":"pointerdown","timeStamp":10,"isTrusted":true,"defaultPrevented":false}\n{"v":1,"meta":{"injected":true}}`, { mode: 'strict' })).toThrow(TraceParseError);
 
-    // 6. Strict validateInputFrame validates IndirectForceFrame, IndirectRotateFrame, IndirectScrollFrame, and IndirectPinchFrame fields
-    const forceFrame: InputFrame = {
-      kind: 'indirect',
-      modality: 'force',
-      phase: 'move',
-      stage: 1,
-      stageProgress: 0.65,
-      x: 12,
-      y: 34,
-      modifiers: 0,
-      timeStamp: 15,
-      isTrusted: true,
-    };
-    expect(parseTrace(serializeTrace([forceFrame]), { mode: 'strict' })).toEqual([forceFrame]);
-    const badForceStage = `{"v":1,"frame":{"kind":"indirect","modality":"force","phase":"move","stage":3,"stageProgress":0.5,"x":0,"y":0,"modifiers":0,"timeStamp":10,"isTrusted":true}}`;
-    expect(() => parseTrace(badForceStage, { mode: 'strict' })).toThrow(TraceParseError);
-    const badForceProgress = `{"v":1,"frame":{"kind":"indirect","modality":"force","phase":"move","stage":1,"stageProgress":"bad","x":0,"y":0,"modifiers":0,"timeStamp":10,"isTrusted":true}}`;
-    expect(() => parseTrace(badForceProgress, { mode: 'strict' })).toThrow(TraceParseError);
-
+    // 6. Strict validateInputFrame validates IndirectRotateFrame, IndirectScrollFrame, and IndirectPinchFrame fields
     const rotateFrame: InputFrame = {
       kind: 'indirect',
       modality: 'rotate',

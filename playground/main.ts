@@ -12,7 +12,6 @@ import {
   a11ySensor,
   attach,
   exclusive,
-  forceTouchSensor,
   hoverSensor,
   pointerSensor,
   race,
@@ -719,7 +718,6 @@ function boot(): void {
     if (cfg.enablePalmGuard) sensors.push(hoverSensor({ allowedDeviceKinds: allowed }));
     if (cfg.enableTrackpad) sensors.push(trackpadSensor());
     if (cfg.enableWebKitGesture) sensors.push(webkitGestureSensor());
-    if (cfg.enableForceTouch) sensors.push(forceTouchSensor());
     if (cfg.enableA11y) sensors.push(a11ySensor());
     return sensors;
   };
@@ -756,12 +754,6 @@ function boot(): void {
           pushLog('frame', `direct:${frame.phase}`, `active=${frame.active.length} trusted=${frame.isTrusted}`);
         } else if (frame.kind === 'indirect') {
           pushLog('frame', `indirect:${frame.modality}`, `phase=${frame.phase}`);
-          if (frame.modality === 'force') {
-            const forceState = frame.phase === 'end' ? 'ended' : frame.phase === 'cancel' ? 'cancelled' : 'changed';
-            showDetected(`Force Touch (Stage ${frame.stage})`, forceState, 'force', frame, {
-              delta: `stage=${frame.stage} (${Math.round(frame.stageProgress * 100)}%)`,
-            });
-          }
         } else if (frame.kind === 'semantic') {
           pushLog('frame', `semantic:${frame.action}`, `trusted=${frame.isTrusted}`);
         }

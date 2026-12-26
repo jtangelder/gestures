@@ -7,11 +7,11 @@
  * - Opt-in **Sensors**: `pointerLockSensor()` (relative deltas) and `hoverSensor()` (hover frames).
  * - **Surface Policy** options via `standardPlugins({ surfacePolicy })` to tame middle/right/side buttons.
  * - `acceptWheel` / `acceptDelta`: routing **Indirect Manipulation** frames to the orbit pan only.
- * - `planarHomographyProjector` for hit-testing a 3D-transformed element.
+ * - `elementProjector` for hit-testing the transformed cube face in its local plane.
  */
 import { attachSurface, hoverSensor, pointerLockSensor, simultaneous, standardPlugins, standardSensors } from '@gestures/dom';
 import { requestSmartPointerLock } from '@gestures/dom/helpers';
-import { planarHomographyProjector } from '@gestures/dom/projectors';
+import { elementProjector } from '@gestures/dom/projectors';
 import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
@@ -32,7 +32,7 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   let ctxMenuCount = 0;
   let hoverMoves = 0;
 
-  const cubeProj = planarHomographyProjector(cube);
+  const cubeProj = elementProjector(cube);
 
   const render = () => {
     cube.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${zoom.toFixed(3)}) rotateX(${pitch.toFixed(1)}deg) rotateY(${yaw.toFixed(1)}deg) rotateZ(${roll.toFixed(1)}deg)`;
@@ -161,14 +161,14 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     },
   });
 
-  // Also test planarHomographyProjector on the 3D-tilted cube face.
+  // Also test elementProjector on the cube face.
   // Using `tap` (not `pan`) lets drags starting directly on the cube orbit the camera cleanly while
-  // tapping the face still resolves hit coordinates in the tilted face's own plane.
+  // tapping the face still resolves hit coordinates in the cube's local plane.
   const cubeHandle = attachSurface(cube, {
     projector: cubeProj,
     gestures: tap({
       id: 'cube-face',
-      onRecognize: (p) => log(`cube face hit via homography (${Math.round(p.x)}, ${Math.round(p.y)})`),
+      onRecognize: (p) => log(`cube face hit (${Math.round(p.x)}, ${Math.round(p.y)})`),
     }),
   });
 
