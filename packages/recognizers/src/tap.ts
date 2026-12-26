@@ -43,10 +43,13 @@ export interface TapPayload {
 export interface TapOptions {
   readonly id?: string;
   readonly enabled?: boolean;
+  /** Required tap count, e.g. 2 for double-tap (default: 1). */
   readonly taps?: number;
+  /** Simultaneous contact count required per tap (default: 1). */
   readonly pointers?: number;
   readonly maxDurationMs?: number;
   readonly maxIntervalMs?: number;
+  /** Minimum inter-tap gap in ms (default: 40ms touch bounce filter, 0ms mouse/pen). */
   readonly minIntervalMs?: number;
   readonly slopPx?: number;
   readonly interTapSlopPx?: number;
@@ -116,9 +119,10 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     frame: Extract<InputFrame, { kind: 'semantic' }>,
     ctx: RecognizerContext,
     targetTaps: number,
+    targetPtrs: number,
   ): RecognizerResult<TapPayload> => {
     if (frame.action !== 'tap' || cfg.acceptSemantic === false) return idleOrPossible();
-    if (targetTaps !== 1) return fail(ctx);
+    if (targetTaps !== 1 || targetPtrs !== 1) return fail(ctx);
     reset(ctx);
     const center = surfaceCenter(ctx.metrics);
     return {
@@ -313,7 +317,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       const targetTaps = Math.max(1, cfg.taps ?? 1);
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
 
-      if (frame.kind === 'semantic') return onSemanticTap(frame, ctx, targetTaps);
+      if (frame.kind === 'semantic') return onSemanticTap(frame, ctx, targetTaps, targetPtrs);
       if (frame.kind !== 'direct' || frame.phase === 'hover') return idleOrPossible();
       lastCtx = ctx;
 

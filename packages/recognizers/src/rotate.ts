@@ -22,9 +22,11 @@ export interface RotateOptions {
   readonly id?: string;
   readonly enabled?: boolean;
   readonly minSpanPx?: number;
+  /** Circumference arc-length slop in CSS px before rotation begins (default: 12px). */
   readonly arcSlopPx?: number;
   readonly minAngleDeg?: number;
   readonly maxAngleDeg?: number;
+  /** Intercept Safari GestureEvent rotation streams (default: true). */
   readonly acceptIndirect?: boolean;
   readonly acceptSemantic?: boolean;
   readonly onStart?: (payload: RotatePayload) => void;

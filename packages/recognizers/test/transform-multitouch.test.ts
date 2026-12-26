@@ -958,5 +958,73 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       expect(log).toEqual(['pan:start', 'pan:cancel:escalated', 'pinch:start', 'pinch:end']);
       expect(s.isActive).toBe(false);
     });
+
+    it('reports requireTick1Wheel true when acceptWheel is false unless acceptIndirect is also false, ignores blocked mouse epochs, and skips idle 1F mutation', () => {
+      expect(transform({ acceptWheel: false }).policy.requireTick1Wheel).toBe(true);
+      expect(transform({ acceptWheel: false, acceptIndirect: false }).policy.requireTick1Wheel).toBe(false);
+
+      const rec = transform({ buttons: [0], allowSinglePointerPan: true, slopPx: 0 });
+      const s = new GestureSession({ gestures: rec });
+      const left = pt(0, 0, 0, 1, { deviceKind: 'mouse', button: 0, buttons: 1 });
+      const right = pt(100, 0, 10, 2, { deviceKind: 'mouse', button: 2, buttons: 3 });
+      const changes: TransformPayload[] = [];
+      s.updateOptions({
+        gestures: transform({
+          buttons: [0],
+          allowSinglePointerPan: true,
+          slopPx: 0,
+          onStart: (p) => changes.push(p),
+          onChange: (p) => changes.push(p),
+        }),
+      });
+      s.dispatch(df('down', 0, [left], [left]));
+      s.dispatch(df('move', 16, [pt(10, 0, 16, 1, { deviceKind: 'mouse', button: 0, buttons: 1 })]));
+      s.dispatch(df('down', 24, [pt(10, 0, 24, 1, { deviceKind: 'mouse', button: 0, buttons: 3 }), right], [right]));
+      s.dispatch(
+        df('move', 32, [
+          pt(20, 0, 32, 1, { deviceKind: 'mouse', button: 0, buttons: 3 }),
+          pt(200, 0, 32, 2, { deviceKind: 'mouse', button: 2, buttons: 3 }),
+        ]),
+      );
+      expect(changes.at(-1)?.x).toBe(20);
+      expect(changes.at(-1)?.pointers).toBe(1);
+      s.dispose();
+
+      // quickScale emits deviceKind and pointers
+      const clock = createManualClock(0);
+      const qs: QuickScalePayload[] = [];
+      const sQs = new GestureSession({
+        clock,
+        gestures: quickScale({ dragSlopPx: 4, onChange: (p) => qs.push(p), onEnd: (p) => qs.push(p) }),
+      });
+      sQs.dispatch(df('down', 0, [pt(100, 100, 0, 1, { deviceKind: 'mouse' })]));
+      sQs.dispatch(df('up', 30, [], [pt(100, 100, 30, 1, { deviceKind: 'mouse' })]));
+      sQs.dispatch(df('down', 100, [pt(100, 100, 100, 2, { deviceKind: 'mouse' })]));
+      sQs.dispatch(df('move', 120, [pt(100, 120, 120, 2, { deviceKind: 'mouse' })]));
+      sQs.dispatch(df('up', 140, [], [pt(100, 120, 140, 2, { deviceKind: 'mouse' })]));
+      expect(qs[0]?.deviceKind).toBe('mouse');
+      expect(qs[0]?.pointers).toBe(1);
+      expect(qs.at(-1)?.deviceKind).toBe('mouse');
+      expect(qs.at(-1)?.pointers).toBe(0);
+      sQs.dispose();
+
+      // Idle 1F untrusted move while !geomSeeded must not mutate streamTrusted/geom/vel
+      const twoOnlyOut: TransformPayload[] = [];
+      const sTwo = new GestureSession({
+        gestures: transform({
+          allowSinglePointerPan: true,
+          slopPx: 0,
+          onStart: (p) => twoOnlyOut.push(p),
+          onChange: (p) => twoOnlyOut.push(p),
+        }),
+      });
+      sTwo.dispatch({ ...df('move', 0, [pt(0, 0, 0, 1, { isTrusted: false })]), isTrusted: false });
+      const f1 = pt(0, 0, 16, 2);
+      const f2 = pt(100, 0, 16, 3);
+      sTwo.dispatch(df('down', 16, [f1, f2], [f1, f2]));
+      sTwo.dispatch(df('move', 32, [pt(0, 0, 32, 2), pt(200, 0, 32, 3)]));
+      expect(twoOnlyOut[0]?.isTrusted).toBe(true);
+      sTwo.dispose();
+    });
   });
 });

@@ -1,6 +1,7 @@
 import type {
   CancelReason,
   ContactEpoch,
+  DeviceKind,
   DirectContactFrame,
   GestureEmitState,
   InputFrame,
@@ -29,6 +30,8 @@ export interface QuickScalePayload {
   readonly deltaY: number;
   /** Cumulative vertical drag displacement since activation in CSS px. */
   readonly totalY: number;
+  readonly pointers: number;
+  readonly deviceKind: DeviceKind;
   readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
@@ -38,7 +41,9 @@ export interface QuickScaleOptions {
   readonly id?: string;
   readonly enabled?: boolean;
   readonly maxTapDurationMs?: number;
+  /** Minimum inter-tap interval in ms (default: 40ms for touch bounce filtering, 0ms for mouse/pen). */
   readonly minIntervalMs?: number;
+  /** Maximum inter-tap interval in ms (default: 300ms touch / 400ms pen / 500ms mouse). */
   readonly maxIntervalMs?: number;
   readonly tapSlopPx?: number;
   readonly interTapSlopPx?: number;
@@ -55,7 +60,7 @@ export interface QuickScaleOptions {
   readonly onSync?: (payload: QuickScalePayload, state: GestureEmitState) => void;
 }
 
-/** One-handed tap-and-a-half vertical zoom (40..300ms ITI); aborts if released without dragging. */
+/** One-handed tap-and-a-half vertical zoom (per-device max ITI: 300ms touch / 400ms pen / 500ms mouse); aborts if released without dragging. */
 export function quickScale(
   optionsOrOnChange?: QuickScaleOptions | ((payload: QuickScalePayload) => void),
 ): Recognizer<QuickScalePayload> {
@@ -74,7 +79,7 @@ export function quickScale(
   let dragOriginY = 0;
   let lastTotalY = 0;
   let lastScale = 1;
-  let deviceKind = 'touch';
+  let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
   let timer: TimerId | undefined;
 
@@ -192,6 +197,8 @@ export function quickScale(
         focalY,
         deltaY,
         totalY,
+        pointers: 1,
+        deviceKind,
         modifiers: frame.modifiers,
         timeStamp: frame.timeStamp,
         isTrusted: streamTrusted,
@@ -280,6 +287,8 @@ export function quickScale(
       focalY,
       deltaY: 0,
       totalY: lastTotalY,
+      pointers: 0,
+      deviceKind,
       modifiers: frame.modifiers,
       timeStamp: frame.timeStamp,
       isTrusted: streamTrusted,

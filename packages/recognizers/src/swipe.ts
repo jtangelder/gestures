@@ -16,6 +16,10 @@ import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRec
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
 export interface SwipePayload {
+  /** Release X coordinate in projected surface coordinates. */
+  readonly x: number;
+  /** Release Y coordinate in projected surface coordinates. */
+  readonly y: number;
   readonly direction: SwipeDirection;
   readonly deltaX: number;
   readonly deltaY: number;
@@ -33,6 +37,7 @@ export interface SwipePayload {
 export interface SwipeOptions {
   readonly id?: string;
   readonly enabled?: boolean;
+  /** Allowed swipe directions (default: all four cardinal directions). */
   readonly directions?: readonly SwipeDirection[];
   readonly pointers?: number;
   /**
@@ -41,7 +46,9 @@ export interface SwipeOptions {
    * so `simultaneous(pan(), swipe({ mode: 'fling' }))` works without extra overrides.
    */
   readonly mode?: 'strict' | 'fling';
+  /** Minimum travel distance in CSS px (default: 30px). */
   readonly minDistancePx?: number;
+  /** Minimum release velocity in px/s (default: 300px/s). */
   readonly minVelocityPxPerSec?: number;
   readonly maxDurationMs?: number;
   readonly maxAngleDeg?: number;
@@ -115,8 +122,10 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     maxDur: number,
   ): RecognizerResult<SwipePayload> => {
     const dur = Math.max(0, frame.timeStamp - startTime);
-    const dx = lastX - startX;
-    const dy = lastY - startY;
+    const endX = lastX;
+    const endY = lastY;
+    const dx = endX - startX;
+    const dy = endY - startY;
     const dist = Math.hypot(dx, dy);
     const travelled = pathDist;
     const trusted = streamTrusted;
@@ -161,6 +170,8 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     return {
       state: 'ended',
       payload: {
+        x: endX,
+        y: endY,
         direction,
         deltaX: dx,
         deltaY: dy,
@@ -256,7 +267,6 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
         claimPanX: hasX,
         claimPanY: hasY,
         claimPinchZoom: ptrs > 1,
-        suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
         suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
         minContacts: ptrs,

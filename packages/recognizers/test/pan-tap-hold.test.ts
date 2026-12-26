@@ -615,4 +615,84 @@ describe('Pan, swipe, tap, and hold cases', () => {
     expect(hits).toContain('swipe');
     session.dispose();
   });
+
+  it('rejects 1-finger semantic tap for tap({ pointers: 2 })', () => {
+    let taps = 0;
+    const s = new GestureSession({
+      gestures: tap({ pointers: 2, onRecognize: () => taps++ }),
+    });
+    s.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true });
+    expect(taps).toBe(0);
+    s.dispose();
+  });
+
+  it('handles sub-pixel jitter after hold handoff in sequence(hold, pan({ axis })) without wrong-locking or subtracting slop', () => {
+    for (const axis of ['lock', 'x'] as const) {
+      const clock = createManualClock(0);
+      const events: PanPayload[] = [];
+      const s = new GestureSession({
+        clock,
+        gestures: sequence(hold({ delayMs: 200 }), pan({ axis, onChange: (p) => events.push(p), onStart: (p) => events.push(p) })),
+      });
+      s.dispatch(df('down', 0, [pt(50, 50, 0, 1)]));
+      clock.advance(200);
+      // 0.3px vertical jitter immediately after handoff must NOT fail axis:'x' or wrong-lock axis:'lock'
+      s.dispatch(df('move', 216, [pt(50, 50.3, 216, 1)]));
+      expect(events).toHaveLength(0);
+      // Clear 5px horizontal move locks cleanly to x with zero slop subtraction
+      s.dispatch(df('move', 232, [pt(55, 50.3, 232, 1)]));
+      expect(events[0]?.lockedAxis).toBe('x');
+      expect(events[0]?.deltaX).toBe(5);
+      expect(events[0]?.startX).toBe(50);
+      expect(events[0]?.startY).toBe(50);
+      s.dispose();
+    }
+  });
+
+  it('stays possible when pan({ canConsume }) rejects initial drag with no yielding ancestor', () => {
+    let began = 0;
+    const s = new GestureSession({
+      gestures: pan({
+        axis: 'x',
+        slopPx: 4,
+        canConsume: () => ({ consumedX: 0, consumedY: 0 }),
+        onStart: () => began++,
+      }),
+    });
+    s.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+    s.dispatch(df('move', 16, [pt(4, 0, 16, 1)]));
+    expect(began).toBe(0);
+    expect(s.isActive).toBe(false);
+    s.dispose();
+  });
+
+  it('ignores blocked mouse button epochs so they do not leak into pan geometry, and emits semantic center + 0 pointers', () => {
+    const pans: PanPayload[] = [];
+    const s = new GestureSession({
+      metrics: { width: 200, height: 100, originX: 10, originY: 20 },
+      gestures: pan({ axis: 'x', slopPx: 0, buttons: [0], onStart: (p) => pans.push(p), onChange: (p) => pans.push(p) }),
+    });
+    s.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 12, deltaY: 0, timeStamp: 0, isTrusted: true });
+    expect(pans[0]?.x).toBe(110);
+    expect(pans[0]?.y).toBe(70);
+    expect(pans[0]?.startX).toBe(110);
+    expect(pans[0]?.startY).toBe(70);
+    expect(pans[0]?.pointers).toBe(0);
+
+    pans.length = 0;
+    const left = pt(0, 0, 10, 1, { deviceKind: 'mouse', button: 0, buttons: 1 });
+    const right = pt(100, 0, 20, 2, { deviceKind: 'mouse', button: 2, buttons: 3 });
+    s.dispatch(df('down', 10, [left], [left]));
+    s.dispatch(df('move', 20, [pt(5, 0, 20, 1, { deviceKind: 'mouse', button: 0, buttons: 1 })]));
+    s.dispatch(df('down', 30, [pt(5, 0, 30, 1, { deviceKind: 'mouse', button: 0, buttons: 3 }), right], [right]));
+    s.dispatch(
+      df('move', 40, [
+        pt(10, 0, 40, 1, { deviceKind: 'mouse', button: 0, buttons: 3 }),
+        pt(200, 0, 40, 2, { deviceKind: 'mouse', button: 2, buttons: 3 }),
+      ]),
+    );
+    expect(pans.at(-1)?.totalX).toBe(10);
+    expect(pans.at(-1)?.pointers).toBe(1);
+    s.dispose();
+  });
 });

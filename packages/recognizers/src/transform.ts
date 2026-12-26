@@ -83,8 +83,11 @@ export interface TransformOptions {
   readonly buttons?: readonly number[];
   /** Allow macOS Ctrl + Left-Drag to pan (default: false). */
   readonly allowCtrlPrimary?: boolean;
+  /** Intercept plain wheel scroll frames for panning (default: true when `acceptIndirect` is enabled). */
   readonly acceptWheel?: boolean;
+  /** Continue panning during trackpad momentum scroll inertia (default: false). */
   readonly acceptMomentum?: boolean;
+  /** Intercept trackpad Ctrl+wheel pinch and Safari GestureEvent pinch/rotate streams (default: true). */
   readonly acceptIndirect?: boolean;
   readonly acceptSemantic?: boolean;
   readonly onStart?: (payload: TransformPayload) => void;
@@ -188,9 +191,14 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     return { dx, dy, effScale: ratio, effRot: dRot };
   };
 
+  const ignoredEpochs = new Set<number>();
+  const filterIgnored = (contacts: DirectContactFrame['active']) =>
+    ignoredEpochs.size === 0 ? contacts : contacts.filter((c) => !ignoredEpochs.has(c.epoch));
+
   const resetGesture = () => {
     geom.reset();
     vel.reset();
+    ignoredEpochs.clear();
     activeMode = 'none';
     activeIndirectModality = 'none';
     indirectPossible = false;
@@ -257,7 +265,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
         suppressSelection: 'while-active',
         suppressNativeDrag: 'surface',
         ...(cfg.buttons?.includes(1) ? { suppressMiddleClickAutoscroll: true } : {}),
-        requireTick1Wheel: cfg.acceptWheel ?? cfg.acceptIndirect !== false,
+        requireTick1Wheel: Boolean(cfg.acceptWheel) || cfg.acceptIndirect !== false,
         requireSafariGesture: cfg.acceptIndirect !== false,
         minContacts: cfg.allowSinglePointerPan === false ? 2 : 1,
       };
@@ -397,8 +405,8 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       frame.modality === 'scroll'
         ? vel.compute(lastWheelTime)
         : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
-    const fx = 'x' in frame ? frame.x : 0;
-    const fy = 'y' in frame ? frame.y : 0;
+    const fx = frame.x;
+    const fy = frame.y;
     let dx = 0;
     let dy = 0;
     let dScale = 1;
@@ -584,11 +592,15 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
 
   function onDirectDown(frame: DirectContactFrame, minPtrs: number): RecognizerResult<TransformPayload> {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+      for (const c of frame.changed) ignoredEpochs.add(c.epoch);
       if (activeMode === 'direct') return { state: 'unchanged' };
+      const kept = filterIgnored(frame.active);
+      if (kept.length > 0) return holdState();
       resetGesture();
       return { state: 'failed' };
     }
-    if (frame.active.length === frame.changed.length) {
+    const active = filterIgnored(frame.active);
+    if (active.length === frame.changed.length) {
       if (activeMode === 'direct') {
         resetGesture();
         return { state: 'cancelled' };
@@ -596,15 +608,15 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       resetGesture();
     }
     lastModifiers = frame.modifiers;
-    if (frame.active.length < minPtrs) return holdState();
+    if (active.length < minPtrs) return holdState();
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-    deviceKind = frame.active[0]?.deviceKind ?? 'touch';
-    const snap = geom.update(frame.active);
+    deviceKind = active[0]?.deviceKind ?? 'touch';
+    const snap = geom.update(active);
     if (!geomSeeded) {
       geomSeeded = true;
       startSpan = snap.span;
       vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
-    } else if (activeMode === 'none' && frame.active.length >= 2) {
+    } else if (activeMode === 'none' && active.length >= 2) {
       startSpan = snap.span;
     }
     return { state: activeMode === 'direct' ? 'unchanged' : 'possible' };
@@ -615,14 +627,15 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     ctx: RecognizerContext,
     minPtrs: number,
   ): RecognizerResult<TransformPayload> {
-    if (frame.active.length < minPtrs) return holdState();
+    const active = filterIgnored(frame.active);
+    if (active.length < minPtrs) return holdState();
+    if (!geomSeeded && active.length < 2) return holdState();
     lastModifiers = frame.modifiers;
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-    const snap = geom.update(frame.active);
-    const p0 = frame.active[0];
+    const snap = geom.update(active);
+    const p0 = active[0];
     feedVelocity(vel, frame, snap.totalX, snap.totalY, p0 ? snap.totalX - p0.x : 0, p0 ? snap.totalY - p0.y : 0);
     if (!geomSeeded) {
-      if (frame.active.length < 2) return holdState();
       geomSeeded = true;
       startSpan = snap.span;
       deviceKind = p0?.deviceKind ?? 'touch';
@@ -633,7 +646,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
 
     const first = activeMode === 'none';
     if (first) {
-      if (!isDirectSlopMet(frame, ctx, snap)) return { state: 'possible' };
+      if (!isDirectSlopMet({ ...frame, active }, ctx, snap)) return { state: 'possible' };
       syncExternalState();
     }
     // Derive previous focal from MultiTouchGeometry's rebase-safe total/delta so contact join/lift/chord never jumps centroid
@@ -647,7 +660,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     lastFY = snap.centroidY;
     activeMode = 'direct';
     if (first) {
-      for (const c of frame.active) ctx.requestCapture(c.epoch);
+      for (const c of active) ctx.requestCapture(c.epoch);
     }
     const v = vel.compute(frame.timeStamp, deviceKind === 'mouse');
     return {
@@ -659,7 +672,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
         dRot: s.effRot,
         fx: snap.centroidX,
         fy: snap.centroidY,
-        pointers: frame.active.length,
+        pointers: active.length,
         modality: 'direct',
         timeStamp: frame.timeStamp,
         isTrusted: streamTrusted,
@@ -669,10 +682,21 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
   }
 
   function onDirectUpOrCancel(frame: DirectContactFrame, minPtrs: number): RecognizerResult<TransformPayload> {
+    let droppedIgnored = false;
+    if (ignoredEpochs.size > 0) {
+      for (const c of frame.changed) {
+        if (ignoredEpochs.delete(c.epoch)) droppedIgnored = true;
+      }
+      if (droppedIgnored && frame.changed.every((c) => !frame.active.some((a) => a.epoch === c.epoch))) {
+        const activeAfter = filterIgnored(frame.active);
+        if (activeAfter.length >= minPtrs) return holdState();
+      }
+    }
+    const active = filterIgnored(frame.active);
     if (activeMode !== 'direct' && !geomSeeded) return holdState();
-    if (frame.active.length >= minPtrs) {
+    if (active.length >= minPtrs) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-      const snap = geom.update(frame.active);
+      const snap = geom.update(active);
       if (activeMode === 'none') startSpan = snap.span;
       lastFX = snap.centroidX;
       lastFY = snap.centroidY;

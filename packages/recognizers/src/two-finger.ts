@@ -13,12 +13,33 @@ import type {
   SurfacePolicyRequirements,
 } from '@gestures/core';
 import { MultiTouchGeometry, type GeometrySnapshot } from '@gestures/core/geometry';
-import {
-  isDirectFrameTrusted,
-  makeRecognizerId,
-  resolveTwoFingerDownReset,
-  settleTwoFingerEnd,
-} from './shared.js';
+import { isDirectFrameTrusted, makeRecognizerId } from './shared.js';
+
+function resolveTwoFingerDownReset(
+  frame: DirectContactFrame,
+  phase: 'idle' | 'possible' | 'active',
+  reset: () => void,
+): 'cancelled' | null {
+  if (frame.active.length === frame.changed.length) {
+    if (phase === 'active') {
+      reset();
+      return 'cancelled';
+    }
+    if (phase === 'possible') reset();
+  }
+  return null;
+}
+
+function settleTwoFingerEnd(
+  frame: DirectContactFrame,
+  wasActive: boolean,
+  reset: () => void,
+): 'emit-end' | 'cancelled' | 'failed' {
+  if (frame.phase === 'up' && wasActive) return 'emit-end';
+  reset();
+  if (frame.phase === 'cancel') return wasActive ? 'cancelled' : 'failed';
+  return 'failed';
+}
 
 export interface TwoFingerState {
   phase: 'idle' | 'possible' | 'active';
@@ -32,7 +53,6 @@ export interface TwoFingerState {
 export interface TwoFingerBaseOptions<TPayload = unknown> extends GestureHandlers<TPayload> {
   readonly id?: string;
   readonly minSpanPx?: number;
-  readonly acceptIndirect?: boolean;
 }
 
 export interface TwoFingerSpec<TOpts extends TwoFingerBaseOptions<TPayload>, TPayload> {

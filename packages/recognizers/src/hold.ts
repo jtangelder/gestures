@@ -31,15 +31,21 @@ export interface HoldOptions {
   readonly enabled?: boolean;
   /** Hold delay in ms, or per-device overrides (e.g. `{ mouse: 0, touch: 400 }`; 0 activates synchronously on down). */
   readonly delayMs?: number | Partial<Record<KnownDeviceKind, number>>;
+  /** Stage-1 highlight delay in ms before stage-2 hold commits (default: 100ms). */
   readonly highlightDelayMs?: number;
   readonly slopPx?: number;
+  /** Optional movement limit in CSS px allowed while already held before cancelling. */
   readonly allowableMovementPx?: number;
+  /** Simultaneous contact count required to hold (default: 1). */
   readonly pointers?: number;
   readonly buttons?: readonly number[];
   readonly allowCtrlPrimary?: boolean;
   readonly suppressSelection?: 'none' | 'while-active' | 'surface';
   readonly suppressTouchContextMenu?: boolean;
-  /** Stage-1 highlight callback; invoked directly on highlight timer expiry even when `invokeHandlers: false`. */
+  /**
+   * Stage-1 highlight callback; invoked directly on highlight timer expiry even when `invokeHandlers: false`
+   * and paired with `onCancel` if aborted before stage-2 commits. Under `invokeHandlers: false`, prefer reading session snapshots.
+   */
   readonly onHighlight?: (payload: HoldPayload) => void;
   readonly onStart?: (payload: HoldPayload) => void;
   readonly onChange?: (payload: HoldPayload) => void;
@@ -57,8 +63,6 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
   let held = false;
   let committedHeld = false;
   let startTime = 0;
-  let startX = 0;
-  let startY = 0;
   let curX = 0;
   let curY = 0;
   let activePtrs = 0;
@@ -90,7 +94,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     highlighted = false;
     held = false;
     committedHeld = false;
-    startTime = startX = startY = curX = curY = activePtrs = modifiers = 0;
+    startTime = curX = curY = activePtrs = modifiers = 0;
     trusted = true;
     origins.clear();
     trackedEpochs.clear();
@@ -172,8 +176,8 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     held = false;
     committedHeld = false;
     startTime = frame.timeStamp;
-    startX = curX = pos.x;
-    startY = curY = pos.y;
+    curX = pos.x;
+    curY = pos.y;
     activePtrs = frame.active.length;
     deviceKind = first?.deviceKind ?? 'touch';
     trusted = isDirectFrameTrusted(frame);
@@ -213,7 +217,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     const visualScale = Math.max(1, ctx.metrics.visualScale);
     if (!held) {
       const slop = defaultSlop(deviceKind, visualScale, cfg.slopPx);
-      if (Math.hypot(curX - startX, curY - startY) > slop || exceedsOriginLimit(origins, tracked, slop)) {
+      if (exceedsOriginLimit(origins, tracked, slop)) {
         abort(ctx, 'platform-cancel', false);
         return { state: 'failed' };
       }
@@ -221,7 +225,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     }
     if (cfg.allowableMovementPx !== undefined) {
       const limit = cfg.allowableMovementPx / visualScale;
-      if (Math.hypot(curX - startX, curY - startY) > limit || exceedsOriginLimit(origins, tracked, limit)) {
+      if (exceedsOriginLimit(origins, tracked, limit)) {
         abort(ctx, 'platform-cancel', committedHeld);
         return { state: 'cancelled' };
       }

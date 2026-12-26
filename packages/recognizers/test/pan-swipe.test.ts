@@ -424,4 +424,17 @@ describe('swipe recognizer', () => {
     expect(resY).toBe('intercept');
     session.dispose();
   });
+
+  it('includes release x/y on SwipePayload and omits inert suppressSelection from swipe.policy', () => {
+    const sw = swipe();
+    expect(sw.policy.suppressSelection).toBeUndefined();
+    const out: SwipePayload[] = [];
+    const s = new GestureSession({ gestures: swipe((p) => out.push(p)) });
+    s.dispatch(df('down', 0, [c(10, 20, 0, 1)]));
+    s.dispatch(df('move', 20, [c(110, 22, 20, 1)]));
+    s.dispatch(df('up', 40, [c(180, 25, 40, 1)]));
+    expect(out[0]?.x).toBe(180);
+    expect(out[0]?.y).toBe(25);
+    s.dispose();
+  });
 });

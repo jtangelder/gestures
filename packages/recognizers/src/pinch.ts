@@ -29,6 +29,7 @@ export interface PinchOptions {
   readonly slopPx?: number;
   /** Minimum relative scale change `|scale - 1|` required to begin (default: 0.05). */
   readonly scaleSlop?: number;
+  /** Intercept trackpad Ctrl+wheel pinch and Safari GestureEvent streams (default: true). */
   readonly acceptIndirect?: boolean;
   readonly acceptSemantic?: boolean;
   readonly onStart?: (payload: PinchPayload) => void;

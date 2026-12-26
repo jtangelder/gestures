@@ -25,6 +25,7 @@ import {
   isMouseBlocked,
   makeRecognizerId,
   normalizeOptions,
+  surfaceCenter,
 } from './shared.js';
 
 export type PanAxis = 'x' | 'y' | 'both' | 'lock';
@@ -32,6 +33,10 @@ export type PanAxis = 'x' | 'y' | 'both' | 'lock';
 export interface PanPayload {
   readonly x: number;
   readonly y: number;
+  /** Initial anchor X coordinate where the gesture started (or current `x` for wheel/semantic). */
+  readonly startX: number;
+  /** Initial anchor Y coordinate where the gesture started (or current `y` for wheel/semantic). */
+  readonly startY: number;
   readonly deltaX: number;
   readonly deltaY: number;
   readonly totalX: number;
@@ -63,9 +68,12 @@ export interface PanOptions {
   readonly buttons?: readonly number[];
   /** Allow macOS Ctrl + Left-Drag to start pan (default: false). */
   readonly allowCtrlPrimary?: boolean;
+  /** Intercept wheel scroll streams on tick 1 (default: true). */
   readonly acceptWheel?: boolean;
+  /** Continue emitting wheel scroll frames during trackpad momentum inertia (default: false). */
   readonly acceptMomentum?: boolean;
   readonly acceptSemantic?: boolean;
+  /** Reports how much of `(dx, dy)` this surface consumed; zero consumption may yield to an ancestor. */
   readonly canConsume?: (dx: number, dy: number) => { readonly consumedX: number; readonly consumedY: number };
   readonly onStart?: (payload: PanPayload) => void;
   readonly onChange?: (payload: PanPayload) => void;
@@ -91,8 +99,11 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   const velocity = createVelocityEngine();
 
   let epochs: number[] = [];
+  const ignoredEpochs = new Set<number>();
   let anchorX = 0;
   let anchorY = 0;
+  let startX = 0;
+  let startY = 0;
   let lastCenterX = 0;
   let lastCenterY = 0;
   let baseX = 0;
@@ -119,6 +130,9 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   let slopBypassed = false;
   let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
+
+  const filterIgnored = (contacts: readonly DirectContact[]): readonly DirectContact[] =>
+    ignoredEpochs.size === 0 ? contacts : contacts.filter((c) => !ignoredEpochs.has(c.epoch));
 
   const updateCentroid = (contacts: readonly DirectContact[]) => {
     const center = centroidOf(contacts);
@@ -149,7 +163,8 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   const reset = () => {
     velocity.reset();
     epochs = [];
-    lastCenterX = lastCenterY = 0;
+    ignoredEpochs.clear();
+    lastCenterX = lastCenterY = startX = startY = 0;
     phase = 'idle';
     lockedAxis = null;
     activeModality = null;
@@ -218,6 +233,8 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       payload: {
         x: p.x,
         y: p.y,
+        startX: p.modality === 'direct' ? startX : p.x,
+        startY: p.modality === 'direct' ? startY : p.y,
         deltaX: p.deltaX,
         deltaY: p.deltaY,
         totalX,
@@ -277,16 +294,17 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
     totalX += dx;
     totalY += dy;
+    const center = surfaceCenter(ctx.metrics);
     return buildResult({
       state: 'changed',
       ctx,
       frame,
-      x: 0,
-      y: 0,
+      x: center.x,
+      y: center.y,
       deltaX: dx,
       deltaY: dy,
       vel: ZERO_VEL,
-      pointers: 1,
+      pointers: 0,
       modality: 'semantic',
       isTrusted: frame.isTrusted,
       boundary: frame.boundary,
@@ -370,13 +388,17 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   };
 
   const activateDirectPan = (
-    frame: DirectContactFrame,
     ctx: RecognizerContext,
     axis: PanAxis,
     dist: number,
   ): 'activated' | 'possible' | 'failed' => {
     const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-    if (dist === 0 || dist < slop) return 'possible';
+    // Keep a tiny directional threshold after hold handoff so sub-pixel jitter does not wrong-lock or fail axis-constrained pan
+    const lockGate =
+      slopBypassed && axis !== 'both' && cfg.slopPx !== 0
+        ? Math.min(defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx), 4)
+        : slop;
+    if (dist === 0 || dist < lockGate) return 'possible';
     const absX = Math.abs(rawX);
     const absY = Math.abs(rawY);
     if ((axis === 'x' && absY > absX * LOCK_CONE_TAN) || (axis === 'y' && absX > absY * LOCK_CONE_TAN)) {
@@ -396,20 +418,26 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
 
   const onDirectDown = (frame: DirectContactFrame, minPtrs: number, maxPtrs: number): RecognizerResult<PanPayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+      for (const c of frame.changed) ignoredEpochs.add(c.epoch);
       if (phase === 'active') return { state: 'unchanged' };
+      const kept = filterIgnored(frame.active);
+      if (kept.length > 0) return holdState();
       reset();
       return { state: 'failed' };
     }
-    if (frame.active.length === frame.changed.length) {
+    const active = filterIgnored(frame.active);
+    if (active.length === frame.changed.length) {
       if (phase === 'active') return cancelOrFail(true);
       if (phase === 'possible') reset();
     }
-    if (frame.active.length > maxPtrs) return cancelOrFail(phase === 'active');
-    if (frame.active.length >= minPtrs) {
+    if (active.length > maxPtrs) return cancelOrFail(phase === 'active');
+    if (active.length >= minPtrs) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-      updateCentroid(frame.active);
-      deviceKind = frame.active[0]?.deviceKind ?? 'touch';
+      const center = updateCentroid(active);
+      deviceKind = active[0]?.deviceKind ?? 'touch';
       if (phase === 'idle') {
+        startX = center.x;
+        startY = center.y;
         totalX = totalY = 0;
         phase = 'possible';
         velocity.addSample(frame.timeStamp, rawX, rawY);
@@ -425,12 +453,15 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     minPtrs: number,
     maxPtrs: number,
   ): RecognizerResult<PanPayload> => {
-    if (frame.active.length < minPtrs || frame.active.length > maxPtrs) return holdState();
+    const active = filterIgnored(frame.active);
+    if (active.length < minPtrs || active.length > maxPtrs) return holdState();
     if (phase === 'idle') {
       if (minPtrs < 2) return holdState();
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-      updateCentroid(frame.active);
-      deviceKind = frame.active[0]?.deviceKind ?? 'touch';
+      const center = updateCentroid(active);
+      startX = center.x;
+      startY = center.y;
+      deviceKind = active[0]?.deviceKind ?? 'touch';
       totalX = totalY = 0;
       phase = 'possible';
       velocity.addSample(frame.timeStamp, rawX, rawY);
@@ -439,7 +470,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     const prevRX = rawX;
     const prevRY = rawY;
-    const center = updateCentroid(frame.active);
+    const center = updateCentroid(active);
     const dRawX = rawX - prevRX;
     const dRawY = rawY - prevRY;
     if (dRawX !== 0) {
@@ -467,7 +498,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     const dist = Math.hypot(rawX, rawY);
     const isFirstActive = phase === 'possible';
     if (isFirstActive) {
-      const outcome = activateDirectPan(frame, ctx, axis, dist);
+      const outcome = activateDirectPan(ctx, axis, dist);
       if (outcome === 'possible') return { state: 'possible' };
       if (outcome === 'failed') return cancelOrFail(false);
     }
@@ -483,17 +514,34 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     const targetY = projY;
     const stepX = targetX - prevTargetX;
     const stepY = targetY - prevTargetY;
+    const prevTX = prevTargetX;
+    const prevTY = prevTargetY;
     prevTargetX = targetX;
     prevTargetY = targetY;
-    if (!tryConsumeOrYield(ctx, stepX, stepY)) {
+    let probeX = stepX;
+    let probeY = stepY;
+    if (isFirstActive && cfg.canConsume && stepX === 0 && stepY === 0) {
+      projectAxis(rawX, rawY);
+      probeX = projX;
+      probeY = projY;
+    }
+    if (!tryConsumeOrYield(ctx, probeX, probeY)) {
       reset();
       return { state: 'cancelled', cancelReason: 'yielded' };
     }
-    if (isFirstActive) {
-      for (const c of frame.active) ctx.requestCapture(c.epoch);
+    if (isFirstActive && cfg.canConsume && Math.abs(consX) < EPS && Math.abs(consY) < EPS) {
+      phase = 'possible';
+      activeModality = null;
+      lockedAxis = null;
+      prevTargetX = prevTX;
+      prevTargetY = prevTY;
+      return { state: 'possible' };
     }
-    const dx = consX;
-    const dy = consY;
+    if (isFirstActive) {
+      for (const c of active) ctx.requestCapture(c.epoch);
+    }
+    const dx = stepX === 0 && stepY === 0 ? 0 : consX;
+    const dy = stepX === 0 && stepY === 0 ? 0 : consY;
     totalX += dx;
     totalY += dy;
     return buildResult({
@@ -505,7 +553,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       deltaX: dx,
       deltaY: dy,
       vel: velocity.compute(frame.timeStamp, deviceKind === 'mouse'),
-      pointers: frame.active.length,
+      pointers: active.length,
       modality: 'direct',
       isTrusted: streamTrusted,
       boundary: undefined,
@@ -517,17 +565,28 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     ctx: RecognizerContext,
     minPtrs: number,
   ): RecognizerResult<PanPayload> => {
+    let droppedIgnored = false;
+    if (ignoredEpochs.size > 0) {
+      for (const c of frame.changed) {
+        if (ignoredEpochs.delete(c.epoch)) droppedIgnored = true;
+      }
+      if (droppedIgnored && frame.changed.every((c) => !frame.active.some((a) => a.epoch === c.epoch))) {
+        const activeAfter = filterIgnored(frame.active);
+        if (activeAfter.length >= minPtrs) return holdState();
+      }
+    }
+    const active = filterIgnored(frame.active);
     if (phase === 'idle') return { state: 'idle' };
-    if (frame.active.length >= minPtrs) {
+    if (active.length >= minPtrs) {
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-      updateCentroid(frame.active);
+      updateCentroid(active);
       return holdState();
     }
     if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
     const isMouse = deviceKind === 'mouse';
     velocity.endSample(frame.timeStamp, isMouse);
     const endCenter =
-      frame.active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: lastCenterX, y: lastCenterY };
+      active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: lastCenterX, y: lastCenterY };
     const result = buildResult({
       state: 'ended',
       ctx,
@@ -537,7 +596,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       deltaX: 0,
       deltaY: 0,
       vel: velocity.compute(frame.timeStamp, isMouse),
-      pointers: frame.active.length,
+      pointers: active.length,
       modality: 'direct',
       isTrusted: streamTrusted && isDirectFrameTrusted(frame),
       boundary: undefined,
@@ -608,7 +667,9 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       const minPtrs = Math.max(1, cfg.pointers ?? 1);
       const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
       if (count >= minPtrs && count <= maxPtrs) {
-        updateCentroid(seed.activeContacts);
+        const center = updateCentroid(seed.activeContacts);
+        startX = center.x;
+        startY = center.y;
         phase = 'possible';
         slopBypassed = true;
         deviceKind = seed.activeContacts[0]?.deviceKind ?? 'touch';

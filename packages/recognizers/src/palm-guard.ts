@@ -11,10 +11,12 @@ import type {
   RecognizerResult,
   RecognizerState,
 } from '@gestures/core';
-import { mapGestureTree } from '@gestures/core/algebra';
+import { isCombinatorNode, mapGestureTree } from '@gestures/core/algebra';
 
 export interface PalmGuardOptions {
+  /** Post-pen-lift cooldown window in ms rejecting single-touch palms (default: 300ms). */
   readonly penCooldownMs?: number;
+  /** Contact width/height diameter above which touch contacts are latched as palms (default: 90px). */
   readonly maxTouchDiameterPx?: number;
   /** When true, rejects all single-touch strokes (Pen-Only Draw Mode). */
   readonly penOnly?: boolean;
@@ -159,6 +161,17 @@ export class PalmGuard {
     return result;
   }
 
+  /** Syncs pen state from an activation seed, filters palm contacts, and records rescued epochs. */
+  filterSeedContacts(contacts: readonly DirectContact[], timeStamp: number): readonly DirectContact[] {
+    const hasPenActive = contacts.some((c) => c.deviceKind === 'pen');
+    if (hasPenActive) {
+      this.#pen.lastPenTime = Math.max(this.#pen.lastPenTime, timeStamp);
+    }
+    this.#pen.penActive = hasPenActive;
+    const validTouchCount = this.countValidTouches(contacts);
+    return this.#keepNonPalm(contacts, timeStamp, validTouchCount);
+  }
+
   /** Clears per-leaf rejected epochs; clears active-pen flag only when unshared or explicitly forced on session-wide cancel. */
   resetActive(forceClearSharedPen = false): void {
     if (!this.#isSharedPen || forceClearSharedPen) this.#pen.penActive = false;
@@ -198,7 +211,9 @@ export function withPalmGuard(
   inner: GestureNode,
   options: PalmGuardOptions = {},
 ): GestureNode {
-  const sharedPen: PenActivityState = { lastPenTime: -Infinity, penActive: false };
+  const sharedPen: PenActivityState | undefined = isCombinatorNode(inner)
+    ? { lastPenTime: -Infinity, penActive: false }
+    : undefined;
   return mapGestureTree(inner, (leaf) => wrapPalmGuardLeaf(leaf, options, sharedPen));
 }
 
@@ -356,13 +371,15 @@ function wrapPalmGuardLeaf<TPayload>(
     ...(inner.onActivate
       ? {
           onActivate(seed: ActivationSeed, ctx) {
-            const validCount = guard.countValidTouches(seed.activeContacts);
-            const activeContacts = seed.activeContacts.filter((c) => !guard.isPalm(c, seed.timeStamp, validCount));
+            passedEpochs.clear();
+            const activeContacts = guard.filterSeedContacts(seed.activeContacts, seed.timeStamp);
             for (const c of activeContacts) passedEpochs.add(c.epoch);
             if (activeContacts.length >= (inner.policy.minContacts ?? 1) && innerState === 'idle') {
               innerState = 'possible';
             }
-            inner.onActivate?.({ ...seed, activeContacts }, ctx);
+            if (activeContacts.length > 0) {
+              inner.onActivate?.({ ...seed, activeContacts }, ctx);
+            }
           },
         }
       : {}),

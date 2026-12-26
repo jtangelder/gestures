@@ -3,6 +3,7 @@ import {
   type DirectContactFrame,
   exclusive,
   GestureSession,
+  sequence,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -349,6 +350,38 @@ describe('PalmGuard & withPalmGuard', () => {
       const hoverF = { ...df('down', 5, [], [pt(20, 20, 5, 62, { deviceKind: 'pen' })]), phase: 'hover' as const };
       expect(h2.onFrame(hoverF, stubCtx).state).toBe('possible');
       expect(sw2.onFrame(hoverF, stubCtx).state).toBe('possible');
+    });
+
+    it('syncs penActive from seed.activeContacts on onActivate so a prior cancelled pen stroke does not reject a fresh touch sequence', () => {
+      const clock = createManualClock(0);
+      let panBegan = 0;
+      const guardedPan = withPalmGuard(pan({ slopPx: 0, onStart: () => panBegan++ }), { penCooldownMs: 300 });
+      const s = new GestureSession({
+        clock,
+        gestures: sequence(hold({ delayMs: 200 }), guardedPan),
+      });
+
+      // Stroke 1: active pen stroke interrupted by platform cancel while pen was down
+      s.dispatch(df('down', 0, [pt(10, 10, 0, 1, { deviceKind: 'pen' })]));
+      s.cancelAll('platform-cancel');
+      expect(panBegan).toBe(0);
+
+      // Stroke 2 (after cooldown): fresh touch-only hold -> pan sequence must accept the touch seed
+      clock.set(1000);
+      s.dispatch(df('down', 1000, [pt(50, 50, 1000, 2)]));
+      clock.advance(200);
+      s.dispatch(df('move', 1216, [pt(70, 50, 1216, 2)]));
+      expect(panBegan).toBe(1);
+      s.dispose();
+
+      // Shared penActive left true after sibling resetActive() must not poison touch-only activation seed
+      const sharedPen = { lastPenTime: 0, penActive: true };
+      const pg = new PalmGuard({ penCooldownMs: 300 }, sharedPen);
+      pg.resetActive();
+      expect(sharedPen.penActive).toBe(true);
+      const touchSeed = [pt(50, 50, 1000, 3)];
+      expect(pg.filterSeedContacts(touchSeed, 1000)).toEqual(touchSeed);
+      expect(sharedPen.penActive).toBe(false);
     });
   });
 });
