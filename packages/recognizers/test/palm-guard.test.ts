@@ -4,6 +4,7 @@ import {
   exclusive,
   GestureSession,
   sequence,
+  simultaneous,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
 import { describe, expect, it } from 'vitest';
@@ -374,14 +375,77 @@ describe('PalmGuard & withPalmGuard', () => {
       expect(panBegan).toBe(1);
       s.dispose();
 
-      // Shared penActive left true after sibling resetActive() must not poison touch-only activation seed
-      const sharedPen = { lastPenTime: 0, penActive: true };
-      const pg = new PalmGuard({ penCooldownMs: 300 }, sharedPen);
-      pg.resetActive();
-      expect(sharedPen.penActive).toBe(true);
-      const touchSeed = [pt(50, 50, 1000, 3)];
-      expect(pg.filterSeedContacts(touchSeed, 1000)).toEqual(touchSeed);
-      expect(sharedPen.penActive).toBe(false);
+      // Shared penActive left true after sibling arbitration cancel must not poison touch-only activation seed
+      let seqPanBegan = 0;
+      const sShared = new GestureSession({
+        clock,
+        gestures: withPalmGuard(
+          simultaneous(
+            hold({ delayMs: 200 }),
+            sequence(hold({ id: 'h2', delayMs: 100 }), pan({ id: 'p2', slopPx: 0, onStart: () => seqPanBegan++ })),
+          ),
+          { penCooldownMs: 300 },
+        ),
+      });
+      sShared.dispatch(df('down', 2000, [pt(10, 10, 2000, 3, { deviceKind: 'pen' })]));
+      sShared.cancelAll('platform-cancel');
+      clock.set(3000);
+      sShared.dispatch(df('down', 3000, [pt(50, 50, 3000, 4)]));
+      clock.advance(100);
+      sShared.dispatch(df('move', 3116, [pt(70, 50, 3116, 4)]));
+      expect(seqPanBegan).toBe(1);
+      sShared.dispose();
+    });
+
+    it('preserves this binding when calling inner.onTimer and inner.shouldInterceptWheel on class-based Recognizers', () => {
+      class ClassRecognizer {
+        readonly id = 'cls' as never;
+        readonly explicitId = true;
+        readonly kind = 'cls';
+        readonly policy = {};
+        readonly handlers = {};
+        marker = 'ok';
+        wheelCalls = 0;
+        timerCalls = 0;
+        onFrame(_frame: unknown, ctx: { scheduleTimer: (ms: number) => unknown }) {
+          ctx.scheduleTimer(10);
+          return { state: 'possible' as const };
+        }
+        onTimer() {
+          if (this.marker === 'ok') this.timerCalls++;
+          return { state: 'idle' as const };
+        }
+        shouldInterceptWheel() {
+          if (this.marker === 'ok') this.wheelCalls++;
+          return 'intercept' as const;
+        }
+        onCancel() {}
+        reset() {}
+      }
+      const inner = new ClassRecognizer();
+      const clock = createManualClock(0);
+      const s = new GestureSession({ clock, gestures: withPalmGuard(inner) });
+      expect(
+        s.shouldInterceptWheel({
+          kind: 'indirect',
+          modality: 'scroll',
+          phase: 'start',
+          x: 0,
+          y: 0,
+          deltaX: 10,
+          deltaY: 0,
+          isMomentum: false,
+          isDiscrete: false,
+          modifiers: 0,
+          timeStamp: 0,
+          isTrusted: true,
+        }),
+      ).toBe('intercept');
+      expect(inner.wheelCalls).toBe(1);
+      s.dispatch(df('down', 0, [pt(0, 0, 0, 1)]));
+      clock.advance(20);
+      expect(inner.timerCalls).toBe(1);
+      s.dispose();
     });
   });
 });

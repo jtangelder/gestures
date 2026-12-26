@@ -1,4 +1,4 @@
-import type { CancelReason, GestureEmitState, ModifierMask, Recognizer } from '@gestures/core';
+import type { CancelReason, DeviceKind, GestureEmitState, ModifierMask, Recognizer } from '@gestures/core';
 import { isDirectFrameTrusted, normalizeOptions, surfaceCenter } from './shared.js';
 import { createTwoFingerRecognizer, type TwoFingerState } from './two-finger.js';
 
@@ -13,6 +13,7 @@ export interface RotatePayload {
   readonly focalY: number;
   readonly pointers: number;
   readonly modality: 'direct' | 'indirect' | 'semantic';
+  readonly deviceKind: DeviceKind | 'indirect' | 'semantic';
   readonly modifiers: ModifierMask;
   readonly timeStamp: number;
   readonly isTrusted: boolean;
@@ -57,6 +58,7 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
     },
   ): RotatePayload => ({
     ...p,
+    deviceKind: p.modality === 'direct' ? state.deviceKind : p.modality,
     rotationDeg: p.rotationRad * RAD_TO_DEG,
     modifiers: p.modality === 'semantic' ? 0 : state.lastModifiers,
   });
@@ -175,7 +177,7 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
         const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD;
         const radius = Math.max(snap.span * 0.5, 1);
         const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
-        if (Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
+        if (Math.abs(snap.rotationRad) <= 1e-6 || Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
         state.phase = 'active';
         for (const c of frame.active) ctx.requestCapture(c.epoch);
       }

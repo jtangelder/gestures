@@ -695,4 +695,74 @@ describe('Pan, swipe, tap, and hold cases', () => {
     expect(pans.at(-1)?.pointers).toBe(1);
     s.dispose();
   });
+
+  it('skips ignored-epoch-only moves and rebases batched up in pan, and fixes hold policy/shorthand/ended pointers', () => {
+    // 1. hold policy + shorthand + ended.pointers
+    expect(hold().policy.suppressNativeDrag).toBe('surface');
+    const clock = createManualClock(0);
+    const holdEvents: Array<{ stage: string; pointers: number }> = [];
+    const sHold = new GestureSession({
+      clock,
+      gestures: hold((p) => holdEvents.push({ stage: p.stage, pointers: p.pointers })),
+    });
+    sHold.dispatch(df('down', 0, [pt(10, 10, 0, 1)]));
+    clock.advance(450);
+    expect(holdEvents).toEqual([{ stage: 'held', pointers: 1 }]);
+    sHold.dispose();
+
+    const holdEnds: number[] = [];
+    const c2 = createManualClock(0);
+    const sHoldEnd = new GestureSession({
+      clock: c2,
+      gestures: hold({ delayMs: 100, onEnd: (p) => holdEnds.push(p.pointers) }),
+    });
+    const f1 = pt(10, 10, 0, 1);
+    sHoldEnd.dispatch(df('down', 0, [f1], [f1]));
+    c2.advance(120);
+    sHoldEnd.dispatch(df('up', 140, [], [f1]));
+    expect(holdEnds).toEqual([0]);
+    sHoldEnd.dispose();
+
+    // 2. Ignored mouse-epoch move does not emit spurious pan onChange or corrupt velocity
+    let changeCount = 0;
+    const sPan = new GestureSession({
+      gestures: pan({
+        axis: 'x',
+        slopPx: 0,
+        buttons: [0],
+        onChange: () => {
+          changeCount++;
+        },
+      }),
+    });
+    const touch1 = pt(0, 0, 0, 1, { deviceKind: 'touch', button: 0, buttons: 1 });
+    const mouse2 = pt(100, 0, 16, 2, { deviceKind: 'mouse', button: 2, buttons: 2 });
+    sPan.dispatch(df('down', 0, [touch1], [touch1]));
+    sPan.dispatch(df('move', 16, [pt(20, 0, 16, 1, { deviceKind: 'touch', button: 0, buttons: 1 })]));
+    expect(changeCount).toBe(1);
+    sPan.dispatch(df('down', 20, [pt(20, 0, 20, 1), mouse2], [mouse2]));
+    const moveOnlyIgnored = df(
+      'move',
+      32,
+      [pt(20, 0, 20, 1), pt(150, 0, 32, 2, { deviceKind: 'mouse', button: 2, buttons: 2 })],
+      [pt(150, 0, 32, 2, { deviceKind: 'mouse', button: 2, buttons: 2 })],
+    );
+    sPan.dispatch(moveOnlyIgnored);
+    expect(changeCount).toBe(1);
+
+    // Batched up lifting both ignored mouse2 and one of two active touches still rebases remaining touch
+    const touch3 = pt(60, 0, 40, 3, { deviceKind: 'touch', button: 0, buttons: 1 });
+    sPan.dispatch(df('down', 40, [pt(20, 0, 40, 1), pt(150, 0, 40, 2, { deviceKind: 'mouse', button: 2, buttons: 2 }), touch3], [touch3]));
+    sPan.dispatch(
+      df(
+        'up',
+        50,
+        [pt(20, 0, 50, 1)],
+        [pt(150, 0, 50, 2, { deviceKind: 'mouse', button: 2, buttons: 0 }), touch3],
+      ),
+    );
+    sPan.dispatch(df('move', 66, [pt(30, 0, 66, 1)]));
+    expect(changeCount).toBe(2);
+    sPan.dispose();
+  });
 });

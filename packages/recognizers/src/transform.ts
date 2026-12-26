@@ -323,6 +323,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     if (frame.action === 'nudge') {
       const dx = finiteOr(frame.deltaX, 0);
       const dy = finiteOr(frame.deltaY, 0);
+      if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
       camX += dx;
       camY += dy;
       return {
@@ -401,10 +402,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       resetGesture();
       return { state: 'cancelled' };
     }
-    const v =
-      frame.modality === 'scroll'
-        ? vel.compute(lastWheelTime)
-        : (vel.endSample(frame.timeStamp), vel.compute(frame.timeStamp));
+    const v = frame.modality === 'scroll' ? vel.compute(lastWheelTime) : ZERO_VEL;
     const fx = frame.x;
     const fy = frame.y;
     let dx = 0;
@@ -563,7 +561,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
   }
 
   function isDirectSlopMet(
-    frame: DirectContactFrame,
+    activeCount: number,
     ctx: RecognizerContext,
     snap: ReturnType<MultiTouchGeometry['update']>,
   ): boolean {
@@ -580,11 +578,17 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     const vis = Math.max(1, ctx.metrics.visualScale);
     const panSlop = defaultSlop(deviceKind, vis, cfg.slopPx);
     if (Math.hypot(snap.totalX, snap.totalY) >= panSlop) return true;
-    if (frame.active.length < 2) return false;
+    if (activeCount < 2) return false;
 
     const pinchSlop = (cfg.slopPx ?? 8) / vis;
     const sSlop = cfg.scaleSlop ?? 0.05;
-    if (Math.abs(snap.span - startSpan) >= pinchSlop && Math.abs(snap.rmsScale - 1) >= sSlop) return true;
+    if (
+      snap.rmsScale !== 1 &&
+      Math.abs(snap.span - startSpan) >= pinchSlop &&
+      Math.abs(snap.rmsScale - 1) >= sSlop
+    ) {
+      return true;
+    }
     const radius = Math.max(snap.span * 0.5, 1);
     const rotLimit = Math.min(45 * DEG_TO_RAD, Math.max(6 * DEG_TO_RAD, 12 / vis / radius));
     return cfg.allowRotate !== false && snap.rotationRad !== 0 && Math.abs(snap.rotationRad) >= rotLimit;
@@ -627,6 +631,9 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     ctx: RecognizerContext,
     minPtrs: number,
   ): RecognizerResult<TransformPayload> {
+    if (ignoredEpochs.size > 0 && frame.changed.length > 0 && frame.changed.every((c) => ignoredEpochs.has(c.epoch))) {
+      return holdState();
+    }
     const active = filterIgnored(frame.active);
     if (active.length < minPtrs) return holdState();
     if (!geomSeeded && active.length < 2) return holdState();
@@ -646,7 +653,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
 
     const first = activeMode === 'none';
     if (first) {
-      if (!isDirectSlopMet({ ...frame, active }, ctx, snap)) return { state: 'possible' };
+      if (!isDirectSlopMet(active.length, ctx, snap)) return { state: 'possible' };
       syncExternalState();
     }
     // Derive previous focal from MultiTouchGeometry's rebase-safe total/delta so contact join/lift/chord never jumps centroid
@@ -682,12 +689,12 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
   }
 
   function onDirectUpOrCancel(frame: DirectContactFrame, minPtrs: number): RecognizerResult<TransformPayload> {
-    let droppedIgnored = false;
     if (ignoredEpochs.size > 0) {
+      let droppedCount = 0;
       for (const c of frame.changed) {
-        if (ignoredEpochs.delete(c.epoch)) droppedIgnored = true;
+        if (ignoredEpochs.delete(c.epoch)) droppedCount++;
       }
-      if (droppedIgnored && frame.changed.every((c) => !frame.active.some((a) => a.epoch === c.epoch))) {
+      if (droppedCount > 0 && droppedCount === frame.changed.length) {
         const activeAfter = filterIgnored(frame.active);
         if (activeAfter.length >= minPtrs) return holdState();
       }
@@ -715,7 +722,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
         dRot: 0,
         fx: lastFX,
         fy: lastFY,
-        pointers: frame.active.length,
+        pointers: active.length,
         modality: 'direct',
         timeStamp: frame.timeStamp,
         isTrusted: streamTrusted && isDirectFrameTrusted(frame),

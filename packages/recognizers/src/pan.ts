@@ -363,6 +363,10 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       reset();
       return { state: 'cancelled', cancelReason: 'yielded' };
     }
+    if (!isActive && cfg.canConsume && Math.abs(consX) < EPS && Math.abs(consY) < EPS) {
+      reset();
+      return { state: 'failed' };
+    }
     const dx = consX;
     const dy = consY;
     totalX += dx;
@@ -453,6 +457,9 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     minPtrs: number,
     maxPtrs: number,
   ): RecognizerResult<PanPayload> => {
+    if (ignoredEpochs.size > 0 && frame.changed.length > 0 && frame.changed.every((c) => ignoredEpochs.has(c.epoch))) {
+      return holdState();
+    }
     const active = filterIgnored(frame.active);
     if (active.length < minPtrs || active.length > maxPtrs) return holdState();
     if (phase === 'idle') {
@@ -565,12 +572,12 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     ctx: RecognizerContext,
     minPtrs: number,
   ): RecognizerResult<PanPayload> => {
-    let droppedIgnored = false;
     if (ignoredEpochs.size > 0) {
+      let droppedCount = 0;
       for (const c of frame.changed) {
-        if (ignoredEpochs.delete(c.epoch)) droppedIgnored = true;
+        if (ignoredEpochs.delete(c.epoch)) droppedCount++;
       }
-      if (droppedIgnored && frame.changed.every((c) => !frame.active.some((a) => a.epoch === c.epoch))) {
+      if (droppedCount > 0 && droppedCount === frame.changed.length) {
         const activeAfter = filterIgnored(frame.active);
         if (activeAfter.length >= minPtrs) return holdState();
       }

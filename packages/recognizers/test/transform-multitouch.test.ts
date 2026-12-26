@@ -1026,5 +1026,107 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       expect(twoOnlyOut[0]?.isTrusted).toBe(true);
       sTwo.dispose();
     });
+
+    it('lets transform win unconsumed Tick-#1 wheel, guards zero-slop pinch/rotate/transform, ignores no-op nudge, filters ended pointers, and exposes deviceKind', () => {
+      // 1. race(pan({ canConsume: 0 }), transform()) on wheel: transform wins without pan 0-delta began
+      const events: string[] = [];
+      const sWheel = new GestureSession({
+        gestures: race(
+          pan({
+            id: 'p-bound',
+            axis: 'x',
+            canConsume: () => ({ consumedX: 0, consumedY: 0 }),
+            onStart: () => events.push('pan:start'),
+          }),
+          transform({
+            id: 't-free',
+            onStart: () => events.push('transform:start'),
+          }),
+        ),
+      });
+      const wheelStart: IndirectScrollFrame = {
+        kind: 'indirect',
+        modality: 'scroll',
+        phase: 'start',
+        x: 50,
+        y: 50,
+        deltaX: -12,
+        deltaY: 0,
+        isMomentum: false,
+        isDiscrete: false,
+        modifiers: 0,
+        timeStamp: 10,
+        isTrusted: true,
+      };
+      sWheel.dispatch(wheelStart);
+      expect(events).toEqual(['transform:start']);
+      sWheel.dispose();
+
+      // 2. Zero-slop pinch / rotate / transform ignore zero scale / zero rotation / sub-minSpanPx
+      let pinchBegan = 0;
+      const sPinch = new GestureSession({ gestures: pinch({ slopPx: 0, scaleSlop: 0, onStart: () => pinchBegan++ }) });
+      const p1 = pt(100, 100, 0, 1);
+      const p2 = pt(200, 100, 0, 2);
+      sPinch.dispatch(df('down', 0, [p1, p2], [p1, p2]));
+      // Pure translation (same span 100 -> rmsScale === 1)
+      sPinch.dispatch(df('move', 16, [pt(130, 100, 16, 1), pt(230, 100, 16, 2)]));
+      expect(pinchBegan).toBe(0);
+      sPinch.dispose();
+
+      let rotBegan = 0;
+      const sRot = new GestureSession({ gestures: rotate({ arcSlopPx: 0, minAngleDeg: 0, onStart: () => rotBegan++ }) });
+      sRot.dispatch(df('down', 0, [p1, p2], [p1, p2]));
+      // Pure pinch spread (rotationRad === 0)
+      sRot.dispatch(df('move', 16, [pt(80, 100, 16, 1), pt(220, 100, 16, 2)]));
+      expect(rotBegan).toBe(0);
+      sRot.dispose();
+
+      let xformSubMin = 0;
+      const sSub = new GestureSession({ gestures: transform({ scaleSlop: 0, allowSinglePointerPan: false, minSpanPx: 16, onStart: () => xformSubMin++ }) });
+      const c1 = pt(100, 100, 0, 1);
+      const c2 = pt(104, 100, 0, 2);
+      sSub.dispatch(df('down', 0, [c1, c2], [c1, c2]));
+      sSub.dispatch(df('move', 16, [pt(96, 100, 16, 1), pt(108, 100, 16, 2)])); // span 4 -> 12 (< 16)
+      expect(xformSubMin).toBe(0);
+      sSub.dispose();
+
+      // 3. No-op semantic nudge (0, 0) without boundary does not emit
+      let nudgeCount = 0;
+      const sNudge = new GestureSession({ gestures: transform({ onChange: () => nudgeCount++ }) });
+      sNudge.dispatch({ kind: 'semantic', action: 'nudge', deltaX: 0, deltaY: 0, timeStamp: 10, isTrusted: true });
+      expect(nudgeCount).toBe(0);
+      sNudge.dispose();
+
+      // 4. transform ended.pointers excludes ignored mouse epochs
+      let endPointers = -1;
+      const sEnd = new GestureSession({
+        gestures: transform({ buttons: [0], slopPx: 0, onEnd: (p) => { endPointers = p.pointers; } }),
+      });
+      const touch = pt(10, 10, 0, 1, { deviceKind: 'touch', button: 0, buttons: 1 });
+      const rMouse = pt(90, 90, 20, 2, { deviceKind: 'mouse', button: 2, buttons: 2 });
+      sEnd.dispatch(df('down', 0, [touch], [touch]));
+      sEnd.dispatch(df('move', 16, [pt(30, 10, 16, 1)]));
+      sEnd.dispatch(df('down', 20, [pt(30, 10, 20, 1), rMouse], [rMouse]));
+      sEnd.dispatch(df('up', 32, [rMouse], [pt(30, 10, 32, 1)]));
+      expect(endPointers).toBe(0);
+      sEnd.dispose();
+
+      // 5. pinch and rotate payloads expose deviceKind across direct/indirect/semantic
+      const pKinds: string[] = [];
+      const rKinds: string[] = [];
+      const sKinds = new GestureSession({
+        gestures: simultaneous(
+          pinch({ slopPx: 0, scaleSlop: 0, onChange: (p) => pKinds.push(p.deviceKind) }),
+          rotate({ arcSlopPx: 0, minAngleDeg: 0, onChange: (p) => rKinds.push(p.deviceKind) }),
+        ),
+      });
+      sKinds.dispatch({ kind: 'semantic', action: 'zoom', scaleFactor: 1.5, timeStamp: 0, isTrusted: true });
+      sKinds.dispatch({ kind: 'semantic', action: 'rotate', deltaRotationRad: 0.2, timeStamp: 5, isTrusted: true });
+      sKinds.dispatch(df('down', 10, [p1, p2], [p1, p2]));
+      sKinds.dispatch(df('move', 26, [pt(80, 130, 26, 1), pt(220, 70, 26, 2)]));
+      expect(pKinds).toEqual(['semantic', 'touch']);
+      expect(rKinds).toEqual(['semantic', 'touch']);
+      sKinds.dispose();
+    });
   });
 });

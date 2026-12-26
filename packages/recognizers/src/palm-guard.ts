@@ -29,6 +29,8 @@ interface PenActivityState {
   penActive: boolean;
 }
 
+let pendingSharedPen: PenActivityState | undefined;
+
 /** Rejects palm touches during active stylus use (+cooldown), pen-only mode, and >90px contact area with epoch latching. */
 export class PalmGuard {
   #cooldown = 300;
@@ -41,7 +43,9 @@ export class PalmGuard {
   #softRejectedEpochs = new Set<ContactEpoch>();
   #rescuedEpochs = new Set<ContactEpoch>();
 
-  constructor(options: PalmGuardOptions = {}, sharedPen?: PenActivityState) {
+  constructor(options: PalmGuardOptions = {}) {
+    const sharedPen = pendingSharedPen;
+    pendingSharedPen = undefined;
     this.#pen = sharedPen ?? { lastPenTime: -Infinity, penActive: false };
     this.#isSharedPen = sharedPen !== undefined;
     this.updateOptions(options);
@@ -222,7 +226,13 @@ function wrapPalmGuardLeaf<TPayload>(
   options: PalmGuardOptions = {},
   sharedPen?: PenActivityState,
 ): Recognizer<TPayload> {
-  const guard = new PalmGuard(options, sharedPen);
+  pendingSharedPen = sharedPen;
+  let guard: PalmGuard;
+  try {
+    guard = new PalmGuard(options);
+  } finally {
+    pendingSharedPen = undefined;
+  }
   let guardOpts: PalmGuardOptions = { ...options };
   let innerState: RecognizerState = 'idle';
   const passedEpochs = new Set<number>();
@@ -343,8 +353,6 @@ function wrapPalmGuardLeaf<TPayload>(
     return cachedConfig;
   };
 
-  const innerOnTimer = inner.onTimer;
-  const innerShouldInterceptWheel = inner.shouldInterceptWheel;
   const wrapped: Recognizer<TPayload> = {
     ...inner,
     kind: `palm-guard:${inner.kind}`,
@@ -390,17 +398,17 @@ function wrapPalmGuardLeaf<TPayload>(
           },
         }
       : {}),
-    ...(innerShouldInterceptWheel
+    ...(inner.shouldInterceptWheel
       ? {
           shouldInterceptWheel(frame, ctx) {
-            return innerShouldInterceptWheel(frame, ctx);
+            return inner.shouldInterceptWheel?.(frame, ctx) ?? 'passthrough';
           },
         }
       : {}),
-    ...(innerOnTimer
+    ...(inner.onTimer
       ? {
           onTimer(tid, now, ctx) {
-            return track(innerOnTimer(tid, now, ctx));
+            return track(inner.onTimer?.(tid, now, ctx) ?? { state: 'unchanged' });
           },
         }
       : {}),

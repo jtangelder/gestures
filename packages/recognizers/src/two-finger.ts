@@ -1,5 +1,6 @@
 import type {
   ActivationSeed,
+  DeviceKind,
   DirectContactFrame,
   GestureHandlers,
   IndirectManipulationFrame,
@@ -47,6 +48,7 @@ export interface TwoFingerState {
   lastFocalX: number;
   lastFocalY: number;
   lastModifiers: number;
+  deviceKind: DeviceKind;
   streamTrusted: boolean;
 }
 
@@ -109,6 +111,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
     lastFocalX: 0,
     lastFocalY: 0,
     lastModifiers: 0,
+    deviceKind: 'touch',
     streamTrusted: true,
   };
 
@@ -117,6 +120,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
     state.phase = 'idle';
     state.source = null;
     state.lastFocalX = state.lastFocalY = state.lastModifiers = 0;
+    state.deviceKind = 'touch';
     state.streamTrusted = true;
     spec.onReset();
   };
@@ -129,6 +133,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
     if (resolveTwoFingerDownReset(frame, state.phase, reset) === 'cancelled') return { state: 'cancelled' };
     if (frame.active.length >= 2) {
       state.streamTrusted = state.streamTrusted && isDirectFrameTrusted(frame);
+      state.deviceKind = frame.active[0]?.deviceKind ?? 'touch';
       const snap = geom.update(frame.active);
       spec.onDirectDown(snap, state);
       state.lastFocalX = snap.centroidX;
@@ -140,6 +145,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
   const onDirectMove = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<TPayload> => {
     if (frame.active.length < 2) return holdState();
     state.streamTrusted = state.streamTrusted && isDirectFrameTrusted(frame);
+    if (state.phase === 'idle') state.deviceKind = frame.active[0]?.deviceKind ?? 'touch';
     const snap = geom.update(frame.active);
     state.lastFocalX = snap.centroidX;
     state.lastFocalY = snap.centroidY;
@@ -200,6 +206,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
         const snap = geom.update(seed.activeContacts);
         state.phase = 'possible';
         state.source = 'direct';
+        state.deviceKind = seed.activeContacts[0]?.deviceKind ?? 'touch';
         state.lastFocalX = snap.centroidX;
         state.lastFocalY = snap.centroidY;
         state.streamTrusted = seed.activeContacts.every((c) => c.isTrusted);

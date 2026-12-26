@@ -1,5 +1,6 @@
 import type {
   CancelReason,
+  DeviceKind,
   GestureEmitState,
   IndirectPinchFrame,
   ModifierMask,
@@ -16,6 +17,7 @@ export interface PinchPayload {
   readonly span: number;
   readonly pointers: number;
   readonly modality: 'direct' | 'indirect' | 'semantic';
+  readonly deviceKind: DeviceKind | 'indirect' | 'semantic';
   readonly isDiscrete: boolean;
   readonly modifiers: ModifierMask;
   readonly timeStamp: number;
@@ -63,6 +65,7 @@ export function pinch(optionsOrOnChange?: PinchOptions | ((payload: PinchPayload
     },
   ): PinchPayload => ({
     ...p,
+    deviceKind: p.modality === 'direct' ? state.deviceKind : p.modality,
     modifiers: p.modality === 'semantic' ? 0 : state.lastModifiers,
   });
 
@@ -189,7 +192,7 @@ export function pinch(optionsOrOnChange?: PinchOptions | ((payload: PinchPayload
         const slop = (cfg.slopPx ?? 8) / Math.max(1, ctx.metrics.visualScale);
         const sSlop = cfg.scaleSlop ?? 0.05;
         // Require BOTH pixel span change >= slopPx AND scale ratio >= scaleSlop so close-together fingers don't misfire on 2px jitter
-        if (Math.abs(snap.span - startSpan) < slop || Math.abs(snap.rmsScale - 1) < sSlop) {
+        if (Math.abs(snap.rmsScale - 1) <= 1e-6 || Math.abs(snap.span - startSpan) < slop || Math.abs(snap.rmsScale - 1) < sSlop) {
           return { state: 'possible' };
         }
         state.phase = 'active';

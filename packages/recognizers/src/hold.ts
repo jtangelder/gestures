@@ -12,7 +12,15 @@ import type {
   RecognizerResult,
   TimerId,
 } from '@gestures/core';
-import { centroidOf, defaultSlop, exceedsOriginLimit, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId } from './shared.js';
+import {
+  centroidOf,
+  defaultSlop,
+  exceedsOriginLimit,
+  isDirectFrameTrusted,
+  isMouseBlocked,
+  makeRecognizerId,
+  normalizeOptions,
+} from './shared.js';
 
 export interface HoldPayload {
   readonly x: number;
@@ -44,7 +52,8 @@ export interface HoldOptions {
   readonly suppressTouchContextMenu?: boolean;
   /**
    * Stage-1 highlight callback; invoked directly on highlight timer expiry even when `invokeHandlers: false`
-   * and paired with `onCancel` if aborted before stage-2 commits. Under `invokeHandlers: false`, prefer reading session snapshots.
+   * and paired with `onCancel` if aborted before stage-2 commits. Under `invokeHandlers: false`, prefer reading
+   * session snapshots because `onSync` never runs to mark stage-2 committed.
    */
   readonly onHighlight?: (payload: HoldPayload) => void;
   readonly onStart?: (payload: HoldPayload) => void;
@@ -55,8 +64,8 @@ export interface HoldOptions {
 }
 
 /** Two-stage hold recognizer: 100ms non-claiming highlight followed by 400ms (or per-device) active hold. */
-export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
-  let cfg: HoldOptions = { ...options };
+export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) => void)): Recognizer<HoldPayload> {
+  let cfg: HoldOptions = normalizeOptions<HoldOptions, HoldPayload>(optionsOrOnStart, 'onStart');
   const { id, explicitId } = makeRecognizerId('hold', cfg.id);
   let active = false;
   let highlighted = false;
@@ -108,12 +117,12 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     if (notifyHighlightCancel) cfg.onCancel?.({ reason });
   };
 
-  const makePayload = (stage: 'highlight' | 'held', now: number): HoldPayload => ({
+  const makePayload = (stage: 'highlight' | 'held', now: number, pointers = activePtrs): HoldPayload => ({
     x: curX,
     y: curY,
     durationMs: Math.max(0, now - startTime),
     stage,
-    pointers: activePtrs,
+    pointers,
     deviceKind,
     modifiers,
     timeStamp: now,
@@ -247,7 +256,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
     if (held) {
       modifiers = frame.modifiers;
       clearTimers(ctx);
-      const payload = makePayload('held', frame.timeStamp);
+      const payload = makePayload('held', frame.timeStamp, frame.active.length);
       reset();
       return { state: 'ended', payload };
     }
@@ -285,6 +294,7 @@ export function hold(options: HoldOptions = {}): Recognizer<HoldPayload> {
         minContacts: ptrs,
         claimPinchZoom: ptrs > 1,
         suppressCallout: true,
+        suppressNativeDrag: 'surface' as const,
         suppressSelection: cfg.suppressSelection ?? ('surface' as const),
         suppressTouchContextMenu: cfg.suppressTouchContextMenu ?? true,
         suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
