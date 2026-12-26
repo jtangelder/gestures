@@ -106,11 +106,7 @@ function applyIndividualRotate(mat: DOMMatrix, rawRotate: string): void {
   }
 }
 
-function offsetToDocument(
-  el: HTMLElement,
-  childPos?: string,
-  stopBeforeAnc?: Element,
-): readonly [number, number] {
+function offsetToDocument(el: HTMLElement): readonly [number, number] {
   let x = 0;
   let y = 0;
   let cur: HTMLElement | null = el;
@@ -128,7 +124,7 @@ function offsetToDocument(
     // Guard nodeType === 11 (DOCUMENT_FRAGMENT_NODE) because HTMLAnchorElement/HTMLAreaElement also expose a string .host property.
     const host: HTMLElement | undefined =
       root.nodeType === 11 ? ((root as ShadowRoot).host as HTMLElement | undefined) : undefined;
-    if (!host || (cur === el && childPos === 'fixed' && host !== stopBeforeAnc)) break;
+    if (!host) break;
     x += host.clientLeft || 0;
     y += host.clientTop || 0;
     cur = host;
@@ -145,14 +141,14 @@ function layoutOffsetWithin(
   const anc = ancestor as HTMLElement;
   let x = 0;
   let y = 0;
-  if (ch.offsetParent === anc) {
+  if (ch.offsetParent === anc || (childPos === 'fixed' && !ch.offsetParent)) {
     x = (ch.offsetLeft || 0) + (anc.clientLeft || 0);
     y = (ch.offsetTop || 0) + (anc.clientTop || 0);
   } else if (ch.offsetParent && ch.offsetParent === anc.offsetParent) {
     x = (ch.offsetLeft || 0) - (anc.offsetLeft || 0);
     y = (ch.offsetTop || 0) - (anc.offsetTop || 0);
   } else {
-    const [cx, cy] = offsetToDocument(ch, childPos, anc);
+    const [cx, cy] = offsetToDocument(ch);
     const [ax, ay] = offsetToDocument(anc);
     x = cx - ax;
     y = cy - ay;

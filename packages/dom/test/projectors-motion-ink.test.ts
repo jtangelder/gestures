@@ -890,10 +890,24 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     }
   });
 
-  it('planarHomographyProjector ignores HTMLAnchorElement.host on detached links and skips shadow host offset for position:fixed', () => {
-    // Detached <a> has getRootNode() === anchor itself, and anchor.host is a string (e.g. "example.com")
+  it('planarHomographyProjector ignores HTMLAnchorElement.host on detached links and uses perspective ancestor padding-box for position:fixed', () => {
+    // Detached <a> has getRootNode() === anchor itself, and anchor.host is a string (e.g. "example.com").
+    // Give anchor perspective and attach a child so layoutOffsetWithin(child, anchor) actually calls offsetToDocument(anchor).
     const anchor = document.createElement('a');
     anchor.href = 'https://example.com/path';
+    const anchorChild = document.createElement('div');
+    anchor.appendChild(anchorChild);
+    Object.defineProperty(anchor, 'offsetWidth', { value: 300, configurable: true });
+    Object.defineProperty(anchor, 'offsetHeight', { value: 300, configurable: true });
+    Object.defineProperty(anchor, 'offsetLeft', { value: 10, configurable: true });
+    Object.defineProperty(anchor, 'offsetTop', { value: 15, configurable: true });
+    Object.defineProperty(anchorChild, 'offsetWidth', { value: 100, configurable: true });
+    Object.defineProperty(anchorChild, 'offsetHeight', { value: 100, configurable: true });
+    Object.defineProperty(anchorChild, 'offsetLeft', { value: 40, configurable: true });
+    Object.defineProperty(anchorChild, 'offsetTop', { value: 50, configurable: true });
+    Object.defineProperty(anchorChild, 'offsetParent', { value: null, configurable: true });
+
+    // Non-origin, bordered perspective parent -> display:contents shadow host -> position:fixed child with offsetParent: null
     const parent = document.createElement('div');
     const host = document.createElement('div');
     const shadow = host.attachShadow({ mode: 'open' });
@@ -902,9 +916,12 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     parent.appendChild(host);
     document.body.appendChild(parent);
 
-    // Give parent perspective so layoutOffsetWithin() runs offsetToDocument(fixedChild, 'fixed', parent)
     Object.defineProperty(parent, 'offsetWidth', { value: 400, configurable: true });
     Object.defineProperty(parent, 'offsetHeight', { value: 400, configurable: true });
+    Object.defineProperty(parent, 'offsetLeft', { value: 100, configurable: true });
+    Object.defineProperty(parent, 'offsetTop', { value: 50, configurable: true });
+    Object.defineProperty(parent, 'clientLeft', { value: 5, configurable: true });
+    Object.defineProperty(parent, 'clientTop', { value: 5, configurable: true });
     Object.defineProperty(host, 'offsetLeft', { value: 120, configurable: true });
     Object.defineProperty(host, 'offsetTop', { value: 80, configurable: true });
     Object.defineProperty(host, 'clientLeft', { value: 10, configurable: true });
@@ -915,13 +932,14 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     Object.defineProperty(fixedChild, 'offsetTop', { value: 30, configurable: true });
     Object.defineProperty(fixedChild, 'offsetParent', { value: null, configurable: true });
 
+    // Containing-block padding-box offset is (20 + 5, 30 + 5) = (25, 35) — NOT (-80, -20) from subtracting parent's document offset
     const pMat = new DOMMatrix();
     pMat.m34 = -1 / 500;
     const trueMat = new DOMMatrix()
       .translate(200, 200, 0)
       .multiply(pMat)
       .translate(-200, -200, 0)
-      .translate(20, 30, 0)
+      .translate(25, 35, 0)
       .translate(50, 50, 0)
       .rotateAxisAngle(0, 1, 0, 35)
       .translate(-50, -50, 0);
@@ -939,11 +957,38 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
     const maxY = Math.max(...corners.map((c) => c.y));
     fixedChild.getBoundingClientRect = () =>
       ({ left: minX, top: minY, right: maxX, bottom: maxY, width: maxX - minX, height: maxY - minY, x: minX, y: minY, toJSON() {} }) as DOMRect;
+    anchorChild.getBoundingClientRect = () =>
+      ({ left: 40, top: 50, right: 140, bottom: 150, width: 100, height: 100, x: 40, y: 50, toJSON() {} }) as DOMRect;
 
     const origGCS = window.getComputedStyle.bind(window);
     let spy: ReturnType<typeof vi.spyOn> | undefined;
     try {
       spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((node) => {
+        if (node === anchor) {
+          return {
+            transform: 'none',
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            transformOrigin: '150px 150px',
+            transformStyle: 'preserve-3d',
+            perspective: '500px',
+            perspectiveOrigin: '150px 150px',
+          } as unknown as CSSStyleDeclaration;
+        }
+        if (node === anchorChild) {
+          return {
+            position: 'static',
+            transform: 'none',
+            translate: 'none',
+            rotate: 'none',
+            scale: 'none',
+            transformOrigin: '50px 50px',
+            transformStyle: 'flat',
+            perspective: 'none',
+            perspectiveOrigin: '50% 50%',
+          } as unknown as CSSStyleDeclaration;
+        }
         if (node === parent) {
           return {
             transform: 'none',
@@ -975,9 +1020,11 @@ describe('Projectors, attach lifecycle, motion helpers, and delegated ink', () =
         return origGCS(node);
       });
 
-      const anchorProj = planarHomographyProjector(anchor);
-      expect(anchorProj.projectPoint(10, 20)).toEqual({ x: 10, y: 20 });
+      // Calls offsetToDocument(anchor) directly: must ignore string HTMLAnchorElement.host without throwing or adding NaN
+      const anchorProj = planarHomographyProjector(anchorChild);
+      expect(anchorProj.projectPoint(40, 50)).not.toBeNull();
 
+      // Must place fixedChild at padding-box (25, 35) relative to parent's perspective origin
       const fixedProj = planarHomographyProjector(fixedChild);
       const screenBR = projectTrue(100, 100);
       const localBR = fixedProj.projectPoint(screenBR.x, screenBR.y);

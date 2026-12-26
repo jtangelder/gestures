@@ -673,7 +673,8 @@ export class GestureSession {
           !this.#isStopped() &&
           this.#leaves[slot] === boundRecognizer &&
           this.#isSlotEnabled(slot) &&
-          !this.#hasBlocker(slot, isPendingOrLive)
+          !this.#hasBlocker(slot, isPossible) &&
+          !this.#hasBlocker(slot, isWinning)
         ) {
           const generation = this.#generation;
           const outOfBand =
@@ -1117,7 +1118,7 @@ export class GestureSession {
         } else {
           const cancelledPossible = this.#claimWinner(slot, queue, historicalEnd);
           if (this.#generation !== generation) return;
-          if (!this.#prepareCommit(slot, queue, generation, !historicalEnd && cancelledPossible)) {
+          if (!this.#prepareCommit(slot, queue, generation, !historicalEnd)) {
             if (cancelledPossible || isTerminal(this.#states[slot])) cancelledAny = true;
             continue;
           }

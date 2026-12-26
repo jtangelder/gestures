@@ -3479,4 +3479,78 @@ describe('Algebra & GestureSession', () => {
     expect(events).toEqual(['live:began', 'live:cancelled', 'outer:began']);
     session.dispose();
   });
+
+  it('suppresses async ctx.emit() while a higher-priority exclusive() blocker is ended', () => {
+    const events: string[] = [];
+    let asyncCtx: RecognizerContext | undefined;
+    const keeper = makeStubRecognizer('keeper', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'hold' } : { state: 'unchanged' }),
+    });
+    const singleTap = makeStubRecognizer('st', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'up' ? { state: 'ended', payload: 'tap' } : { state: 'possible' }),
+    });
+    const asyncRec = makeStubRecognizer('async', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'up') {
+          asyncCtx = ctx;
+          return { state: 'failed' };
+        }
+        return { state: 'possible' };
+      },
+    });
+    const session = new GestureSession({
+      gestures: simultaneous(keeper, exclusive(singleTap, asyncRec)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
+    expect(events).toEqual(['keeper:began', 'st:ended']);
+    // singleTap is still 'ended' (keeper keeps session non-idle), so async emit must be suppressed
+    asyncCtx?.emit('late', true);
+    expect(events).toEqual(['keeper:began', 'st:ended']);
+    session.dispose();
+  });
+
+  it('flushes unblocked Stroke-1 historical ended before Stroke-2 race() winner in #flushDeferred()', () => {
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    let dtTimer: TimerId | undefined;
+    const doubleTap = makeStubRecognizer('dt', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          if (dtTimer === undefined) dtTimer = ctx.scheduleTimer(300);
+          return { state: 'possible' };
+        }
+        return dtTimer !== undefined ? { state: 'possible' } : { state: 'idle' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const outer = makeStubRecognizer('outer', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'move' && f.timeStamp === 30) return { state: 'began', payload: 's2' };
+        return { state: 'idle' };
+      },
+    });
+    const singleTap = makeStubRecognizer('st', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'up' && f.timeStamp === 10) return { state: 'ended', payload: 's1' };
+        return f.kind === 'direct' && f.phase === 'down' && f.timeStamp === 0 ? { state: 'possible' } : { state: 'idle' };
+      },
+    });
+    const session = new GestureSession({
+      clock,
+      gestures: exclusive(doubleTap, race(outer, singleTap)),
+      onEmit: (ev) => events.push(`${ev.recognizerId}:${ev.state}`),
+    });
+
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ ...makeDownFrame(10), phase: 'up', active: [] });
+    session.dispatch(makeDownFrame(20));
+    session.dispatch({ ...makeDownFrame(30), phase: 'move' });
+    expect(events).toEqual([]);
+    clock.advance(300);
+    expect(events).toEqual(['st:ended', 'outer:began']);
+    session.dispose();
+  });
 });
