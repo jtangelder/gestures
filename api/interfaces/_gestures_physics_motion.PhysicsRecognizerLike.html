@@ -16,7 +16,7 @@
 </div></section>
 <div class="tsd-signature"><span class="tsd-signature-keyword">interface</span> <span class="tsd-kind-interface">PhysicsRecognizerLike</span> <span class="tsd-signature-symbol">{</span><br/>    <a class="tsd-kind-property" href="#config">config</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">Readonly</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#explicitid">explicitId</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#handlers">handlers</a><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">object</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#id">id</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#kind">kind</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-property" href="#policy">policy</a><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">object</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#onactivate-1">onActivate</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">seed</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">ctx</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#oncancel-1">onCancel</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">reason</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">ctx</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#ondispose-1">onDispose</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#onframe-1">onFrame</a><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">frame</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">ctx</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#onmetricschange-1">onMetricsChange</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">metrics</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">PhysicsMetricsLike</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#ontimer-1">onTimer</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">timerId</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">now</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">number</span><span class="tsd-signature-symbol">,</span> <span class="tsd-kind-parameter">ctx</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#reset-1">reset</a><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#shouldinterceptwheel-1">shouldInterceptWheel</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">(</span><br/>        <span class="tsd-kind-parameter">frame</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">,</span><br/>        <span class="tsd-kind-parameter">ctx</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">never</span><span class="tsd-signature-symbol">,</span><br/>    <span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">&quot;intercept&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;passthrough&quot;</span><span class="tsd-signature-symbol">;</span><br/>    <a class="tsd-kind-call-signature" href="#updateoptions-1">updateOptions</a><span class="tsd-signature-symbol">?</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">options</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Readonly</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">void</span><span class="tsd-signature-symbol">;</span><br/><span class="tsd-signature-symbol">}</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L17">packages/physics/src/with-physics.ts:17</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L17">packages/physics/src/with-physics.ts:17</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -50,32 +50,32 @@
 <h3 class="tsd-anchor-link" id="config"><code class="tsd-tag">Optional</code> <code class="tsd-tag">Readonly</code><span>config</span><a href="#config" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">config</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">Readonly</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L23">packages/physics/src/with-physics.ts:23</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L23">packages/physics/src/with-physics.ts:23</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="explicitid"><code class="tsd-tag">Optional</code> <code class="tsd-tag">Readonly</code><span>explicit<wbr/>Id</span><a href="#explicitid" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">explicitId</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L19">packages/physics/src/with-physics.ts:19</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L19">packages/physics/src/with-physics.ts:19</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="handlers"><code class="tsd-tag">Optional</code> <code class="tsd-tag">Readonly</code><span>handlers</span><a href="#handlers" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">handlers</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">object</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L22">packages/physics/src/with-physics.ts:22</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L22">packages/physics/src/with-physics.ts:22</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="id"><code class="tsd-tag">Readonly</code><span>id</span><a href="#id" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">id</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L18">packages/physics/src/with-physics.ts:18</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L18">packages/physics/src/with-physics.ts:18</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="kind"><code class="tsd-tag">Readonly</code><span>kind</span><a href="#kind" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">kind</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">string</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L20">packages/physics/src/with-physics.ts:20</a></li></ul></aside></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L20">packages/physics/src/with-physics.ts:20</a></li></ul></aside></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="policy"><code class="tsd-tag">Readonly</code><span>policy</span><a href="#policy" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">policy</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">object</span></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L21">packages/physics/src/with-physics.ts:21</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L21">packages/physics/src/with-physics.ts:21</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -92,7 +92,7 @@
 <li><span><span class="tsd-kind-parameter">ctx</span>: <span class="tsd-signature-type">never</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L27">packages/physics/src/with-physics.ts:27</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L27">packages/physics/src/with-physics.ts:27</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="oncancel"><span>on<wbr/>Cancel</span><a href="#oncancel" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -106,7 +106,7 @@
 <li><span><span class="tsd-kind-parameter">ctx</span>: <span class="tsd-signature-type">never</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L30">packages/physics/src/with-physics.ts:30</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L30">packages/physics/src/with-physics.ts:30</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="ondispose"><code class="tsd-tag">Optional</code><span>on<wbr/>Dispose</span><a href="#ondispose" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -115,7 +115,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L32">packages/physics/src/with-physics.ts:32</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L32">packages/physics/src/with-physics.ts:32</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onframe"><span>on<wbr/>Frame</span><a href="#onframe" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -129,7 +129,7 @@
 <li><span><span class="tsd-kind-parameter">ctx</span>: <span class="tsd-signature-type">never</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">unknown</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L25">packages/physics/src/with-physics.ts:25</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L25">packages/physics/src/with-physics.ts:25</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="onmetricschange"><code class="tsd-tag">Optional</code><span>on<wbr/>Metrics<wbr/>Change</span><a href="#onmetricschange" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -142,7 +142,7 @@
 <li><span><span class="tsd-kind-parameter">metrics</span>: <span class="tsd-signature-type">PhysicsMetricsLike</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L29">packages/physics/src/with-physics.ts:29</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L29">packages/physics/src/with-physics.ts:29</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="ontimer"><code class="tsd-tag">Optional</code><span>on<wbr/>Timer</span><a href="#ontimer" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -157,7 +157,7 @@
 <li><span><span class="tsd-kind-parameter">ctx</span>: <span class="tsd-signature-type">never</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">unknown</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L26">packages/physics/src/with-physics.ts:26</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L26">packages/physics/src/with-physics.ts:26</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="reset"><span>reset</span><a href="#reset" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -166,7 +166,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L31">packages/physics/src/with-physics.ts:31</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L31">packages/physics/src/with-physics.ts:31</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="shouldinterceptwheel"><code class="tsd-tag">Optional</code><span>should<wbr/>Intercept<wbr/>Wheel</span><a href="#shouldinterceptwheel" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -180,7 +180,7 @@
 <li><span><span class="tsd-kind-parameter">ctx</span>: <span class="tsd-signature-type">never</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">&quot;intercept&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;passthrough&quot;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L24">packages/physics/src/with-physics.ts:24</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L24">packages/physics/src/with-physics.ts:24</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="updateoptions"><code class="tsd-tag">Optional</code><span>update<wbr/>Options</span><a href="#updateoptions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -193,7 +193,7 @@
 <li><span><span class="tsd-kind-parameter">options</span>: <span class="tsd-signature-type">Readonly</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">Record</span><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">string</span><span class="tsd-signature-symbol">,</span> <span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span><span class="tsd-signature-symbol">&gt;</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/4b2463d1d5715e87cf16feb4d5df7e368d96753b/packages/physics/src/with-physics.ts#L28">packages/physics/src/with-physics.ts:28</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/ebe4b585ac091df22790dfb5d9ce60ed711b6fa4/packages/physics/src/with-physics.ts#L28">packages/physics/src/with-physics.ts:28</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">

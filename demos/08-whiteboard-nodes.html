@@ -123,7 +123,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
 /* Demo-specific layout primitives */
 .lightbox-viewport { position: relative; width: 100%; height: 380px; background: #16181b; overflow: hidden; display: grid; place-items: center; }
-.lightbox-photo { width: 320px; height: 220px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #ec4899); color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; will-change: transform; transition: opacity 0.2s; }
+.lightbox-photo { width: 320px; height: 220px; border-radius: 10px; background: linear-gradient(135deg, #0ea5e9, #6366f1 55%, #ec4899); color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45); display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; will-change: transform; transition: opacity 0.2s; }
 .lightbox-viewport[data-dismissed="true"] .lightbox-photo { opacity: 0.35; }
 .lightbox-chrome { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px; background: rgba(22, 24, 27, 0.78); color: #f8fafc; font-size: 0.86rem; font-weight: 500; pointer-events: none; transition: opacity 0.2s; }
 .lightbox-viewport[data-chrome="false"] .lightbox-chrome { opacity: 0; visibility: hidden; }
@@ -752,6 +752,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #frameCommitted = false;
     #suppressPolicyNotify = false;
     #committingBeganSlot = -1;
+    #dispatchSlot = -1;
     /** Incremented whenever the recognizer list is replaced or the session stops/disposes to invalidate stale callbacks. */
     #generation = 0;
     /** Incremented on every gesture-tree updateOptions() call to abort stale outer calls after re-entrant updates. */
@@ -927,19 +928,25 @@ a { color: var(--accent); text-underline-offset: 3px; }
             continue;
           }
           const recognizer = this.#leaves[slot];
-          const result = recognizer.onFrame(frame, this.#contexts[slot]);
-          if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
-          if (!frameTrusted && (currentState !== "idle" || result.state !== "idle" && result.state !== "unchanged")) {
-            this.#untrusted[slot] = true;
+          const prevDispatchSlot = this.#dispatchSlot;
+          this.#dispatchSlot = slot;
+          try {
+            const result = recognizer.onFrame(frame, this.#contexts[slot]);
+            if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
+            if (!frameTrusted && (currentState !== "idle" || result.state !== "idle" && result.state !== "unchanged")) {
+              this.#untrusted[slot] = true;
+            }
+            this.#applyResult(
+              slot,
+              result,
+              frame.timeStamp,
+              !this.#untrusted[slot],
+              frameCancelReason
+            );
+            if (result.state === "ended" && isDone(this.#states[slot])) endedThisFrame = true;
+          } finally {
+            this.#dispatchSlot = prevDispatchSlot;
           }
-          this.#applyResult(
-            slot,
-            result,
-            frame.timeStamp,
-            !this.#untrusted[slot],
-            frameCancelReason
-          );
-          if (result.state === "ended" && isDone(this.#states[slot])) endedThisFrame = true;
         }
         if (this.#generation === generation) {
           prevStates?.forEach((prev, slot) => {
@@ -1387,7 +1394,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (isDiscreteEnd && this.#activeContacts.length === 0) {
           this.#pendingUnlockSlots.add(successorSlot);
           for (const predSlot of this.#sequencePredecessors[successorSlot]) {
-            if (!isPendingOrLive(this.#states[predSlot])) this.#unlocked[predSlot] = false;
+            if (!isPendingOrLive(this.#states[predSlot]) && !(this.#dispatchSlot >= 0 && predSlot > this.#dispatchSlot)) {
+              this.#unlocked[predSlot] = false;
+            }
           }
         }
         const recognizer = this.#leaves[successorSlot];
@@ -1602,6 +1611,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       } else if (isPossible(prevState) && nextState === "idle") {
         this.#deferredQueues[slot] = void 0;
         this.#clearTimers(slot);
+        this.#untrusted[slot] = false;
         if (this.#generation === generation) this.#flushDeferred();
       }
     }
@@ -6277,7 +6287,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
     const onDown = (frame, ctx, targetPtrs, maxDur, scale, maxIti) => {
       if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return fail(ctx);
-      if (downActive && frame.active.length === frame.changed.length) reset(ctx);
+      if (downActive && frame.active.length === frame.changed.length) {
+        reset(ctx);
+        lastCtx = ctx;
+      }
       if (frame.active.length > targetPtrs) return fail(ctx);
       const first = frame.active[0];
       if (!first) return { state: "idle" };
@@ -7824,7 +7837,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // tests/demos/08-whiteboard-nodes.ts
   function mount(root, controls) {
-    const viewport = el("div", { className: "wb-viewport", id: "wb-viewport", tabindex: 0 });
+    const viewport = el("div", { className: "wb-viewport", id: "wb-viewport", role: "region", "aria-label": "Whiteboard canvas", tabindex: 0 });
     const world = el("div", { className: "wb-world", id: "wb-world" });
     viewport.append(world);
     root.append(viewport);
