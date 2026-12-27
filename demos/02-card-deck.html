@@ -197,7 +197,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     <div class="demo-wide demo-topbar">
       <a class="demo-brand" href="../index.html">@gestures</a>
       <nav class="demo-nav" aria-label="Primary">
+        <a href="../index.html">Home</a>
         <a class="demo-back" href="index.html">All demos</a>
+        <a href="../api/index.html">API</a><a href="../playground.html">Playground</a>
         <a href="https://github.com/jtangelder/gestures" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
       </nav>
     </div>
@@ -364,7 +366,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const visit = (node) => {
       if (!isCombinatorNode(node)) {
         if (seenRecognizers.has(node) || seenIds.has(node.id)) {
-          throw new DuplicateRecognizerError(`Duplicate: ${node.id}`);
+          throw new DuplicateRecognizerError(`Duplicate recognizer instance or id "${node.id}" in gesture graph`);
         }
         seenRecognizers.add(node);
         seenIds.add(node.id);
@@ -374,7 +376,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return [leaves.push(node) - 1];
       }
       if (activeAncestors.has(node)) {
-        throw new GestureGraphCycleError("Cycle");
+        throw new GestureGraphCycleError(`Cycle detected in gesture combinator graph at "${node.combinator}"`);
       }
       activeAncestors.add(node);
       const childGroups = node.children.map(visit);
@@ -437,21 +439,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         activeTimers?.forEach(clearHandle);
         activeTimers = void 0;
       }
-    };
-  }
-
-  // packages/core/src/geometry.ts
-  function projectLogicalAxes(dx, dy, writingMode, direction) {
-    const v = writingMode[0] !== "h";
-    const inlineHandle = (v ? writingMode === "sideways-lr" ? -dy : dy : dx) * (direction === "rtl" ? -1 : 1);
-    const blockHandle = v ? writingMode.endsWith("rl") ? -dx : dx : dy;
-    return {
-      inlineHandle,
-      blockHandle,
-      inlineAdvance: -inlineHandle,
-      blockAdvance: -blockHandle,
-      writingMode,
-      direction
     };
   }
 
@@ -521,8 +508,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // packages/core/src/session.ts
   var CALLBACK_KEYS = [
-    "deferChange",
-    "projectLogical",
     "onEmit",
     "onYieldBoundary",
     "onRequestCapture",
@@ -530,9 +515,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   ];
   var sessionSurfaceSeq = 0;
   var MAX_DEFERRED_EVENTS = 256;
-  var DisposableBase = (function DisposableBase2() {
-  });
-  var GestureSession = class extends DisposableBase {
+  var GestureSession = class {
     surfaceId;
     // Configuration & runtime services
     #clock;
@@ -584,7 +567,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     #pendingUnlockSlots = /* @__PURE__ */ new Set();
     #hasUnlockedSuccessor = false;
     constructor(options) {
-      super();
       this.#applyCallbacks(options);
       this.#ownsClock = !options.clock;
       this.#clock = options.clock ?? createRuntimeClock();
@@ -595,20 +577,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
         width: 0,
         height: 0,
         visualScale: 1,
-        safeInsets: { top: 0, right: 0, bottom: 0, left: 0 },
         reducedMotion: false,
-        writingMode: "horizontal-tb",
         direction: "ltr",
         ...options.metrics
       };
       this.#bindPlan(compileGestureTree(options.gestures));
-      const symDispose = Symbol.dispose;
-      if (symDispose) {
-        this[symDispose] = () => this.dispose();
-      }
     }
     get policy() {
       return this.#mergedPolicy;
+    }
+    get metrics() {
+      return this.#metrics;
     }
     get isDisposed() {
       return this.#isStopped();
@@ -621,75 +600,71 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     updateMetrics(patch) {
       if (this.#isStopped()) return;
-      const generation = this.#generation;
-      const prevWritingMode = this.#metrics.writingMode;
-      this.#metrics = { ...this.#metrics, ...patch };
-      let notified = false;
-      for (const leaf of this.#leaves) {
-        if (this.#isStopped() || this.#generation !== generation) return;
-        if (leaf.onMetricsChange) {
-          leaf.onMetricsChange(this.#metrics);
-          notified = true;
+      this.#runReentrantSafe(() => {
+        const generation = this.#generation;
+        this.#metrics = { ...this.#metrics, ...patch };
+        for (const leaf of this.#leaves) {
+          if (this.#isStopped() || this.#generation !== generation) return;
+          leaf.onMetricsChange?.(this.#metrics);
         }
-      }
-      if (notified && !this.#isStopped() && this.#generation === generation && this.#metrics.writingMode !== prevWritingMode) {
-        this.#syncPolicy(true);
-      }
+      });
     }
     updateOptions(patch) {
       if (this.#isStopped()) return;
-      this.#applyCallbacks(patch);
-      if (!patch.gestures) return;
-      const reconfigGen = ++this.#reconfigGen;
-      const isStale = () => this.#isStopped() || this.#reconfigGen !== reconfigGen;
-      const nextPlan = compileGestureTree(patch.gestures);
-      const preserve = isSameTopologyPlan(
-        {
-          leaves: this.#leaves,
-          simultaneousWith: this.#simultaneousWith,
-          blockedBy: this.#blockedBy,
-          sequencePredecessors: this.#sequencePredecessors,
-          sequenceAncestors: this.#sequenceAncestors,
-          sequenceComponents: this.#sequenceComponents
-        },
-        nextPlan
-      );
-      if (preserve) {
-        for (let slot = 0; slot < this.#leaves.length; slot++) {
-          if (isStale()) return;
-          const existing = this.#leaves[slot];
-          const incoming = nextPlan.leaves[slot];
-          if (existing !== incoming) {
-            existing.updateOptions?.(incoming.config);
-          }
-        }
-        let cancelledAny = false;
-        const prevSuppress = this.#suppressPolicyNotify;
-        this.#suppressPolicyNotify = true;
-        try {
+      this.#runReentrantSafe(() => {
+        this.#applyCallbacks(patch);
+        if (!patch.gestures) return;
+        const reconfigGen = ++this.#reconfigGen;
+        const isStale = () => this.#isStopped() || this.#reconfigGen !== reconfigGen;
+        const nextPlan = compileGestureTree(patch.gestures);
+        const preserve = isSameTopologyPlan(
+          {
+            leaves: this.#leaves,
+            simultaneousWith: this.#simultaneousWith,
+            blockedBy: this.#blockedBy,
+            sequencePredecessors: this.#sequencePredecessors,
+            sequenceAncestors: this.#sequenceAncestors,
+            sequenceComponents: this.#sequenceComponents
+          },
+          nextPlan
+        );
+        if (preserve) {
           for (let slot = 0; slot < this.#leaves.length; slot++) {
             if (isStale()) return;
-            if (!this.#isSlotEnabled(slot) && (isPendingOrLive(this.#states[slot]) || this.#deferredQueues[slot])) {
-              this.#cancelSlot(slot, "reconfigured");
-              if (isStale()) return;
-              this.#states[slot] = "idle";
-              this.#untrusted[slot] = false;
-              cancelledAny = true;
+            const existing = this.#leaves[slot];
+            const incoming = nextPlan.leaves[slot];
+            if (existing !== incoming) {
+              existing.updateOptions?.(incoming.config);
             }
           }
-        } finally {
-          this.#suppressPolicyNotify = prevSuppress;
+          let cancelledAny = false;
+          const prevSuppress = this.#suppressPolicyNotify;
+          this.#suppressPolicyNotify = true;
+          try {
+            for (let slot = 0; slot < this.#leaves.length; slot++) {
+              if (isStale()) return;
+              if (!this.#isSlotEnabled(slot) && (isPendingOrLive(this.#states[slot]) || this.#deferredQueues[slot])) {
+                this.#cancelSlot(slot, "reconfigured");
+                if (isStale()) return;
+                this.#states[slot] = "idle";
+                this.#untrusted[slot] = false;
+                cancelledAny = true;
+              }
+            }
+          } finally {
+            this.#suppressPolicyNotify = prevSuppress;
+          }
+          if (cancelledAny && !isStale()) {
+            this.#leafMinContacts = this.#leaves.map((r) => r.policy.minContacts ?? 1);
+            this.#flushDeferred();
+          }
+        } else {
+          this.#stopAll("reconfigured", false, -1, true);
         }
-        if (cancelledAny && !isStale()) {
-          this.#leafMinContacts = this.#leaves.map((r) => r.policy.minContacts ?? 1);
-          this.#flushDeferred();
+        if (!isStale()) {
+          this.#bindPlan(nextPlan, preserve, true);
         }
-      } else {
-        this.#stopAll("reconfigured", false, -1, true);
-      }
-      if (!isStale()) {
-        this.#bindPlan(nextPlan, preserve, true);
-      }
+      });
     }
     shouldInterceptWheel(frame) {
       if (this.#isStopped()) return "passthrough";
@@ -721,16 +696,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (isDirect && phase !== "hover") {
         this.#activeContacts = frame.active;
       }
-      const contactCount = isDirect ? frame.active.length : 1;
+      const contactCount = isDirect ? phase === "hover" ? this.#activeContacts.length : frame.active.length : 1;
       const freshDirect = isDirect && phase === "down" && contactCount === frame.changed.length;
       const isIndirectStart = !isDirect && phase === "start";
       if (freshDirect || isIndirectStart && this.#activeContacts.length === 0) {
         this.#strokeEpoch++;
         this.#pendingUnlockSlots.clear();
       }
-      const resetPhaseless = isSemantic || !phase && this.#activeContacts.length === 0;
-      const resetAllDone = (resetPhaseless || freshDirect || isIndirectStart) && !this.#hasLive();
-      const resetUnblockedDone = resetPhaseless || freshDirect || isIndirectStart;
+      const resetAllDone = (isSemantic || freshDirect || isIndirectStart) && !this.#hasLive();
+      const resetUnblockedDone = isSemantic || freshDirect || isIndirectStart;
       if (resetUnblockedDone || isDirect && phase === "down") {
         this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
       }
@@ -747,6 +721,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         unlockedBefore = this.#unlocked.slice();
       }
       const prevStates = isSemantic ? this.#states.slice() : null;
+      const prevUntrusted = isSemantic ? this.#untrusted.slice() : null;
       const frameCancelReason = isDirect ? frame.cancelReason : void 0;
       const prevSemantic = this.#semanticDispatch;
       const prevCommitted = this.#frameCommitted;
@@ -758,7 +733,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
       try {
         for (let slot = 0; slot < this.#leaves.length; slot++) {
           const currentState = this.#states[slot];
-          if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(this.#deferredQueues[slot]) || !isLive(currentState) && this.#leaves.length > 1 && this.#isPeerBlocked(slot, contactCount, isWinning)) {
+          if (this.#generation !== generation || !this.#isSlotEnabled(slot) || !isSemantic && !unlockedBefore[slot] || isDone(currentState) || hasEnded(this.#deferredQueues[slot])) {
+            continue;
+          }
+          if (!isLive(currentState) && this.#leaves.length > 1 && this.#isPeerBlocked(slot, contactCount, isWinning)) {
+            if (isDirect && phase !== "hover" && isPossible(currentState)) {
+              this.#cancelSlot(slot, "arbitration-denied");
+            }
             continue;
           }
           const recognizer = this.#leaves[slot];
@@ -767,7 +748,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
           try {
             const result = recognizer.onFrame(frame, this.#contexts[slot]);
             if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
-            if (!frameTrusted && (currentState !== "idle" || result.state !== "idle" && result.state !== "unchanged")) {
+            const ignored = result.state === "idle" || result.state === "unchanged" || (isSemantic || isDirect && phase === "hover") && currentState === "possible" && result.state === "possible";
+            if (!frameTrusted && !ignored) {
               this.#untrusted[slot] = true;
             }
             this.#applyResult(
@@ -785,13 +767,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
           prevStates?.forEach((prev, slot) => {
             if (!isLive(prev) && isLive(this.#states[slot])) {
               this.#states[slot] = prev;
+              this.#untrusted[slot] = prevUntrusted?.[slot] ?? false;
             }
           });
           if (isSemantic && this.#activeContacts.length === 0) {
             if (this.#activeTimers.size === 0 && !this.#states.some(isPendingOrLive)) {
               this.#resetSlots("non-idle");
             }
-          } else if ((isEndPhase || this.#frameEnded || frame.kind === "custom") && this.#activeContacts.length === 0) {
+          } else if ((isEndPhase || this.#frameEnded) && this.#activeContacts.length === 0) {
             this.#maybeResetIdle();
           }
         }
@@ -804,7 +787,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
     }
     cancelAll(reason, options) {
-      this.#stopAll(reason, false, options?.suppressUncommittedBegan ? this.#committingBeganSlot : -1);
+      this.#runReentrantSafe(() => {
+        this.#stopAll(reason, false, options?.suppressUncommittedBegan ? this.#committingBeganSlot : -1);
+      });
     }
     dispose() {
       if (this.#dispatchDepth === 0) {
@@ -951,7 +936,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const policy = leaf.policy;
           nextMinContacts[slot] = policy.minContacts ?? 1;
           if (this.#unlocked[slot]) return policy;
-          return this.#sequencePredecessors[slot].size > 0 ? { deferTouch: true } : {};
+          return this.#sequencePredecessors[slot].size > 0 && (policy.claimPanX || policy.claimPanY || policy.claimPinchZoom) ? { deferTouch: true } : {};
         })
       );
       this.#leafMinContacts = nextMinContacts;
@@ -961,7 +946,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     #makeContext(slot) {
       const getMetrics = () => this.#metrics;
-      const boundRecognizer = this.#leaves[slot];
       return {
         surfaceId: this.surfaceId,
         get metrics() {
@@ -975,7 +959,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             fired = true;
             this.#activeTimers.delete(timerId);
             const onTimer = this.#leaves[slot]?.onTimer;
-            if (this.#isStopped() || this.#generation !== generation || !onTimer || !this.#canRunSlot(slot) || hasEnded(this.#deferredQueues[slot])) {
+            if (this.#isStopped() || this.#generation !== generation || !onTimer || !this.#canRunSlot(slot) || hasEnded(this.#deferredQueues[slot]) || !isLive(this.#states[slot]) && this.#leaves.length > 1 && this.#isPeerBlocked(slot, this.#activeContacts.length, isWinning)) {
               return;
             }
             this.#runReentrantSafe(() => {
@@ -999,42 +983,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
             this.#callbacks.onRequestCapture?.(epoch);
           } else {
             (this.#pendingCaptures[slot] ??= []).push(epoch);
-          }
-        },
-        projectLogical: (dx, dy) => (this.#callbacks.projectLogical ?? projectLogicalAxes)(
-          dx,
-          dy,
-          this.#metrics.writingMode,
-          this.#metrics.direction
-        ),
-        emit: (payload, isTrusted = true) => {
-          if (boundRecognizer && !this.#isStopped() && this.#leaves[slot] === boundRecognizer && this.#isSlotEnabled(slot) && !this.#hasBlocker(slot, isPossible) && !this.#hasBlocker(slot, isWinning)) {
-            const generation = this.#generation;
-            const outOfBand = this.#dispatchDepth > 0 || this.#activeContacts.length > 0 || this.#hasLive() || isPossible(this.#states[slot]) || !this.#unlocked[slot] || this.#isPeerBlocked(slot, 1, isPendingOrLive);
-            this.#runReentrantSafe(() => {
-              if (outOfBand) {
-                this.#callbacks.onEmit?.({
-                  recognizerId: boundRecognizer.id,
-                  kind: boundRecognizer.kind,
-                  state: "ended",
-                  payload,
-                  timeStamp: this.#currentTime(),
-                  isTrusted
-                });
-                const canInvoke = () => this.#invokeHandlers && !this.#isStopped() && this.#generation === generation && this.#isSlotEnabled(slot);
-                const handlers = canInvoke() ? boundRecognizer.handlers : void 0;
-                if (handlers) {
-                  handlers.onSync?.(payload, "ended");
-                  if (canInvoke()) handlers.onEnd?.(payload);
-                  if (canInvoke()) handlers.onRecognize?.(payload);
-                }
-                return;
-              }
-              this.#commit(slot, "ended", payload, this.#currentTime(), isTrusted);
-              if (this.#generation === generation && this.#activeContacts.length === 0) {
-                this.#maybeResetIdle();
-              }
-            });
           }
         },
         syncPolicy: () => {
@@ -1127,7 +1075,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
         const minContacts = this.#minContactsOf(slot);
         const canReviveSimultaneous = resetUnblockedDone && (this.#unlocked[slot] || isSemantic) && !this.#isPeerBlocked(slot, contactCount, isLive) && !this.#hasLiveSequenceSuccessor(slot);
-        const canReenterMultiTouch = this.#unlocked[slot] && minContacts > 1 && contactCount >= minContacts && !this.#isPeerBlocked(slot, contactCount, isLive);
+        const canReenterMultiTouch = this.#unlocked[slot] && minContacts > 1 && contactCount >= minContacts && !this.#isPeerBlocked(slot, contactCount, isLive) && !this.#hasLiveSequenceSuccessor(slot);
         if (resetAllDone || canReviveSimultaneous || canReenterMultiTouch) {
           this.#leaves[slot].reset();
           this.#states[slot] = "idle";
@@ -1240,10 +1188,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (this.#isStillCurrent(slot, generation, state)) {
           if (isLive(state)) {
             if (state === "began") handlers.onStart?.(payload);
-            const onChange = handlers.onChange;
-            if (this.#isStillCurrent(slot, generation, state) && onChange && (state === "began" || this.#semanticDispatch || !this.#callbacks.deferChange?.(recognizer.id, payload, onChange))) {
-              onChange(payload);
-            }
+            if (this.#isStillCurrent(slot, generation, state)) handlers.onChange?.(payload);
           } else if (state === "ended") {
             handlers.onEnd?.(payload);
             if (this.#isStillCurrent(slot, generation, state)) handlers.onRecognize?.(payload);
@@ -1449,7 +1394,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function isNonDirectPayload(payload) {
     const p = payload;
     return Boolean(
-      p?.modality !== void 0 && p.modality !== "direct" || p?.deviceKind === "semantic" || p?.deviceKind === "indirect" || p?.deviceKind === "wheel" || p?.deviceKind === "delta"
+      p?.modality !== void 0 && p.modality !== "direct" || p?.deviceKind === "semantic" || p?.deviceKind === "indirect" || p?.deviceKind === "wheel"
     );
   }
   function getElementState(el2) {
@@ -1578,16 +1523,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return false;
   }
-  function normalizeWritingMode(raw) {
-    if (!raw) return "horizontal-tb";
-    const mode = raw.toLowerCase();
-    if (/^(horizontal-tb|vertical-rl|vertical-lr|sideways-rl|sideways-lr)$/.test(mode)) return mode;
-    if (mode === "tb" || mode === "tb-rl") return "vertical-rl";
-    return "horizontal-tb";
-  }
-  function readTextDirection(el2, computedStyle) {
+  function readTextDirection(el2) {
     const win = el2.ownerDocument?.defaultView;
-    const computed = (computedStyle !== void 0 ? computedStyle : win?.getComputedStyle?.(el2))?.direction;
+    const computed = win?.getComputedStyle?.(el2)?.direction;
     if (computed === "rtl") return "rtl";
     for (let cur = el2; cur; cur = flatParent(cur)) {
       const styleDir = cur.style?.direction?.toLowerCase();
@@ -1765,10 +1703,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         let lastKeyId = -1;
         let lastKey = "";
         const normalize = (event, epoch, prev, trustedOverride = event.isTrusted, forceEraser) => {
-          const shift = ownerSession ? elState.viewportShifts?.get(ownerSession) : void 0;
-          const cx = shift ? event.clientX + shift.x : event.clientX;
-          const cy = shift ? event.clientY + shift.y : event.clientY;
-          const projected = elState.projector?.projectPoint(cx, cy, !!prev);
+          const cx = event.clientX;
+          const cy = event.clientY;
+          const projected = elState.projector?.projectPoint(cx, cy);
           if (projected === null && !prev) return null;
           const pt = projected === null ? prev : projected;
           const rawPressure = Number.isFinite(event.pressure) ? Math.max(0, Math.min(1, event.pressure)) : 0;
@@ -1826,11 +1763,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
           startMaskByKey.delete(key);
           const removed = contactsByKey.delete(key);
           if (hadCapture && contact) {
-            try {
-              if (!target.hasPointerCapture || target.hasPointerCapture(contact.pointerId)) {
-                target.releasePointerCapture?.(contact.pointerId);
+            const counts = elState.capturedCounts;
+            const remaining = (counts?.get(contact.pointerId) ?? 1) - 1;
+            if (remaining > 0) {
+              counts?.set(contact.pointerId, remaining);
+            } else {
+              counts?.delete(contact.pointerId);
+              try {
+                if (!target.hasPointerCapture || target.hasPointerCapture(contact.pointerId)) {
+                  target.releasePointerCapture?.(contact.pointerId);
+                }
+              } catch {
               }
-            } catch {
             }
           }
           return removed;
@@ -1904,6 +1848,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
               try {
                 target.setPointerCapture(contact.pointerId);
                 capturedKeys.add(key);
+                const counts = elState.capturedCounts ??= /* @__PURE__ */ new Map();
+                counts.set(contact.pointerId, (counts.get(contact.pointerId) ?? 0) + 1);
               } catch {
               }
             }
@@ -1988,7 +1934,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           const deviceKind = deviceKindOf(event);
           if (allowedKinds && !allowedKinds.includes(deviceKind) || dispatcher.isBlocked(event, target)) return;
-          elState.projector?.sync?.();
+          if (contactsByKey.size === 0) elState.projector?.sync?.();
           const canReplace = (contact2) => event.isTrusted || !contact2.isTrusted;
           const key = contactKey(deviceKind, event);
           const existing = contactsByKey.get(key);
@@ -2051,6 +1997,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     if (req.claimPanY) return (isAuto ? "pan-x" : mode) + pinch;
     return req.suppressDoubleTapZoom ? "manipulation" : "";
   }
+  var sortTokens = (value) => value.trim().split(/\s+/).sort().join(" ");
   function syncElementTouchAction(style, elState, owner, entry, editable) {
     const existing = elState.autoTouch;
     if (!entry && !existing?.[0].has(owner)) return false;
@@ -2075,7 +2022,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const saved = autoTouch[1];
     if (!saved) return false;
     const [nextValue, nextPrio] = computed ? [computed, ""] : saved;
-    const changed = style.getPropertyValue(prop) !== nextValue || style.getPropertyPriority(prop) !== nextPrio;
+    const curValue = style.getPropertyValue(prop);
+    const sameValue = curValue === nextValue || nextValue.includes(" ") && sortTokens(curValue) === sortTokens(nextValue);
+    const changed = !sameValue || style.getPropertyPriority(prop) !== nextPrio;
     if (changed) {
       if (nextValue) style.setProperty(prop, nextValue, nextPrio);
       else style.removeProperty(prop);
@@ -2085,12 +2034,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/dom/src/attach.ts
-  function isGestureInput(input) {
-    return Array.isArray(input) || "combinator" in input && Array.isArray(input.children) || "kind" in input && typeof input.reset === "function";
-  }
-  function normalizeAttachInput(input, extra) {
-    return !Array.isArray(input) && "gestures" in input ? input : { ...extra, gestures: input };
-  }
   function dedupeById(items) {
     const out = [];
     items.forEach((item) => {
@@ -2099,12 +2042,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
     });
     return out;
   }
-  function attach(target, optionsOrGestures, extraOptions) {
-    const options = normalizeAttachInput(optionsOrGestures, extraOptions);
+  function attach(target, options) {
     let disposed = !!options.signal?.aborted;
     let userOnEmit = options.onEmit;
     let userOnFrame = options.onFrame;
-    let activeProjector = options.projector;
+    let projectorInput = options.projector;
+    let activeProjector;
+    const resolveProjector = (input) => typeof input === "function" ? input(target) : input;
     let userTouchActionMode = options.touchActionMode ?? "auto";
     let touchActionOwnedByPlugin = false;
     const plugins = dedupeById(options.plugins ?? []);
@@ -2183,7 +2127,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (disposed) return;
       if ("onEmit" in patch) userOnEmit = patch.onEmit;
       if ("onFrame" in patch) userOnFrame = patch.onFrame;
-      if ("projector" in patch && patch.projector !== activeProjector) setProjector(patch.projector);
+      if ("projector" in patch && patch.projector !== projectorInput) {
+        projectorInput = patch.projector;
+        setProjector(resolveProjector(projectorInput));
+      }
       if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
       if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
       if (disposed) return;
@@ -2212,7 +2159,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       ctx.dispatch = baseDispatch;
       ctx.emit = baseEmit;
       ctx.update = baseUpdate;
-      setProjector(activeProjector);
+      setProjector(activeProjector ?? resolveProjector(projectorInput));
       for (const plugin of plugins) {
         if (disposed || options.signal?.aborted) return;
         plugin(ctx);
@@ -2245,10 +2192,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
         options.signal?.addEventListener("abort", dispose, { once: true });
       }
     }
-    function update(patchOrGestures, extraPatch) {
-      if (disposed) return;
-      const patch = isGestureInput(patchOrGestures) ? { ...extraPatch, gestures: patchOrGestures } : patchOrGestures;
-      ctx.update(patch);
+    function update(patch) {
+      if (!disposed) ctx.update(patch);
     }
     function trigger(action, sourceEvent) {
       if (disposed) return false;
@@ -2291,7 +2236,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       setProjector();
       session.dispose();
     }
-    const handleBase = {
+    return {
       element: target,
       session,
       get isDisposed() {
@@ -2302,12 +2247,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
       adopt,
       dispose
     };
-    const handle = handleBase;
-    const symDispose = Symbol.dispose;
-    if (symDispose) {
-      handle[symDispose] = dispose;
-    }
-    return handle;
   }
 
   // packages/dom/src/motion.ts
@@ -2429,33 +2368,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     signal?.addEventListener("abort", cleanup, { once: true });
     return cleanup;
   }
-  function durationOf(anim) {
-    const dur = anim.effect?.getTiming().duration;
-    return typeof dur === "number" && Number.isFinite(dur) && dur > 0 ? dur : 0;
-  }
-  function scrubAnimation(anim, progress) {
-    anim.pause();
-    const dur = durationOf(anim);
-    if (dur > 0 && Number.isFinite(progress)) anim.currentTime = Math.min(1, Math.max(0, progress)) * dur;
-  }
-  function releaseAnimation(anim, playbackRate = 1) {
-    const rate = Number.isFinite(playbackRate) ? playbackRate : 1;
-    anim.playbackRate = rate;
-    const dur = durationOf(anim);
-    const ct = typeof anim.currentTime === "number" && Number.isFinite(anim.currentTime) ? anim.currentTime : null;
-    if (dur > 0 && ct !== null && (rate > 0 && ct >= dur || rate < 0 && ct <= 0)) {
-      anim.pause();
-      return;
-    }
-    anim.play();
-  }
-  function regrabAnimation(anim) {
-    anim.pause();
-    const dur = durationOf(anim);
-    const ct = typeof anim.currentTime === "number" && Number.isFinite(anim.currentTime) ? anim.currentTime : 0;
-    return dur > 0 ? Math.min(1, Math.max(0, ct / dur)) : 0;
-  }
-  var RAD_TO_DEG = 180 / Math.PI;
 
   // packages/dom/src/plugin-util.ts
   function tagPlugin(id, fn) {
@@ -2466,7 +2378,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const existing = DIRECT_TRACKERS.get(ctx.signal);
     if (existing) return existing;
     let nonDirectDispatch = false;
-    let lastEmitWasDirect = false;
     const activeDirect = /* @__PURE__ */ new Set();
     const nonDirect = /* @__PURE__ */ new Set();
     const isDirectEmit = (snapshot) => {
@@ -2487,7 +2398,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     ctx.emit = (snapshot) => {
       const recId = snapshot.recognizerId;
       const direct = isDirectEmit(snapshot);
-      lastEmitWasDirect = direct;
       if (direct) {
         nonDirect.delete(recId);
         if (snapshot.state === "began" || snapshot.state === "changed") activeDirect.add(recId);
@@ -2520,9 +2430,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         }
       },
       isDirectEmit,
-      get lastEmitWasDirect() {
-        return lastEmitWasDirect;
-      },
       hasActiveDirect() {
         if (!ctx.session.isActive) {
           activeDirect.clear();
@@ -2671,14 +2578,32 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const ancSet = this.#byEl.get(cur);
         if (!ancSet) continue;
         for (const anc of ancSet) {
-          const st = rec.states.get(anc.id);
-          if (st !== "observing" && st !== "denied" && st !== "waiting-barrier") continue;
+          const prevAncState = rec.states.get(anc.id);
+          if (prevAncState !== "observing" && prevAncState !== "denied" && prevAncState !== "waiting-barrier") continue;
           if (hasThirdPartyBarrier(rec.barriers, fromEntry.id, anc.id)) continue;
+          const prevOwner = rec.owner;
+          const prevMin = rec.ownerMinContacts;
+          const prevFromState = rec.states.get(fromEntry.id);
           rec.states.set(fromEntry.id, "yielded");
           rec.owner = anc.id;
           rec.ownerMinContacts = Math.min(rec.ownerMinContacts, 1);
           rec.states.set(anc.id, "claimed");
-          anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
+          const accepted = anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
+          if (accepted === false) {
+            rec.owner = prevOwner;
+            rec.ownerMinContacts = prevMin;
+            if (prevFromState !== void 0) rec.states.set(fromEntry.id, prevFromState);
+            rec.states.set(anc.id, prevAncState);
+            continue;
+          }
+          this.#epochs.forEach((otherRec, otherEpoch) => {
+            if (otherEpoch === epoch || otherRec.owner !== fromEntry.id) return;
+            if (!otherRec.states.has(anc.id) || hasThirdPartyBarrier(otherRec.barriers, fromEntry.id, anc.id)) return;
+            otherRec.states.set(fromEntry.id, "yielded");
+            otherRec.owner = anc.id;
+            otherRec.ownerMinContacts = Math.min(otherRec.ownerMinContacts, 1);
+            otherRec.states.set(anc.id, "claimed");
+          });
           return true;
         }
       }
@@ -2748,16 +2673,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
         onPreempt: () => ctx.session.cancelAll("escalated"),
         onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
           const ts = timeStamp ?? docNow(ctx.target.ownerDocument);
-          direct.runNonDirect(() => {
-            ctx.session.dispatch({
+          const committed = direct.runNonDirect(
+            () => ctx.session.dispatch({
               kind: "semantic",
               action: "nudge",
               deltaX: dx,
               deltaY: dy,
               timeStamp: ts,
               isTrusted: isTrusted ?? true
-            });
-          });
+            })
+          );
+          if (!committed) return false;
           if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
             suppressDiscreteEpoch = primaryEpoch;
             if (timeStamp !== void 0 && lastDirectFrame.timeStamp <= timeStamp) {
@@ -2771,6 +2697,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
               });
             }
           }
+          return true;
         }
       });
       ctx.signal.addEventListener(
@@ -2955,6 +2882,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const el2 = event.target;
           if (!el2) return;
           if (el2.tagName === "DIALOG") {
+            for (let i = openDialogs.length - 1; i >= 0; i--) {
+              if (!openDialogs[i]?.isConnected) openDialogs.splice(i, 1);
+            }
             const idx = openDialogs.indexOf(el2);
             const wasTracked = idx >= 0;
             if (wasTracked) openDialogs.splice(idx, 1);
@@ -3046,134 +2976,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     });
   }
 
-  // packages/dom/src/plugins/raf-schedule.ts
-  function mergeChangePayload(prev, next) {
-    if (!prev || !next || typeof prev !== "object" || typeof next !== "object") return next;
-    const p = prev;
-    const n = next;
-    const merged = { ...n };
-    if (typeof p["deltaX"] === "number" && typeof n["deltaX"] === "number") {
-      merged["deltaX"] = p["deltaX"] + n["deltaX"];
-    }
-    if (typeof p["deltaY"] === "number" && typeof n["deltaY"] === "number") {
-      merged["deltaY"] = p["deltaY"] + n["deltaY"];
-    }
-    if (typeof p["deltaScale"] === "number" && typeof n["deltaScale"] === "number") {
-      merged["deltaScale"] = p["deltaScale"] * n["deltaScale"];
-    }
-    if (typeof p["deltaRotationRad"] === "number" && typeof n["deltaRotationRad"] === "number") {
-      merged["deltaRotationRad"] = p["deltaRotationRad"] + n["deltaRotationRad"];
-    }
-    const pLog = p["logical"];
-    const nLog = n["logical"];
-    if (pLog && nLog && typeof pLog === "object" && typeof nLog === "object") {
-      merged["logical"] = {
-        ...nLog,
-        inlineHandle: pLog.inlineHandle + nLog.inlineHandle,
-        blockHandle: pLog.blockHandle + nLog.blockHandle,
-        inlineAdvance: pLog.inlineAdvance + nLog.inlineAdvance,
-        blockAdvance: pLog.blockAdvance + nLog.blockAdvance
-      };
-    }
-    return merged;
-  }
-  function rafSchedulePlugin() {
-    return tagPlugin("raf-schedule", (ctx) => {
-      const pendingChanges = /* @__PURE__ */ new Map();
-      let rafId = null;
-      let rafWin = null;
-      let disposed = false;
-      const cancelledIds = /* @__PURE__ */ new Set();
-      const isLiveRecognizer = (id) => {
-        if (disposed || ctx.session.isDisposed || cancelledIds.has(id)) return false;
-        const rec = ctx.session.getRecognizer(id);
-        return Boolean(rec) && rec?.config?.["enabled"] !== false;
-      };
-      const flush = () => {
-        if (rafId !== null) {
-          (rafWin ?? globalThis).cancelAnimationFrame?.(rafId);
-          rafId = null;
-          rafWin = null;
-        }
-        if (disposed || pendingChanges.size === 0) return;
-        const batch = [...pendingChanges.entries()];
-        pendingChanges.clear();
-        for (const [id, [payload, invoke]] of batch) {
-          if (isLiveRecognizer(id)) invoke(payload);
-        }
-      };
-      const schedule = () => {
-        if (rafId !== null) return;
-        const win = ctx.target.ownerDocument.defaultView;
-        if (win && typeof win.requestAnimationFrame === "function") {
-          rafWin = win;
-          rafId = win.requestAnimationFrame(flush);
-        } else if (typeof globalThis.requestAnimationFrame === "function") {
-          rafWin = null;
-          rafId = globalThis.requestAnimationFrame(flush);
-        } else {
-          flush();
-        }
-      };
-      ctx.session.updateOptions({
-        deferChange(id, payload, invoke) {
-          if (disposed) return false;
-          cancelledIds.delete(id);
-          const existing = pendingChanges.get(id);
-          pendingChanges.set(id, [existing ? mergeChangePayload(existing[0], payload) : payload, invoke]);
-          schedule();
-          return true;
-        }
-      });
-      const flushRecognizer = (id) => {
-        const queued = pendingChanges.get(id);
-        if (queued) {
-          pendingChanges.delete(id);
-          queued[1](queued[0]);
-        }
-      };
-      const nextDispatch = ctx.dispatch;
-      ctx.dispatch = (frame) => {
-        if (frame.kind === "semantic" && frame.action !== "cancel") flush();
-        return nextDispatch(frame);
-      };
-      const nextEmit = ctx.emit;
-      ctx.emit = (snapshot) => {
-        if (snapshot.state === "cancelled") {
-          pendingChanges.delete(snapshot.recognizerId);
-          cancelledIds.add(snapshot.recognizerId);
-          nextEmit(snapshot);
-          return;
-        }
-        const payload = snapshot.payload;
-        const isSemanticChange = snapshot.state === "changed" && (payload?.modality === "semantic" || payload?.deviceKind === "semantic");
-        if (snapshot.state === "ended" || isSemanticChange) {
-          cancelledIds.delete(snapshot.recognizerId);
-          flushRecognizer(snapshot.recognizerId);
-          if (!isLiveRecognizer(snapshot.recognizerId)) return;
-        }
-        nextEmit(snapshot);
-      };
-      ctx.signal.addEventListener(
-        "abort",
-        () => {
-          disposed = true;
-          if (rafId !== null) {
-            if (rafWin && typeof rafWin.cancelAnimationFrame === "function") {
-              rafWin.cancelAnimationFrame(rafId);
-            } else {
-              globalThis.cancelAnimationFrame?.(rafId);
-            }
-            rafId = null;
-            rafWin = null;
-          }
-          pendingChanges.clear();
-        },
-        { once: true }
-      );
-    });
-  }
-
   // packages/dom/src/policy-root-lock.ts
   var ROOT_SELECT_PROPS = ["user-select", "-webkit-user-select"];
   var ROOT_SELECTION_LOCKS = /* @__PURE__ */ new WeakMap();
@@ -3234,6 +3036,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // packages/dom/src/policy-touch-guard.ts
+  function getLocalTouchInfo(el2, touches) {
+    let count = 0;
+    let first;
+    for (let i = 0; i < touches.length; i++) {
+      const pt = touches[i];
+      if (!pt) continue;
+      const t = pt.target;
+      if (t && !flatContains(el2, t)) continue;
+      if (count === 0) first = pt;
+      count++;
+    }
+    return { count, first };
+  }
   function syncTouchScrollGuard(el2, stack, enabled) {
     if (!enabled) {
       if (stack.touchGuardAc) {
@@ -3255,21 +3070,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
       "touchstart",
       (raw) => {
         const ev = raw;
-        if (ev.touches.length === 1 || strokeEditable === null) {
+        const { count, first: pt } = getLocalTouchInfo(el2, ev.touches);
+        if (count === 1 || strokeEditable === null) {
           strokeEditable = isEditableElement(eventOrigin(ev));
         }
         if (strokeEditable) return;
-        const touches = ev.touches;
-        if (touches.length >= 2 && stack.touchNeedMultiLock) {
+        if (count >= 2 && stack.touchNeedMultiLock) {
           stack.touchLock = true;
           stack.tap1Down = null;
           stack.lastTapEnd = null;
           if (ev.cancelable) ev.preventDefault();
           return;
         }
-        if (touches.length === 1) {
-          const pt = touches[0];
-          if (!pt) return;
+        if (count === 1 && pt) {
           const prev = stack.lastTapEnd;
           const dtTap2 = prev ? ev.timeStamp - prev.t : -1;
           if (stack.touchNeedTap2Lock && prev && dtTap2 >= 0 && dtTap2 <= 300 && Math.hypot(pt.clientX - prev.x, pt.clientY - prev.y) <= 80) {
@@ -3290,14 +3103,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
       (raw) => {
         const ev = raw;
         if (strokeEditable === null ? isEditableElement(eventOrigin(ev)) : strokeEditable) return;
-        const touches = ev.touches;
-        if (stack.tap1Down && touches.length === 1) {
-          const pt = touches[0];
-          if (pt && Math.hypot(pt.clientX - stack.tap1Down.x, pt.clientY - stack.tap1Down.y) > 12) {
+        const { count, first: pt } = getLocalTouchInfo(el2, ev.touches);
+        if (stack.tap1Down && count === 1 && pt) {
+          if (Math.hypot(pt.clientX - stack.tap1Down.x, pt.clientY - stack.tap1Down.y) > 12) {
             stack.tap1Down = null;
           }
         }
-        if (touches.length >= 2 && stack.touchNeedMultiLock) {
+        if (count >= 2 && stack.touchNeedMultiLock) {
           stack.touchLock = true;
         }
         if ((stack.touchLock || stack.anyActive) && ev.cancelable) {
@@ -3310,7 +3122,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       "touchend",
       (raw) => {
         const ev = raw;
-        if (ev.touches.length === 0) {
+        if (getLocalTouchInfo(el2, ev.touches).count === 0) {
           const dtTap1 = stack.tap1Down ? ev.timeStamp - stack.tap1Down.t : -1;
           if (stack.tap1Down && !stack.anyActive && !stack.touchLock && dtTap1 >= 0 && dtTap1 <= 300) {
             stack.lastTapEnd = { x: stack.tap1Down.x, y: stack.tap1Down.y, t: ev.timeStamp };
@@ -3329,7 +3141,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       "touchcancel",
       (raw) => {
         const ev = raw;
-        if (ev.touches.length === 0) {
+        if (getLocalTouchInfo(el2, ev.touches).count === 0) {
           stack.tap1Down = null;
           stack.lastTapEnd = null;
           stack.touchLock = false;
@@ -3354,6 +3166,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function isWebKitTouchEngine(win) {
     const cssObj = win?.CSS ?? globalThis.CSS;
     return Boolean(cssObj?.supports?.("-webkit-touch-callout", "none"));
+  }
+  function clearRightDrag(stack) {
+    stack.rightDragged = false;
+    if (stack.rightDragTimer !== null) {
+      clearTimeout(stack.rightDragTimer);
+      stack.rightDragTimer = null;
+    }
+    if (stack.rightDragDocAc) {
+      stack.rightDragDocAc.abort();
+      stack.rightDragDocAc = null;
+    }
   }
   function bindPolicyListeners(el2, stack) {
     const signal = stack.listenersAc.signal;
@@ -3401,18 +3224,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const rawPtr = ev.pointerType;
         if (stack.suppressTouchCtx) {
           const lastPtr = elState.lastPointerType;
-          const isTouchOrPen = rawPtr !== void 0 ? rawPtr === "touch" || rawPtr === "pen" : lastPtr === "touch" || lastPtr === "pen";
+          const mozInputSource = ev.mozInputSource;
+          const isTouchOrPen = rawPtr !== void 0 ? rawPtr === "touch" || rawPtr === "pen" : mozInputSource !== 0 && (lastPtr === "touch" || lastPtr === "pen") && ((elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0 || elState.lastPointerUpTime !== void 0 && ev.timeStamp - elState.lastPointerUpTime < 500);
           if (isTouchOrPen) {
             ev.preventDefault();
             return;
           }
         }
         if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged) && (rawPtr === void 0 || rawPtr === "mouse")) {
-          stack.rightDragged = false;
-          if (stack.rightDragTimer !== null) {
-            clearTimeout(stack.rightDragTimer);
-            stack.rightDragTimer = null;
-          }
+          clearRightDrag(stack);
           ev.preventDefault();
         }
       },
@@ -3421,7 +3241,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     el2.addEventListener(
       "dragstart",
       (ev) => {
-        if (stack.dragMode === "none" || !ev.cancelable || elState.selectionYielded) return;
+        if (stack.dragMode === "none" || !ev.cancelable) return;
         if (stack.dragMode === "surface" && isEditableElement(eventOrigin(ev))) return;
         ev.preventDefault();
       },
@@ -3437,7 +3257,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           ev.preventDefault();
           return;
         }
-        if (stack.suppressDblClick && ev.button === 0 && ev.detail > 1 && !elState.selectionYielded) {
+        if (stack.suppressDblClick && ev.button === 0 && ev.detail > 1) {
           ev.preventDefault();
         }
       },
@@ -3466,10 +3286,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       stack.touchActionRafId = null;
       stack.touchActionRafWin = null;
     }
-    if (stack.rightDragTimer !== null) {
-      clearTimeout(stack.rightDragTimer);
-      stack.rightDragTimer = null;
-    }
+    clearRightDrag(stack);
     if (stack.rootLockDoc) {
       setRootSelectionLock(stack.rootLockDoc, stack, false);
       stack.rootLockDoc = null;
@@ -3485,9 +3302,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function aggregateLeases(leases) {
     if (leases.size === 1) {
       const entry = leases.values().next().value;
+      const req = entry.opts.preservePinchZoom ? { ...entry.req, preservePinchZoom: true } : entry.req;
       return {
-        merged: entry.req,
-        managedMerged: entry.mode !== "manual" ? entry.req : null,
+        merged: req,
+        managedMerged: entry.mode !== "manual" ? req : null,
         cssMode: entry.mode === "manual" ? "auto" : entry.mode,
         anyActive: entry.active,
         optMiddle: Boolean(entry.opts.suppressMiddleClickAutoscroll),
@@ -3505,9 +3323,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let optSide = false;
     let optRightDrag = false;
     for (const lease of leases) {
-      allReqs.push(lease.req);
+      const req = lease.opts.preservePinchZoom ? { ...lease.req, preservePinchZoom: true } : lease.req;
+      allReqs.push(req);
       if (lease.mode !== "manual") {
-        managedReqs.push(lease.req);
+        managedReqs.push(req);
         if (lease.mode === "auto") hasAuto = true;
         else if (lease.mode === "pan-y") hasPanY = true;
         else if (lease.mode === "pan-x") hasPanX = true;
@@ -3557,7 +3376,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
   }
   function syncPolicyFlags(ctx) {
-    const { stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag } = ctx;
+    const { doc, stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag } = ctx;
     stack.dragMode = dragMode;
     stack.suppressTouchCtx = Boolean(merged.suppressTouchContextMenu);
     stack.suppressDblClick = !editable && (selMode === "surface" || selMode === "while-active" && anyActive);
@@ -3566,16 +3385,25 @@ a { color: var(--accent); text-underline-offset: 3px; }
     stack.suppressRightDragCtx = optRightDrag;
     const isRightMouseActive = optRightDrag && anyActive && elState.lastPointerType === "mouse" && (elState.lastMouseButton === 2 || elState.lastMouseButton === void 0);
     if (isRightMouseActive) {
-      if (stack.rightDragTimer !== null) {
-        clearTimeout(stack.rightDragTimer);
-        stack.rightDragTimer = null;
-      }
+      clearRightDrag(stack);
       stack.rightDragged = true;
     } else if (!anyActive && stack.rightDragged && stack.rightDragTimer === null) {
-      stack.rightDragTimer = setTimeout(() => {
-        stack.rightDragTimer = null;
-        stack.rightDragged = false;
-      }, 50);
+      if (doc && !stack.rightDragDocAc) {
+        const ac = stack.rightDragDocAc = new AbortController();
+        doc.addEventListener(
+          "contextmenu",
+          (ev) => {
+            if (!ev.cancelable || isEditableElement(eventOrigin(ev))) return;
+            const rawPtr = ev.pointerType;
+            const mozInputSource = ev.mozInputSource;
+            if (rawPtr !== void 0 ? rawPtr !== "mouse" : mozInputSource === 0) return;
+            clearRightDrag(stack);
+            ev.preventDefault();
+          },
+          { capture: true, signal: ac.signal }
+        );
+      }
+      stack.rightDragTimer = setTimeout(() => clearRightDrag(stack), 50);
     }
   }
   function syncPolicyStack(el2, stack, fromUpdate) {
@@ -3603,7 +3431,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     applyOrRestoreProp(style, stack.saved, "user-select", selValue);
     applyOrRestoreProp(style, stack.saved, "-webkit-user-select", selValue);
     applyOrRestoreProp(style, stack.saved, "-webkit-touch-callout", merged.suppressCallout && !editable ? "none" : "");
-    const targetDoc = anyActive && suppressSel && !elState.selectionYielded ? el2.ownerDocument : null;
+    const targetDoc = anyActive && suppressSel ? el2.ownerDocument : null;
     if (targetDoc !== stack.rootLockDoc) {
       if (stack.rootLockDoc) setRootSelectionLock(stack.rootLockDoc, stack, false);
       stack.rootLockDoc = targetDoc;
@@ -3611,7 +3439,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     const dragMode = merged.suppressNativeDrag ?? "none";
     applyOrRestoreProp(style, stack.saved, "-webkit-user-drag", dragMode !== "none" && !editable ? "none" : "");
-    syncPolicyFlags({ stack, elState, merged, selMode, dragMode, editable, anyActive, optMiddle, optSide, optRightDrag });
+    syncPolicyFlags({
+      doc: el2.ownerDocument,
+      stack,
+      elState,
+      merged,
+      selMode,
+      dragMode,
+      editable,
+      anyActive,
+      optMiddle,
+      optSide,
+      optRightDrag
+    });
   }
   function applySurfacePolicy(el2, req, options = {}) {
     let stack = POLICY_STACKS.get(el2);
@@ -3632,6 +3472,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         rightButtonDown: false,
         rightDragged: false,
         rightDragTimer: null,
+        rightDragDocAc: null,
         touchGuardAc: null,
         wantsTouchGuard: false,
         anyActive: false,
@@ -3755,7 +3596,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       );
       const syncActiveState = () => {
         const active = direct.hasActiveDirect();
-        if (active && !wasActive && !hadSelectionAtDown && !elState.selectionYielded) {
+        if (active && !wasActive && !hadSelectionAtDown) {
           const doc = target.ownerDocument;
           const sel = getDocSelection(doc);
           if (sel && !sel.isCollapsed && !isEditableElement(doc.activeElement)) {
@@ -3793,6 +3634,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       };
       const nextEmit = ctx.emit;
       ctx.emit = (snapshot) => {
+        const isDirect = direct.isDirectEmit(snapshot);
         const prevDenied = Boolean(elState.emitDenied);
         elState.emitDenied = false;
         let denied = false;
@@ -3802,7 +3644,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         } finally {
           elState.emitDenied = prevDenied;
         }
-        if (!denied && inNonTouchStroke && direct.lastEmitWasDirect && (snapshot.state === "began" || snapshot.state === "changed" || snapshot.state === "ended" && snapshot.kind.endsWith("swipe"))) {
+        if (!denied && inNonTouchStroke && isDirect && (snapshot.state === "began" || snapshot.state === "changed" || snapshot.state === "ended" && snapshot.kind.endsWith("swipe"))) {
           wasActiveNonTouch = true;
         }
         syncActiveState();
@@ -3966,11 +3808,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const doc = ctx.target.ownerDocument;
       const win = doc.defaultView;
       const elState = getElementState(ctx.target);
-      const readTypography = () => {
-        const cs = win && typeof win.getComputedStyle === "function" ? win.getComputedStyle(ctx.target) : null;
-        return [normalizeWritingMode(cs?.writingMode), readTextDirection(ctx.target, cs)];
-      };
-      let [writingMode, direction] = readTypography();
       const usesViewportCoords = () => !elState.projector || elState.projector.id === "viewport";
       const syncBoundsOrigin = () => {
         if (usesViewportCoords()) {
@@ -3986,9 +3823,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
           ctx.session.updateMetrics({ originX: 0, originY: 0 });
         }
       };
-      const refreshTypographyMetrics = () => {
-        [writingMode, direction] = readTypography();
-        ctx.session.updateMetrics({ writingMode, direction });
+      const readIsVertical = () => {
+        const wm = win?.getComputedStyle?.(ctx.target)?.writingMode;
+        return Boolean(wm && (wm.startsWith("vertical") || wm.startsWith("sideways")));
+      };
+      let isVertical = readIsVertical();
+      const refreshDirectionMetric = () => {
+        isVertical = readIsVertical();
+        ctx.session.updateMetrics({ direction: readTextDirection(ctx.target) });
       };
       const initRect = typeof ctx.target.getBoundingClientRect === "function" ? ctx.target.getBoundingClientRect() : null;
       if (initRect && initRect.height > 0) elState.cachedPageHeight = initRect.height;
@@ -3997,12 +3839,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
         originX: usesViewportCoords() ? initRect?.left ?? 0 : 0,
         originY: usesViewportCoords() ? initRect?.top ?? 0 : 0,
         visualScale: win?.visualViewport?.scale ?? 1,
-        writingMode,
-        direction
+        direction: readTextDirection(ctx.target)
       });
-      ctx.session.updateOptions({ projectLogical: projectLogicalAxes });
       let pendingSync = false;
-      let pendingTypography = false;
+      let pendingDirection = false;
       let activeDirect = false;
       let syncRafId = null;
       const cancelDeferredSync = () => {
@@ -4012,22 +3852,22 @@ a { color: var(--accent); text-underline-offset: 3px; }
         syncRafId = null;
       };
       const isStrokeBusy = () => ctx.session.isActive || activeDirect || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
-      const syncNow = (skipTypography = false) => {
+      const syncNow = (skipDirection = false) => {
         cancelDeferredSync();
-        const refreshTypo = !skipTypography || pendingTypography;
+        const refreshDir = !skipDirection || pendingDirection;
         pendingSync = false;
-        pendingTypography = false;
+        pendingDirection = false;
         elState.projector?.invalidate();
         elState.projector?.sync?.();
-        if (refreshTypo) refreshTypographyMetrics();
+        if (refreshDir) refreshDirectionMetric();
         syncBoundsOrigin();
       };
-      const syncWhenIdle = (skipTypography = false) => {
+      const syncWhenIdle = (skipDirection = false) => {
         if (isStrokeBusy()) {
           pendingSync = true;
-          if (!skipTypography) pendingTypography = true;
+          if (!skipDirection) pendingDirection = true;
         } else {
-          syncNow(skipTypography);
+          syncNow(skipDirection);
         }
       };
       const schedulePostStrokeSync = () => {
@@ -4036,17 +3876,23 @@ a { color: var(--accent); text-underline-offset: 3px; }
         if (win && typeof win.requestAnimationFrame === "function") {
           syncRafId = win.requestAnimationFrame(() => {
             syncRafId = null;
-            if (!ctx.signal.aborted && pendingSync && !isStrokeBusy()) syncNow(!pendingTypography);
+            if (!ctx.signal.aborted && pendingSync && !isStrokeBusy()) syncNow(!pendingDirection);
           });
         }
       };
       const nextDispatch = ctx.dispatch;
       ctx.dispatch = (frame) => {
+        const wasActiveDirect = activeDirect;
         if (frame.kind === "direct" && frame.phase !== "hover") {
           activeDirect = frame.active.length > 0;
         }
         const committed = nextDispatch(frame);
-        if (pendingSync && !isStrokeBusy()) schedulePostStrokeSync();
+        if (wasActiveDirect && !activeDirect && !isStrokeBusy()) {
+          pendingSync = true;
+          schedulePostStrokeSync();
+        } else if (pendingSync && !isStrokeBusy()) {
+          schedulePostStrokeSync();
+        }
         return committed;
       };
       const nextUpdate = ctx.update;
@@ -4064,14 +3910,28 @@ a { color: var(--accent); text-underline-offset: 3px; }
           const rawBorder = entry.borderBoxSize;
           const border = Array.isArray(rawBorder) ? rawBorder[0] : rawBorder;
           const rect = entry.contentRect;
-          const refreshed = !isStrokeBusy();
-          if (refreshed) refreshTypographyMetrics();
-          const isVertical = writingMode !== "horizontal-tb";
+          if (!isStrokeBusy()) isVertical = readIsVertical();
           const width = border ? isVertical ? border.blockSize : border.inlineSize : rect?.width;
           const height = border ? isVertical ? border.inlineSize : border.blockSize : rect?.height;
           if (height !== void 0 && height > 0) elState.cachedPageHeight = height;
-          if (width !== void 0 && height !== void 0) ctx.session.updateMetrics({ width, height });
-          syncWhenIdle(refreshed);
+          if (!isStrokeBusy()) {
+            cancelDeferredSync();
+            pendingSync = false;
+            pendingDirection = false;
+            elState.projector?.invalidate();
+            elState.projector?.sync?.();
+            const r = usesViewportCoords() && typeof ctx.target.getBoundingClientRect === "function" ? ctx.target.getBoundingClientRect() : null;
+            ctx.session.updateMetrics({
+              ...width !== void 0 && height !== void 0 ? { width, height } : {},
+              ...r && (r.width > 0 || r.height > 0) ? { width: r.width, height: r.height } : {},
+              originX: r ? r.left : 0,
+              originY: r ? r.top : 0,
+              direction: readTextDirection(ctx.target)
+            });
+          } else {
+            if (width !== void 0 && height !== void 0) ctx.session.updateMetrics({ width, height });
+            pendingSync = true;
+          }
         },
         ctx.signal
       );
@@ -4095,530 +3955,19 @@ a { color: var(--accent); text-underline-offset: 3px; }
         },
         ctx.signal
       );
-      if (ctx.target.tagName === "VIDEO") {
-        const onVideoSync = () => syncWhenIdle(true);
-        ctx.target.addEventListener("resize", onVideoSync, { passive: true, signal: ctx.signal });
-        ctx.target.addEventListener("loadedmetadata", onVideoSync, { passive: true, signal: ctx.signal });
-      } else if (ctx.target.tagName === "IMG") {
-        ctx.target.addEventListener("load", () => syncWhenIdle(true), { passive: true, signal: ctx.signal });
-      }
+      const onMotionEnd = () => {
+        syncWhenIdle(true);
+      };
+      ctx.target.addEventListener("transitionend", onMotionEnd, { passive: true, signal: ctx.signal });
+      ctx.target.addEventListener("animationend", onMotionEnd, { passive: true, signal: ctx.signal });
       ctx.target.addEventListener(
         "pointerdown",
         () => {
-          if (!isStrokeBusy() && pendingSync) syncNow(!pendingTypography);
+          if (!isStrokeBusy() && pendingSync) syncNow(!pendingDirection);
         },
         { capture: true, passive: true, signal: ctx.signal }
       );
       ctx.signal.addEventListener("abort", cancelDeferredSync, { once: true });
-    });
-  }
-
-  // packages/dom/src/selection.ts
-  var TOUCH_HANDLE_ZONE_PX = 44;
-  var POINTER_SELECTION_PAD_PX = 2;
-  var DEFAULT_GLYPH_PADDING_PX = 2;
-  function hitRect(rect, x, y, pad) {
-    return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad;
-  }
-  function nodeMaxOffset(node) {
-    return node.nodeType === 3 ? (node.textContent ?? "").length : node.childNodes.length;
-  }
-  function hitRange(range, x, y, pad) {
-    const rects = typeof range.getClientRects === "function" ? range.getClientRects() : [];
-    for (let j = 0; j < rects.length; j++) {
-      const rect = rects[j];
-      if (rect && hitRect(rect, x, y, pad)) return true;
-    }
-    if (rects.length === 0 && typeof range.getBoundingClientRect === "function") {
-      const box = range.getBoundingClientRect();
-      if ((box.width > 0 || box.height > 0) && hitRect(box, x, y, pad)) return true;
-    }
-    return false;
-  }
-  function getCaretPoint(doc, x, y, shadowRoots) {
-    if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return null;
-    const d = doc;
-    if (typeof d.caretPositionFromPoint === "function") {
-      try {
-        const pos = d.caretPositionFromPoint(x, y, shadowRoots?.length ? { shadowRoots } : void 0);
-        if (pos?.offsetNode) return { node: pos.offsetNode, offset: pos.offset };
-      } catch {
-      }
-    }
-    if (typeof d.caretRangeFromPoint === "function") {
-      try {
-        const range = d.caretRangeFromPoint(x, y);
-        if (range?.startContainer) return { node: range.startContainer, offset: range.startOffset };
-      } catch {
-      }
-    }
-    return null;
-  }
-  function isPointDirectlyOnTextGlyph(doc, x, y, paddingPx = DEFAULT_GLYPH_PADDING_PX, shadowRoots) {
-    if (!doc) return false;
-    const caret = getCaretPoint(doc, x, y, shadowRoots);
-    if (!caret || caret.node.nodeType !== 3) return false;
-    const textLen = (caret.node.textContent ?? "").length;
-    if (textLen === 0 || typeof doc.createRange !== "function") return false;
-    const hitGlyphAt = (index) => {
-      const range = doc.createRange();
-      range.setStart(caret.node, index);
-      range.setEnd(caret.node, index + 1);
-      const rect = range.getBoundingClientRect();
-      return (rect.width > 0 || rect.height > 0) && hitRect(rect, x, y, paddingPx);
-    };
-    try {
-      if (caret.offset < textLen && hitGlyphAt(caret.offset)) return true;
-      if (caret.offset > 0 && hitGlyphAt(Math.min(caret.offset - 1, textLen - 1))) return true;
-      return false;
-    } catch {
-      return false;
-    }
-  }
-  function hitStaticRange(doc, sr, x, y, pad) {
-    const sameRoot = sr.startContainer.getRootNode?.() === sr.endContainer.getRootNode?.();
-    if (sameRoot) {
-      const r = doc.createRange();
-      r.setStart(sr.startContainer, sr.startOffset);
-      r.setEnd(sr.endContainer, sr.endOffset);
-      return hitRange(r, x, y, pad) ? "hit" : "miss";
-    }
-    const rStart = doc.createRange();
-    rStart.setStart(sr.startContainer, sr.startOffset);
-    rStart.setEnd(sr.startContainer, nodeMaxOffset(sr.startContainer));
-    if (hitRange(rStart, x, y, pad)) return "hit";
-    const rEnd = doc.createRange();
-    rEnd.setStart(sr.endContainer, 0);
-    rEnd.setEnd(sr.endContainer, sr.endOffset);
-    return hitRange(rEnd, x, y, pad) ? "hit" : "cross-root-miss";
-  }
-  function hitComposedSelection(doc, sel, shadowRoots, x, y, pad) {
-    if (typeof sel.getComposedRanges !== "function") return null;
-    try {
-      const composed = sel.getComposedRanges({ shadowRoots });
-      let sawCrossRoot = false;
-      for (const sr of composed) {
-        if (sr.collapsed) continue;
-        const res = hitStaticRange(doc, sr, x, y, pad);
-        if (res === "hit") return true;
-        if (res === "cross-root-miss") sawCrossRoot = true;
-      }
-      return sawCrossRoot ? null : false;
-    } catch {
-      return null;
-    }
-  }
-  function isPointInOrNearActiveSelection(doc, x, y, options = {}) {
-    if (!doc || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-    const sel = getDocSelection(doc);
-    if (!sel) return false;
-    const pad = options.handleZonePx ?? TOUCH_HANDLE_ZONE_PX;
-    if (options.shadowRoots?.length && typeof sel.getComposedRanges === "function" && typeof doc.createRange === "function") {
-      const composedHit = hitComposedSelection(doc, sel, options.shadowRoots, x, y, pad);
-      if (composedHit !== null) return composedHit;
-    }
-    if (sel.isCollapsed) return false;
-    for (let i = 0; i < sel.rangeCount; i++) {
-      const range = sel.getRangeAt(i);
-      if (range && hitRange(range, x, y, pad)) return true;
-    }
-    return false;
-  }
-  function selectionArbiterPlugin(options = {}) {
-    const handleSelector = options.handleSelector;
-    const allowTouchSwipeOnText = Boolean(options.allowTouchSwipeOnText);
-    const glyphPaddingPx = options.glyphPaddingPx ?? DEFAULT_GLYPH_PADDING_PX;
-    return tagPlugin("selection-arbiter", (ctx) => {
-      const target = ctx.target;
-      const doc = target.ownerDocument;
-      const elState = getElementState(target);
-      const yieldedPointers = /* @__PURE__ */ new Set();
-      let releaseAc = null;
-      let yielded = false;
-      let passedDown = false;
-      const matchesHandle = (originEl) => {
-        if (!handleSelector || !originEl || typeof originEl.closest !== "function") return false;
-        try {
-          return Boolean(originEl.closest(handleSelector));
-        } catch {
-          return false;
-        }
-      };
-      const setYielded = (value) => {
-        yielded = value;
-        elState.selectionYielded = value;
-      };
-      const disarmRelease = () => {
-        releaseAc?.abort();
-        releaseAc = null;
-      };
-      const clearYielded = () => {
-        yieldedPointers.clear();
-        disarmRelease();
-        setYielded(false);
-      };
-      const trackYieldedPointer = (pointerId) => {
-        yieldedPointers.add(pointerId);
-        setYielded(true);
-        if (!releaseAc) {
-          releaseAc = new AbortController();
-          const onRelease = (raw) => {
-            yieldedPointers.delete(raw.pointerId);
-            if (yieldedPointers.size === 0) clearYielded();
-          };
-          const opts = { passive: true, signal: releaseAc.signal };
-          doc.addEventListener("pointerup", onRelease, opts);
-          doc.addEventListener("pointercancel", onRelease, opts);
-          doc.addEventListener("dragend", clearYielded, opts);
-          bindPageVisibilityCancel(doc, clearYielded, releaseAc.signal);
-        }
-      };
-      target.addEventListener(
-        "pointerdown",
-        (raw) => {
-          const ev = raw;
-          if (ev.isPrimary && yieldedPointers.size > 0) {
-            clearYielded();
-          } else if (!ev.isPrimary && yielded) {
-            if (yieldedPointers.size > 0) trackYieldedPointer(ev.pointerId);
-            return;
-          }
-          const origin = eventOrigin(ev);
-          const originEl = resolveElement(origin);
-          const isTouch = ev.pointerType === "touch";
-          if (origin && origin !== target && isEditableElement(origin)) {
-            trackYieldedPointer(ev.pointerId);
-            return;
-          }
-          if (matchesHandle(originEl)) {
-            clearYielded();
-            return;
-          }
-          if (!isTouch && ev.shiftKey) {
-            trackYieldedPointer(ev.pointerId);
-            return;
-          }
-          const hitOpts = options.handleZonePx !== void 0 ? options : { ...options, handleZonePx: isTouch ? TOUCH_HANDLE_ZONE_PX : POINTER_SELECTION_PAD_PX };
-          if (isPointInOrNearActiveSelection(doc, ev.clientX, ev.clientY, hitOpts)) {
-            trackYieldedPointer(ev.pointerId);
-            return;
-          }
-          if ((!isTouch || !allowTouchSwipeOnText) && isPointDirectlyOnTextGlyph(doc, ev.clientX, ev.clientY, glyphPaddingPx, options.shadowRoots)) {
-            trackYieldedPointer(ev.pointerId);
-            return;
-          }
-          clearYielded();
-        },
-        { capture: true, passive: true, signal: ctx.signal }
-      );
-      const direct = trackDirectActivity(ctx);
-      doc.addEventListener(
-        "selectionchange",
-        () => {
-          if (direct.hasActiveDirect()) return;
-          const sel = getDocSelection(doc);
-          let hasNonCollapsed = Boolean(sel && !sel.isCollapsed);
-          let touchesTarget = false;
-          if (sel && options.shadowRoots?.length && typeof sel.getComposedRanges === "function") {
-            try {
-              const composed = sel.getComposedRanges({ shadowRoots: options.shadowRoots });
-              for (const sr of composed) {
-                if (sr.collapsed) continue;
-                hasNonCollapsed = true;
-                if (flatContains(target, sr.startContainer) || flatContains(target, sr.endContainer)) {
-                  touchesTarget = true;
-                  break;
-                }
-              }
-            } catch {
-            }
-          }
-          if (!touchesTarget && sel && !sel.isCollapsed) {
-            touchesTarget = flatContains(target, sel.anchorNode) || flatContains(target, sel.focusNode);
-            if (!touchesTarget && sel.rangeCount > 0) {
-              try {
-                touchesTarget = Boolean(sel.getRangeAt(0)?.intersectsNode?.(target));
-              } catch {
-              }
-            }
-          }
-          if (hasNonCollapsed && touchesTarget) {
-            setYielded(true);
-            ctx.session.cancelAll("yielded");
-          } else if (yielded && yieldedPointers.size === 0 && !passedDown) {
-            clearYielded();
-          }
-        },
-        { passive: true, signal: ctx.signal }
-      );
-      const nextDispatch = ctx.dispatch;
-      ctx.dispatch = (frame) => {
-        if (yielded && frame.kind === "direct" && frame.phase !== "hover") {
-          if ((frame.phase === "up" || frame.phase === "cancel") && frame.active.length === 0) {
-            clearYielded();
-            if (passedDown) {
-              passedDown = false;
-              nextDispatch(frame.phase === "cancel" ? frame : { ...frame, phase: "cancel", cancelReason: "yielded" });
-            }
-          }
-          return false;
-        }
-        if (frame.kind === "direct" && frame.phase !== "hover") {
-          if (frame.phase === "down") passedDown = true;
-          else if ((frame.phase === "up" || frame.phase === "cancel") && frame.active.length === 0) passedDown = false;
-        }
-        return nextDispatch(frame);
-      };
-      ctx.signal.addEventListener(
-        "abort",
-        () => {
-          clearYielded();
-        },
-        { once: true }
-      );
-    });
-  }
-
-  // packages/dom/src/viewport-stabilizer.ts
-  var DEFAULT_KEYBOARD_THRESHOLD_PX = 120;
-  var ORIENTATION_AXIS_CHANGE_PX = 50;
-  var ZOOM_JITTER_EPS_PX = 0.5;
-  function createViewportKeyboardStabilizer(win, options = {}) {
-    const threshold = options.keyboardThresholdPx ?? DEFAULT_KEYBOARD_THRESHOLD_PX;
-    const vv = win?.visualViewport ?? null;
-    let state = {
-      offsetX: vv?.offsetLeft ?? 0,
-      offsetY: vv?.offsetTop ?? 0,
-      keyboardHeight: 0,
-      isKeyboardOpen: false,
-      tier: "visual-viewport"
-    };
-    if (!win || options.signal?.aborted) {
-      return {
-        get state() {
-          return state;
-        },
-        dispose() {
-        }
-      };
-    }
-    const ac = new AbortController();
-    const effectiveVvWidth = (v) => v.width * (v.scale > 0 ? v.scale : 1);
-    const effectiveVvHeight = (v) => v.height * (v.scale > 0 ? v.scale : 1);
-    let baselineWidth = vv ? effectiveVvWidth(vv) : win.innerWidth || 0;
-    let baselineHeight = Math.max(vv ? effectiveVvHeight(vv) : 0, typeof win.innerHeight === "number" ? win.innerHeight : 0);
-    const emit = (next) => {
-      if (next.offsetX === state.offsetX && next.offsetY === state.offsetY && next.keyboardHeight === state.keyboardHeight && next.isKeyboardOpen === state.isKeyboardOpen && next.tier === state.tier) {
-        return;
-      }
-      state = next;
-      options.onChange?.(state);
-    };
-    const nav = win.navigator;
-    const vk = nav?.virtualKeyboard;
-    if (vk && typeof vk.addEventListener === "function") {
-      vk.addEventListener(
-        "geometrychange",
-        () => {
-          const kbH = Math.max(0, vk.boundingRect?.height ?? 0);
-          if (!vk.overlaysContent && kbH === 0 && state.tier !== "virtual-keyboard") return;
-          emit({
-            offsetX: vv?.offsetLeft ?? 0,
-            offsetY: vv?.offsetTop ?? 0,
-            keyboardHeight: kbH,
-            isKeyboardOpen: kbH >= threshold,
-            tier: "virtual-keyboard"
-          });
-        },
-        { passive: true, signal: ac.signal }
-      );
-    }
-    const syncVisualViewport = () => {
-      if (!vv) return;
-      const effWidth = effectiveVvWidth(vv);
-      const effHeight = effectiveVvHeight(vv);
-      const layoutMatchesWidth = typeof win.innerWidth === "number" && Math.abs(win.innerWidth - effWidth) <= ORIENTATION_AXIS_CHANGE_PX;
-      if (Math.abs(effWidth - baselineWidth) > ORIENTATION_AXIS_CHANGE_PX) {
-        baselineWidth = effWidth;
-        baselineHeight = layoutMatchesWidth && typeof win.innerHeight === "number" ? Math.max(effHeight, win.innerHeight) : effHeight;
-      } else {
-        if (effHeight > baselineHeight) baselineHeight = effHeight;
-        if (layoutMatchesWidth && typeof win.innerHeight === "number" && win.innerHeight > baselineHeight) {
-          baselineHeight = win.innerHeight;
-        }
-      }
-      if (state.tier === "virtual-keyboard" && (vk?.overlaysContent || (vk?.boundingRect?.height ?? 0) > 0)) {
-        emit({
-          ...state,
-          offsetX: vv.offsetLeft,
-          offsetY: vv.offsetTop
-        });
-        return;
-      }
-      const rawShrink = baselineHeight - effHeight;
-      const shrink = rawShrink <= ZOOM_JITTER_EPS_PX ? 0 : rawShrink;
-      const open = shrink >= threshold;
-      emit({
-        offsetX: vv.offsetLeft,
-        offsetY: vv.offsetTop,
-        keyboardHeight: open ? shrink : 0,
-        isKeyboardOpen: open,
-        tier: "visual-viewport"
-      });
-    };
-    if (vv && typeof vv.addEventListener === "function") {
-      vv.addEventListener("resize", syncVisualViewport, { passive: true, signal: ac.signal });
-      vv.addEventListener("scroll", syncVisualViewport, { passive: true, signal: ac.signal });
-    }
-    if (typeof win.addEventListener === "function") {
-      win.addEventListener(
-        "resize",
-        () => {
-          if (vv) {
-            syncVisualViewport();
-            return;
-          }
-          const w = win.innerWidth || 0;
-          const h = win.innerHeight || 0;
-          if (Math.abs(w - baselineWidth) > ORIENTATION_AXIS_CHANGE_PX) {
-            baselineWidth = w;
-            baselineHeight = h;
-          } else if (h > baselineHeight) {
-            baselineHeight = h;
-          }
-          const shrink = Math.max(0, baselineHeight - h);
-          const open = shrink >= threshold;
-          emit({
-            offsetX: 0,
-            offsetY: 0,
-            keyboardHeight: open ? shrink : 0,
-            isKeyboardOpen: open,
-            tier: "layout-resize"
-          });
-        },
-        { passive: true, signal: ac.signal }
-      );
-      win.addEventListener(
-        "orientationchange",
-        () => {
-          if (vv) {
-            syncVisualViewport();
-          } else {
-            baselineWidth = win.innerWidth || 0;
-            baselineHeight = win.innerHeight || 0;
-            emit({ offsetX: 0, offsetY: 0, keyboardHeight: 0, isKeyboardOpen: false, tier: "layout-resize" });
-          }
-        },
-        { passive: true, signal: ac.signal }
-      );
-    }
-    let disposed = false;
-    const dispose = () => {
-      if (disposed) return;
-      disposed = true;
-      options.signal?.removeEventListener("abort", dispose);
-      ac.abort();
-    };
-    options.signal?.addEventListener("abort", dispose, { once: true });
-    return {
-      get state() {
-        return state;
-      },
-      dispose
-    };
-  }
-  function shiftContacts(contacts, dx, dy) {
-    return contacts.map((contact) => ({ ...contact, x: contact.x + dx, y: contact.y + dy }));
-  }
-  function viewportStabilizerPlugin(options = {}) {
-    return tagPlugin("viewport-stabilizer", (ctx) => {
-      const win = ctx.target.ownerDocument.defaultView;
-      const elState = getElementState(ctx.target);
-      let baseOffsetX = 0;
-      let baseOffsetY = 0;
-      let activeShiftX = 0;
-      let activeShiftY = 0;
-      let shiftDirty = false;
-      let tracking = false;
-      let sawNativeFrame = false;
-      const syncShift = () => {
-        if (tracking && (activeShiftX !== 0 || activeShiftY !== 0)) {
-          (elState.viewportShifts ??= /* @__PURE__ */ new WeakMap()).set(ctx.session, { x: activeShiftX, y: activeShiftY });
-        } else {
-          elState.viewportShifts?.delete(ctx.session);
-        }
-      };
-      ctx.signal.addEventListener(
-        "abort",
-        () => {
-          tracking = false;
-          sawNativeFrame = false;
-          activeShiftX = 0;
-          activeShiftY = 0;
-          shiftDirty = false;
-          elState.viewportShifts?.delete(ctx.session);
-        },
-        { once: true }
-      );
-      const stabilizer = createViewportKeyboardStabilizer(win, {
-        ...options,
-        signal: ctx.signal,
-        onChange(next) {
-          if (tracking) {
-            const nextShiftX = baseOffsetX - next.offsetX;
-            const nextShiftY = baseOffsetY - next.offsetY;
-            if (nextShiftX !== activeShiftX || nextShiftY !== activeShiftY) {
-              activeShiftX = nextShiftX;
-              activeShiftY = nextShiftY;
-              shiftDirty = true;
-              syncShift();
-            }
-          }
-          options.onChange?.(next);
-        }
-      });
-      const nextDispatch = ctx.dispatch;
-      ctx.dispatch = (frame) => {
-        if (frame.kind === "direct" && frame.phase !== "hover") {
-          if (frame.phase === "down" && frame.active.length === frame.changed.length) {
-            tracking = true;
-            sawNativeFrame = Boolean(frame.nativeEvent);
-            baseOffsetX = stabilizer.state.offsetX;
-            baseOffsetY = stabilizer.state.offsetY;
-            activeShiftX = 0;
-            activeShiftY = 0;
-            shiftDirty = false;
-            syncShift();
-          } else if (frame.nativeEvent) {
-            sawNativeFrame = true;
-          }
-          let outgoing = frame;
-          if (tracking && (activeShiftX !== 0 || activeShiftY !== 0 || shiftDirty)) {
-            if (frame.nativeEvent || sawNativeFrame && frame.phase === "cancel") {
-              if (shiftDirty) outgoing = { ...frame, suppressVelocity: true };
-            } else {
-              outgoing = {
-                ...frame,
-                changed: shiftContacts(frame.changed, activeShiftX, activeShiftY),
-                active: shiftContacts(frame.active, activeShiftX, activeShiftY),
-                coalesced: shiftContacts(frame.coalesced, activeShiftX, activeShiftY),
-                ...shiftDirty ? { suppressVelocity: true } : {}
-              };
-            }
-            shiftDirty = false;
-          }
-          if ((frame.phase === "up" || frame.phase === "cancel") && frame.active.length === 0) {
-            tracking = false;
-            sawNativeFrame = false;
-            activeShiftX = 0;
-            activeShiftY = 0;
-            shiftDirty = false;
-            syncShift();
-          }
-          return nextDispatch(outgoing);
-        }
-        return nextDispatch(frame);
-      };
     });
   }
 
@@ -4628,7 +3977,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const unsub = observeReducedMotion(ctx.target.ownerDocument.defaultView, (reducedMotion) => {
         ctx.session.updateMetrics({ reducedMotion });
       });
-      ctx.signal.addEventListener("abort", unsub, { once: true });
+      if (ctx.signal.aborted) unsub();
+      else ctx.signal.addEventListener("abort", unsub, { once: true });
     });
   }
   function standardPlugins(options = {}) {
@@ -4640,13 +3990,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     if (options.reducedMotion !== false) list.push(reducedMotionPlugin());
     if (options.inputGuards !== false) list.push(inputGuardsPlugin());
-    if (options.selectionArbiter) {
-      list.push(selectionArbiterPlugin(typeof options.selectionArbiter === "object" ? options.selectionArbiter : void 0));
-    }
-    if (options.viewportStabilizer) {
-      list.push(viewportStabilizerPlugin(typeof options.viewportStabilizer === "object" ? options.viewportStabilizer : void 0));
-    }
-    if (options.rafSchedule) list.push(rafSchedulePlugin());
     return list;
   }
 
@@ -4929,176 +4272,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
   }
 
-  // packages/dom/src/sensors/force-touch.ts
-  var FORCE_CLICK = 1;
-  var FORCE_DEEP = 2;
-  var BUTTONS_PRIMARY_MASK = 1;
-  function forceTouchSensor() {
-    return {
-      id: "force-touch",
-      connect(target, sink, signal) {
-        if (signal.aborted) return;
-        const doc = target.ownerDocument;
-        const win = doc.defaultView;
-        const elState = getElementState(target);
-        const ac = new AbortController();
-        let releaseAc = null;
-        let active = false;
-        let lastX = 0;
-        let lastY = 0;
-        let sessionTrusted = true;
-        const disarmRelease = () => {
-          releaseAc?.abort();
-          releaseAc = null;
-        };
-        const emit = (phase, ev, forceOverride) => {
-          const me = ev;
-          const rawForce = forceOverride ?? me.webkitForce;
-          const force = typeof rawForce === "number" && Number.isFinite(rawForce) ? rawForce : 0;
-          const stage = force >= FORCE_DEEP ? 2 : force >= FORCE_CLICK ? 1 : 0;
-          const stageProgress = stage === 2 ? Math.min(1, Math.max(0, force - FORCE_DEEP)) : stage === 1 ? Math.min(1, Math.max(0, force - FORCE_CLICK)) : Math.min(1, Math.max(0, force));
-          if (phase !== "cancel" && typeof me.clientX === "number" && typeof me.clientY === "number") {
-            const pt = elState.projector?.projectPoint(me.clientX, me.clientY, phase !== "start");
-            if (pt === null && phase === "start") return false;
-            lastX = pt ? pt.x : pt === null ? lastX : me.clientX;
-            lastY = pt ? pt.y : pt === null ? lastY : me.clientY;
-          }
-          sessionTrusted = sessionTrusted && ev.isTrusted;
-          const frame = {
-            kind: "indirect",
-            modality: "force",
-            phase,
-            timeStamp: ev.timeStamp,
-            x: lastX,
-            y: lastY,
-            stage,
-            stageProgress,
-            isTrusted: sessionTrusted,
-            modifiers: readModifiers(me),
-            nativeEvent: ev
-          };
-          sink(frame);
-          return true;
-        };
-        const finish = (phase, ev) => {
-          if (!active) return;
-          active = false;
-          disarmRelease();
-          emit(phase, ev, 0);
-          sessionTrusted = true;
-        };
-        const armRelease = () => {
-          if (releaseAc) return;
-          releaseAc = new AbortController();
-          const sig = releaseAc.signal;
-          if (win && typeof win.addEventListener === "function") {
-            const isMousePointer = (ev) => {
-              const pt = ev.pointerType;
-              return !pt || pt === "mouse";
-            };
-            const onEnd = (ev) => {
-              if (!isMousePointer(ev)) return;
-              const me = ev;
-              if (me.button !== 0 && (me.buttons & BUTTONS_PRIMARY_MASK) !== 0) return;
-              if (!sessionTrusted || ev.isTrusted) finish("end", ev);
-            };
-            const onCancel = (ev) => {
-              if (!isMousePointer(ev)) return;
-              if (!sessionTrusted || ev.isTrusted) finish("cancel", ev);
-            };
-            const capOpts = { capture: true, passive: true, signal: sig };
-            win.addEventListener("pointerup", onEnd, capOpts);
-            win.addEventListener("mouseup", onEnd, capOpts);
-            win.addEventListener("pointercancel", onCancel, capOpts);
-          }
-          bindPageVisibilityCancel(doc, (ev) => finish("cancel", ev), sig);
-        };
-        const isClaimedByOther = (ev) => {
-          const owner = claimedIndirectOwner.get(ev);
-          return owner !== void 0 && owner !== target;
-        };
-        target.addEventListener(
-          "webkitmouseforcewillbegin",
-          (ev) => {
-            if (isClaimedByOther(ev)) return;
-            const me = ev;
-            if (!active) elState.projector?.sync?.();
-            if (typeof me.clientX === "number" && typeof me.clientY === "number" && elState.projector?.projectPoint(me.clientX, me.clientY, false) === null) {
-              return;
-            }
-            claimedIndirectOwner.set(ev, target);
-            if (ev.cancelable) ev.preventDefault();
-          },
-          { passive: false, signal: ac.signal }
-        );
-        const handleForcePress = (ev) => {
-          if (!active) {
-            elState.projector?.sync?.();
-            sessionTrusted = ev.isTrusted;
-          }
-          if (!emit(active ? "move" : "start", ev)) return;
-          claimedIndirectOwner.set(ev, target);
-          if (signal.aborted) return;
-          if (!active) {
-            active = true;
-            armRelease();
-          }
-        };
-        target.addEventListener(
-          "webkitmouseforcechanged",
-          (raw) => {
-            const ev = raw;
-            if (isClaimedByOther(ev) || active && sessionTrusted && !ev.isTrusted) return;
-            const force = ev.webkitForce ?? 0;
-            const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
-            if (force <= 0) {
-              if (!active || primaryHeld) return;
-              claimedIndirectOwner.set(ev, target);
-              finish("end", ev);
-              return;
-            }
-            handleForcePress(ev);
-          },
-          { passive: true, signal: ac.signal }
-        );
-        target.addEventListener(
-          "webkitmouseforcedown",
-          (raw) => {
-            const ev = raw;
-            if (isClaimedByOther(ev) || active && sessionTrusted && !ev.isTrusted) return;
-            handleForcePress(ev);
-          },
-          { passive: true, signal: ac.signal }
-        );
-        target.addEventListener(
-          "webkitmouseforceup",
-          (raw) => {
-            const ev = raw;
-            if (isClaimedByOther(ev) || active && sessionTrusted && !ev.isTrusted) return;
-            const primaryHeld = (ev.buttons & BUTTONS_PRIMARY_MASK) !== 0;
-            if ((ev.webkitForce ?? 0) === 0 && primaryHeld) return;
-            if (!active) return;
-            claimedIndirectOwner.set(ev, target);
-            if (primaryHeld) {
-              emit("move", ev);
-              return;
-            }
-            finish("end", ev);
-          },
-          { passive: true, signal: ac.signal }
-        );
-        signal.addEventListener(
-          "abort",
-          () => {
-            disarmRelease();
-            ac.abort();
-          },
-          { once: true }
-        );
-      }
-    };
-  }
-
   // packages/dom/src/sensors/hover.ts
   var DEFAULT_HOVER_KINDS = ["mouse", "pen"];
   var POST_TOUCH_HOVER_SUPPRESS_MS = 500;
@@ -5126,7 +4299,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           } else if (deviceKind === "pen" && (elState.activePenCount ?? 0) > 0) {
             return;
           }
-          const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY, false) : void 0;
+          const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY) : void 0;
           if (projected === null) return;
           const rawDevId = event.persistentDeviceId;
           const contact = {
@@ -5190,144 +4363,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
           void 0,
           void 0,
           lazy
-        );
-      }
-    };
-  }
-
-  // packages/dom/src/sensors/pointer-lock.ts
-  var WARP_WINDOW_MS = 50;
-  var WARP_SPIKE_PX = 300;
-  function pointerLockSensor() {
-    return {
-      id: "pointer-lock",
-      connect(target, sink, signal) {
-        if (signal.aborted) return;
-        const doc = target.ownerDocument;
-        const ac = new AbortController();
-        let lockAc = null;
-        const isLockedToTarget = () => {
-          const root = target.getRootNode?.();
-          return root?.pointerLockElement === target || doc.pointerLockElement === target;
-        };
-        const now = () => docNow(doc);
-        let locked = false;
-        let lockedAt = -Infinity;
-        let seenFirstMove = false;
-        let emittedFirstMove = false;
-        let sessionTrusted = null;
-        const disarmLockListeners = () => {
-          lockAc?.abort();
-          lockAc = null;
-        };
-        const terminateLock = (phase, timeStamp, ev) => {
-          if (!locked) return;
-          locked = false;
-          emittedFirstMove = false;
-          disarmLockListeners();
-          const frame = {
-            kind: "indirect",
-            modality: "delta",
-            phase,
-            timeStamp,
-            deltaX: 0,
-            deltaY: 0,
-            isTrusted: (sessionTrusted ?? true) && (ev ? ev.isTrusted : true),
-            modifiers: 0,
-            nativeEvent: ev
-          };
-          sessionTrusted = null;
-          sink(frame);
-        };
-        const armLockListeners = () => {
-          disarmLockListeners();
-          lockAc = new AbortController();
-          const sig = lockAc.signal;
-          doc.addEventListener(
-            "pointermove",
-            (raw) => {
-              if (!locked) return;
-              const ev = raw;
-              if (!isLockedToTarget()) {
-                terminateLock("end", ev.timeStamp, ev);
-                return;
-              }
-              if (sessionTrusted === true && !ev.isTrusted) return;
-              const dx = ev.movementX ?? 0;
-              const dy = ev.movementY ?? 0;
-              if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
-              if (!seenFirstMove && dx === 0 && dy === 0) return;
-              const isFirst = !seenFirstMove;
-              seenFirstMove = true;
-              if ((isFirst || ev.timeStamp - lockedAt < WARP_WINDOW_MS) && Math.hypot(dx, dy) > WARP_SPIKE_PX) {
-                return;
-              }
-              const phase = emittedFirstMove ? "move" : "start";
-              emittedFirstMove = true;
-              sessionTrusted = (sessionTrusted ?? ev.isTrusted) && ev.isTrusted;
-              const frame = {
-                kind: "indirect",
-                modality: "delta",
-                phase,
-                timeStamp: ev.timeStamp,
-                deltaX: dx,
-                deltaY: dy,
-                isTrusted: sessionTrusted,
-                modifiers: readModifiers(ev),
-                nativeEvent: ev
-              };
-              sink(frame);
-            },
-            { capture: true, passive: true, signal: sig }
-          );
-          const onCancel = (ev) => terminateLock("cancel", ev.timeStamp, ev);
-          bindPageVisibilityCancel(doc, onCancel, sig);
-          doc.addEventListener(
-            "pointerlockerror",
-            (ev) => {
-              if (!isLockedToTarget()) terminateLock("cancel", ev.timeStamp, ev);
-            },
-            { passive: true, signal: sig }
-          );
-        };
-        if (isLockedToTarget()) {
-          locked = true;
-          lockedAt = now();
-          seenFirstMove = false;
-          emittedFirstMove = false;
-          armLockListeners();
-        }
-        doc.addEventListener(
-          "pointerlockchange",
-          (ev) => {
-            const nowLocked = isLockedToTarget();
-            if (nowLocked && !locked) {
-              locked = true;
-              lockedAt = ev.timeStamp;
-              seenFirstMove = false;
-              emittedFirstMove = false;
-              sessionTrusted = ev.isTrusted;
-              armLockListeners();
-            } else if (!nowLocked && locked) {
-              terminateLock("end", ev.timeStamp, ev);
-            }
-          },
-          { passive: true, signal: ac.signal }
-        );
-        signal.addEventListener(
-          "abort",
-          () => {
-            disarmLockListeners();
-            ac.abort();
-            if (locked && isLockedToTarget()) {
-              try {
-                doc.exitPointerLock?.();
-              } catch {
-              }
-            }
-            locked = false;
-          },
-          { once: true }
         );
       }
     };
@@ -5510,7 +4545,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           if (isCtrl ? deltaY === 0 : deltaX === 0 && deltaY === 0) return;
           const clientX = event.clientX || 0;
           const clientY = event.clientY || 0;
-          const projected = elState.projector?.projectPoint(clientX, clientY, activeMode !== null);
+          const projected = elState.projector?.projectPoint(clientX, clientY);
           if (projected === null && activeMode === null) return;
           if (projected) ({ x: lastX, y: lastY } = projected);
           else if (!elState.projector) {
@@ -5529,6 +4564,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
             cumulativeScale = 1;
             activeAc = new AbortController();
             bindPageVisibilityCancel(doc, (ev) => finishSession("cancel", ev.timeStamp), activeAc.signal);
+            doc.addEventListener(
+              "pointerdown",
+              (ev) => {
+                if (sessionTrusted && !ev.isTrusted) return;
+                finishSession("end", ev.timeStamp);
+              },
+              { capture: true, passive: true, signal: activeAc.signal }
+            );
           } else {
             sessionTrusted = sessionTrusted && event.isTrusted;
           }
@@ -5603,7 +4646,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
         let lastY = 0;
         let sessionTrusted = true;
         let isBound = () => false;
-        const wantsSafariGesture = () => matchesSurfacePolicy(elState, ownerSession, (p) => Boolean(p.requireSafariGesture && !p.preservePinchZoom));
+        const wantsSafariGesture = () => matchesSurfacePolicy(
+          elState,
+          ownerSession,
+          (p) => Boolean(p.requireSafariGesture && (p.claimPinchZoom || !p.preservePinchZoom))
+        );
         const hasActiveTouch = () => (elState.activeTouchCount ?? 0) > 0 || getDocumentTouchCount(doc) > 0;
         const emitPinch = (p) => {
           const frame = {
@@ -5658,7 +4705,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           }
           const clientX = event.clientX || 0;
           const clientY = event.clientY || 0;
-          const projected = elState.projector?.projectPoint(clientX, clientY, !isStart);
+          const projected = elState.projector?.projectPoint(clientX, clientY);
           if (isStart && projected === null) return;
           if (isStart && active) {
             cancelActive(event.timeStamp);
@@ -5754,12 +4801,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         )
       );
     }
-    if (options.pointerLock) list.push(pointerLockSensor());
-    if (options.forceTouch) list.push(forceTouchSensor());
     return list;
   }
-  function attachSurface(target, optionsOrGestures, extraOptions) {
-    const options = normalizeAttachInput(optionsOrGestures, extraOptions);
+  function attachSurface(target, options) {
     return attach(target, {
       ...options,
       sensors: [...standardSensors(options.sensorOptions), ...options.sensors ?? []],
@@ -5767,20 +4811,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     });
   }
 
-  // packages/physics/src/camera.ts
-  function solveFocalTranslation(baseX, baseY, prevFocalX, prevFocalY, focalX, focalY, ratio, deltaRotationRad) {
-    const c = Math.cos(deltaRotationRad);
-    const s = Math.sin(deltaRotationRad);
-    const vx = baseX - prevFocalX;
-    const vy = baseY - prevFocalY;
-    return [focalX + (vx * c - vy * s) * ratio, focalY + (vx * s + vy * c) * ratio];
-  }
-
   // packages/physics/src/decay.ts
   var IOS_DECEL_NORMAL = 0.998;
   var IOS_DECEL_FAST = 0.99;
-  var DECEL_RATE = Math.log(0.78) / Math.log(0.9);
-  var INFLEXION = 0.35;
   var rateK = (d) => -1e3 * Math.log(Math.min(0.9999, Math.max(1e-6, d)));
   function projectDecay(position, velocity, decelRate = IOS_DECEL_NORMAL) {
     return position + velocity / rateK(decelRate);
@@ -5801,16 +4834,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return { hit: false };
   }
-  function projectAndroidSpline(velocity, friction = 0.015, ppi = 96) {
-    if (velocity === 0 || friction <= 0 || ppi <= 0) return { distance: 0, durationMs: 0 };
-    const fPhys = Math.max(1e-6, friction * ppi * (9.80665 * 39.37 * 0.84));
-    const l = Math.log(INFLEXION * Math.abs(velocity) / fPhys);
-    const dm1 = DECEL_RATE - 1;
-    return {
-      distance: Math.sign(velocity) * fPhys * Math.exp(DECEL_RATE / dm1 * l),
-      durationMs: 1e3 * Math.exp(l / dm1)
-    };
-  }
 
   // packages/physics/src/rubber-band.ts
   function rubberBand(offset, dimension, constant = 0.55) {
@@ -5827,6 +4850,15 @@ a { color: var(--accent); text-underline-offset: 3px; }
     if (!Number.isFinite(dimension)) return band / constant;
     const a = Math.min(Math.abs(band), dimension * (1 - 1e-6));
     return Math.sign(band) * (a / (constant * (1 - a / dimension)));
+  }
+
+  // packages/physics/src/camera.ts
+  function solveFocalTranslation(baseX, baseY, prevFocalX, prevFocalY, focalX, focalY, ratio, deltaRotationRad) {
+    const c = Math.cos(deltaRotationRad);
+    const s = Math.sin(deltaRotationRad);
+    const vx = baseX - prevFocalX;
+    const vy = baseY - prevFocalY;
+    return [focalX + (vx * c - vy * s) * ratio, focalY + (vx * s + vy * c) * ratio];
   }
 
   // packages/physics/src/shared.ts
@@ -5911,13 +4943,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var MIN_DECAY_LAUNCH_VEL = 60;
   var DECAY_STOP_VEL = 12;
   var MIN_SCALE_FLOOR = 0.05;
-  var ANDROID_SPLINE_INFLECTION = 0.35;
-  var ANDROID_SPLINE_EXP = 1 / ANDROID_SPLINE_INFLECTION;
-  var ANDROID_DECAY_SENTINEL = -1;
+  var ABS_MIN_SCALE_FLOOR = 1e-4;
+  var scaleFloorFor = (bounds) => {
+    const min = bounds?.scale?.[0];
+    return min !== void 0 && Number.isFinite(min) && min > 0 && min < MIN_SCALE_FLOOR ? Math.max(ABS_MIN_SCALE_FLOOR, min) : MIN_SCALE_FLOOR;
+  };
   var OVERSCROLL_RELEASE_DAMPING = 0.35;
   var WALL_IMPACT_DAMPING = 0.45;
   var AXES = ["scale", "rotationRad", "x", "y"];
-  var RAD_TO_DEG2 = 180 / Math.PI;
   var MAX_INVERT_RATIO = 0.9;
   var isOut = (value, bounds) => Boolean(bounds && (value < bounds[0] || value > bounds[1]));
   var sameAxisBounds = (a, b) => a === b || a !== void 0 && b !== void 0 && a[0] === b[0] && a[1] === b[1];
@@ -5955,11 +4988,13 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
   }
   function resolveSpring(opt) {
-    return !opt || opt === "snappy" ? SPRING_SNAPPY : opt === "smooth" ? SPRING_SMOOTH : opt === "bouncy" ? SPRING_BOUNCY : opt;
+    if (!opt || opt === "snappy") return SPRING_SNAPPY;
+    if (opt === "smooth") return SPRING_SMOOTH;
+    if (opt === "bouncy") return SPRING_BOUNCY;
+    return { ...SPRING_SNAPPY, ...opt };
   }
   function resolveDecay(opt) {
     if (opt === false) return 0;
-    if (opt === "android") return ANDROID_DECAY_SENTINEL;
     return opt === "fast" ? IOS_DECEL_FAST : typeof opt === "object" && opt !== null ? Math.max(1e-6, finiteOr(opt.rate, IOS_DECEL_NORMAL)) : IOS_DECEL_NORMAL;
   }
   function resolveRubberDim(opt, axis, bounds) {
@@ -6029,36 +5064,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
     }
     return best;
   }
-  function computeBoundaryImpact(current, v, bounds, rate, spline) {
+  function computeBoundaryImpact(current, v, bounds, rate) {
     const bound = v >= 0 ? bounds[1] : bounds[0];
-    if (spline) {
-      const delta = bound - current;
-      if (delta === 0) return { bound, timeMs: 0, velocity: v };
-      if (delta * spline.distance > 0 && Math.abs(delta) < Math.abs(spline.distance)) {
-        const remainingRatio = 1 - delta / spline.distance;
-        return {
-          bound,
-          timeMs: spline.durationMs * (1 - remainingRatio ** ANDROID_SPLINE_INFLECTION),
-          velocity: v * remainingRatio ** (1 - ANDROID_SPLINE_INFLECTION)
-        };
-      }
-      return null;
-    }
     const hit = decayHitBoundary(current, v, bound, rate);
     return hit.hit ? { bound, timeMs: hit.timeMs, velocity: hit.velocity } : null;
   }
-  function sampleCoastFrame(current, v, elapsedMs, rate, spline) {
-    if (spline) {
-      if (elapsedMs >= spline.durationMs) {
-        return { value: current + spline.distance, velocity: 0, done: true };
-      }
-      const remainingTimeRatio = 1 - elapsedMs / spline.durationMs;
-      return {
-        value: current + spline.distance * (1 - remainingTimeRatio ** ANDROID_SPLINE_EXP),
-        velocity: v * remainingTimeRatio ** (ANDROID_SPLINE_EXP - 1),
-        done: false
-      };
-    }
+  function sampleCoastFrame(current, v, elapsedMs, rate) {
     const sample = sampleDecay(current, v, elapsedMs, rate);
     return Math.abs(sample.velocity) < DECAY_STOP_VEL ? { value: sample.value, velocity: 0, done: true } : { value: sample.value, velocity: sample.velocity, done: false };
   }
@@ -6083,10 +5094,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let clockShift = 0;
     const curTime = () => ticker.now() + clockShift;
     const init = opts.initial;
+    const initFloor = scaleFloorFor(typeof opts.bounds === "object" ? opts.bounds : void 0);
     const raw = {
       x: finiteOr(init?.x, 0),
       y: finiteOr(init?.y, 0),
-      scale: Math.max(MIN_SCALE_FLOOR, finiteOr(init?.scale, 1)),
+      scale: Math.max(initFloor, finiteOr(init?.scale, 1)),
       rotationRad: finiteOr(init?.rotationRad, 0)
     };
     const pos = { ...raw };
@@ -6149,7 +5161,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             setAxisRest(axis, to);
             return false;
           }
-          pos[axis] = raw[axis] = axis === "scale" ? Math.max(MIN_SCALE_FLOOR, sample.value) : sample.value;
+          pos[axis] = raw[axis] = axis === "scale" ? Math.max(scaleFloorFor(resolveBounds()), sample.value) : sample.value;
           vel[axis] = sample.velocity;
           return true;
         }
@@ -6159,7 +5171,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (isReducedMotion()) setAxisRest(axis, target);
       else startSpring(axis, pos[axis], target, velocity, now);
     };
-    const axisFloor = (axis) => axis === "scale" ? MIN_SCALE_FLOOR : void 0;
+    const axisFloor = (axis, b) => axis === "scale" ? scaleFloorFor(b) : void 0;
     const axisOverscroll = (value, bounds) => !bounds ? 0 : value > bounds[1] ? value - bounds[1] : value < bounds[0] ? value - bounds[0] : 0;
     const syncOverscroll = (b = resolveBounds()) => {
       over.x = axisOverscroll(pos.x, b?.x);
@@ -6231,8 +5243,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const current = pos[axis];
       const isSpatial = axis === "x" || axis === "y";
       const rate = isSpatial ? resolveDecay(opts.decay) : 0;
-      const spline = rate < 0 ? projectAndroidSpline(v) : void 0;
-      const project = () => rate > 0 ? projectDecay(current, v, rate) : spline ? current + spline.distance : current;
+      const project = () => rate > 0 ? projectDecay(current, v, rate) : current;
       if (isOut(current, bounds)) {
         const clampedEdge = clampToBounds(current, bounds);
         const target = snap ? clampToBounds(resolveSnap(snap, clampedEdge, current, v), bounds) : clampedEdge;
@@ -6246,7 +5257,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return target;
       }
       const minLaunchVel = skipLaunchThreshold ? DECAY_STOP_VEL : MIN_DECAY_LAUNCH_VEL;
-      if (!rate || Math.abs(v) < minLaunchVel || spline && (spline.durationMs <= 0 || Math.abs(spline.distance) < 0.1)) {
+      if (!rate || Math.abs(v) < minLaunchVel) {
         vel[axis] = 0;
         anims[axis] = null;
         return current;
@@ -6257,10 +5268,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
         setAxisRest(axis, rest);
         return rest;
       }
-      const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate, spline) : null;
-      const bounce = opts.bounceOnBoundary !== false;
-      if (impact && impact.timeMs === 0 && !bounce) {
-        setAxisRest(axis, impact.bound);
+      const impact = bounds ? computeBoundaryImpact(current, v, bounds, rate) : null;
+      const bounce = opts.bounceOnBoundary ?? resolveRubberDim(opts.rubberBand, axis, bounds) > 0;
+      if (impact && impact.timeMs === 0) {
+        if (bounce) {
+          startSpring(axis, impact.bound, impact.bound, impact.velocity * WALL_IMPACT_DAMPING, startMs, 0);
+        } else {
+          setAxisRest(axis, impact.bound);
+        }
         return impact.bound;
       }
       vel[axis] = v;
@@ -6278,7 +5293,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
             setAxisRest(axis, impact.bound);
             return false;
           }
-          const frame = sampleCoastFrame(current, v, elapsedMs, rate, spline);
+          const frame = sampleCoastFrame(current, v, elapsedMs, rate);
           if (frame.done) {
             setAxisRest(axis, frame.value);
             return false;
@@ -6294,10 +5309,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const b = resolveBounds();
       for (const axis of AXES) {
         const bounds = b?.[axis];
-        raw[axis] = invertBound(pos[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis));
+        raw[axis] = invertBound(pos[axis], bounds, resolveRubberDim(opts.rubberBand, axis, bounds), axisFloor(axis, b));
       }
     };
-    const clampTarget = (axis, value, resolvedBounds) => clampToBounds(axis === "scale" ? clampFloor(value, MIN_SCALE_FLOOR) : value, resolvedBounds?.[axis]);
+    const clampTarget = (axis, value, resolvedBounds) => clampToBounds(axis === "scale" ? clampFloor(value, scaleFloorFor(resolvedBounds)) : value, resolvedBounds?.[axis]);
     const resolveAxisTarget = (axis, target, b) => {
       const next = target[axis];
       const rawTarget = next !== void 0 ? next : isOut(pos[axis], b?.[axis]) ? pos[axis] : void 0;
@@ -6401,7 +5416,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const applyAxisBound = (axis, resolved) => {
       const bounds = resolved?.[axis];
       const dim = resolveRubberDim(opts.rubberBand, axis, bounds);
-      applyBound(raw[axis], bounds, dim, axisFloor(axis));
+      applyBound(raw[axis], bounds, dim, axisFloor(axis, resolved));
       pos[axis] = boundOut.value;
       if (dim <= 0) raw[axis] = boundOut.value;
       if (axis !== "rotationRad") over[axis] = boundOut.over;
@@ -6421,9 +5436,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const prevPosY = pos.y;
       const prevScale = pos.scale;
       const prevRot = pos.rotationRad;
-      if (ds > 0 && ds !== 1) raw.scale = Math.max(MIN_SCALE_FLOOR, raw.scale * ds);
-      raw.rotationRad += dRot;
       let resolved = resolveBounds();
+      if (ds > 0 && ds !== 1) raw.scale = Math.max(scaleFloorFor(resolved), raw.scale * ds);
+      raw.rotationRad += dRot;
       applyAxisBound("scale", resolved);
       applyAxisBound("rotationRad", resolved);
       if (pos.scale !== prevScale || pos.rotationRad !== prevRot) {
@@ -6465,7 +5480,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       applyAxisBound("y", resolved);
       emitUpdate();
     };
-    const controllerBase = {
+    const controller = {
       get state() {
         return snapshot();
       },
@@ -6503,24 +5518,36 @@ a { color: var(--accent); text-underline-offset: 3px; }
       },
       animateTo(target, velocity = {}) {
         if (disposed) return;
-        const prevVel = { ...vel };
-        clearAnims();
         const now = curTime();
-        const b = targetBoundsFor(target);
+        const b = targetBoundsFor({
+          ...target,
+          scale: target.scale ?? anims.scale?.target ?? pos.scale,
+          rotationRad: target.rotationRad ?? anims.rotationRad?.target ?? pos.rotationRad
+        });
+        let changed = false;
         for (const axis of AXES) {
-          const clamped = resolveAxisTarget(axis, target, b);
-          if (clamped === void 0) continue;
-          const rawV = axis === "x" ? velocity.vx ?? prevVel.x : axis === "y" ? velocity.vy ?? prevVel.y : prevVel[axis];
-          settleAxisTo(axis, clamped, finiteOr(rawV, 0), now);
+          if (target[axis] !== void 0) {
+            const clamped = resolveAxisTarget(axis, target, b);
+            if (clamped === void 0) continue;
+            const rawV = axis === "x" ? velocity.vx ?? vel.x : axis === "y" ? velocity.vy ?? vel.y : vel[axis];
+            settleAxisTo(axis, clamped, finiteOr(rawV, 0), now);
+            changed = true;
+          } else if (reconcileAxis(axis, b, now)) {
+            changed = true;
+          }
         }
-        ensureRunning();
+        if (changed || phase === "dragging") {
+          animGen++;
+          ensureRunning();
+        }
       },
       zoomTo(scale, focal, origin) {
         if (disposed || Number.isNaN(scale)) return;
-        const s = clampTarget("scale", scale, resolveBounds());
+        const b = resolveBounds();
+        const s = clampTarget("scale", scale, b);
         if (!Number.isFinite(s)) return;
         if (!focal || !Number.isFinite(focal.x + focal.y)) return controller.animateTo({ scale: s });
-        const ratio = s / Math.max(MIN_SCALE_FLOOR, pos.scale);
+        const ratio = s / Math.max(scaleFloorFor(b), pos.scale);
         const fx = focal.x - (origin?.x ?? 0);
         const fy = focal.y - (origin?.y ?? 0);
         controller.animateTo({ x: (pos.x - fx) * ratio + fx, y: (pos.y - fy) * ratio + fy, scale: s });
@@ -6555,11 +5582,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
         opts = {};
       }
     };
-    const controller = controllerBase;
-    const symDispose = Symbol.dispose;
-    if (symDispose) {
-      controller[symDispose] = () => controller.dispose();
-    }
     bindSignal(opts.signal);
     MOTION_BRIDGES.set(controller, {
       setAutoReducedMotion: (value) => {
@@ -6611,8 +5633,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (!metrics) return;
       if (metrics.width !== void 0) metricW = metrics.width;
       if (metrics.height !== void 0) metricH = metrics.height;
-      if (metrics.originX !== void 0) metricOriginX = metrics.originX;
-      if (metrics.originY !== void 0) metricOriginY = metrics.originY;
+      metricOriginX = metrics.originX ?? 0;
+      metricOriginY = metrics.originY ?? 0;
       const metricRm = metrics.reducedMotion;
       if (metricRm !== void 0 && metricRm !== syncedRm) {
         syncedRm = metricRm;
@@ -6700,7 +5722,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         } else if (state === "changed") {
           const oneShot = !activeLeaves.has(leafToken);
           const boundary = payload?.["boundary"];
-          if (oneShot && (boundary === "min" || boundary === "max")) {
+          if (oneShot && (boundary === "min" || boundary === "max") && activeLeaves.size === 0) {
             const inf = boundary === "min" ? -Infinity : Infinity;
             const axis = unwrapLeafConfig(inner.config)?.["axis"];
             getMotion().animateTo(axis === "x" ? { x: inf } : axis === "y" ? { y: inf } : { x: inf, y: inf });
@@ -6719,7 +5741,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const onCancelHandler = (cancelPayload) => {
         const wasLive = activeLeaves.delete(leafToken);
         if (cancelPayload?.reason === "disposed") {
-          motion?.stop();
+          if (sharedOpts) motion?.stop();
+          else if (wasLive && activeLeaves.size === 0) motion?.release();
         } else if (wasLive && activeLeaves.size === 0) {
           motion?.release();
         }
@@ -6829,11 +5852,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
           inner.reset();
         },
         onDispose() {
-          activeLeaves.delete(leafToken);
+          const wasActive = activeLeaves.delete(leafToken);
           inner.onDispose?.();
           if (--liveLeaves <= 0) {
             if (sharedOpts) motion?.dispose();
-            else motion?.stop();
+            else if (wasActive && activeLeaves.size === 0) motion?.release();
           }
         }
       };
@@ -6858,12 +5881,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
   var RING_CAPACITY = 32;
   var RING_MASK = RING_CAPACITY - 1;
   var ZERO_VELOCITY = { vx: 0, vy: 0, speed: 0 };
-  function solveLsq(times, values, count, weightForAge) {
+  function solveLsq(times, values, count) {
     if (count < 2) return 0;
     const latestTime = times[count - 1];
     const baseValue = values[count - 1];
     const useQuadratic = count > 4;
-    let sumW = 0;
     let sumX = 0;
     let sumX2 = 0;
     let sumX3 = 0;
@@ -6872,25 +5894,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let sumXY = 0;
     let sumX2Y = 0;
     for (let i = 0; i < count; i++) {
-      const ageMs = latestTime - times[i];
-      const rawW = weightForAge ? weightForAge(ageMs) : 1;
-      const weight = rawW * rawW;
-      const dtSec = -ageMs * 1e-3;
+      const dtSec = -((latestTime - times[i]) * 1e-3);
       const value = values[i] - baseValue;
-      const wx = weight * dtSec;
-      const wx2 = wx * dtSec;
-      sumW += weight;
-      sumX += wx;
-      sumX2 += wx2;
-      sumY += weight * value;
-      sumXY += wx * value;
+      const x2 = dtSec * dtSec;
+      sumX += dtSec;
+      sumX2 += x2;
+      sumY += value;
+      sumXY += dtSec * value;
       if (useQuadratic) {
-        sumX3 += wx2 * dtSec;
-        sumX4 += wx2 * dtSec * dtSec;
-        sumX2Y += wx2 * value;
+        sumX3 += x2 * dtSec;
+        sumX4 += x2 * x2;
+        sumX2Y += x2 * value;
       }
     }
-    const invW = 1 / sumW;
+    const invW = 1 / count;
     const sxx = sumX2 - sumX * sumX * invW;
     const sxy = sumXY - sumX * sumY * invW;
     const linearSlope = sxx <= 1e-15 ? 0 : sxy / sxx;
@@ -7072,8 +6089,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function normalizeOptions(optionsOrCallback, callbackKey) {
     return typeof optionsOrCallback === "function" ? { [callbackKey]: optionsOrCallback } : { ...optionsOrCallback ?? {} };
   }
-  function createVelocityEngine(strategy) {
-    return new VelocityEngine({ ...strategy ? { strategy } : {}, mouseLiftGapMs: 80 });
+  function createVelocityEngine() {
+    return new VelocityEngine({ strategy: lsq2Restricted(), mouseLiftGapMs: 80 });
   }
   function surfaceCenter(metrics) {
     return {
@@ -7108,10 +6125,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
     return frame.isTrusted && frame.active.every((c) => c.isTrusted) && frame.changed.every((c) => c.isTrusted);
   }
   function feedVelocity(vel, frame, x, y, offsetX = 0, offsetY = 0) {
-    if (frame.suppressVelocity) {
-      vel.reset();
-      return;
-    }
     const coal = frame.coalesced;
     const len = coal.length;
     if (frame.active.length === 1 && len > 0) {
@@ -7181,9 +6194,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
     };
     const exceedsSlop = (contacts, slop) => exceedsOriginLimit(downByEpoch, contacts, slop);
     const idleOrPossible = () => ({ state: tapCount > 0 || downActive ? "possible" : "idle" });
-    const onSemanticTap = (frame, ctx, targetTaps) => {
+    const onSemanticTap = (frame, ctx, targetTaps, targetPtrs) => {
       if (frame.action !== "tap" || cfg.acceptSemantic === false) return idleOrPossible();
-      if (targetTaps !== 1) return fail(ctx);
+      if (targetTaps !== 1 || targetPtrs !== 1) return fail(ctx);
       reset(ctx);
       const center = surfaceCenter(ctx.metrics);
       return {
@@ -7336,7 +6349,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       onFrame(frame, ctx) {
         const targetTaps = Math.max(1, cfg.taps ?? 1);
         const targetPtrs = Math.max(1, cfg.pointers ?? 1);
-        if (frame.kind === "semantic") return onSemanticTap(frame, ctx, targetTaps);
+        if (frame.kind === "semantic") return onSemanticTap(frame, ctx, targetTaps, targetPtrs);
         if (frame.kind !== "direct" || frame.phase === "hover") return idleOrPossible();
         lastCtx = ctx;
         const maxDur = cfg.maxDurationMs ?? 500;
@@ -7368,16 +6381,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
 
   // packages/recognizers/src/pan.ts
   var ZERO_VEL = { vx: 0, vy: 0, speed: 0 };
-  var TAN_BREAKOUT_ANGLE = Math.tan(55 * Math.PI / 180);
+  var LOCK_CONE_TAN = Math.tan(30 * Math.PI / 180);
+  var CATCH_UP_DISTANCE_PX = 32;
   var DIR_REVERSAL_PX = 4;
   var EPS = 1e-6;
   function pan(optionsOrOnChange) {
     let cfg = normalizeOptions(optionsOrOnChange, "onChange");
     const { id, explicitId } = makeRecognizerId("pan", cfg.id);
-    let velocity = createVelocityEngine(cfg.velocityStrategy);
+    const velocity = createVelocityEngine();
     let epochs = [];
+    const ignoredEpochs = /* @__PURE__ */ new Set();
     let anchorX = 0;
     let anchorY = 0;
+    let startX = 0;
+    let startY = 0;
     let lastCenterX = 0;
     let lastCenterY = 0;
     let baseX = 0;
@@ -7390,15 +6407,10 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let slopY = 0;
     let slopDist = 0;
     let catchUpMax = 0;
-    let lockRawX = 0;
-    let lockRawY = 0;
-    let railAlong = 0;
     let lastDirX = 0;
     let lastDirY = 0;
     let counterX = 0;
     let counterY = 0;
-    let railOffsetX = 0;
-    let railOffsetY = 0;
     let prevTargetX = 0;
     let prevTargetY = 0;
     let totalX = 0;
@@ -7408,6 +6420,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
     let slopBypassed = false;
     let deviceKind = "touch";
     let streamTrusted = true;
+    const filterIgnored = (contacts) => ignoredEpochs.size === 0 ? contacts : contacts.filter((c) => !ignoredEpochs.has(c.epoch));
     const updateCentroid = (contacts) => {
       const center = centroidOf(contacts);
       lastCenterX = center.x;
@@ -7436,11 +6449,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const reset = () => {
       velocity.reset();
       epochs = [];
-      lastCenterX = lastCenterY = 0;
+      ignoredEpochs.clear();
+      lastCenterX = lastCenterY = startX = startY = 0;
       phase = "idle";
       lockedAxis = null;
       activeModality = null;
-      anchorX = anchorY = baseX = baseY = rawX = rawY = slopX = slopY = slopDist = catchUpMax = lockRawX = lockRawY = railAlong = lastDirX = lastDirY = counterX = counterY = railOffsetX = railOffsetY = prevTargetX = prevTargetY = totalX = totalY = lastWheelTime = 0;
+      anchorX = anchorY = baseX = baseY = rawX = rawY = slopX = slopY = slopDist = catchUpMax = lastDirX = lastDirY = counterX = counterY = prevTargetX = prevTargetY = totalX = totalY = lastWheelTime = 0;
       slopBypassed = false;
       streamTrusted = true;
     };
@@ -7455,19 +6469,20 @@ a { color: var(--accent); text-underline-offset: 3px; }
       projY = mode === "x" ? 0 : dy;
     };
     const buildResult = (p) => {
-      const physical = Boolean(cfg.physical);
       projectAxis(p.vel.vx, p.vel.vy);
       let vx = projX;
       let vy = projY;
       if (p.modality === "direct" && (lockedAxis === "x" && vx * lastDirX < 0 || lockedAxis === "y" && vy * lastDirY < 0)) {
         vx = vy = 0;
       }
-      const { writingMode, direction, reducedMotion } = p.ctx.metrics;
+      const { direction, reducedMotion } = p.ctx.metrics;
       return {
         state: p.state,
         payload: {
           x: p.x,
           y: p.y,
+          startX: p.modality === "direct" ? startX : p.x,
+          startY: p.modality === "direct" ? startY : p.y,
           deltaX: p.deltaX,
           deltaY: p.deltaY,
           totalX,
@@ -7476,8 +6491,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
           vy,
           speed: Math.hypot(vx, vy),
           lockedAxis,
-          logical: physical ? { inlineHandle: p.deltaX, blockHandle: p.deltaY, inlineAdvance: -p.deltaX, blockAdvance: -p.deltaY, writingMode, direction } : p.ctx.projectLogical(p.deltaX, p.deltaY),
-          physical,
+          direction,
           reducedMotion,
           pointers: p.pointers,
           modality: p.modality,
@@ -7523,16 +6537,17 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (dx === 0 && dy === 0 && frame.boundary === void 0) return holdState();
       totalX += dx;
       totalY += dy;
+      const center = surfaceCenter(ctx.metrics);
       return buildResult({
         state: "changed",
         ctx,
         frame,
-        x: 0,
-        y: 0,
+        x: center.x,
+        y: center.y,
         deltaX: dx,
         deltaY: dy,
         vel: ZERO_VEL,
-        pointers: 1,
+        pointers: 0,
         modality: "semantic",
         isTrusted: frame.isTrusted,
         boundary: frame.boundary
@@ -7541,39 +6556,33 @@ a { color: var(--accent); text-underline-offset: 3px; }
     const onIndirect = (frame, ctx, axis) => {
       const isClosing = frame.phase === "cancel" || frame.phase === "end";
       const isWheel = frame.modality === "scroll" && (cfg.acceptWheel !== false || isClosing && activeModality === "wheel");
-      const isDelta = frame.modality === "delta" && (cfg.acceptDelta !== false || isClosing && activeModality === "delta");
-      if (!isWheel && !isDelta) return holdState();
-      const mode = isWheel ? "wheel" : "delta";
-      if (activeModality && activeModality !== mode) return { state: "unchanged" };
+      if (!isWheel) return holdState();
+      if (activeModality && activeModality !== "wheel") return { state: "unchanged" };
       if (activeModality === null && phase === "possible") return holdState();
-      const isActive = activeModality === mode;
-      const px = isWheel ? frame.x : 0;
-      const py = isWheel ? frame.y : 0;
-      const ptrs = isWheel ? 0 : 1;
-      const isMomentumStop = isWheel && frame.isMomentum && !cfg.acceptMomentum;
+      const isActive = activeModality === "wheel";
+      const isMomentumStop = frame.isMomentum && !cfg.acceptMomentum;
       if (isClosing || isMomentumStop) {
         if (!isActive) return { state: frame.phase === "cancel" ? "failed" : "idle" };
         if (frame.phase === "cancel") return cancelOrFail(true);
-        const velAt = isWheel ? lastWheelTime : frame.timeStamp;
         const result = buildResult({
           state: "ended",
           ctx,
           frame,
-          x: px,
-          y: py,
+          x: frame.x,
+          y: frame.y,
           deltaX: 0,
           deltaY: 0,
-          vel: velocity.compute(velAt),
-          pointers: ptrs,
-          modality: mode,
+          vel: velocity.compute(lastWheelTime),
+          pointers: 0,
+          modality: "wheel",
           isTrusted: streamTrusted && frame.isTrusted,
           boundary: void 0
         });
         reset();
         return result;
       }
-      const inDx = isWheel ? -frame.deltaX : frame.deltaX;
-      const inDy = isWheel ? -frame.deltaY : frame.deltaY;
+      const inDx = -frame.deltaX;
+      const inDy = -frame.deltaY;
       if (!isActive) {
         if (!inDx && !inDy) return { state: "idle" };
         if (isAxisMismatch(axis, inDx, inDy)) return { state: "failed" };
@@ -7584,57 +6593,47 @@ a { color: var(--accent); text-underline-offset: 3px; }
       }
       streamTrusted = streamTrusted && frame.isTrusted;
       projectAxis(inDx, inDy);
-      const axisDx = projX;
-      const axisDy = projY;
-      let dx = axisDx;
-      let dy = axisDy;
-      if (isWheel) {
-        if (!tryConsumeOrYield(ctx, axisDx, axisDy)) {
-          reset();
-          return { state: "cancelled", cancelReason: "yielded" };
-        }
-        dx = consX;
-        dy = consY;
+      if (!tryConsumeOrYield(ctx, projX, projY)) {
+        reset();
+        return { state: "cancelled", cancelReason: "yielded" };
       }
+      if (!isActive && cfg.canConsume && Math.abs(consX) < EPS && Math.abs(consY) < EPS) {
+        reset();
+        return { state: "failed" };
+      }
+      const dx = consX;
+      const dy = consY;
       totalX += dx;
       totalY += dy;
-      if (isWheel) lastWheelTime = frame.timeStamp;
+      lastWheelTime = frame.timeStamp;
       velocity.addSample(frame.timeStamp, totalX, totalY);
-      activeModality = mode;
+      activeModality = "wheel";
       phase = "active";
       return buildResult({
         state: isActive ? "changed" : "began",
         ctx,
         frame,
-        x: px,
-        y: py,
+        x: frame.x,
+        y: frame.y,
         deltaX: dx,
         deltaY: dy,
         vel: velocity.compute(frame.timeStamp),
-        pointers: ptrs,
-        modality: mode,
+        pointers: 0,
+        modality: "wheel",
         isTrusted: streamTrusted,
         boundary: void 0
       });
     };
-    const activateDirectPan = (frame, ctx, axis, dist) => {
+    const activateDirectPan = (ctx, axis, dist) => {
       const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
-      if (dist === 0 || dist < slop) return "possible";
-      const angleDeg = cfg.lockAngleDeg ?? 30;
-      const tanCone = angleDeg >= 90 ? Infinity : Math.tan(Math.max(1, angleDeg) * Math.PI / 180);
+      const lockGate = slopBypassed && axis !== "both" && cfg.slopPx !== 0 ? Math.min(defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx), 4) : slop;
+      if (dist === 0 || dist < lockGate) return "possible";
       const absX = Math.abs(rawX);
       const absY = Math.abs(rawY);
-      if (axis === "x" && absY > absX * tanCone || axis === "y" && absX > absY * tanCone) {
+      if (axis === "x" && absY > absX * LOCK_CONE_TAN || axis === "y" && absX > absY * LOCK_CONE_TAN) {
         return "failed";
       }
-      if (axis === "lock") {
-        lockedAxis = absX >= absY ? "x" : "y";
-        lockRawX = rawX;
-        lockRawY = rawY;
-        railAlong = 0;
-      } else {
-        lockedAxis = axis;
-      }
+      lockedAxis = axis === "lock" ? absX >= absY ? "x" : "y" : axis;
       slopDist = slop;
       catchUpMax = dist;
       slopX = rawX / dist * slop;
@@ -7645,41 +6644,28 @@ a { color: var(--accent); text-underline-offset: 3px; }
       activeModality = "direct";
       return "activated";
     };
-    const maybeBreakoutRail = (prevRX, prevRY, dRawX, dRawY) => {
-      if (lockedAxis === "both" || cfg.breakoutDistancePx === void 0) return;
-      const isX = lockedAxis === "x";
-      const prevOrtho = Math.abs(isX ? prevRY - lockRawY : prevRX - lockRawX);
-      railAlong = Math.min(railAlong, prevOrtho * 1.5) + Math.abs(isX ? dRawX : dRawY);
-      const dLock = isX ? rawY - lockRawY : rawX - lockRawX;
-      const orthogonal = Math.abs(dLock);
-      if (orthogonal >= cfg.breakoutDistancePx && orthogonal > railAlong * TAN_BREAKOUT_ANGLE) {
-        const offset = Math.sign(dLock) * cfg.breakoutDistancePx;
-        if (isX) {
-          railOffsetY = lockRawY + offset;
-          slopY = 0;
-        } else {
-          railOffsetX = lockRawX + offset;
-          slopX = 0;
-        }
-        lockedAxis = "both";
-      }
-    };
     const onDirectDown = (frame, minPtrs, maxPtrs) => {
       if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+        for (const c of frame.changed) ignoredEpochs.add(c.epoch);
         if (phase === "active") return { state: "unchanged" };
+        const kept = filterIgnored(frame.active);
+        if (kept.length > 0) return holdState();
         reset();
         return { state: "failed" };
       }
-      if (frame.active.length === frame.changed.length) {
+      const active = filterIgnored(frame.active);
+      if (active.length === frame.changed.length) {
         if (phase === "active") return cancelOrFail(true);
         if (phase === "possible") reset();
       }
-      if (frame.active.length > maxPtrs) return cancelOrFail(phase === "active");
-      if (frame.active.length >= minPtrs) {
+      if (active.length > maxPtrs) return cancelOrFail(phase === "active");
+      if (active.length >= minPtrs) {
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        updateCentroid(frame.active);
-        deviceKind = frame.active[0]?.deviceKind ?? "touch";
+        const center = updateCentroid(active);
+        deviceKind = active[0]?.deviceKind ?? "touch";
         if (phase === "idle") {
+          startX = center.x;
+          startY = center.y;
           totalX = totalY = 0;
           phase = "possible";
           velocity.addSample(frame.timeStamp, rawX, rawY);
@@ -7688,12 +6674,18 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return holdState();
     };
     const onDirectMove = (frame, ctx, axis, minPtrs, maxPtrs) => {
-      if (frame.active.length < minPtrs || frame.active.length > maxPtrs) return holdState();
+      if (ignoredEpochs.size > 0 && frame.changed.length > 0 && frame.changed.every((c) => ignoredEpochs.has(c.epoch))) {
+        return holdState();
+      }
+      const active = filterIgnored(frame.active);
+      if (active.length < minPtrs || active.length > maxPtrs) return holdState();
       if (phase === "idle") {
         if (minPtrs < 2) return holdState();
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        updateCentroid(frame.active);
-        deviceKind = frame.active[0]?.deviceKind ?? "touch";
+        const center2 = updateCentroid(active);
+        startX = center2.x;
+        startY = center2.y;
+        deviceKind = active[0]?.deviceKind ?? "touch";
         totalX = totalY = 0;
         phase = "possible";
         velocity.addSample(frame.timeStamp, rawX, rawY);
@@ -7702,7 +6694,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       const prevRX = rawX;
       const prevRY = rawY;
-      const center = updateCentroid(frame.active);
+      const center = updateCentroid(active);
       const dRawX = rawX - prevRX;
       const dRawY = rawY - prevRY;
       if (dRawX !== 0) {
@@ -7729,35 +6721,49 @@ a { color: var(--accent); text-underline-offset: 3px; }
       const dist = Math.hypot(rawX, rawY);
       const isFirstActive = phase === "possible";
       if (isFirstActive) {
-        const outcome = activateDirectPan(frame, ctx, axis, dist);
+        const outcome = activateDirectPan(ctx, axis, dist);
         if (outcome === "possible") return { state: "possible" };
         if (outcome === "failed") return cancelOrFail(false);
-      } else if (axis === "lock") {
-        maybeBreakoutRail(prevRX, prevRY, dRawX, dRawY);
       }
       if (dist > catchUpMax) catchUpMax = dist;
-      const catchUp = cfg.catchUpDistancePx ?? 32;
-      const t = catchUp > 0 ? Math.min(1, Math.max(0, (catchUpMax - slopDist) / catchUp)) : 0;
+      const t = Math.min(1, Math.max(0, (catchUpMax - slopDist) / CATCH_UP_DISTANCE_PX));
       const blend = t * t * (3 - 2 * t);
       projectAxis(
-        rawX - railOffsetX - slopX * (1 - blend),
-        rawY - railOffsetY - slopY * (1 - blend)
+        rawX - slopX * (1 - blend),
+        rawY - slopY * (1 - blend)
       );
       const targetX = projX;
       const targetY = projY;
       const stepX = targetX - prevTargetX;
       const stepY = targetY - prevTargetY;
+      const prevTX = prevTargetX;
+      const prevTY = prevTargetY;
       prevTargetX = targetX;
       prevTargetY = targetY;
-      if (!tryConsumeOrYield(ctx, stepX, stepY)) {
+      let probeX = stepX;
+      let probeY = stepY;
+      if (isFirstActive && cfg.canConsume && stepX === 0 && stepY === 0) {
+        projectAxis(rawX, rawY);
+        probeX = projX;
+        probeY = projY;
+      }
+      if (!tryConsumeOrYield(ctx, probeX, probeY)) {
         reset();
         return { state: "cancelled", cancelReason: "yielded" };
       }
-      if (isFirstActive) {
-        for (const c of frame.active) ctx.requestCapture(c.epoch);
+      if (isFirstActive && cfg.canConsume && Math.abs(consX) < EPS && Math.abs(consY) < EPS) {
+        phase = "possible";
+        activeModality = null;
+        lockedAxis = null;
+        prevTargetX = prevTX;
+        prevTargetY = prevTY;
+        return { state: "possible" };
       }
-      const dx = consX;
-      const dy = consY;
+      if (isFirstActive) {
+        for (const c of active) ctx.requestCapture(c.epoch);
+      }
+      const dx = stepX === 0 && stepY === 0 ? 0 : consX;
+      const dy = stepX === 0 && stepY === 0 ? 0 : consY;
       totalX += dx;
       totalY += dy;
       return buildResult({
@@ -7769,23 +6775,34 @@ a { color: var(--accent); text-underline-offset: 3px; }
         deltaX: dx,
         deltaY: dy,
         vel: velocity.compute(frame.timeStamp, deviceKind === "mouse"),
-        pointers: frame.active.length,
+        pointers: active.length,
         modality: "direct",
         isTrusted: streamTrusted,
         boundary: void 0
       });
     };
     const onDirectUpOrCancel = (frame, ctx, minPtrs) => {
+      if (ignoredEpochs.size > 0) {
+        let droppedCount = 0;
+        for (const c of frame.changed) {
+          if (ignoredEpochs.delete(c.epoch)) droppedCount++;
+        }
+        if (droppedCount > 0 && droppedCount === frame.changed.length) {
+          const activeAfter = filterIgnored(frame.active);
+          if (activeAfter.length >= minPtrs) return holdState();
+        }
+      }
+      const active = filterIgnored(frame.active);
       if (phase === "idle") return { state: "idle" };
-      if (frame.active.length >= minPtrs) {
+      if (active.length >= minPtrs) {
         streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-        updateCentroid(frame.active);
+        updateCentroid(active);
         return holdState();
       }
       if (frame.phase === "cancel" || phase !== "active") return cancelOrFail(phase === "active");
       const isMouse = deviceKind === "mouse";
       velocity.endSample(frame.timeStamp, isMouse);
-      const endCenter = frame.active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: lastCenterX, y: lastCenterY };
+      const endCenter = active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: lastCenterX, y: lastCenterY };
       const result = buildResult({
         state: "ended",
         ctx,
@@ -7795,7 +6812,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         deltaX: 0,
         deltaY: 0,
         vel: velocity.compute(frame.timeStamp, isMouse),
-        pointers: frame.active.length,
+        pointers: active.length,
         modality: "direct",
         isTrusted: streamTrusted && isDirectFrameTrusted(frame),
         boundary: void 0
@@ -7838,9 +6855,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return cfg;
       },
       updateOptions(next) {
-        const nextCfg = { ...next };
-        if (nextCfg.velocityStrategy !== cfg.velocityStrategy) velocity = createVelocityEngine(nextCfg.velocityStrategy);
-        cfg = nextCfg;
+        cfg = { ...next };
       },
       shouldInterceptWheel(frame) {
         const axis = cfg.axis ?? "both";
@@ -7865,7 +6880,9 @@ a { color: var(--accent); text-underline-offset: 3px; }
         const minPtrs = Math.max(1, cfg.pointers ?? 1);
         const maxPtrs = cfg.maxPointers !== void 0 ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
         if (count >= minPtrs && count <= maxPtrs) {
-          updateCentroid(seed.activeContacts);
+          const center = updateCentroid(seed.activeContacts);
+          startX = center.x;
+          startY = center.y;
           phase = "possible";
           slopBypassed = true;
           deviceKind = seed.activeContacts[0]?.deviceKind ?? "touch";
@@ -7889,12 +6906,11 @@ a { color: var(--accent); text-underline-offset: 3px; }
   function swipe(optionsOrOnRecognize) {
     let cfg = normalizeOptions(optionsOrOnRecognize, "onRecognize");
     const { id, explicitId } = makeRecognizerId("swipe", cfg.id);
-    const makeVel = (strategy) => new VelocityEngine({
-      strategy: strategy ?? impulse(),
+    const vel = new VelocityEngine({
+      strategy: impulse(),
       minSpeedPxPerSec: 0,
       mouseLiftGapMs: 80
     });
-    let vel = makeVel(cfg.velocityStrategy);
     let tracking = false;
     let waiting = false;
     let frozen = false;
@@ -7937,10 +6953,12 @@ a { color: var(--accent); text-underline-offset: 3px; }
       if (Math.abs(x) >= Math.abs(y)) return x > 0 ? "right" : "left";
       return y > 0 ? "down" : "up";
     };
-    const evaluateSwipeRelease = (frame, ctx, targetPtrs, isFling, maxDur) => {
+    const evaluateSwipeRelease = (frame, targetPtrs, isFling, maxDur) => {
       const dur = Math.max(0, frame.timeStamp - startTime);
-      const dx = lastX - startX;
-      const dy = lastY - startY;
+      const endX = lastX;
+      const endY = lastY;
+      const dx = endX - startX;
+      const dy = endY - startY;
       const dist = Math.hypot(dx, dy);
       const travelled = pathDist;
       const trusted = streamTrusted;
@@ -7979,6 +6997,8 @@ a { color: var(--accent); text-underline-offset: 3px; }
       return {
         state: "ended",
         payload: {
+          x: endX,
+          y: endY,
           direction,
           deltaX: dx,
           deltaY: dy,
@@ -7987,7 +7007,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
           speed: v.speed,
           durationMs: dur,
           pointers: targetPtrs,
-          logical: ctx.projectLogical(dx, dy),
           deviceKind: kind,
           modifiers: frame.modifiers,
           timeStamp: frame.timeStamp,
@@ -8027,7 +7046,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
       feedVelocity(vel, frame, pos.x, pos.y);
       return { state: "possible" };
     };
-    const onUp = (frame, ctx, targetPtrs, isFling, maxDur) => {
+    const onUp = (frame, targetPtrs, isFling, maxDur) => {
       if (!tracking) {
         if (frame.active.length === 0) {
           waiting = false;
@@ -8050,7 +7069,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         freezeTime = frame.timeStamp;
       }
       if (frame.active.length > 0) return { state: "possible" };
-      return evaluateSwipeRelease(frame, ctx, targetPtrs, isFling, maxDur);
+      return evaluateSwipeRelease(frame, targetPtrs, isFling, maxDur);
     };
     return {
       id,
@@ -8065,7 +7084,6 @@ a { color: var(--accent); text-underline-offset: 3px; }
           claimPanX: hasX,
           claimPanY: hasY,
           claimPinchZoom: ptrs > 1,
-          suppressSelection: "while-active",
           suppressNativeDrag: "surface",
           suppressMiddleClickAutoscroll: Boolean(cfg.buttons?.includes(1)),
           minContacts: ptrs
@@ -8078,9 +7096,7 @@ a { color: var(--accent); text-underline-offset: 3px; }
         return cfg;
       },
       updateOptions(next) {
-        const nextCfg = { ...next };
-        if (nextCfg.velocityStrategy !== cfg.velocityStrategy) vel = makeVel(nextCfg.velocityStrategy);
-        cfg = nextCfg;
+        cfg = { ...next };
       },
       onActivate(seed) {
         reset();
@@ -8088,14 +7104,14 @@ a { color: var(--accent); text-underline-offset: 3px; }
           startTracking(seed.activeContacts, seed.timeStamp, seed.activeContacts.every((c) => c.isTrusted));
         }
       },
-      onFrame(frame, ctx) {
+      onFrame(frame) {
         if (frame.kind !== "direct") return { state: tracking || waiting ? "possible" : "idle" };
         const targetPtrs = Math.max(1, cfg.pointers ?? 1);
         const isFling = cfg.mode === "fling";
         const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
         if (frame.phase === "down") return onDown(frame, targetPtrs);
         if (frame.phase === "move" || frame.phase === "chord") return onMove(frame, targetPtrs, maxDur);
-        if (frame.phase === "up") return onUp(frame, ctx, targetPtrs, isFling, maxDur);
+        if (frame.phase === "up") return onUp(frame, targetPtrs, isFling, maxDur);
         if (frame.phase === "cancel") {
           if (tracking && frame.active.length === targetPtrs) return { state: "possible" };
           reset();
@@ -8181,6 +7197,26 @@ a { color: var(--accent); text-underline-offset: 3px; }
   }
 
   // tests/demos/02-card-deck.ts
+  var animDuration = (anim) => {
+    const dur = anim.effect?.getTiming().duration;
+    return typeof dur === "number" && Number.isFinite(dur) && dur > 0 ? dur : 0;
+  };
+  var scrubAnimation = (anim, progress) => {
+    anim.pause();
+    const dur = animDuration(anim);
+    if (dur > 0) anim.currentTime = clamp(progress, 0, 1) * dur;
+  };
+  var releaseAnimation = (anim, playbackRate = 1) => {
+    anim.playbackRate = playbackRate;
+    const dur = animDuration(anim);
+    const ct = typeof anim.currentTime === "number" ? anim.currentTime : null;
+    if (dur > 0 && ct !== null && (playbackRate > 0 && ct >= dur || playbackRate < 0 && ct <= 0)) {
+      anim.pause();
+      return;
+    }
+    anim.play();
+  };
+  var regrabAnimation = (anim) => anim.pause();
   var ITEMS = ["Card A \xB7 Alpine", "Card B \xB7 Canyon", "Card C \xB7 Fjord", "Card D \xB7 Glacier", "Card E \xB7 Oasis"];
   var COMMIT_DISTANCE_PX = 130;
   var FLY_OUT_X = 360;
