@@ -93,6 +93,29 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
 
     const openDialogs: Element[] = [];
     doc.addEventListener('fullscreenchange', onEnvironmentChange, passiveOpts);
+    if ('onwebkitfullscreenchange' in doc && !('onfullscreenchange' in doc)) {
+      (doc as EventTarget).addEventListener('webkitfullscreenchange', onEnvironmentChange, passiveOpts);
+    }
+    const pruneOpenDialogs = () => {
+      for (let i = openDialogs.length - 1; i >= 0; i--) {
+        const d = openDialogs[i] as Element;
+        if (!d.isConnected || d.ownerDocument !== doc || !isModalDialog(d)) openDialogs.splice(i, 1);
+      }
+    };
+    doc.addEventListener(
+      'close',
+      (event) => {
+        const el = event.target as Element | null;
+        if (el?.tagName === 'DIALOG') {
+          const idx = openDialogs.indexOf(el);
+          if (idx >= 0) {
+            openDialogs.splice(idx, 1);
+            onEnvironmentChange(event);
+          }
+        }
+      },
+      captureOpts,
+    );
     // Only cancel on top-layer popover/dialog toggles, never unrelated <details> accordions
     doc.addEventListener(
       'toggle',
@@ -101,7 +124,8 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
         if (!el) return;
         if (el.tagName === 'DIALOG') {
           for (let i = openDialogs.length - 1; i >= 0; i--) {
-            if (!openDialogs[i]?.isConnected) openDialogs.splice(i, 1);
+            const d = openDialogs[i] as Element;
+            if (!d.isConnected || d.ownerDocument !== doc) openDialogs.splice(i, 1);
           }
           const idx = openDialogs.indexOf(el);
           const wasTracked = idx >= 0;
@@ -111,7 +135,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
           if (isModal && (newState === 'open' || newState === undefined)) {
             openDialogs.push(el);
             onEnvironmentChange(event);
-          } else if (wasTracked) {
+          } else if (wasTracked || el.hasAttribute?.('popover')) {
             onEnvironmentChange(event);
           }
         } else if (el.hasAttribute?.('popover')) {
@@ -125,8 +149,13 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
 
     const unregisterGuard = dispatcher.registerGuard((event, target) => {
       const originNode = eventOrigin(event) as Node | null;
-      // Auto-recover if the composing input unmounted without firing compositionend
-      if (composing && composingTarget && !composingTarget.isConnected) {
+      // Auto-recover if the composing input unmounted or was adopted out without firing compositionend
+      if (
+        composing &&
+        composingTarget &&
+        composingTarget !== doc &&
+        (!composingTarget.isConnected || composingTarget.ownerDocument !== doc)
+      ) {
         resetComposing();
       }
       const postImeDt = event.timeStamp - lastCompositionEnd;
@@ -135,7 +164,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
         // blocking to the composing element (or document-wide synthetic composition events) so external controls
         // such as a sibling "Send" button remain interactive during composition.
         const imeNode = composing ? composingTarget : lastComposingTarget;
-        if (imeNode && imeNode !== doc && !imeNode.isConnected) {
+        if (imeNode && imeNode !== doc && (!imeNode.isConnected || imeNode.ownerDocument !== doc)) {
           lastComposingTarget = null;
           lastCompositionEnd = -Infinity;
         } else {
@@ -163,10 +192,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
           return false;
         }
         // Prefer tracked top-layer open order over DOM tree order for stacked modals
-        for (let i = openDialogs.length - 1; i >= 0; i--) {
-          const d = openDialogs[i] as Element;
-          if (!d.isConnected || !isModalDialog(d)) openDialogs.splice(i, 1);
-        }
+        pruneOpenDialogs();
         // Sync any modal opened synchronously on this tick before its async `toggle` event fires
         for (let i = 0; i < modals.length; i++) {
           const m = modals[i] as Element;

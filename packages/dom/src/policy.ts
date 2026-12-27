@@ -8,6 +8,7 @@ import {
 import {
   applyOrRestoreProp,
   setRootSelectionLock,
+  syncElementUserSelect,
   type RootLockHolder,
   type SavedProp,
 } from './policy-root-lock.js';
@@ -61,12 +62,6 @@ interface PolicyStack extends RootLockHolder, TouchGuardState, PolicyEventState 
 
 export type StyleableElement = HTMLElement | SVGElement | MathMLElement;
 
-const MANAGED_PROPS = [
-  'user-select',
-  '-webkit-user-select',
-  '-webkit-touch-callout',
-  '-webkit-user-drag',
-] as const;
 const POLICY_STACKS = /* @__PURE__ */ new WeakMap<StyleableElement, PolicyStack>();
 
 /** Detects WebKit engines (Safari / iOS WKWebView) via `-webkit-touch-callout`, which Blink and Gecko reject. */
@@ -89,9 +84,11 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
   }
   syncTouchScrollGuard(el, stack, false);
   syncElementTouchAction(el.style, getElementState(el), stack, null, isEditableElement(el));
+  syncElementUserSelect(el, stack, false);
   for (const prop of stack.saved.keys()) {
     applyOrRestoreProp(el.style, stack.saved, prop, '');
   }
+  stack.saved.clear();
   stack.listenersAc.abort();
   POLICY_STACKS.delete(el);
 }
@@ -149,9 +146,12 @@ function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
     allReqs.push(req);
     if (lease.mode !== 'manual') {
       managedReqs.push(req);
-      if (lease.mode === 'auto') hasAuto = true;
-      else if (lease.mode === 'pan-y') hasPanY = true;
-      else if (lease.mode === 'pan-x') hasPanX = true;
+      const ta = computeTouchAction(req, lease.mode);
+      if (ta && ta !== 'manipulation') {
+        if (lease.mode === 'auto') hasAuto = true;
+        else if (lease.mode === 'pan-y') hasPanY = true;
+        else if (lease.mode === 'pan-x') hasPanX = true;
+      }
     }
     if (lease.active) anyActive = true;
     if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
@@ -189,8 +189,13 @@ function syncTouchActionStyle(
   // only flushes `invalidateEventRegion` during `Page::updateRendering()`: schedule a coalesced rAF when
   // `touch-action` mutates post-mount (e.g. `quickScale` Tap #1 -> Tap #2 or `handle.update()`) so WebKit commits
   // the new region before the next `touchstart` arrives.
-  if (!taChanged || !stack.mounted || stack.touchActionRafId !== null) return;
   const win = el.ownerDocument?.defaultView;
+  if (stack.touchActionRafId !== null && stack.touchActionRafWin !== win) {
+    stack.touchActionRafWin?.cancelAnimationFrame?.(stack.touchActionRafId);
+    stack.touchActionRafId = null;
+    stack.touchActionRafWin = null;
+  }
+  if (!taChanged || !stack.mounted || stack.touchActionRafId !== null) return;
   if (win && typeof win.requestAnimationFrame === 'function' && isWebKitTouchEngine(win)) {
     stack.touchActionRafWin = win;
     stack.touchActionRafId = win.requestAnimationFrame(() => {
@@ -278,12 +283,21 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
   maybeSeedTap2Lock(stack, elState, fromUpdate, wasTap2Lock);
 
   // Never suppress selection or iOS callout inside editable fields (<input>, <textarea>, [contenteditable])
+  const syncLazyProp = (prop: string, value: string) => {
+    if (value) {
+      if (!stack.saved.has(prop)) {
+        stack.saved.set(prop, [style.getPropertyValue(prop), style.getPropertyPriority(prop)]);
+      }
+      applyOrRestoreProp(style, stack.saved, prop, value);
+    } else if (stack.saved.has(prop)) {
+      applyOrRestoreProp(style, stack.saved, prop, '');
+      stack.saved.delete(prop);
+    }
+  };
   const selMode = merged.suppressSelection ?? 'none';
   const suppressSel = !editable && (selMode === 'surface' || (selMode === 'while-active' && anyActive));
-  const selValue = suppressSel ? 'none' : '';
-  applyOrRestoreProp(style, stack.saved, 'user-select', selValue);
-  applyOrRestoreProp(style, stack.saved, '-webkit-user-select', selValue);
-  applyOrRestoreProp(style, stack.saved, '-webkit-touch-callout', merged.suppressCallout && !editable ? 'none' : '');
+  syncElementUserSelect(el, stack, suppressSel);
+  syncLazyProp('-webkit-touch-callout', merged.suppressCallout && !editable ? 'none' : '');
 
   // Hold per-Document root selection lock on the exact Document where acquired
   const targetDoc = anyActive && suppressSel ? el.ownerDocument : null;
@@ -295,7 +309,7 @@ function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: 
 
   // Suppress Safari -webkit-user-drag on images/links when native drag suppression is active
   const dragMode = merged.suppressNativeDrag ?? 'none';
-  applyOrRestoreProp(style, stack.saved, '-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
+  syncLazyProp('-webkit-user-drag', dragMode !== 'none' && !editable ? 'none' : '');
 
   syncPolicyFlags({
     doc: el.ownerDocument,
@@ -321,9 +335,6 @@ export function applySurfacePolicy(
   let stack = POLICY_STACKS.get(el);
   if (!stack) {
     const saved = new Map<string, SavedProp>();
-    for (const prop of MANAGED_PROPS) {
-      saved.set(prop, [el.style.getPropertyValue(prop), el.style.getPropertyPriority(prop)]);
-    }
     stack = {
       saved,
       leases: new Set(),

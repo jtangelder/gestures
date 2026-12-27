@@ -1,6 +1,7 @@
 import type { AbortSignalLike, IndirectPinchFrame, InputFrame, Sensor } from '@gestures/core';
 import {
   acquireKeyModifiers,
+  adjustDocumentSafariGestureCount,
   bindLazyPolicy,
   bindPageVisibilityCancel,
   claimedIndirectOwner,
@@ -9,6 +10,7 @@ import {
   getElementState,
   matchesSurfacePolicy,
   readModifiers,
+  recordDocumentSafariGestureEndTime,
 } from '../sensor-state.js';
 
 interface SafariGestureEvent extends UIEvent {
@@ -35,7 +37,7 @@ export function webkitGestureSensor(): Sensor<Element> {
     id: 'webkit-gesture',
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
-      const doc = target.ownerDocument;
+      let doc = target.ownerDocument;
       const win = doc.defaultView;
       // Check 'GestureEvent' in owner window rather than 'ongesturestart' in win (WebKit DOMWindow.idl gates
       // ongesturestart behind Conditional=IOS_GESTURE_EVENTS, which is false on macOS Safari).
@@ -96,8 +98,10 @@ export function webkitGestureSensor(): Sensor<Element> {
           active = false;
           elState.safariGestureCount = Math.max(0, (elState.safariGestureCount ?? 1) - 1);
           elState.safariGestureActive = elState.safariGestureCount > 0;
+          adjustDocumentSafariGestureCount(doc, -1);
         }
         elState.lastSafariGestureEndTime = timeStamp;
+        recordDocumentSafariGestureEndTime(doc, timeStamp);
       };
 
       const cancelActive = (timeStamp: number) => {
@@ -107,7 +111,20 @@ export function webkitGestureSensor(): Sensor<Element> {
         }
       };
 
+      const syncDoc = (): boolean => {
+        const nextDoc = target.ownerDocument;
+        if (!nextDoc || nextDoc === doc) return true;
+        cancelActive(docNow(doc));
+        if (signal.aborted || !isBound()) return false;
+        keyMods?.[1]();
+        doc = nextDoc;
+        keyMods = acquireKeyModifiers(doc);
+        elState.projector?.invalidate?.();
+        return true;
+      };
+
       const onGesture = (raw: Event) => {
+        if (!syncDoc()) return;
         const event = raw as SafariGestureEvent;
         const claimedBy = claimedIndirectOwner.get(event);
         if (claimedBy && claimedBy !== target) return;
@@ -151,6 +168,7 @@ export function webkitGestureSensor(): Sensor<Element> {
           bindPageVisibilityCancel(doc, (ev) => cancelActive(ev.timeStamp), activeAc.signal);
           elState.safariGestureCount = (elState.safariGestureCount ?? 0) + 1;
           elState.safariGestureActive = true;
+          adjustDocumentSafariGestureCount(doc, 1);
           prevScale = 1;
           prevRotationDeg = 0;
           sessionTrusted = event.isTrusted;
@@ -206,6 +224,7 @@ export function webkitGestureSensor(): Sensor<Element> {
             active = false;
             elState.safariGestureCount = Math.max(0, (elState.safariGestureCount ?? 1) - 1);
             elState.safariGestureActive = elState.safariGestureCount > 0;
+            adjustDocumentSafariGestureCount(doc, -1);
           }
         },
       );

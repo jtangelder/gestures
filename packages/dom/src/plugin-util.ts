@@ -29,14 +29,15 @@ export function trackDirectActivity(ctx: AttachPluginContext): DirectActivityTra
   const existing = DIRECT_TRACKERS.get(ctx.signal);
   if (existing) return existing;
 
-  let nonDirectDispatch = false;
+  let nonDirectKind: 0 | 1 | 2 = 0;
   const activeDirect = new Set<string>();
   const nonDirect = new Set<string>();
 
   const isDirectEmit = (snapshot: GestureSnapshot): boolean => {
     const recId = snapshot.recognizerId as string;
     return !(
-      nonDirectDispatch ||
+      nonDirectKind === 2 ||
+      (nonDirectKind === 1 && snapshot.payload === undefined) ||
       isNonDirectPayload(snapshot.payload) ||
       (snapshot.state !== 'began' && nonDirect.has(recId))
     );
@@ -44,12 +45,12 @@ export function trackDirectActivity(ctx: AttachPluginContext): DirectActivityTra
 
   const nextDispatch = ctx.dispatch;
   ctx.dispatch = (frame) => {
-    const prev = nonDirectDispatch;
-    nonDirectDispatch = frame.kind !== 'direct' || frame.phase === 'hover';
+    const prev = nonDirectKind;
+    nonDirectKind = frame.kind === 'semantic' || frame.phase === 'hover' ? 2 : frame.kind !== 'direct' ? 1 : 0;
     try {
       return nextDispatch(frame);
     } finally {
-      nonDirectDispatch = prev;
+      nonDirectKind = prev;
     }
   };
 
@@ -82,12 +83,12 @@ export function trackDirectActivity(ctx: AttachPluginContext): DirectActivityTra
 
   const tracker: DirectActivityTracker = {
     runNonDirect(work) {
-      const prev = nonDirectDispatch;
-      nonDirectDispatch = true;
+      const prev = nonDirectKind;
+      nonDirectKind = 2;
       try {
         return work();
       } finally {
-        nonDirectDispatch = prev;
+        nonDirectKind = prev;
       }
     },
     isDirectEmit,

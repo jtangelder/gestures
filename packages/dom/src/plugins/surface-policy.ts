@@ -80,6 +80,7 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     };
 
     const armClickSuppress = () => {
+      if (ctx.signal.aborted) return;
       disarmClickSuppress();
       armedClickSuppress = true;
       clickDoc = target.ownerDocument;
@@ -121,22 +122,23 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
         inNonTouchStroke = Boolean(first && first.deviceKind !== 'touch');
       }
 
-      const committed = nextDispatch(frame);
-      syncActiveState();
-
-      if (isDirectContact && frame.active.length === 0) {
-        if (frame.phase === 'up') {
-          inNonTouchStroke = false;
-          if (wasActiveNonTouch && first?.button === 0) {
+      try {
+        return nextDispatch(frame);
+      } finally {
+        syncActiveState();
+        if (isDirectContact && frame.active.length === 0) {
+          if (frame.phase === 'up') {
+            inNonTouchStroke = false;
+            if (wasActiveNonTouch && first?.button === 0) {
+              wasActiveNonTouch = false;
+              armClickSuppress();
+            }
+          } else if (frame.phase === 'cancel') {
+            inNonTouchStroke = false;
             wasActiveNonTouch = false;
-            armClickSuppress();
           }
-        } else if (frame.phase === 'cancel') {
-          inNonTouchStroke = false;
-          wasActiveNonTouch = false;
         }
       }
-      return committed;
     };
 
     const nextEmit = ctx.emit;
@@ -151,21 +153,21 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
         denied = Boolean(elState.emitDenied);
       } finally {
         elState.emitDenied = prevDenied;
+        // Arm post-drag click suppression only when an accepted direct gesture became active (or a discrete swipe
+        // recognized) during the current non-touch stroke — never from hover or an unrelated indirect wheel tail.
+        if (
+          !denied &&
+          inNonTouchStroke &&
+          isDirect &&
+          (snapshot.state === 'began' ||
+            snapshot.state === 'changed' ||
+            (snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')))
+        ) {
+          wasActiveNonTouch = true;
+        }
+        // Also sync here for direct session.dispatch() paths (e.g. coordinator onYieldReceive) that bypass ctx.dispatch
+        syncActiveState();
       }
-      // Arm post-drag click suppression only when an accepted direct gesture became active (or a discrete swipe
-      // recognized) during the current non-touch stroke — never from hover or an unrelated indirect wheel tail.
-      if (
-        !denied &&
-        inNonTouchStroke &&
-        isDirect &&
-        (snapshot.state === 'began' ||
-          snapshot.state === 'changed' ||
-          (snapshot.state === 'ended' && snapshot.kind.endsWith('swipe')))
-      ) {
-        wasActiveNonTouch = true;
-      }
-      // Also sync here for direct session.dispatch() paths (e.g. coordinator onYieldReceive) that bypass ctx.dispatch
-      syncActiveState();
     };
 
     const nextUpdate = ctx.update;
@@ -174,12 +176,15 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
         activeMode = patch.touchActionMode;
         SESSION_TOUCH_ACTION_MODES.set(ctx.session, activeMode);
       }
-      nextUpdate(patch);
-      if (activeMode !== syncedMode) {
-        syncedMode = activeMode;
-        lease.update(ctx.session.policy, { touchActionMode: activeMode });
+      try {
+        nextUpdate(patch);
+      } finally {
+        if (activeMode !== syncedMode) {
+          syncedMode = activeMode;
+          lease.update(ctx.session.policy, { touchActionMode: activeMode });
+        }
+        syncActiveState();
       }
-      syncActiveState();
     };
   });
 }

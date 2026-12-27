@@ -3,6 +3,7 @@ import {
   bindPageVisibilityCancel,
   claimedIndirectOwner,
   eventOrigin,
+  flatContains,
   flatParent,
   getElementState,
   isAssistiveClick,
@@ -37,7 +38,9 @@ function isActivatableElement(el: Element): boolean {
     tag === 'INPUT' ||
     tag === 'SELECT' ||
     tag === 'TEXTAREA' ||
-    (tag === 'A' && el.hasAttribute('href'))
+    (tag === 'A' && el.hasAttribute('href')) ||
+    ((tag === 'VIDEO' || tag === 'AUDIO') && el.hasAttribute('controls')) ||
+    (tag === 'LABEL' && (el.hasAttribute('for') || Boolean(el.querySelector?.('input,select,textarea,button'))))
   );
 }
 
@@ -135,7 +138,11 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
           // Do not hijack clicks on nested native links/buttons (or icons inside them) or clicks already claimed
           // by a descendant a11ySensor, but consume any pending pointerup token so subsequent AT clicks aren't dropped.
           const claimedBy = claimedIndirectOwner.get(ev);
-          if ((claimedBy !== undefined && claimedBy !== target) || hasNativeActivatableAncestor(origin, target)) {
+          if (
+            (claimedBy !== undefined && claimedBy !== target) ||
+            hasNativeActivatableAncestor(origin, target) ||
+            (!isEditableElement(target) && isEditableElement(origin))
+          ) {
             pendingClickTime = undefined;
             pendingWasVirtual = false;
             if (elState.lastPointerUpTime !== undefined) lastConsumedUpTime = elState.lastPointerUpTime;
@@ -173,6 +180,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
 
       if (enableKb) {
         let compAc: AbortController | null = null;
+        let spaceClaimed = false;
         const resetComposing = () => {
           composing = false;
           composingTarget = null;
@@ -194,7 +202,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               bindPageVisibilityCancel(target.ownerDocument, resetComposing, compAc.signal);
             }
           },
-          { passive: true, signal: ac.signal },
+          { capture: true, passive: true, signal: ac.signal },
         );
         target.addEventListener(
           'compositionend',
@@ -204,6 +212,13 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             lastCompEnd = ev.timeStamp;
             compAc?.abort();
             compAc = null;
+          },
+          { capture: true, passive: true, signal: ac.signal },
+        );
+        target.addEventListener(
+          'keyup',
+          (raw) => {
+            if ((raw as KeyboardEvent).key === ' ') spaceClaimed = false;
           },
           { passive: true, signal: ac.signal },
         );
@@ -252,45 +267,45 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             timeStamp: ev.timeStamp,
             isTrusted: ev.isTrusted,
           });
+          const standalone = !elState.sessions?.size;
           const pageNudge = (dir: 1 | -1): { frame: SemanticActionFrame; shouldPrevent: boolean } | null => {
             if (!isSlider) return null;
             const dx = isVerticalSlider ? 0 : dir * pageStep * increaseSign;
             const dy = isVerticalSlider ? -dir * pageStep : 0;
-            return { frame: nudge(dx, dy), shouldPrevent: true };
+            return { frame: nudge(dx, dy), shouldPrevent: standalone };
           };
 
-          const standalone = !elState.sessions?.size;
           switch (ev.key) {
             case 'ArrowLeft':
               return {
                 frame: isVerticalSlider ? nudge(0, step) : nudge(-step, 0),
-                shouldPrevent: isSlider || standalone,
+                shouldPrevent: standalone,
               };
             case 'ArrowRight':
               return {
                 frame: isVerticalSlider ? nudge(0, -step) : nudge(step, 0),
-                shouldPrevent: isSlider || standalone,
+                shouldPrevent: standalone,
               };
             case 'ArrowUp':
               // WAI-ARIA Slider APG + iOS VoiceOver / Android TalkBack "adjustable" rotor swipes synthesize
               // ArrowUp/ArrowDown even on horizontal sliders (`pan({ axis: 'x' })`), so route them along X.
               return {
                 frame: isHorizSlider ? nudge(step * increaseSign, 0) : nudge(0, -step),
-                shouldPrevent: isSlider || standalone,
+                shouldPrevent: standalone,
               };
             case 'ArrowDown':
               return {
                 frame: isHorizSlider ? nudge(-step * increaseSign, 0) : nudge(0, step),
-                shouldPrevent: isSlider || standalone,
+                shouldPrevent: standalone,
               };
             case 'PageUp':
               return pageNudge(1);
             case 'PageDown':
               return pageNudge(-1);
             case 'Home':
-              return isSlider ? { frame: nudge(0, 0, 'min'), shouldPrevent: true } : null;
+              return isSlider ? { frame: nudge(0, 0, 'min'), shouldPrevent: standalone } : null;
             case 'End':
-              return isSlider ? { frame: nudge(0, 0, 'max'), shouldPrevent: true } : null;
+              return isSlider ? { frame: nudge(0, 0, 'max'), shouldPrevent: standalone } : null;
             case '+':
             case '=':
               return { frame: zoom(zoomFactor), shouldPrevent: standalone };
@@ -303,7 +318,11 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               return { frame: rotate(rotStep), shouldPrevent: standalone };
             case 'Enter':
             case ' ': {
-              if (ev.repeat) return null;
+              if (ev.repeat) {
+                if (ev.key === ' ' && spaceClaimed && ev.cancelable) ev.preventDefault();
+                return null;
+              }
+              if (ev.key === ' ') spaceClaimed = false;
               // Native buttons/links fire synthetic click on Enter/Space; only handle non-native focusable elements
               const originEl = resolveElement(origin);
               const nativeTarget = (originEl && isActivatableElement(originEl)) || hasNativeActivatableAncestor(origin, target);
@@ -330,7 +349,14 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             const ev = raw as KeyboardEvent;
             const claimedBy = claimedIndirectOwner.get(ev);
             if (claimedBy !== undefined && claimedBy !== target) return;
-            if (composing && composingTarget && !composingTarget.isConnected) resetComposing();
+            const origin = eventOrigin(ev);
+            if (composing && composingTarget) {
+              const compEl =
+                composingTarget.nodeType === 1 ? (composingTarget as Element) : composingTarget.parentElement;
+              if (!composingTarget.isConnected || (compEl && !flatContains(compEl, origin as Node | null))) {
+                resetComposing();
+              }
+            }
             const postImeDt = ev.timeStamp - lastCompEnd;
             // Respect prior external handlers, IME composition, and browser/OS modifier shortcuts
             if (
@@ -345,8 +371,8 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
             ) {
               return;
             }
-            const origin = eventOrigin(ev);
             if (isEditableElement(origin)) return;
+            if (ev.key !== 'Escape' && hasNativeActivatableAncestor(origin, target)) return;
 
             const mapped = mapKeydown(ev, origin);
             if (mapped) {
@@ -354,6 +380,7 @@ export function a11ySensor(options: A11ySensorOptions = {}): Sensor<Element> {
               sink(mapped.frame);
               const shouldPrevent = mapped.shouldPrevent || elState.lastFrameCommitted;
               if (shouldPrevent) {
+                if (ev.key === ' ') spaceClaimed = true;
                 if (ev.cancelable) ev.preventDefault();
                 claimedIndirectOwner.set(ev, target);
               }

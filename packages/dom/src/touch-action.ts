@@ -1,4 +1,4 @@
-import { mergePolicies, type SurfacePolicyRequirements } from '@gestures/core';
+import type { SurfacePolicyRequirements } from '@gestures/core';
 import type { ElementSensorState } from './sensor-state.js';
 
 export type TouchActionMode = 'auto' | 'pan-y' | 'pan-x' | 'manual';
@@ -45,13 +45,37 @@ export function syncElementTouchAction(
   } else {
     map.delete(owner);
   }
-  let cssMode: Exclude<TouchActionMode, 'manual'> | '' = '';
-  const policies: SurfacePolicyRequirements[] = [];
-  map.forEach((held) => {
-    cssMode = !cssMode || cssMode === held.mode ? held.mode : 'auto';
-    policies.push(held.policy);
-  });
-  const computed = map.size && !editable ? computeTouchAction(mergePolicies(policies), cssMode || 'auto') : '';
+  let allowX = true;
+  let allowY = true;
+  let hasAxisClaim = false;
+  let hasDblTap = false;
+  let claimPinch = false;
+  let preservePinch = false;
+  if (!editable) {
+    map.forEach((held) => {
+      const ta = computeTouchAction(held.policy, held.mode);
+      if (!ta) return;
+      if (ta === 'manipulation') {
+        hasDblTap = true;
+        return;
+      }
+      hasAxisClaim = true;
+      const tokens = ta.split(/\s+/);
+      if (!tokens.includes('pan-x')) allowX = false;
+      if (!tokens.includes('pan-y')) allowY = false;
+      if (tokens.includes('pinch-zoom')) preservePinch = true;
+      else claimPinch = true;
+    });
+  }
+  const computed =
+    !hasAxisClaim
+      ? hasDblTap
+        ? 'manipulation'
+        : ''
+      : !allowX && !allowY
+        ? 'none'
+        : (allowX && allowY ? 'pan-x pan-y' : allowX ? 'pan-x' : 'pan-y') +
+          (preservePinch && !claimPinch ? ' pinch-zoom' : '');
   if (computed) {
     autoTouch[1] ??= [style.getPropertyValue(prop), style.getPropertyPriority(prop)];
   }

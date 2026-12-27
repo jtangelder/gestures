@@ -13,7 +13,9 @@ import {
   bindPageVisibilityCancel,
   claimedIndirectOwner,
   docNow,
+  getDocumentSafariGestureCount,
   getElementState,
+  getLastDocumentSafariGestureEndTime,
   matchesSurfacePolicy,
   readModifiers,
 } from '../sensor-state.js';
@@ -51,8 +53,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
     id: 'trackpad',
     connect(target: Element, sink: (frame: InputFrame) => void, signal: AbortSignalLike): void {
       if (signal.aborted) return;
-      const doc = target.ownerDocument;
-      const win = doc.defaultView;
+      let doc = target.ownerDocument;
       const elState = getElementState(target);
       const ownerSession = elState.connectingSession ?? null;
 
@@ -70,7 +71,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       let prevDy = 0;
 
       let activeMode: 'scroll' | 'pinch' | null = null;
-      let scrollIntercepted: boolean | null = null;
+      let streamIntercepted: boolean | null = null;
       let cumulativeScale = 1;
       let lastX = 0;
       let lastY = 0;
@@ -83,6 +84,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           idleTimer = null;
         }
       };
+
+      const isGated = (): boolean =>
+        Boolean(elState.shouldInterceptWheel) || Boolean(ownerSession) || Boolean(elState.sessions?.size);
 
       const wantsWheel = (): boolean =>
         Boolean(elState.shouldInterceptWheel) ||
@@ -102,14 +106,15 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       };
 
       const dispatchIndirect = (frame: IndirectPinchFrame | IndirectScrollFrame, nativeEvent: WheelEvent) => {
-        if (frame.modality === 'scroll') {
-          // Latch Tick-#1 passthrough so we never hijack an ongoing native compositor scroll mid-stream
-          scrollIntercepted ??= shouldIntercept(frame);
-          if (!scrollIntercepted) return;
+        const gated = isGated();
+        if (frame.modality === 'scroll' || gated) {
+          // Latch Tick-#1 passthrough so we never hijack an ongoing native compositor scroll/pinch mid-stream
+          streamIntercepted ??= shouldIntercept(frame);
+          if (!streamIntercepted) return;
         }
-        // Once a scroll session is intercepted on Tick #1, keep preventDefault() and claimedIndirectOwner latched across all
+        // Once a stream is intercepted on Tick #1, keep preventDefault() and claimedIndirectOwner latched across all
         // subsequent ticks (including slow ticks and momentum tails) so native scroll / Safari back-swipe never leaks.
-        if ((frame.modality === 'scroll' && scrollIntercepted) || shouldIntercept(frame)) {
+        if (streamIntercepted || shouldIntercept(frame)) {
           claimedIndirectOwner.set(nativeEvent, target);
           if (nativeEvent.cancelable) nativeEvent.preventDefault();
         }
@@ -122,8 +127,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         activeAc = null;
         const mode = activeMode;
         if (!mode) return;
-        const wasPassthrough = mode === 'scroll' && !scrollIntercepted;
+        const wasPassthrough = (mode === 'scroll' || isGated()) && !streamIntercepted;
         activeMode = null;
+        streamIntercepted = null;
         historyLen = prevDx = prevDy = 0;
         lethargyMomentum = false;
         if (!wasPassthrough) {
@@ -186,7 +192,8 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       const resolveScaleUnit = (deltaMode: number): number => {
         if (deltaMode === 1) return pxPerLine;
         if (deltaMode === 2) {
-          return elState.cachedPageHeight ?? (win && win.innerHeight > 0 ? win.innerHeight : 800);
+          const curWin = doc.defaultView;
+          return elState.cachedPageHeight ?? (curWin && curWin.innerHeight > 0 ? curWin.innerHeight : 800);
         }
         return 1;
       };
@@ -256,6 +263,14 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
       const onWheel = (raw: Event) => {
         const event = raw as NativeMomentumWheelEvent;
+        if (target.ownerDocument && target.ownerDocument !== doc) {
+          finishSession('cancel', docNow(doc));
+          if (signal.aborted || !isBound()) return;
+          keyMods?.[1]();
+          doc = target.ownerDocument;
+          keyMods = acquireKeyModifiers(doc);
+          elState.projector?.invalidate?.();
+        }
         // Read `deltaMode` before `deltaX`/`deltaY`/`deltaZ`: Firefox `WheelEvent::DeltaX()`
         // (`dom/events/WheelEvent.cpp`) lazily converts `mDeltaMode` to `DOM_DELTA_PIXEL` if `deltaX` is read first.
         const deltaMode = event.deltaMode;
@@ -270,13 +285,19 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const modifiers = readModifiers(event) | trackedMask;
         const isCtrl = (modifiers & CTRL_BIT) !== 0;
         // Suppress Safari 15+ paired `wheel(ctrlKey: true)` double-zoom during & 200ms after native GestureEvent
-        const dtSafari = event.timeStamp - (elState.lastSafariGestureEndTime ?? -Infinity);
+        const lastSafariEnd = Math.max(
+          elState.lastSafariGestureEndTime ?? -Infinity,
+          getLastDocumentSafariGestureEndTime(doc),
+        );
+        const dtSafari = event.timeStamp - lastSafariEnd;
         if (
           isCtrl &&
           (elState.safariGestureActive ||
             (elState.safariGestureCount ?? 0) > 0 ||
+            getDocumentSafariGestureCount(doc) > 0 ||
             (dtSafari >= 0 && dtSafari < SAFARI_GESTURE_SUPPRESS_MS))
         ) {
+          if (activeMode !== null) finishSession('end', event.timeStamp);
           claimedIndirectOwner.set(event, target);
           if (event.cancelable) event.preventDefault();
           return;
@@ -306,7 +327,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const isFirst = activeMode === null;
         if (isFirst) {
           sessionTrusted = event.isTrusted;
-          scrollIntercepted = null;
+          streamIntercepted = null;
           cumulativeScale = 1;
           // Arm blur/pagehide/visibility cancel lazily only while a wheel/pinch stream is active
           activeAc = new AbortController();
@@ -321,6 +342,17 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
             },
             { capture: true, passive: true, signal: activeAc.signal },
           );
+          const curWin = doc.defaultView;
+          if (curWin && 'GestureEvent' in curWin) {
+            doc.addEventListener(
+              'gesturestart',
+              (ev) => {
+                if (sessionTrusted && !ev.isTrusted) return;
+                finishSession('end', ev.timeStamp);
+              },
+              { capture: true, passive: true, signal: activeAc.signal },
+            );
+          }
         } else {
           sessionTrusted = sessionTrusted && event.isTrusted;
         }

@@ -14,6 +14,10 @@ interface RootLockState {
 
 const ROOT_SELECT_PROPS = ['user-select', '-webkit-user-select'] as const;
 const ROOT_SELECTION_LOCKS = /* @__PURE__ */ new WeakMap<Document, RootLockState>();
+const USER_SELECT_LOCKS = /* @__PURE__ */ new WeakMap<
+  Element,
+  [owners: Set<object>, saved: Map<string, SavedProp>]
+>();
 
 /**
  * Applies a managed CSS property (skipping redundant writes), or restores its exact pre-attach value and !important priority.
@@ -27,19 +31,53 @@ export function applyOrRestoreProp(
 ): boolean {
   const original = saved.get(prop);
   const nextVal = value || (original?.[0] ?? '');
-  const nextPrio = value ? '' : (original?.[1] ?? '');
+  const nextPrio = value ? (value === original?.[0] ? original[1] : '') : (original?.[1] ?? '');
   if (style.getPropertyValue(prop) === nextVal && style.getPropertyPriority(prop) === nextPrio) return false;
   if (nextVal) style.setProperty(prop, nextVal, nextPrio);
   else style.removeProperty(prop);
   return true;
 }
 
+/** Per-element ref-counted `user-select` / `-webkit-user-select` lock with lazy 0→1 snapshot and 1→0 restore. */
+export function syncElementUserSelect(
+  el: Element & { readonly style: CSSStyleDeclaration },
+  owner: object,
+  suppress: boolean,
+): void {
+  const existing = USER_SELECT_LOCKS.get(el);
+  if (!suppress) {
+    if (!existing) return;
+    const [owners, saved] = existing;
+    if (owners.delete(owner) && owners.size === 0) {
+      USER_SELECT_LOCKS.delete(el);
+      for (const prop of ROOT_SELECT_PROPS) applyOrRestoreProp(el.style, saved, prop, '');
+    }
+    return;
+  }
+  const style = el.style;
+  let lock = existing;
+  if (!lock) {
+    const saved = new Map<string, SavedProp>();
+    // Read ALL aliased properties before writing any (in Chromium, -webkit-user-select reflects user-select)
+    for (const prop of ROOT_SELECT_PROPS) {
+      saved.set(prop, [style.getPropertyValue(prop), style.getPropertyPriority(prop)]);
+    }
+    lock = [new Set(), saved];
+    USER_SELECT_LOCKS.set(el, lock);
+  }
+  const [owners, saved] = lock;
+  const wasEmpty = owners.size === 0;
+  owners.add(owner);
+  if (wasEmpty) {
+    for (const prop of ROOT_SELECT_PROPS) applyOrRestoreProp(style, saved, prop, 'none');
+  }
+}
+
 function releaseRootLock(doc: Document, state: RootLockState): void {
   state.ac.abort();
   ROOT_SELECTION_LOCKS.delete(doc);
-  const style = doc.documentElement?.style;
-  if (!style) return;
-  for (const prop of ROOT_SELECT_PROPS) applyOrRestoreProp(style, state.saved, prop, '');
+  const root = doc.documentElement as (Element & { readonly style?: CSSStyleDeclaration }) | null;
+  if (root?.style) syncElementUserSelect(root as Element & { readonly style: CSSStyleDeclaration }, state, false);
 }
 
 /**
@@ -48,24 +86,17 @@ function releaseRootLock(doc: Document, state: RootLockState): void {
  * and fail-safe release on blur/pagehide/hide clears every holder without stale ref-count drift.
  */
 export function setRootSelectionLock(doc: Document | null | undefined, holder: RootLockHolder, acquire: boolean): void {
-  if (!doc || !doc.documentElement) return;
-  const root = doc.documentElement;
+  if (!doc) return;
   let state = ROOT_SELECTION_LOCKS.get(doc);
 
   if (acquire) {
+    const root = doc.documentElement as (Element & { readonly style?: CSSStyleDeclaration }) | null;
+    if (!root?.style) return;
     if (!state) {
-      const style = root.style;
       const ac = new AbortController();
-      const saved = new Map<string, SavedProp>();
-      // Read ALL aliased properties before writing any (in Chromium, -webkit-user-select reflects user-select)
-      for (const prop of ROOT_SELECT_PROPS) {
-        saved.set(prop, [style.getPropertyValue(prop), style.getPropertyPriority(prop)]);
-      }
-      for (const prop of ROOT_SELECT_PROPS) {
-        style.setProperty(prop, 'none');
-      }
-      state = { holders: new Set(), saved, ac };
+      state = { holders: new Set(), saved: new Map(), ac };
       ROOT_SELECTION_LOCKS.set(doc, state);
+      syncElementUserSelect(root as Element & { readonly style: CSSStyleDeclaration }, state, true);
 
       doc.addEventListener(
         'selectstart',

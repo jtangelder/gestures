@@ -57,7 +57,7 @@ describe('SurfacePolicy, viewport metrics, inputGuardsPlugin, and DocumentCoordi
     const setPropSpy = vi.spyOn(document.documentElement.style, 'setProperty');
     lease.setActive(true);
     expect(document.documentElement.style.getPropertyValue('user-select')).toBe('none');
-    expect(setPropSpy).toHaveBeenCalledWith('-webkit-user-select', 'none');
+    expect(setPropSpy).toHaveBeenCalledWith('-webkit-user-select', 'none', '');
     const selEv = new Event('selectstart', { bubbles: true, cancelable: true });
     document.dispatchEvent(selEv);
     expect(selEv.defaultPrevented).toBe(true);

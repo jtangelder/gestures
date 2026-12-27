@@ -1,6 +1,8 @@
 import { asContactEpoch, type AbortSignalLike, type DeviceKind, type DirectContact, type InputFrame, type Sensor } from '@gestures/core';
 import {
+  acquireDocumentTouchTracker,
   bindLazyPolicy,
+  getDocumentPenCount,
   getElementState,
   getLastDocumentTouchTime,
   matchesSurfacePolicy,
@@ -29,6 +31,25 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
       const allowedKinds = options.allowedDeviceKinds ?? DEFAULT_HOVER_KINDS;
       const lazy = Boolean(options.lazy);
 
+      const isPostTouch = (event: PointerEvent, doc: Document | null | undefined): boolean => {
+        const localTouch =
+          elState.lastPointerType === 'touch'
+            ? Math.max(elState.lastPointerDownTime ?? -Infinity, elState.lastPointerUpTime ?? -Infinity)
+            : -Infinity;
+        const lastTouch = Math.max(getLastDocumentTouchTime(doc), localTouch);
+        const dt = event.timeStamp - lastTouch;
+        return dt >= 0 && dt < POST_TOUCH_HOVER_SUPPRESS_MS;
+      };
+
+      const hasActiveSession = (): boolean => {
+        if (ownerSession) return ownerSession.isActive;
+        if (!elState.sessions) return false;
+        for (const s of elState.sessions) {
+          if (s.isActive) return true;
+        }
+        return false;
+      };
+
       const onPointerMove = (raw: Event) => {
         const event = raw as PointerEvent & {
           readonly altitudeAngle?: number;
@@ -42,15 +63,9 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
         if (!allowedKinds.includes(deviceKind)) return;
         if (deviceKind === 'mouse') {
           // Drop synthetic mouse hover within 500ms of any document touch (without Chromium-only firesTouchEvents)
-          const localTouch =
-            elState.lastPointerType === 'touch'
-              ? Math.max(elState.lastPointerDownTime ?? -Infinity, elState.lastPointerUpTime ?? -Infinity)
-              : -Infinity;
-          const lastTouch = Math.max(getLastDocumentTouchTime(doc), localTouch);
-          const dt = event.timeStamp - lastTouch;
-          if (dt >= 0 && dt < POST_TOUCH_HOVER_SUPPRESS_MS) return;
-        } else if (deviceKind === 'pen' && (elState.activePenCount ?? 0) > 0) {
-          // Suppress iPadOS Pencil split-pipeline hover events while a pen contact is active on this surface
+          if (isPostTouch(event, doc)) return;
+        } else if (deviceKind === 'pen' && ((elState.activePenCount ?? 0) > 0 || getDocumentPenCount(doc) > 0)) {
+          // Suppress iPadOS Pencil split-pipeline hover events while a pen contact is active
           return;
         }
         const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY) : undefined;
@@ -105,17 +120,28 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
         signal,
         wantsHover,
         (listenerSignal) => {
+          const releaseTouchTracker = acquireDocumentTouchTracker(target.ownerDocument);
           target.addEventListener('pointermove', onPointerMove, { passive: true, signal: listenerSignal });
           target.addEventListener(
             'pointerenter',
             (raw) => {
-              if (!(raw as PointerEvent).buttons && !elState.activeTouchCount && !elState.activePenCount) {
+              const ev = raw as PointerEvent;
+              const doc = target.ownerDocument;
+              if (
+                !ev.buttons &&
+                !doc?.pointerLockElement &&
+                !elState.activeTouchCount &&
+                !elState.activePenCount &&
+                !elState.safariGestureActive &&
+                !hasActiveSession() &&
+                !(ev.pointerType === 'mouse' && isPostTouch(ev, doc))
+              ) {
                 elState.projector?.sync?.();
               }
             },
             { passive: true, signal: listenerSignal },
           );
-          return undefined;
+          return releaseTouchTracker;
         },
         undefined,
         undefined,

@@ -107,9 +107,13 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
         DOC_POINTER_EVENTS.forEach((t) => listen(t, onDocumentPointer, true));
 
         // w3c/pointerevents#408: Cancel active contacts if an unprevented native contextmenu opens
-        listen('contextmenu', (ev) => {
-          if (!ev.defaultPrevented) broadcastCancel('platform-cancel', ev.timeStamp);
-        });
+        (doc.defaultView ?? doc).addEventListener(
+          'contextmenu',
+          (ev) => {
+            if (!ev.defaultPrevented) broadcastCancel('platform-cancel', ev.timeStamp);
+          },
+          { passive: true, signal },
+        );
         // Entering or exiting pointer lock invalidates in-flight direct contacts
         listen('pointerlockchange', (ev) => broadcastCancel('environment-change', ev.timeStamp));
         bindPageVisibilityCancel(doc, (ev) => broadcastCancel('window-blur', ev.timeStamp), signal);

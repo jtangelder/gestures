@@ -10,68 +10,97 @@ import { docNow, getElementState } from '../sensor-state.js';
  */
 export function coordinatorPlugin(): AttachPlugin {
   return tagPlugin('coordinator', (ctx) => {
-    const coordinator = getDocumentCoordinator(ctx.target.ownerDocument);
+    let coordDoc = ctx.target.ownerDocument;
+    let coordinator = getDocumentCoordinator(coordDoc);
     const elState = getElementState(ctx.target);
     const direct = trackDirectActivity(ctx);
     const activeEpochs = new Set<ContactEpoch>();
+    const pendingEpochs = new Set<ContactEpoch>();
     let primaryEpoch: ContactEpoch | null = null;
     let lastDirectFrame: DirectContactFrame | null = null;
-    let reanchorEpoch: ContactEpoch | null = null;
-    let suppressDiscreteEpoch: ContactEpoch | null = null;
+    let reanchorPending = false;
+    let suppressDiscrete = false;
+    let claimingBegan = false;
+
+    const surfaceId = ctx.session.surfaceId;
+    const registerOnCoordinator = () =>
+      coordinator.registerSurface(ctx.target, surfaceId, {
+        onDeny: () => ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: claimingBegan }),
+        onPreempt: () => ctx.session.cancelAll('escalated', { suppressUncommittedBegan: claimingBegan }),
+        onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
+          const ts = timeStamp ?? docNow(ctx.target.ownerDocument);
+          const committed = direct.runNonDirect(() =>
+            nextDispatch({
+              kind: 'semantic',
+              action: 'nudge',
+              deltaX: dx,
+              deltaY: dy,
+              timeStamp: ts,
+              isTrusted: isTrusted ?? true,
+            }),
+          );
+          if (!committed) return false;
+          // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames continue without a jump
+          // without double-counting the yielding frame (including same-ms down+move) or firing a stray discrete tap.
+          if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
+            suppressDiscrete = true;
+            if (timeStamp !== undefined && lastDirectFrame.timeStamp <= timeStamp) {
+              reanchorPending = true;
+            } else {
+              nextDispatch({
+                ...lastDirectFrame,
+                phase: 'down',
+                changed: lastDirectFrame.active,
+                coalesced: lastDirectFrame.active,
+              });
+            }
+          }
+          return true;
+        },
+      });
+
+    let unsubCoordinator = registerOnCoordinator();
+
+    const syncCoordinator = () => {
+      const nextDoc = ctx.target.ownerDocument;
+      if (!nextDoc || nextDoc === coordDoc) return;
+      for (const e of activeEpochs) coordinator.leaveEpoch(e, surfaceId);
+      for (const e of pendingEpochs) coordinator.leaveEpoch(e, surfaceId);
+      activeEpochs.clear();
+      pendingEpochs.clear();
+      unsubCoordinator();
+      coordDoc = nextDoc;
+      coordinator = getDocumentCoordinator(coordDoc);
+      unsubCoordinator = registerOnCoordinator();
+    };
 
     ctx.session.updateOptions({
       onYieldBoundary: (dx, dy, timeStamp, isTrusted) =>
         primaryEpoch !== null
-          ? coordinator.yieldBoundary(primaryEpoch, ctx.target, dx, dy, timeStamp, isTrusted)
+          ? coordinator.yieldBoundary(primaryEpoch, ctx.target, dx, dy, timeStamp, isTrusted, surfaceId)
           : false,
     });
 
-    const surfaceId = ctx.session.surfaceId;
-    const unsubCoordinator = coordinator.registerSurface(ctx.target, surfaceId, {
-      onDeny: () => ctx.session.cancelAll('arbitration-denied'),
-      onPreempt: () => ctx.session.cancelAll('escalated'),
-      onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
-        const ts = timeStamp ?? docNow(ctx.target.ownerDocument);
-        const committed = direct.runNonDirect(() =>
-          ctx.session.dispatch({
-            kind: 'semantic',
-            action: 'nudge',
-            deltaX: dx,
-            deltaY: dy,
-            timeStamp: ts,
-            isTrusted: isTrusted ?? true,
-          }),
-        );
-        if (!committed) return false;
-        // Re-anchor ancestor recognizers on the live contact so subsequent direct pointermove frames continue without a jump
-        // without double-counting the yielding frame (including same-ms down+move) or firing a stray discrete tap.
-        if (primaryEpoch !== null && lastDirectFrame && lastDirectFrame.active.length > 0) {
-          suppressDiscreteEpoch = primaryEpoch;
-          if (timeStamp !== undefined && lastDirectFrame.timeStamp <= timeStamp) {
-            reanchorEpoch = primaryEpoch;
-          } else {
-            ctx.session.dispatch({
-              ...lastDirectFrame,
-              phase: 'down',
-              changed: lastDirectFrame.active,
-              coalesced: lastDirectFrame.active,
-            });
-          }
-        }
-        return true;
-      },
-    });
     ctx.signal.addEventListener(
       'abort',
       () => {
         for (const e of activeEpochs) coordinator.leaveEpoch(e, surfaceId);
+        for (const e of pendingEpochs) coordinator.leaveEpoch(e, surfaceId);
         activeEpochs.clear();
+        pendingEpochs.clear();
         unsubCoordinator();
       },
       { once: true },
     );
 
-    const pruneStaleEpochs = (active: readonly { readonly epoch: ContactEpoch }[]) => {
+    const clearPendingEpochs = () => {
+      for (const e of pendingEpochs) {
+        if (!activeEpochs.has(e)) coordinator.leaveEpoch(e, surfaceId);
+      }
+      pendingEpochs.clear();
+    };
+
+    const pruneStaleEpochs = (active: readonly { readonly epoch: ContactEpoch }[], retainPending = false) => {
       for (const e of activeEpochs) {
         let live = false;
         for (let i = 0; i < active.length; i++) {
@@ -82,12 +111,14 @@ export function coordinatorPlugin(): AttachPlugin {
         }
         if (!live) {
           activeEpochs.delete(e);
-          coordinator.leaveEpoch(e, surfaceId);
+          if (retainPending) pendingEpochs.add(e);
+          else if (!pendingEpochs.has(e)) coordinator.leaveEpoch(e, surfaceId);
         }
       }
     };
 
     const observeNewEpochs = (active: readonly { readonly epoch: ContactEpoch }[]) => {
+      const newlyClaimed: ContactEpoch[] = [];
       for (const c of active) {
         if (ctx.signal.aborted) return;
         if (activeEpochs.has(c.epoch)) continue;
@@ -97,29 +128,38 @@ export function coordinatorPlugin(): AttachPlugin {
         const outcome = coordinator.claim(c.epoch, surfaceId, {
           minContacts: direct.activeMinContacts(),
         });
-        if (outcome === 'denied' || outcome === 'waiting-barrier') {
+        if (outcome !== 'claimed') {
+          for (const ep of newlyClaimed) {
+            coordinator.leaveEpoch(ep, surfaceId);
+            coordinator.observe(ep, surfaceId);
+          }
           ctx.session.cancelAll('arbitration-denied');
+          return;
         }
+        newlyClaimed.push(c.epoch);
       }
     };
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
+      syncCoordinator();
       let outbound = frame;
       const isDirectContact = frame.kind === 'direct' && frame.phase !== 'hover';
       if (isDirectContact) {
         lastDirectFrame = frame;
         if (frame.phase === 'down') {
+          if (!ctx.session.isPending) clearPendingEpochs();
           pruneStaleEpochs(frame.active);
           observeNewEpochs(frame.active);
           primaryEpoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
-        } else if (reanchorEpoch !== null && primaryEpoch === reanchorEpoch && frame.phase === 'move' && frame.active.length > 0) {
-          reanchorEpoch = null;
+        } else if (reanchorPending && frame.phase === 'move' && frame.active.length > 0) {
+          reanchorPending = false;
           outbound = { ...frame, phase: 'down', changed: frame.active, coalesced: frame.active };
         }
         if (
           outbound.kind === 'direct' &&
-          (outbound.phase === 'move' || outbound.phase === 'chord') &&
+          outbound.phase !== 'up' &&
+          outbound.phase !== 'cancel' &&
           !direct.hasActiveDirect() &&
           activeEpochs.size > 0
         ) {
@@ -130,51 +170,69 @@ export function coordinatorPlugin(): AttachPlugin {
           }
         }
       }
-      const committed = nextDispatch(outbound);
-      if (isDirectContact && (frame.phase === 'up' || frame.phase === 'cancel')) {
-        pruneStaleEpochs(frame.active);
-        primaryEpoch = frame.active[0]?.epoch ?? null;
-        if (frame.active.length === 0) {
-          lastDirectFrame = null;
-          reanchorEpoch = null;
-          suppressDiscreteEpoch = null;
+      try {
+        return nextDispatch(outbound);
+      } finally {
+        if (isDirectContact && (frame.phase === 'up' || frame.phase === 'cancel')) {
+          const keepPending = frame.active.length === 0 && ctx.session.isPending;
+          pruneStaleEpochs(frame.active, keepPending);
+          primaryEpoch = frame.active[0]?.epoch ?? null;
+          if (frame.active.length === 0) {
+            lastDirectFrame = null;
+            reanchorPending = false;
+            if (!keepPending) {
+              suppressDiscrete = false;
+              clearPendingEpochs();
+            }
+          }
         }
       }
-      return committed;
     };
 
     const nextEmit = ctx.emit;
     ctx.emit = (snapshot) => {
       if (direct.isDirectEmit(snapshot)) {
-        if (suppressDiscreteEpoch !== null && primaryEpoch === suppressDiscreteEpoch) {
+        if (suppressDiscrete) {
           if (snapshot.state === 'began') {
-            suppressDiscreteEpoch = null;
+            suppressDiscrete = false;
           } else if (snapshot.state === 'ended' && !direct.hasActiveDirect()) {
             elState.emitDenied = true;
             ctx.session.cancelAll('arbitration-denied');
             return;
           }
         }
-        // Claim ownership across ALL active epochs atomically on continuous 'began' and discrete 'ended'
-        if ((snapshot.state === 'began' || snapshot.state === 'ended') && activeEpochs.size > 0) {
+        // Claim ownership across ALL active/pending epochs atomically on continuous 'began' and discrete 'ended'
+        const shouldClaim =
+          (snapshot.state === 'began' || (snapshot.state === 'ended' && !direct.hasActiveDirect())) &&
+          (activeEpochs.size > 0 || pendingEpochs.size > 0);
+        if (shouldClaim) {
           const minContacts = ctx.session.getRecognizer(snapshot.recognizerId)?.policy.minContacts ?? 1;
-          const epochs = [...activeEpochs];
+          const epochs = [...new Set([...activeEpochs, ...pendingEpochs])];
           if (epochs.length > 1 && epochs.some((ep) => !coordinator.canClaim(ep, surfaceId, { minContacts }))) {
             elState.emitDenied = true;
             ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
             return;
           }
           const claimedEpochs: ContactEpoch[] = [];
-          for (const epoch of epochs) {
-            if (ctx.signal.aborted) return;
-            const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
-            if (outcome === 'denied' || outcome === 'waiting-barrier') {
-              for (const ep of claimedEpochs) coordinator.leaveEpoch(ep, surfaceId);
-              elState.emitDenied = true;
-              ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
-              return;
+          const prevClaiming = claimingBegan;
+          claimingBegan = snapshot.state === 'began';
+          try {
+            for (const epoch of epochs) {
+              if (ctx.signal.aborted) return;
+              const outcome = coordinator.claim(epoch, surfaceId, { minContacts });
+              if (outcome !== 'claimed') {
+                for (const ep of claimedEpochs) {
+                  coordinator.leaveEpoch(ep, surfaceId);
+                  coordinator.observe(ep, surfaceId);
+                }
+                elState.emitDenied = true;
+                ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
+                return;
+              }
+              claimedEpochs.push(epoch);
             }
-            if (outcome === 'claimed') claimedEpochs.push(epoch);
+          } finally {
+            claimingBegan = prevClaiming;
           }
         }
       }

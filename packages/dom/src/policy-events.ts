@@ -26,6 +26,12 @@ export function clearRightDrag(stack: PolicyEventState): void {
   }
 }
 
+function isMouseContextMenu(ev: Event): boolean {
+  const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
+  const mozInputSource = (ev as MouseEvent & { readonly mozInputSource?: number }).mozInputSource;
+  return rawPtr !== undefined ? rawPtr === 'mouse' : mozInputSource === undefined || mozInputSource === 1;
+}
+
 /** Manages the post-release right-drag contextmenu suppression window across the document. */
 export function syncRightDragWindow(
   doc: Document | null,
@@ -33,6 +39,10 @@ export function syncRightDragWindow(
   isRightMouseActive: boolean,
   anyActive: boolean,
 ): void {
+  if (!stack.suppressRightDragCtx) {
+    clearRightDrag(stack);
+    return;
+  }
   if (isRightMouseActive) {
     clearRightDrag(stack);
     stack.rightDragged = true;
@@ -44,10 +54,7 @@ export function syncRightDragWindow(
       doc.addEventListener(
         'contextmenu',
         (ev) => {
-          if (!ev.cancelable || isEditableElement(eventOrigin(ev))) return;
-          const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
-          const mozInputSource = (ev as MouseEvent & { readonly mozInputSource?: number }).mozInputSource;
-          if (rawPtr !== undefined ? rawPtr !== 'mouse' : mozInputSource === 0) return;
+          if (!ev.cancelable || isEditableElement(eventOrigin(ev)) || !isMouseContextMenu(ev)) return;
           clearRightDrag(stack);
           ev.preventDefault();
         },
@@ -78,7 +85,12 @@ export function bindPolicyListeners(el: Element, stack: PolicyEventState): void 
     'pointerdown',
     (raw) => {
       const ev = raw as PointerEvent;
-      if (stack.suppressRightDragCtx && ev.pointerType === 'mouse' && ev.button === 2) {
+      if (
+        stack.suppressRightDragCtx &&
+        ev.pointerType === 'mouse' &&
+        ev.button === 2 &&
+        !isEditableElement(eventOrigin(ev))
+      ) {
         clearRightDown();
         stack.rightButtonDown = true;
         const doc = el.ownerDocument;
@@ -111,28 +123,32 @@ export function bindPolicyListeners(el: Element, stack: PolicyEventState): void 
       const rawPtr = (ev as MouseEvent & { readonly pointerType?: string }).pointerType;
       if (stack.suppressTouchCtx) {
         // Explicit !== undefined prevents keyboard/AT contextmenu (pointerType: '') from falling back to stale lastPointerType.
-        // When pointerType is absent (Safari / older engines), also exclude Gecko's MOZ_SOURCE_UNKNOWN (0) keyboard trigger
+        // When pointerType is absent (Safari / older engines), classify Gecko mozInputSource (2/3/5 touch/pen vs 0/1/4/6 non-touch)
         // and require active touch/pen contact or a release within the 500ms long-press window.
         const lastPtr = elState.lastPointerType;
         const mozInputSource = (ev as MouseEvent & { readonly mozInputSource?: number }).mozInputSource;
         const isTouchOrPen =
           rawPtr !== undefined
             ? rawPtr === 'touch' || rawPtr === 'pen'
-            : mozInputSource !== 0 &&
-              (lastPtr === 'touch' || lastPtr === 'pen') &&
-              ((elState.activeTouchCount ?? 0) > 0 ||
-                (elState.activePenCount ?? 0) > 0 ||
-                (elState.lastPointerUpTime !== undefined && ev.timeStamp - elState.lastPointerUpTime < 500));
+            : mozInputSource === 2 ||
+              mozInputSource === 3 ||
+              mozInputSource === 5 ||
+              (mozInputSource !== 0 &&
+                mozInputSource !== 1 &&
+                mozInputSource !== 4 &&
+                mozInputSource !== 6 &&
+                (lastPtr === 'touch' || lastPtr === 'pen') &&
+                ((elState.activeTouchCount ?? 0) > 0 ||
+                  (elState.activePenCount ?? 0) > 0 ||
+                  (elState.lastPointerUpTime !== undefined &&
+                    ev.timeStamp >= elState.lastPointerUpTime &&
+                    ev.timeStamp - elState.lastPointerUpTime < 500)));
         if (isTouchOrPen) {
           ev.preventDefault();
           return;
         }
       }
-      if (
-        stack.suppressRightDragCtx &&
-        (stack.rightButtonDown || stack.rightDragged) &&
-        (rawPtr === undefined || rawPtr === 'mouse')
-      ) {
+      if (stack.suppressRightDragCtx && (stack.rightButtonDown || stack.rightDragged) && isMouseContextMenu(ev)) {
         clearRightDrag(stack);
         ev.preventDefault();
       }

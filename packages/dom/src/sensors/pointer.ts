@@ -11,9 +11,11 @@ import {
 } from '@gestures/core';
 import { getDocumentDispatcher, type DispatcherListener } from '../dispatcher.js';
 import {
+  adjustDocumentPenCount,
   adjustDocumentTouchCount,
   docNow,
   eventOrigin,
+  flatContains,
   getElementState,
   readModifiers,
   recordDocumentTouchTime,
@@ -24,6 +26,7 @@ const MAX_COALESCED_PER_FRAME = 32;
 // W3C Pointer Events L3 button bitmask (32) and button index (5) for active stylus eraser end
 const BUTTONS_ERASER_MASK = 32;
 const BUTTON_ERASER = 5;
+const BUTTON_MASK = [1, 4, 2, 8, 16, 32] as const;
 const HALF_PI = Math.PI / 2;
 const COALESCED_BUCKET_MS = 4;
 const EMPTY_CONTACTS: readonly DirectContact[] = [];
@@ -146,6 +149,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         }
         if (nextPens !== trackedPens) {
           elState.activePenCount = Math.max(0, (elState.activePenCount ?? 0) + nextPens - trackedPens);
+          adjustDocumentPenCount(doc, nextPens - trackedPens);
           trackedPens = nextPens;
         }
         dispatcher.setActive(onDocumentEvent, contactsByKey.size > 0, target);
@@ -368,7 +372,13 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           if (eventTarget) {
             if (!eventTarget.isConnected || eventTarget === doc) {
               cancelContacts('lost-capture', event.timeStamp, event, (contact) => event.isTrusted || !contact.isTrusted);
-            } else if (eventTarget === target && capturedKeys.has(key)) {
+            } else if (
+              capturedKeys.has(key) &&
+              (eventTarget === target ||
+                (typeof target.hasPointerCapture === 'function' &&
+                  !target.hasPointerCapture(prev.pointerId) &&
+                  !flatContains(target, eventTarget)))
+            ) {
               cancelKey(key, event, 'lost-capture');
             }
           }
@@ -379,7 +389,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const event = raw as ExtendedPointerEvent;
         // Silent cross-document adoption recovery if adoptNode() moved target without calling handle.adopt()
         if (target.ownerDocument && target.ownerDocument !== doc) {
-          if (contactsByKey.size > 0) cancelContacts('environment-change', event.timeStamp, event);
+          if (contactsByKey.size > 0) cancelContacts('environment-change', docNow(doc));
           else clearAll();
           if (signal.aborted) return;
           dispatcher = getDocumentDispatcher((doc = target.ownerDocument));
@@ -398,10 +408,14 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const existing = contactsByKey.get(key);
         if (existing && !canReplace(existing)) return;
         const buttons = event.buttons;
-        const prevMask = startMaskByKey.get(key);
+        const btnMask = event.button >= 0 && event.button < BUTTON_MASK.length ? (BUTTON_MASK[event.button] ?? 0) : 0;
+        const prevMask = startMaskByKey.get(key) ?? 0;
         // Only classify as a chord when the original pressed button is still held alongside a newly pressed button;
         // otherwise a missed pointerup left a stale contact that must be purged for this fresh primary press.
-        const chordBase = prevMask && (buttons & prevMask) && buttons !== prevMask ? existing : undefined;
+        const chordBase =
+          existing && prevMask && (buttons & prevMask) !== 0 && btnMask !== 0 && (btnMask & prevMask) === 0
+            ? existing
+            : undefined;
         let victimKey: string | undefined;
         if (!existing && contactsByKey.size >= MAX_ACTIVE_CONTACTS) {
           contactsByKey.forEach((contact, candidateKey) => {
@@ -439,7 +453,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         if (signal.aborted) return;
 
         contactsByKey.set(key, contact);
-        if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, buttons);
+        if (isMouseOrPen(deviceKind)) startMaskByKey.set(key, btnMask || buttons);
         syncCounts();
         emit('down', [contact], event);
       };

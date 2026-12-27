@@ -12,11 +12,11 @@ export function elementProjector(target: Element): CoordinateProjector {
 
   const sync = () => {
     if (!dirty) return;
-    dirty = false;
     const rect = typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
     if (rect) {
       rectLeft = rect.left;
       rectTop = rect.top;
+      if (rect.width > 0 || rect.height > 0 || rect.left !== 0 || rect.top !== 0) dirty = false;
     }
   };
 

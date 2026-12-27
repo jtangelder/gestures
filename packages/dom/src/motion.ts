@@ -37,9 +37,20 @@ export function observeReducedMotion(
     const listeners = new Set<(reduced: boolean) => void>();
     const onMediaChange = (ev: MediaQueryListEvent) => {
       const reduced = Boolean(ev.matches);
+      let firstErr: unknown;
+      let hasErr = false;
       for (const fn of [...listeners]) {
-        if (listeners.has(fn)) fn(reduced);
+        if (!listeners.has(fn)) continue;
+        try {
+          fn(reduced);
+        } catch (err) {
+          if (!hasErr) {
+            firstErr = err;
+            hasErr = true;
+          }
+        }
       }
+      if (hasErr) throw firstErr;
     };
     if (typeof mq.addEventListener === 'function') {
       mq.addEventListener('change', onMediaChange);
@@ -86,8 +97,7 @@ export function observeDevicePixelRatio(
   const signal = options.signal;
   if (!win || signal?.aborted) return () => {};
 
-  const existing = DPR_HUBS.get(win);
-  onChange(existing ? existing.dpr : readWindowDpr(win));
+  onChange(readWindowDpr(win));
   if (signal?.aborted) return () => {};
 
   let hub = DPR_HUBS.get(win);
@@ -114,15 +124,7 @@ export function observeDevicePixelRatio(
       },
     };
 
-    const subscribe = (notify: boolean) => {
-      if (closed) return;
-      detach();
-      currentHub.dpr = readWindowDpr(win);
-      if (notify) {
-        for (const fn of [...listeners]) {
-          if (listeners.has(fn)) fn(currentHub.dpr);
-        }
-      }
+    const armListener = () => {
       if (closed || typeof win.matchMedia !== 'function') return;
       // Safari 15.0–15.6 lacks standard `(resolution: Xdppx)` and requires `(-webkit-device-pixel-ratio: X)`
       let mq = win.matchMedia(`(resolution: ${currentHub.dpr}dppx)`);
@@ -136,8 +138,35 @@ export function observeDevicePixelRatio(
       mq.addEventListener('change', activeListener, { once: true });
     };
 
-    DPR_HUBS.set(win, (hub = currentHub));
+    const subscribe = (notify: boolean) => {
+      if (closed) return;
+      detach();
+      currentHub.dpr = readWindowDpr(win);
+      let firstErr: unknown;
+      let hasErr = false;
+      try {
+        if (notify) {
+          for (const fn of [...listeners]) {
+            if (!listeners.has(fn)) continue;
+            try {
+              fn(currentHub.dpr);
+            } catch (err) {
+              if (!hasErr) {
+                firstErr = err;
+                hasErr = true;
+              }
+            }
+          }
+        }
+      } finally {
+        if (!closed) armListener();
+      }
+      if (hasErr) throw firstErr;
+    };
+
     subscribe(false);
+    if (activeMq === null) return () => {};
+    DPR_HUBS.set(win, (hub = currentHub));
   }
 
   hub.listeners.add(onChange);

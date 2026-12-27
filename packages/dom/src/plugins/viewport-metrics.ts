@@ -10,6 +10,23 @@ interface ResizeHub {
 
 const RESIZE_HUBS = /* @__PURE__ */ new WeakMap<Document, ResizeHub>();
 
+function forEachSafe<T>(set: ReadonlySet<T>, invoke: (item: T) => void): void {
+  let firstErr: unknown;
+  let hasErr = false;
+  for (const item of [...set]) {
+    if (!set.has(item)) continue;
+    try {
+      invoke(item);
+    } catch (err) {
+      if (!hasErr) {
+        firstErr = err;
+        hasErr = true;
+      }
+    }
+  }
+  if (hasErr) throw firstErr;
+}
+
 function observeElementResize(
   target: Element,
   onResize: (entry: ResizeObserverEntry) => void,
@@ -33,11 +50,7 @@ function observeElementResize(
           : targets.size === 1
             ? targets.values().next().value
             : undefined;
-        if (set) {
-          for (const cb of [...set]) {
-            if (set.has(cb)) cb(entry);
-          }
-        }
+        if (set) forEachSafe(set, (cb) => cb(entry));
       }
     });
     hub = { ro, targets };
@@ -111,29 +124,23 @@ function subscribeViewportHub(doc: Document, sub: ViewportSubscriber, signal: Ab
     };
     const fireScrollEnd = () => {
       clearTimer();
-      for (const s of [...subs]) {
-        if (subs.has(s)) s.onScrollEnd();
-      }
+      forEachSafe(subs, (s) => s.onScrollEnd());
     };
     const handleScroll = (needsFallback: boolean) => {
-      for (const s of subs) s.onScrollDirty();
       if (needsFallback) {
         clearTimer();
         fallbackTimer = setTimeout(fireScrollEnd, SCROLL_END_FALLBACK_MS);
       }
+      forEachSafe(subs, (s) => s.onScrollDirty());
     };
     const onDocScroll = () => handleScroll(!(win && ('onscrollend' in win || 'onscrollend' in doc)));
     const onVvScroll = () => handleScroll(!(vv && 'onscrollend' in vv));
     const onViewportChange = () => {
       const scale = vv?.scale ?? 1;
-      for (const s of [...subs]) {
-        if (subs.has(s)) s.onViewportChange(scale);
-      }
+      forEachSafe(subs, (s) => s.onViewportChange(scale));
     };
     const onEnvironmentSync = () => {
-      for (const s of [...subs]) {
-        if (subs.has(s)) s.onEnvironmentSync();
-      }
+      forEachSafe(subs, (s) => s.onEnvironmentSync());
     };
 
     const passive: AddEventListenerOptions = { passive: true, signal: ac.signal };
@@ -281,18 +288,18 @@ export function viewportMetricsPlugin(): AttachPlugin {
 
     const nextDispatch = ctx.dispatch;
     ctx.dispatch = (frame) => {
-      const wasActiveDirect = activeDirect;
+      const wasBusy = isStrokeBusy();
       if (frame.kind === 'direct' && frame.phase !== 'hover') {
         activeDirect = frame.active.length > 0;
       }
-      const committed = nextDispatch(frame);
-      if (wasActiveDirect && !activeDirect && !isStrokeBusy()) {
-        pendingSync = true;
-        schedulePostStrokeSync();
-      } else if (pendingSync && !isStrokeBusy()) {
-        schedulePostStrokeSync();
+      try {
+        return nextDispatch(frame);
+      } finally {
+        if (wasBusy && !isStrokeBusy()) {
+          pendingSync = true;
+          schedulePostStrokeSync();
+        }
       }
-      return committed;
     };
     const nextUpdate = ctx.update;
     ctx.update = (patch) => {
@@ -335,22 +342,26 @@ export function viewportMetricsPlugin(): AttachPlugin {
         } else {
           if (width !== undefined && height !== undefined) ctx.session.updateMetrics({ width, height });
           pendingSync = true;
+          pendingDirection = true;
         }
       },
       ctx.signal,
     );
 
+    const onScrollDirty = () => {
+      pendingSync = true;
+      if (!isStrokeBusy()) elState.projector?.invalidate();
+    };
+    const onScrollEnd = () => {
+      // Scrolling changes viewport offsets/projector rects, never direction (avoid N getComputedStyle calls)
+      syncWhenIdle(true);
+    };
+
     subscribeViewportHub(
       doc,
       {
-        onScrollDirty() {
-          pendingSync = true;
-          if (!isStrokeBusy()) elState.projector?.invalidate();
-        },
-        onScrollEnd() {
-          // Scrolling changes viewport offsets/projector rects, never direction (avoid N getComputedStyle calls)
-          syncWhenIdle(true);
-        },
+        onScrollDirty,
+        onScrollEnd,
         onViewportChange(visualScale) {
           ctx.session.updateMetrics({ visualScale });
           syncWhenIdle(false);
@@ -362,8 +373,34 @@ export function viewportMetricsPlugin(): AttachPlugin {
       ctx.signal,
     );
 
-    const onMotionEnd = () => {
-      syncWhenIdle(true);
+    // Non-composed scroll/scrollend inside enclosing ShadowRoots never reach document capture
+    const shadowOpts: AddEventListenerOptions = { capture: true, passive: true, signal: ctx.signal };
+    let shadowTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearShadowTimer = () => {
+      if (shadowTimer !== null) {
+        clearTimeout(shadowTimer);
+        shadowTimer = null;
+      }
+    };
+    const onShadowScrollEnd = () => {
+      clearShadowTimer();
+      onScrollEnd();
+    };
+    const onShadowScroll = () => {
+      clearShadowTimer();
+      if (!(win && ('onscrollend' in win || 'onscrollend' in doc))) {
+        shadowTimer = setTimeout(onShadowScrollEnd, SCROLL_END_FALLBACK_MS);
+      }
+      onScrollDirty();
+    };
+    for (let root = ctx.target.getRootNode?.() as Partial<ShadowRoot> | undefined; root?.nodeType === 11; ) {
+      root.addEventListener?.('scroll', onShadowScroll, shadowOpts);
+      root.addEventListener?.('scrollend', onShadowScrollEnd, shadowOpts);
+      root = root.host?.getRootNode?.() as Partial<ShadowRoot> | undefined;
+    }
+
+    const onMotionEnd = (ev: Event) => {
+      if (ev.target === ctx.target) syncWhenIdle(true);
     };
     ctx.target.addEventListener('transitionend', onMotionEnd, { passive: true, signal: ctx.signal });
     ctx.target.addEventListener('animationend', onMotionEnd, { passive: true, signal: ctx.signal });
@@ -378,6 +415,13 @@ export function viewportMetricsPlugin(): AttachPlugin {
       { capture: true, passive: true, signal: ctx.signal },
     );
 
-    ctx.signal.addEventListener('abort', cancelDeferredSync, { once: true });
+    ctx.signal.addEventListener(
+      'abort',
+      () => {
+        clearShadowTimer();
+        cancelDeferredSync();
+      },
+      { once: true },
+    );
   });
 }

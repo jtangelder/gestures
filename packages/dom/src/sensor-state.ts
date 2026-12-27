@@ -68,6 +68,10 @@ export interface ElementSensorState {
 const ELEMENT_STATES = /* @__PURE__ */ new WeakMap<Element, ElementSensorState>();
 const DOC_TOUCH_COUNTS = /* @__PURE__ */ new WeakMap<Document, number>();
 const DOC_TOUCH_TIMES = /* @__PURE__ */ new WeakMap<Document, number>();
+const DOC_PEN_COUNTS = /* @__PURE__ */ new WeakMap<Document, number>();
+const DOC_SAFARI_COUNTS = /* @__PURE__ */ new WeakMap<Document, number>();
+const DOC_SAFARI_END_TIMES = /* @__PURE__ */ new WeakMap<Document, number>();
+const DOC_TOUCH_TRACKERS = /* @__PURE__ */ new WeakMap<Document, [refs: number, ac: AbortController]>();
 const KEY_MOD_TRACKERS = /* @__PURE__ */ new WeakMap<Document, [mask: number, refs: number, ac: AbortController]>();
 
 /** Maps a claimed indirect event to its claiming element so descendants stop ancestor double-consume without starving sibling handles on the same element. */
@@ -127,7 +131,7 @@ export function acquireKeyModifiers(doc: Document): readonly [mask: () => number
           ? SHIFT_BIT
           : k === 'Control'
             ? CTRL_BIT
-            : k === 'Alt' || k === 'AltGraph'
+            : k === 'Alt' || k === 'AltGraph' || (k === 'Meta' && (ke.code === 'AltLeft' || ke.code === 'AltRight'))
               ? ALT_BIT
               : k === 'Meta'
                 ? META_BIT
@@ -135,10 +139,13 @@ export function acquireKeyModifiers(doc: Document): readonly [mask: () => number
       const evMask = readModifiers(ke);
       if (bit) {
         if (ev.type === 'keydown') {
-          t[0] |= k === 'AltGraph' ? bit : evMask | bit;
+          if (k === 'AltGraph') t[0] |= bit;
+          else if (ke.isTrusted) t[0] = evMask | bit;
+          else t[0] |= evMask | bit;
         } else {
           // Only clear when the corresponding modifier flag is released (preserves state when both Shift/Ctrl keys are held)
-          if ((evMask & bit) === 0) t[0] &= ~bit;
+          if (ke.isTrusted) t[0] &= evMask;
+          else if ((evMask & bit) === 0) t[0] &= ~bit;
           // Windows AltGr maps to Ctrl+Alt; clear any synthetic CTRL_BIT when AltGraph releases without Ctrl held
           if (k === 'AltGraph' && (evMask & CTRL_BIT) === 0) t[0] &= ~CTRL_BIT;
         }
@@ -200,6 +207,61 @@ export function getLastDocumentTouchTime(doc: Document | null | undefined): numb
   return doc ? (DOC_TOUCH_TIMES.get(doc) ?? -Infinity) : -Infinity;
 }
 
+/** Tracks document-wide active pen count so hoverSensor suppresses split-pipeline pen hover across sibling surfaces. */
+export function adjustDocumentPenCount(doc: Document | null | undefined, delta: number): void {
+  if (doc && delta) DOC_PEN_COUNTS.set(doc, Math.max(0, (DOC_PEN_COUNTS.get(doc) ?? 0) + delta));
+}
+
+export function getDocumentPenCount(doc: Document | null | undefined): number {
+  return doc ? (DOC_PEN_COUNTS.get(doc) ?? 0) : 0;
+}
+
+/** Tracks document-wide active Safari GestureEvent count so nested/sibling trackpadSensor skips paired ctrl+wheel. */
+export function adjustDocumentSafariGestureCount(doc: Document | null | undefined, delta: number): void {
+  if (doc && delta) DOC_SAFARI_COUNTS.set(doc, Math.max(0, (DOC_SAFARI_COUNTS.get(doc) ?? 0) + delta));
+}
+
+export function getDocumentSafariGestureCount(doc: Document | null | undefined): number {
+  return doc ? (DOC_SAFARI_COUNTS.get(doc) ?? 0) : 0;
+}
+
+export function recordDocumentSafariGestureEndTime(doc: Document | null | undefined, timeStamp: number): void {
+  if (doc && Number.isFinite(timeStamp)) {
+    DOC_SAFARI_END_TIMES.set(doc, Math.max(DOC_SAFARI_END_TIMES.get(doc) ?? -Infinity, timeStamp));
+  }
+}
+
+export function getLastDocumentSafariGestureEndTime(doc: Document | null | undefined): number {
+  return doc ? (DOC_SAFARI_END_TIMES.get(doc) ?? -Infinity) : -Infinity;
+}
+
+/** Ref-counted document-level touch timestamp tracker so standalone hoverSensor suppresses post-touch mouse hover. */
+export function acquireDocumentTouchTracker(doc: Document): () => void {
+  let tracker = DOC_TOUCH_TRACKERS.get(doc);
+  if (!tracker) {
+    const ac = new AbortController();
+    const opts: AddEventListenerOptions = { capture: true, passive: true, signal: ac.signal };
+    const onPtr = (ev: Event) => {
+      if ((ev as PointerEvent).pointerType === 'touch') recordDocumentTouchTime(doc, ev.timeStamp);
+    };
+    const onTouch = (ev: Event) => recordDocumentTouchTime(doc, ev.timeStamp);
+    doc.addEventListener('pointerdown', onPtr, opts);
+    doc.addEventListener('pointerup', onPtr, opts);
+    doc.addEventListener('touchstart', onTouch, opts);
+    doc.addEventListener('touchend', onTouch, opts);
+    doc.addEventListener('touchcancel', onTouch, opts);
+    DOC_TOUCH_TRACKERS.set(doc, (tracker = [0, ac]));
+  }
+  tracker[0]++;
+  let released = false;
+  return () => {
+    if (!released && (released = true) && --tracker[0] <= 0) {
+      tracker[1].abort();
+      DOC_TOUCH_TRACKERS.delete(doc);
+    }
+  };
+}
+
 /**
  * Returns the innermost composed event target across Shadow DOM boundaries.
  * Must be read synchronously inside the listener because WHATWG DOM clears `composedPath()` to `[]` after dispatch.
@@ -211,16 +273,16 @@ export const eventOrigin = (ev: Event): EventTarget | null => (ev.composedPath?.
  * Uses structural `nodeType` checks rather than `instanceof` because Blink keeps opener prototypes while Gecko
  * transplants prototypes after `adoptNode()` into Document PiP / same-origin iframes.
  */
-export function flatParent(el: Element): Element | null {
-  const direct = (el as Element & { readonly assignedSlot?: Element | null }).assignedSlot ?? el.parentElement;
+export function flatParent(node: Node): Element | null {
+  const direct = (node as Node & { readonly assignedSlot?: Element | null }).assignedSlot ?? node.parentElement;
   if (direct) return direct;
-  const root = el.getRootNode?.() as Partial<ShadowRoot> | undefined;
+  const root = node.getRootNode?.() as Partial<ShadowRoot> | undefined;
   return root?.nodeType === 11 ? (root.host ?? null) : null;
 }
 
 export function resolveElement(target: EventTarget | null | undefined): Element | null {
   if (!target || typeof target !== 'object') return null;
-  return (target as Node).nodeType === 3 ? (target as Node).parentElement : (target as Element).tagName ? (target as Element) : null;
+  return (target as Node).nodeType === 3 ? flatParent(target as Node) : (target as Element).tagName ? (target as Element) : null;
 }
 
 /** Flat-tree containment check crossing slotted elements and Shadow DOM roots. */

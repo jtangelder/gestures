@@ -125,8 +125,16 @@ export class DocumentCoordinator {
     // Check active barriers from other peers
     for (const b of rec.barriers) {
       if (b !== id) {
-        rec.states.set(id, 'waiting-barrier');
-        return 'waiting-barrier';
+        if (rec.owner !== id) {
+          rec.states.set(id, 'waiting-barrier');
+          return 'waiting-barrier';
+        }
+        rec.ownerMinContacts = Math.max(rec.ownerMinContacts, minC);
+        rec.states.set(id, 'claimed');
+        this.#denyPeers(epoch, rec, id);
+        return this.#epochs.get(epoch) === rec && rec.owner === id
+          ? 'claimed'
+          : (rec.states.get(id) ?? 'denied');
       }
     }
 
@@ -155,22 +163,39 @@ export class DocumentCoordinator {
     if (preemptedOwner !== null) {
       this.#getEntry(preemptedOwner)?.cb.onPreempt(epoch);
     }
-    if (this.#epochs.get(epoch) === rec && rec.owner === id) {
-      const peersToDeny: SurfaceId[] = [];
-      for (const [peerId, st] of rec.states) {
-        if (peerId !== id && (st === 'observing' || st === 'waiting-barrier')) {
-          rec.states.set(peerId, 'denied');
-          peersToDeny.push(peerId);
-        }
-      }
-      for (const peerId of peersToDeny) {
-        if (this.#epochs.get(epoch) !== rec || rec.owner !== id) break;
-        this.#getEntry(peerId)?.cb.onDeny(epoch);
-      }
-    }
+    this.#denyPeers(epoch, rec, id);
     return this.#epochs.get(epoch) === rec && rec.owner === id
       ? 'claimed'
       : (rec.states.get(id) ?? 'denied');
+  }
+
+  #denyPeers(epoch: ContactEpoch, rec: EpochRecord, ownerId: SurfaceId): void {
+    if (this.#epochs.get(epoch) !== rec || rec.owner !== ownerId) return;
+    const peersToDeny: SurfaceId[] = [];
+    for (const [peerId, st] of rec.states) {
+      if (peerId !== ownerId && (st === 'observing' || st === 'waiting-barrier')) {
+        peersToDeny.push(peerId);
+      }
+    }
+    for (const peerId of peersToDeny) {
+      if (this.#epochs.get(epoch) !== rec || rec.owner !== ownerId) break;
+      const cur = rec.states.get(peerId);
+      if (cur !== 'observing' && cur !== 'waiting-barrier') continue;
+      rec.states.set(peerId, 'denied');
+      this.#getEntry(peerId)?.cb.onDeny(epoch);
+    }
+  }
+
+  #transferSecondaryEpochs(primaryEpoch: ContactEpoch, fromId: SurfaceId, ancId: SurfaceId): void {
+    // Atomically transfer any secondary epochs owned by fromId where the accepting ancestor participates
+    this.#epochs.forEach((otherRec, otherEpoch) => {
+      if (otherEpoch === primaryEpoch || otherRec.owner !== fromId) return;
+      if (!otherRec.states.has(ancId) || hasThirdPartyBarrier(otherRec.barriers, fromId, ancId)) return;
+      otherRec.states.set(fromId, 'yielded');
+      otherRec.owner = ancId;
+      otherRec.ownerMinContacts = Math.min(otherRec.ownerMinContacts, 1);
+      otherRec.states.set(ancId, 'claimed');
+    });
   }
 
   yieldBoundary(
@@ -180,12 +205,13 @@ export class DocumentCoordinator {
     unconsumedDy: number,
     timeStamp?: number,
     isTrusted?: boolean,
+    fromId?: SurfaceId,
   ): boolean {
     const rec = this.#epochs.get(epoch);
     const fromEntries = this.#byEl.get(fromEl);
     if (!rec || !fromEntries) return false;
 
-    const fromEntry = findOwnedEntry(fromEntries, rec.owner);
+    const fromEntry = findOwnedEntry(fromEntries, fromId !== undefined ? (rec.owner === fromId ? fromId : null) : rec.owner);
     if (!fromEntry) return false;
 
     for (let cur = flatParent(fromEl); cur; cur = flatParent(cur)) {
@@ -194,7 +220,7 @@ export class DocumentCoordinator {
 
       for (const anc of ancSet) {
         const prevAncState = rec.states.get(anc.id);
-        if (prevAncState !== 'observing' && prevAncState !== 'denied' && prevAncState !== 'waiting-barrier') continue;
+        if (!prevAncState || prevAncState === 'claimed' || prevAncState === 'yielded') continue;
         if (hasThirdPartyBarrier(rec.barriers, fromEntry.id, anc.id)) continue;
 
         const prevOwner = rec.owner;
@@ -207,21 +233,17 @@ export class DocumentCoordinator {
         rec.states.set(anc.id, 'claimed');
         const accepted = anc.cb.onYieldReceive(unconsumedDx, unconsumedDy, timeStamp, isTrusted);
         if (accepted === false) {
-          rec.owner = prevOwner;
-          rec.ownerMinContacts = prevMin;
-          if (prevFromState !== undefined) rec.states.set(fromEntry.id, prevFromState);
-          rec.states.set(anc.id, prevAncState);
+          if (this.#epochs.get(epoch) === rec && rec.owner === anc.id) {
+            rec.owner = prevOwner;
+            rec.ownerMinContacts = prevMin;
+            if (prevFromState !== undefined) rec.states.set(fromEntry.id, prevFromState);
+            rec.states.set(anc.id, prevAncState);
+          }
           continue;
         }
-        // Atomically transfer any secondary epochs owned by fromEntry.id where the accepting ancestor participates
-        this.#epochs.forEach((otherRec, otherEpoch) => {
-          if (otherEpoch === epoch || otherRec.owner !== fromEntry.id) return;
-          if (!otherRec.states.has(anc.id) || hasThirdPartyBarrier(otherRec.barriers, fromEntry.id, anc.id)) return;
-          otherRec.states.set(fromEntry.id, 'yielded');
-          otherRec.owner = anc.id;
-          otherRec.ownerMinContacts = Math.min(otherRec.ownerMinContacts, 1);
-          otherRec.states.set(anc.id, 'claimed');
-        });
+        if (this.#epochs.get(epoch) === rec && rec.owner === anc.id) {
+          this.#transferSecondaryEpochs(epoch, fromEntry.id, anc.id);
+        }
         return true;
       }
     }

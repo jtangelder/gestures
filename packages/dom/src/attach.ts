@@ -112,7 +112,8 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
   const elState = getElementState(target);
   const sessions = (elState.sessions ??= new Set());
   // Per-realm controller created in bindRealm() and aborted/recreated on adopt() without AbortSignal.any() (baseline Chrome/Firefox 90)
-  let bindingController!: AbortController;
+  let bindingController: AbortController | undefined;
+  let adoptGen = 0;
   // Works across HTMLElement, SVGElement, MathMLElement, and cross-iframe realms
   const style = 'style' in target ? (target as Element & { readonly style: CSSStyleDeclaration }).style : null;
   let holdsTouchGuard = false;
@@ -178,7 +179,9 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
 
   const baseDispatch = (frame: InputFrame): boolean => {
     if (disposed) return false;
+    const ctrl = bindingController;
     userOnFrame?.(frame);
+    if (disposed || bindingController !== ctrl) return false;
     const committed = session.dispatch(frame);
     elState.lastFrameCommitted = committed;
     if (holdsTouchGuard && !session.policy.deferTouch && !session.isActive) {
@@ -210,7 +213,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     target,
     session,
     get signal() {
-      return bindingController.signal;
+      return (bindingController as AbortController).signal;
     },
     get touchActionMode() {
       return userTouchActionMode;
@@ -252,7 +255,8 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     }
   };
 
-  if (disposed) {
+  if (disposed || options.signal?.aborted) {
+    disposed = true;
     // Pre-aborted AbortSignal returns an already-disposed handle with zero DOM writes or listeners
     session.dispose();
   } else {
@@ -286,8 +290,8 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
         ? action
         : ({
             kind: 'semantic',
-            ...(action.action === 'nudge' ? { deltaX: 0, deltaY: 0 } : undefined),
             ...action,
+            ...(action.action === 'nudge' ? { deltaX: action.deltaX ?? 0, deltaY: action.deltaY ?? 0 } : undefined),
             timeStamp: sourceEvent?.timeStamp ?? docNow(target.ownerDocument),
             isTrusted: sourceEvent?.isTrusted ?? false,
           } as SemanticActionFrame),
@@ -296,17 +300,18 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
 
   function adopt(): void {
     if (disposed) return;
+    const gen = ++adoptGen;
     session.cancelAll('environment-change');
-    if (!disposed) bindingController.abort();
-    if (!disposed) {
-      syncAutoTouchAction(false);
-      activeProjector?.invalidate();
-      try {
-        bindRealm();
-      } catch (err) {
-        dispose();
-        throw err;
-      }
+    if (disposed || gen !== adoptGen) return;
+    bindingController?.abort();
+    if (disposed || gen !== adoptGen) return;
+    syncAutoTouchAction(false);
+    activeProjector?.invalidate();
+    try {
+      bindRealm();
+    } catch (err) {
+      dispose();
+      throw err;
     }
   }
 
@@ -314,7 +319,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     if (disposed) return;
     disposed = true;
     options.signal?.removeEventListener('abort', dispose);
-    bindingController.abort();
+    bindingController?.abort();
     ctx.dispatch = baseDispatch;
     ctx.emit = baseEmit;
     ctx.update = baseUpdate;
