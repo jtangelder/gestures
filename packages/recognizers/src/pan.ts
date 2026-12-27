@@ -475,9 +475,12 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       for (const c of frame.changed) ignoredEpochs.add(c.epoch);
       if (panState.phase === 'active') return { state: 'unchanged' };
       const kept = filterIgnoredContacts(ignoredEpochs, frame.active);
-      if (kept.length > 0) return holdState();
+      if (kept.length > 0) return { state: 'unchanged' };
       reset();
       return { state: 'failed' };
+    }
+    for (const c of frame.active) {
+      if (!isMouseContactAllowed(c, cfg.buttons)) ignoredEpochs.add(c.epoch);
     }
     const active = filterIgnoredContacts(ignoredEpochs, frame.active);
     if (active.length === frame.changed.length) {

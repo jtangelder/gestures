@@ -18,6 +18,7 @@ import {
   exceedsOriginLimit,
   isDirectFrameTrusted,
   isMouseBlocked,
+  isMouseContactAllowed,
   makeRecognizerId,
   normalizeOptions,
 } from './shared.js';
@@ -152,7 +153,10 @@ export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) =>
   };
 
   const onDown = (frame: DirectContactFrame, ctx: RecognizerContext, targetPtrs: number, hlDelay: number): RecognizerResult<HoldPayload> => {
-    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
+    if (
+      isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary) ||
+      (!held && frame.active.some((c) => !isMouseContactAllowed(c, cfg.buttons)))
+    ) {
       if (held && !hasTrackedContactEnded(frame)) return { state: 'unchanged' };
       abort(ctx, 'platform-cancel', false);
       return { state: 'failed' };
@@ -215,7 +219,7 @@ export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) =>
     }
     const tracked = frame.active.filter((c) => trackedEpochs.has(c.epoch));
     if (tracked.length < targetPtrs || frame.changed.every((c) => !trackedEpochs.has(c.epoch))) {
-      return holdState();
+      return { state: 'unchanged' };
     }
     modifiers = frame.modifiers;
     const pos = centroidOf(tracked);
@@ -252,7 +256,7 @@ export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) =>
       waiting = frame.active.length < targetPtrs;
       return { state: waiting ? 'possible' : 'idle' };
     }
-    if (!hasTrackedContactEnded(frame)) return holdState();
+    if (!hasTrackedContactEnded(frame)) return { state: 'unchanged' };
     trusted = trusted && isDirectFrameTrusted(frame);
     if (held) {
       const pendingHighlight = highlighted && !committedHeld;
@@ -274,7 +278,7 @@ export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) =>
       waiting = frame.active.length > 0 && frame.active.length < targetPtrs;
       return { state: waiting ? 'possible' : 'failed' };
     }
-    if (!hasTrackedContactEnded(frame)) return holdState();
+    if (!hasTrackedContactEnded(frame)) return { state: 'unchanged' };
     const wasHeld = held;
     abort(ctx, frame.cancelReason ?? 'platform-cancel', committedHeld);
     return { state: wasHeld ? 'cancelled' : 'failed' };
@@ -316,7 +320,8 @@ export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) =>
       cachedHandlers = { ...cfg, onSync };
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<HoldPayload> {
-      if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
+      if (frame.kind !== 'direct') return { state: 'unchanged' };
+      if (frame.phase === 'hover') return holdState();
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const hlDelay = cfg.highlightDelayMs ?? 100;
 

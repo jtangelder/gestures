@@ -227,7 +227,11 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     targetPtrs: number,
     maxDur: number,
   ): RecognizerResult<SwipePayload> => {
-    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary) || frame.active.length > targetPtrs) {
+    if (
+      isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary) ||
+      frame.active.some((c) => !isMouseContactAllowed(c, cfg.buttons)) ||
+      frame.active.length > targetPtrs
+    ) {
       reset(ctx);
       return { state: 'failed' };
     }
@@ -344,7 +348,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<SwipePayload> {
-      if (frame.kind !== 'direct') return { state: tracking || waiting ? 'possible' : 'idle' };
+      if (frame.kind !== 'direct') return { state: 'unchanged' };
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const isFling = cfg.mode === 'fling';
       const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
@@ -353,7 +357,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
       if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, targetPtrs, maxDur);
       if (frame.phase === 'up') return onUp(frame, ctx, targetPtrs, isFling, maxDur);
       if (frame.phase === 'cancel') {
-        if (tracking && frame.active.length === targetPtrs) return { state: 'possible' };
+        if (tracking && frame.active.length === targetPtrs) return { state: 'unchanged' };
         reset(ctx);
         return { state: 'failed' };
       }

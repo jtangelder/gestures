@@ -75,6 +75,9 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
       minContacts: 2,
     }),
     matchesIndirect: (frame, cfg, state) => {
+      if (state.source === 'indirect' && state.phase === 'active' && indirectModality !== null && indirectModality !== frame.modality) {
+        return false;
+      }
       const isClosing = state.source === 'indirect' && (frame.phase === 'end' || frame.phase === 'cancel');
       const matchesRotate = isClosing
         ? indirectModality === frame.modality

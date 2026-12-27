@@ -633,12 +633,15 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       for (const c of frame.changed) ignoredEpochs.add(c.epoch);
       if (stroke.mode === 'direct') return { state: 'unchanged' };
       const kept = filterIgnoredContacts(ignoredEpochs, frame.active);
-      if (kept.length > 0) return holdState();
+      if (kept.length > 0) return { state: 'unchanged' };
       resetGesture();
       return { state: 'failed' };
     }
-    const active = filterIgnoredContacts(ignoredEpochs, frame.active);
-    if (active.length === frame.changed.length) {
+    for (const c of frame.active) {
+      if (!isMouseContactAllowed(c, cfg.buttons)) ignoredEpochs.add(c.epoch);
+    }
+    const allowed = filterIgnoredContacts(ignoredEpochs, frame.active);
+    if (allowed.length === frame.changed.length) {
       if (stroke.mode === 'direct') {
         resetGesture();
         return { state: 'cancelled' };
@@ -647,10 +650,6 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       resetGesture();
       for (const epoch of liveIgnored) ignoredEpochs.add(epoch);
     }
-    for (const c of frame.active) {
-      if (!isMouseContactAllowed(c, cfg.buttons)) ignoredEpochs.add(c.epoch);
-    }
-    const allowed = filterIgnoredContacts(ignoredEpochs, frame.active);
     stroke.lastModifiers = frame.modifiers;
     if (allowed.length < minPtrs) return holdState();
     stroke.trusted = stroke.trusted && isDirectFrameTrusted(frame);

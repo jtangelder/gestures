@@ -16,6 +16,7 @@ import {
   exceedsOriginLimit,
   isDirectFrameTrusted,
   isMouseBlocked,
+  isMouseContactAllowed,
   makeRecognizerId,
   normalizeOptions,
   pickByDevice,
@@ -172,7 +173,12 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     scale: number,
     maxIti: number,
   ): RecognizerResult<TapPayload> => {
-    if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) return fail(ctx);
+    if (
+      isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary) ||
+      frame.active.some((c) => !isMouseContactAllowed(c, cfg.buttons))
+    ) {
+      return fail(ctx);
+    }
     if (downActive && frame.active.length === frame.changed.length) {
       reset(ctx);
       lastCtx = ctx;
@@ -325,7 +331,8 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
 
       if (frame.kind === 'semantic') return onSemanticTap(frame, ctx, targetTaps, targetPtrs);
-      if (frame.kind !== 'direct' || frame.phase === 'hover') return idleOrPossible();
+      if (frame.kind !== 'direct') return { state: 'unchanged' };
+      if (frame.phase === 'hover') return idleOrPossible();
       lastCtx = ctx;
 
       // 500ms default accommodates Android Accessibility triple-tap magnification's 250ms OS latency floor
@@ -339,7 +346,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       if (frame.phase === 'up') return onUp(frame, ctx, targetTaps, targetPtrs, maxDur, scale, maxIti);
       if (frame.phase === 'cancel') {
         if (downActive && frame.active.length > 0 && !frame.changed.some((c) => downByEpoch.has(c.epoch))) {
-          return { state: 'possible' };
+          return { state: 'unchanged' };
         }
         return fail(ctx);
       }
@@ -355,5 +362,6 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       reset(ctx);
     },
     reset: () => reset(),
+    onDispose: () => reset(),
   };
 }

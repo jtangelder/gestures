@@ -188,6 +188,16 @@ export class PalmGuard {
 
   /** Syncs pen state from an activation seed, filters palm contacts, and records rescued epochs. */
   filterSeedContacts(contacts: readonly DirectContact[], timeStamp: number): readonly DirectContact[] {
+    if (
+      this.#lastFrame !== undefined &&
+      this.#optsVersion === this.#lastFrameOptsVersion &&
+      contacts === this.#lastFrame.active
+    ) {
+      if (this.#lastFiltered) return this.#lastFiltered.active;
+      if (contacts.length === 0) return contacts;
+      const validTouchCount = this.countValidTouches(contacts);
+      return contacts.filter((c) => !this.isPalm(c, timeStamp, validTouchCount));
+    }
     this.#lastFrame = undefined;
     const hasPenActive = contacts.some((c) => c.deviceKind === 'pen');
     if (hasPenActive) {
@@ -269,7 +279,7 @@ function wrapPalmGuardLeaf<TPayload>(
   };
 
   const holdCurrentState = (): RecognizerResult<TPayload> => ({
-    state: isLive(innerState) ? 'unchanged' : innerState === 'possible' ? 'possible' : 'idle',
+    state: innerState === 'idle' ? 'idle' : 'unchanged',
   });
 
   const makeCancelFrame = (
@@ -441,19 +451,25 @@ function wrapPalmGuardLeaf<TPayload>(
     onFrame(frame: InputFrame, ctx) {
       if (frame.kind === 'direct') {
         const filtered = guard.filterFrame(frame);
+        if (indirectActive) return holdCurrentState();
         if (!filtered) return handleFilteredNull(frame, ctx);
 
         const strippedRes = handleStrippedPassed(frame, filtered, ctx);
         if (strippedRes) return strippedRes;
 
-        if (!indirectActive) recordForwarded(filtered);
+        recordForwarded(filtered);
         return track(inner.onFrame(filtered, ctx));
       }
 
+      const wasIdle = innerState === 'idle';
       const res = inner.onFrame(frame, ctx);
       if (frame.kind === 'indirect') {
-        if (isLive(res.state)) indirectActive = true;
-        else if (res.state === 'ended' || res.state === 'cancelled' || res.state === 'failed') indirectActive = false;
+        if (isLive(res.state) || (res.state === 'possible' && wasIdle)) {
+          indirectActive = true;
+          passedEpochs.clear();
+        } else if (res.state === 'ended' || res.state === 'cancelled' || res.state === 'failed' || res.state === 'idle') {
+          indirectActive = false;
+        }
         return track(res);
       }
       if (isLive(innerState) || !isLive(res.state)) return track(res);
