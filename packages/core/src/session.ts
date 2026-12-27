@@ -239,10 +239,11 @@ export class GestureSession {
         try {
           for (const slot of this.#slots) {
             if (isStale()) return;
-            if (!this.#isSlotEnabled(slot) && (isPendingOrLive(slot.state) || slot.deferred)) {
+            if (!this.#isSlotEnabled(slot) && (isPendingOrLive(slot.state) || slot.deferred || slot.activated)) {
               this.#cancelSlot(slot, 'reconfigured');
               if (isStale()) return;
               slot.state = 'idle';
+              slot.activated = false;
               slot.untrusted = false;
               cancelledAny = true;
             }
@@ -250,17 +251,19 @@ export class GestureSession {
         } finally {
           this.#suppressPolicyNotify = prevSuppress;
         }
-        if (cancelledAny && !isStale()) {
+        if (!isStale()) {
           for (const slot of this.#slots) slot.minContacts = slot.recognizer.policy.minContacts ?? 1;
-          this.#flushDeferred();
-          if (!isStale() && this.#activeContacts.length === 0) this.#maybeResetIdle('all', true);
+          if (cancelledAny) {
+            this.#flushDeferred();
+            if (!isStale() && this.#activeContacts.length === 0) this.#maybeResetIdle('all', true);
+          }
         }
       } else {
-        this.#stopAll('reconfigured', false, -1, true);
+        this.#stopAll('reconfigured', false, -1, true, reconfigGen);
       }
 
       if (!isStale()) {
-        this.#bindPlan(nextPlan, preserve, true);
+        this.#bindPlan(nextPlan, preserve, true, reconfigGen);
       }
     });
   }
@@ -469,31 +472,40 @@ export class GestureSession {
     }
   }
 
-  #stopAll(reason: CancelReason, finalizeDispose?: boolean, suppressSlot = -1, suppressPolicyNotify?: boolean): void {
+  #stopAll(
+    reason: CancelReason,
+    finalizeDispose?: boolean,
+    suppressSlot = -1,
+    suppressPolicyNotify?: boolean,
+    expectedReconfigGen?: number,
+  ): void {
     if (this.#disposed || (!finalizeDispose && this.#pendingDispose)) return;
     const generation = ++this.#generation;
+    const isAborted = () =>
+      this.#generation !== generation ||
+      (expectedReconfigGen !== undefined && this.#reconfigGen !== expectedReconfigGen);
     if (finalizeDispose) this.#disposed = true;
     const prevSuppress = this.#suppressPolicyNotify;
     if (suppressPolicyNotify) this.#suppressPolicyNotify = true;
 
     try {
       for (const slot of this.#slots) {
-        if (this.#generation !== generation) return;
-        if (isPendingOrLive(slot.state)) {
+        if (isAborted()) return;
+        if (isPendingOrLive(slot.state) || slot.activated) {
           this.#cancelSlot(slot, reason, slot.index === suppressSlot);
-          if (this.#generation !== generation) return;
+          if (isAborted()) return;
         } else if (!finalizeDispose && isDone(slot.state)) {
           slot.recognizer.reset();
         }
         if (finalizeDispose) {
           slot.recognizer.reset();
           slot.recognizer.onDispose?.();
-          if (this.#generation !== generation) return;
+          if (isAborted()) return;
         }
       }
     } finally {
       this.#suppressPolicyNotify = prevSuppress;
-      if (this.#generation === generation) {
+      if (!isAborted()) {
         this.#clearTimers();
         this.#activeContacts = [];
         if (finalizeDispose) {
@@ -628,6 +640,9 @@ export class GestureSession {
               this.#slots.length > 1 &&
               this.#isPeerBlocked(slotIndex, this.#activeContacts.length, isWinning))
           ) {
+            if (!this.#isStopped() && this.#generation === generation && this.#activeContacts.length === 0) {
+              this.#runReentrantSafe(() => this.#maybeResetIdle());
+            }
             return;
           }
           this.#runReentrantSafe(() => {
@@ -671,7 +686,7 @@ export class GestureSession {
     let relocked = false;
     for (const slot of this.#slots) {
       if (mode === 'non-idle') {
-        if (slot.state !== 'idle') slot.recognizer.reset();
+        if (slot.state !== 'idle' || slot.activated) slot.recognizer.reset();
       } else if (mode === 'all') {
         slot.recognizer.reset();
       }
@@ -714,9 +729,10 @@ export class GestureSession {
       for (const k of comp) {
         const slot = this.#slots[k] as SessionSlot;
         slot.unlocked = (preds[k] as ReadonlySet<number>).size === 0;
-        if (slot.state !== 'idle') {
+        if (slot.state !== 'idle' || slot.activated) {
           slot.recognizer.reset();
           slot.state = 'idle';
+          slot.activated = false;
           slot.untrusted = false;
         }
       }
@@ -766,8 +782,15 @@ export class GestureSession {
     }
   }
 
-  #bindPlan(plan: CompiledGesturePlan, preserveLeaves?: boolean, notifyPolicy?: boolean): void {
-    const generation = preserveLeaves ? this.#generation : ++this.#generation;
+  #bindPlan(
+    plan: CompiledGesturePlan,
+    preserveLeaves?: boolean,
+    notifyPolicy?: boolean,
+    expectedReconfigGen?: number,
+  ): void {
+    if (!preserveLeaves) this.#generation++;
+    const isSuperseded = () =>
+      this.#isStopped() || (expectedReconfigGen !== undefined && this.#reconfigGen !== expectedReconfigGen);
     if (!preserveLeaves) {
       this.#plan = plan;
       this.#hasSequence = plan.sequenceComponents.length > 0;
@@ -785,18 +808,19 @@ export class GestureSession {
       if (prevLeaves.length > 0) {
         const nextSet = new Set(plan.leaves);
         for (const oldLeaf of prevLeaves) {
-          if (!nextSet.has(oldLeaf)) {
+          if (!nextSet.has(oldLeaf) && !this.#slots.some((s) => s.recognizer === oldLeaf)) {
             oldLeaf.onDispose?.();
-            if (this.#isStopped() || this.#generation !== generation) return;
           }
         }
       }
+      if (isSuperseded()) return;
     }
     for (const slot of this.#slots) {
+      if (isSuperseded()) return;
       slot.recognizer.onMetricsChange?.(this.#metrics);
-      if (this.#isStopped() || this.#generation !== generation) return;
+      if (isSuperseded()) return;
     }
-    if (!this.#isStopped() && this.#generation === generation) {
+    if (!isSuperseded()) {
       this.#syncPolicy(notifyPolicy);
     }
   }
@@ -829,7 +853,11 @@ export class GestureSession {
           }
         }
       }
-      successor.recognizer.onActivate?.({ activeContacts: this.#activeContacts, timeStamp }, successor.context);
+      if (successor.recognizer.onActivate) {
+        successor.activated = true;
+        const seedTime = this.#activeContacts.length > 0 ? Math.max(timeStamp, this.#lastTime) : timeStamp;
+        successor.recognizer.onActivate({ activeContacts: this.#activeContacts, timeStamp: seedTime }, successor.context);
+      }
     }
     if (changed && this.#generation === generation) {
       this.#syncPolicy(true);
@@ -851,6 +879,7 @@ export class GestureSession {
     this.#frameCommitted = true;
     this.#pendingUnlockSlots.delete(slot.index);
     slot.state = state;
+    slot.activated = false;
     if (state === 'ended') {
       this.#frameEnded = true;
       this.#clearTimers(slot.index);
@@ -911,6 +940,7 @@ export class GestureSession {
     const generation = this.#generation;
     const previousState = slot.state;
     slot.state = 'cancelled';
+    slot.activated = false;
     slot.deferred = undefined;
     slot.pendingCaptures = undefined;
     this.#clearTimers(slot.index);
@@ -939,7 +969,9 @@ export class GestureSession {
         continue;
       }
       const isHistoricalEnd = Boolean(peer.deferred) && peer.deferredEpoch < this.#strokeEpoch && hasEnded(peer.deferred);
-      const shouldCancel = historical ? isHistoricalEnd : isPendingOrLive(peer.state) || Boolean(peer.deferred);
+      const shouldCancel = historical
+        ? isHistoricalEnd
+        : isPendingOrLive(peer.state) || Boolean(peer.deferred) || peer.activated;
       // Do not destroy an already-completed historical stroke (e.g. Stroke-1 singleTap deferred behind doubleTap)
       // when an unrelated Stroke-2 peer (e.g. pan/pinch) wins before doubleTap fails.
       if (
@@ -1006,26 +1038,36 @@ export class GestureSession {
   }
 
   #prepareCommit(slot: SessionSlot, queue: QueuedEvent[], generation: number, flushHistorical: boolean): boolean {
-    if (flushHistorical) this.#flushDeferred(true);
-    if (
-      this.#generation !== generation ||
-      !this.#isSlotEnabled(slot) ||
-      !isPossible(slot.state) ||
-      slot.deferred !== queue
-    ) {
-      return false;
-    }
-    if (this.#hasBlocker(slot.index, isWinning)) {
-      this.#cancelSlot(slot, 'arbitration-denied');
-      return false;
-    }
-    if (this.#hasBlocker(slot.index, isPossible)) {
-      if (hasEnded(queue)) {
-        this.#clearTimers(slot.index);
-        slot.pendingCaptures = undefined;
+    const canProceed = (): boolean | null => {
+      if (
+        this.#generation !== generation ||
+        !this.#isSlotEnabled(slot) ||
+        !isPossible(slot.state) ||
+        slot.deferred !== queue
+      ) {
+        return false;
       }
-      return false;
+      if (this.#hasBlocker(slot.index, isWinning)) {
+        this.#cancelSlot(slot, 'arbitration-denied');
+        return false;
+      }
+      if (this.#hasBlocker(slot.index, isPossible)) {
+        if (hasEnded(queue)) {
+          this.#clearTimers(slot.index);
+          slot.pendingCaptures = undefined;
+        }
+        return false;
+      }
+      return null;
+    };
+
+    if (flushHistorical) {
+      this.#flushDeferred(true);
+      if (canProceed() === false) return false;
+      // Re-run claimWinner so any competing successor activated during the historical flush is cancelled before commit.
+      this.#claimWinner(slot, queue);
     }
+    if (canProceed() === false) return false;
     slot.deferred = undefined;
     return true;
   }
@@ -1063,6 +1105,7 @@ export class GestureSession {
 
       if (!isLive(prevState) && !(this.#semanticDispatch && nextState === 'changed' && !queued) && this.#hasBlocker(slot.index, isPossible)) {
         slot.state = 'possible';
+        slot.activated = false;
         if (nextState === 'ended') {
           this.#clearTimers(slot.index);
           slot.pendingCaptures = undefined;
@@ -1078,6 +1121,7 @@ export class GestureSession {
       const toCommit = queued ?? [event];
       if (!isLive(prevState) && (queued || nextState !== 'changed')) {
         slot.state = 'possible';
+        slot.activated = false;
         if (!queued) {
           slot.deferred = toCommit;
           slot.deferredEpoch = this.#strokeEpoch;
@@ -1099,6 +1143,7 @@ export class GestureSession {
     }
 
     slot.state = nextState;
+    if (nextState !== 'idle') slot.activated = false;
     if (nextState !== 'possible') slot.pendingCaptures = undefined;
     if (isTerminal(nextState)) {
       slot.deferred = undefined;

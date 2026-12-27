@@ -19,6 +19,7 @@ export interface SessionSlot {
   minContacts: number;
   state: RecognizerState;
   unlocked: boolean;
+  activated: boolean;
   untrusted: boolean;
   deferred: QueuedEvent[] | undefined;
   deferredEpoch: number;
@@ -38,6 +39,7 @@ export function createSessionSlot(
     minContacts: recognizer.policy.minContacts ?? 1,
     state: 'idle',
     unlocked,
+    activated: false,
     untrusted: false,
     deferred: undefined,
     deferredEpoch: 0,
@@ -47,6 +49,7 @@ export function createSessionSlot(
 
 export function clearSlotRuntime(slot: SessionSlot): void {
   slot.state = 'idle';
+  slot.activated = false;
   slot.untrusted = false;
   slot.deferred = undefined;
   slot.pendingCaptures = undefined;
