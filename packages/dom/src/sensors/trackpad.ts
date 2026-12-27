@@ -311,6 +311,16 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           // Arm blur/pagehide/visibility cancel lazily only while a wheel/pinch stream is active
           activeAc = new AbortController();
           bindPageVisibilityCancel(doc, (ev) => finishSession('cancel', ev.timeStamp), activeAc.signal);
+          // End any pending synthetic wheel/pinch idle tail before a direct pointerdown starts
+          // so immediate post-wheel clicks/drags are never swallowed by a stale idle debounce.
+          doc.addEventListener(
+            'pointerdown',
+            (ev) => {
+              if (sessionTrusted && !ev.isTrusted) return;
+              finishSession('end', ev.timeStamp);
+            },
+            { capture: true, passive: true, signal: activeAc.signal },
+          );
         } else {
           sessionTrusted = sessionTrusted && event.isTrusted;
         }

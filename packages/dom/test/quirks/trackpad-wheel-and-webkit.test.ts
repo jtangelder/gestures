@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 import type { IndirectPinchFrame, IndirectScrollFrame, InputFrame } from '@gestures/core';
-import { pan, pinch, tap } from '@gestures/recognizers';
-import { attach, attachSurface, trackpadSensor, webkitGestureSensor } from '../../src/index.js';
+import { pan, pinch, tap, transform } from '@gestures/recognizers';
+import { attach, attachSurface, pointerSensor, race, trackpadSensor, webkitGestureSensor } from '../../src/index.js';
 import { acquireKeyModifiers } from '../../src/sensor-state.js';
 import { pe, we } from '../dom-test-helpers.js';
 
@@ -356,6 +356,60 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
       if (origGestureEvent === undefined) delete (window as unknown as Record<string, unknown>).GestureEvent;
       else (window as unknown as Record<string, unknown>).GestureEvent = origGestureEvent;
       s.cleanup();
+    }
+  });
+
+  it('closes pending wheel/pinch idle tail on pointerdown before direct input, ignoring untrusted pointerdown on trusted stream', () => {
+    vi.useFakeTimers();
+    const s = createSurface();
+    const events: string[] = [];
+    const handle = attach(s.el, {
+      sensors: [pointerSensor(), trackpadSensor({ idleTimeoutMs: 150 })],
+      gestures: race(
+        tap({ onRecognize: () => events.push('tap') }),
+        transform({
+          onStart: (p) => events.push(`transform:start:${p.modality}`),
+          onEnd: (p) => events.push(`transform:end:${p.modality}`),
+        }),
+      ),
+    });
+
+    try {
+      // 1. Ctrl+Wheel starts an indirect pinch stream (150ms idle tail armed)
+      const wheelEv = we({ ctrlKey: true, deltaY: -120, timeStamp: 10 });
+      s.el.dispatchEvent(wheelEv);
+      expect(events).toEqual(['transform:start:indirect']);
+
+      // 2. Immediate mouse pointerdown + pointerup (within 150ms, no timer advance) closes indirect pinch first and recognizes tap
+      s.el.dispatchEvent(pe('pointerdown', { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 1, clientX: 20, clientY: 20, timeStamp: 20 }));
+      s.el.dispatchEvent(pe('pointerup', { pointerType: 'mouse', pointerId: 1, button: 0, buttons: 0, clientX: 20, clientY: 20, timeStamp: 30 }));
+      expect(events).toEqual(['transform:start:indirect', 'transform:end:indirect', 'tap']);
+
+      // 3. Untrusted pointerdown must NOT prematurely close a trusted wheel/pinch stream
+      events.length = 0;
+      const frames: InputFrame[] = [];
+      const h2 = attach(s.el, {
+        sensors: [trackpadSensor({ idleTimeoutMs: 150 })],
+        onFrame: (f) => frames.push(f),
+        gestures: pinch(),
+      });
+      const trustedWheel = we({ ctrlKey: true, deltaY: -60, timeStamp: 100 });
+      Object.defineProperty(trustedWheel, 'isTrusted', { value: true });
+      s.el.dispatchEvent(trustedWheel);
+      expect(frames.map((f) => f.kind === 'indirect' && f.phase)).toEqual(['start']);
+
+      const untrustedDown = pe('pointerdown', { pointerType: 'mouse', pointerId: 2, button: 0, buttons: 1, clientX: 20, clientY: 20, timeStamp: 110 });
+      Object.defineProperty(untrustedDown, 'isTrusted', { value: false });
+      s.el.dispatchEvent(untrustedDown);
+      expect(frames.map((f) => f.kind === 'indirect' && f.phase)).toEqual(['start']);
+
+      vi.advanceTimersByTime(160);
+      expect(frames.map((f) => f.kind === 'indirect' && f.phase)).toEqual(['start', 'end']);
+      h2.dispose();
+    } finally {
+      handle.dispose();
+      s.cleanup();
+      vi.useRealTimers();
     }
   });
 });
