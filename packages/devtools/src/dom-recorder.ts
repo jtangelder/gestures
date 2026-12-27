@@ -129,7 +129,67 @@ export class DomTraceRecorder {
     const bubbleOpts: AddEventListenerOptions = { passive: true, capture: false, signal: ac.signal };
     const pendingBubbleEntries = new WeakMap<Event, MutableDomTraceEntry>();
 
+    const resolveShadowRoot = (t: EventTarget): Node | null => {
+      const root = 'getRootNode' in t ? (t as Node).getRootNode() : null;
+      return root?.nodeType === 11 ? root : null;
+    };
+
+    const syncPrevented = (raw: Event) => {
+      const entry = pendingBubbleEntries.get(raw);
+      if (entry && raw.defaultPrevented) entry.defaultPrevented = true;
+    };
+
+    let realmAc: AbortController | null = null;
+    let boundDoc: Document | null = null;
+    let boundWin: Window | null = null;
+    let boundShadowRoot: Node | null = null;
+
+    const syncRealm = (checkShadow: boolean): { doc: Document | null; win: Window | null } => {
+      const doc = resolveOwnerDocument(target);
+      const win = resolveOwnerWindow(target, doc);
+      const docChanged = doc !== boundDoc || win !== boundWin;
+      const shadowRoot = checkShadow || docChanged ? resolveShadowRoot(target) : boundShadowRoot;
+      if (realmAc === null || docChanged || shadowRoot !== boundShadowRoot) {
+        realmAc?.abort();
+        realmAc = new AbortController();
+        boundDoc = doc;
+        boundWin = win;
+        boundShadowRoot = shadowRoot;
+        const realmBubbleOpts: AddEventListenerOptions = { passive: true, capture: false, signal: realmAc.signal };
+        const syncBubbleTarget = win ?? doc;
+        for (const type of RECONCILE_CAPTURE_EVENTS) {
+          if (syncBubbleTarget && syncBubbleTarget !== target) {
+            syncBubbleTarget.addEventListener(type, syncPrevented, realmBubbleOpts);
+          }
+        }
+        for (const type of TARGET_BUBBLE_EVENTS) {
+          // selectstart is non-composed so it stops at the ShadowRoot boundary; dragstart is composed.
+          const bubbleTarget = type === 'selectstart' ? (shadowRoot ?? syncBubbleTarget) : syncBubbleTarget;
+          if (bubbleTarget && bubbleTarget !== target) {
+            bubbleTarget.addEventListener(type, syncPrevented, realmBubbleOpts);
+          }
+        }
+        const onLifecycle = (raw: Event) => {
+          const realm = syncRealm(false);
+          const expected = raw.type === 'visibilitychange' ? realm.doc : realm.win;
+          const source = raw.type === 'visibilitychange' ? doc : win;
+          if (source !== expected) return;
+          recordEvent(raw);
+        };
+        // Bind document/window lifecycle events on their real EventTargets (never on Element where they never fire)
+        doc?.addEventListener('visibilitychange', onLifecycle, realmBubbleOpts);
+        win?.addEventListener('blur', onLifecycle, realmBubbleOpts);
+        win?.addEventListener('pagehide', onLifecycle, realmBubbleOpts);
+      }
+      return { doc, win };
+    };
+
     const onEvent = (raw: Event) => {
+      syncRealm(raw.type === 'selectstart');
+      recordEvent(raw);
+    };
+
+    const recordEvent = (raw: Event) => {
       const pe = raw as PointerEvent & { readonly persistentDeviceId?: number };
       const we = raw as WheelEvent;
       const entry: MutableDomTraceEntry = {
@@ -196,34 +256,12 @@ export class DomTraceRecorder {
     for (const type of TARGET_BUBBLE_EVENTS) {
       target.addEventListener(type, onEvent, bubbleOpts);
     }
-
-    // Bind document/window lifecycle events on their real EventTargets (never on Element where they never fire)
-    const doc = resolveOwnerDocument(target);
-    const win = resolveOwnerWindow(target, doc);
-    // Reconcile defaultPrevented after target & document bubble handlers (e.g. attachSurface registered after start())
-    const syncBubbleTarget = win ?? doc;
-    const rootNode = 'getRootNode' in target ? (target as Node).getRootNode() : null;
-    const shadowRoot = rootNode?.nodeType === 11 ? rootNode : null;
-    const syncPrevented = (raw: Event) => {
-      const entry = pendingBubbleEntries.get(raw);
-      if (entry && raw.defaultPrevented) entry.defaultPrevented = true;
-    };
+    // Reconcile defaultPrevented after target bubble handlers (e.g. attachSurface registered after start())
     for (const type of RECONCILE_CAPTURE_EVENTS) {
       target.addEventListener(type, syncPrevented, bubbleOpts);
-      if (syncBubbleTarget && syncBubbleTarget !== target) {
-        syncBubbleTarget.addEventListener(type, syncPrevented, bubbleOpts);
-      }
     }
-    for (const type of TARGET_BUBBLE_EVENTS) {
-      // selectstart is non-composed so it stops at the ShadowRoot boundary; dragstart is composed.
-      const bubbleTarget = type === 'selectstart' ? (shadowRoot ?? syncBubbleTarget) : syncBubbleTarget;
-      if (bubbleTarget && bubbleTarget !== target) {
-        bubbleTarget.addEventListener(type, syncPrevented, bubbleOpts);
-      }
-    }
-    doc?.addEventListener('visibilitychange', onEvent, bubbleOpts);
-    win?.addEventListener('blur', onEvent, bubbleOpts);
-    win?.addEventListener('pagehide', onEvent, bubbleOpts);
+    ac.signal.addEventListener('abort', () => realmAc?.abort(), { once: true });
+    syncRealm(true);
 
     const extSignal = options.signal;
     if (extSignal) {

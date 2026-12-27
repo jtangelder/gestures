@@ -38,4 +38,46 @@ describe('devtools review regressions', () => {
     expect(types).toContain('blur');
     ac.abort();
   });
+
+  it('DomTraceRecorder rebinds reconciliation and lifecycle listeners across adoptNode and late ShadowRoot insertion', () => {
+    // 1) Cross-document adoption
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const rec = new DomTraceRecorder({ maxEntries: 20 });
+    const ac = new AbortController();
+    rec.start(el, { signal: ac.signal });
+
+    const docB = document.implementation.createHTMLDocument('child');
+    docB.adoptNode(el);
+    docB.body.appendChild(el);
+    // Register bubble preventDefault listener on docB
+    docB.addEventListener('pointerdown', (e) => e.preventDefault());
+
+    el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 1 }));
+    const pd = rec.entries().find((e) => e.type === 'pointerdown');
+    expect(pd?.defaultPrevented).toBe(true);
+
+    // visibilitychange on old document must be ignored; visibilitychange on docB must be recorded
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(rec.entries().filter((e) => e.type === 'visibilitychange').length).toBe(0);
+    docB.dispatchEvent(new Event('visibilitychange'));
+    expect(rec.entries().filter((e) => e.type === 'visibilitychange').length).toBe(1);
+    ac.abort();
+
+    // 2) Late ShadowRoot insertion for non-composed selectstart
+    const detached = document.createElement('div');
+    const rec2 = new DomTraceRecorder({ maxEntries: 20 });
+    const ac2 = new AbortController();
+    rec2.start(detached, { signal: ac2.signal });
+
+    const host = document.createElement('div');
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.appendChild(detached);
+    shadow.addEventListener('selectstart', (e) => e.preventDefault());
+
+    detached.dispatchEvent(new Event('selectstart', { bubbles: true, cancelable: true }));
+    const ss = rec2.entries().find((e) => e.type === 'selectstart');
+    expect(ss?.defaultPrevented).toBe(true);
+    ac2.abort();
+  });
 });

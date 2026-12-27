@@ -58,7 +58,7 @@ export function useMotion(options: MotionOptions = {}): MotionController {
   useIsomorphicLayoutEffect(() => {
     return () => {
       motion.stop();
-      boundSignalRef.current = undefined;
+      if (!boundSignalRef.current?.aborted) boundSignalRef.current = undefined;
       motion.updateOptions({ signal: undefined, onUpdate: undefined, onSettle: undefined } as unknown as Omit<
         MotionOptions,
         'initial'
