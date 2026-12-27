@@ -95,6 +95,14 @@ export function getElementState(el: Element): ElementSensorState {
   return state;
 }
 
+/** Returns the projector scoped to `session`, falling back to `elState.projector` for standalone sensors. */
+export function getSessionProjector(
+  elState: ElementSensorState,
+  session: GestureSession | null | undefined,
+): CoordinateProjector | null | undefined {
+  return session ? elState.projectors?.get(session) : elState.projector;
+}
+
 /** Cross-realm monotonic clock lookup safe across iframes and detached documents. */
 export function docNow(doc: Document | null | undefined): number {
   return (doc?.defaultView?.performance ?? performance)?.now() ?? 0;

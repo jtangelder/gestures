@@ -8,6 +8,7 @@ import {
   docNow,
   getDocumentTouchCount,
   getElementState,
+  getSessionProjector,
   matchesSurfacePolicy,
   readModifiers,
   recordDocumentSafariGestureEndTime,
@@ -119,7 +120,7 @@ export function webkitGestureSensor(): Sensor<Element> {
         keyMods?.[1]();
         doc = nextDoc;
         keyMods = acquireKeyModifiers(doc);
-        elState.projector?.invalidate?.();
+        getSessionProjector(elState, ownerSession)?.invalidate?.();
         return true;
       };
 
@@ -130,10 +131,11 @@ export function webkitGestureSensor(): Sensor<Element> {
         if (claimedBy && claimedBy !== target) return;
         const isStart = event.type === 'gesturestart';
         const isEnd = event.type === 'gestureend';
+        const projector = getSessionProjector(elState, ownerSession);
 
         if (isStart) {
           if ((active && sessionTrusted && !event.isTrusted) || hasActiveTouch() || !wantsSafariGesture()) return;
-          elState.projector?.sync?.();
+          projector?.sync?.();
         } else {
           // Enforce isTrusted lock-in during active trusted Safari GestureEvent sessions
           if (!active || (sessionTrusted && !event.isTrusted)) return;
@@ -146,14 +148,14 @@ export function webkitGestureSensor(): Sensor<Element> {
         // Reject out-of-content-rect starts before claiming/preventing native GestureEvent
         const clientX = event.clientX || 0;
         const clientY = event.clientY || 0;
-        const projected = elState.projector?.projectPoint(clientX, clientY);
+        const projected = projector?.projectPoint(clientX, clientY);
         if (isStart && projected === null) return;
         if (isStart && active) {
           cancelActive(event.timeStamp);
           if (signal.aborted || !isBound()) return;
         }
         if (projected) ({ x: lastX, y: lastY } = projected);
-        else if (!elState.projector) {
+        else if (!projector) {
           lastX = clientX;
           lastY = clientY;
         }

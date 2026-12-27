@@ -16,6 +16,7 @@ import {
   getDocumentSafariGestureCount,
   getElementState,
   getLastDocumentSafariGestureEndTime,
+  getSessionProjector,
   matchesSurfacePolicy,
   readModifiers,
 } from '../sensor-state.js';
@@ -255,21 +256,23 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         const isDiscrete = deltaMode !== 0;
         // Classify trackpad momentum in CSS px BEFORE projector.projectDelta rescales into world/media coordinates
         const isMomentum = isDiscrete ? false : classifyMomentum(event, deltaX, deltaY);
-        if (elState.projector) {
-          ({ dx: deltaX, dy: deltaY } = elState.projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
+        const projector = getSessionProjector(elState, ownerSession);
+        if (projector) {
+          ({ dx: deltaX, dy: deltaY } = projector.projectDelta(clientX, clientY, clientX + deltaX, clientY + deltaY));
         }
         dispatchIndirect({ ...base, modality: 'scroll', deltaX, deltaY, isMomentum, isDiscrete }, event);
       };
 
       const onWheel = (raw: Event) => {
         const event = raw as NativeMomentumWheelEvent;
+        const projector = getSessionProjector(elState, ownerSession);
         if (target.ownerDocument && target.ownerDocument !== doc) {
           finishSession('cancel', docNow(doc));
           if (signal.aborted || !isBound()) return;
           keyMods?.[1]();
           doc = target.ownerDocument;
           keyMods = acquireKeyModifiers(doc);
-          elState.projector?.invalidate?.();
+          projector?.invalidate?.();
         }
         // Read `deltaMode` before `deltaX`/`deltaY`/`deltaZ`: Firefox `WheelEvent::DeltaX()`
         // (`dom/events/WheelEvent.cpp`) lazily converts `mDeltaMode` to `DOM_DELTA_PIXEL` if `deltaX` is read first.
@@ -311,10 +314,10 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
 
         const clientX = event.clientX || 0;
         const clientY = event.clientY || 0;
-        const projected = elState.projector?.projectPoint(clientX, clientY);
+        const projected = projector?.projectPoint(clientX, clientY);
         if (projected === null && activeMode === null) return;
         if (projected) ({ x: lastX, y: lastY } = projected);
-        else if (!elState.projector) {
+        else if (!projector) {
           lastX = clientX;
           lastY = clientY;
         }
@@ -400,7 +403,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
                 !elState.activeTouchCount &&
                 !elState.activePenCount
               ) {
-                elState.projector?.sync?.();
+                getSessionProjector(elState, ownerSession)?.sync?.();
               }
             },
             { passive: true, signal: listenerSignal },

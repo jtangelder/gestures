@@ -14,9 +14,8 @@ import {
 } from './policy-root-lock.js';
 import { syncTouchScrollGuard, type TouchGuardState, type TouchPointSnap } from './policy-touch-guard.js';
 import { getElementState, isEditableElement, type ElementSensorState } from './sensor-state.js';
-import { computeTouchAction, syncElementTouchAction, type TouchActionMode } from './touch-action.js';
-
-export { computeTouchAction, type TouchActionMode };
+import { syncElementTouchAction, type TouchActionMode } from './touch-action.js';
+export { computeTouchAction, type TouchActionMode } from './touch-action.js';
 
 export interface SurfacePolicyOptions {
   readonly touchActionMode?: TouchActionMode;
@@ -51,6 +50,7 @@ interface PolicyStack extends RootLockHolder, TouchGuardState, PolicyEventState 
   touchActionRafWin: Window | null;
   rootLockDoc: Document | null;
   touchGuardAc: AbortController | null;
+  touchGuardDoc: Document | null;
   wantsTouchGuard: boolean;
   anyActive: boolean;
   touchLock: boolean;
@@ -70,7 +70,7 @@ function isWebKitTouchEngine(win: Window | null | undefined): boolean {
   return Boolean(cssObj?.supports?.('-webkit-touch-callout', 'none'));
 }
 
-function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
+function teardownPolicyStack(el: StyleableElement, stack: PolicyStack, removedEntry?: LeaseEntry): void {
   // Restore every managed inline property and priority once the final lease releases
   if (stack.touchActionRafId !== null) {
     (stack.touchActionRafWin ?? el.ownerDocument?.defaultView)?.cancelAnimationFrame?.(stack.touchActionRafId);
@@ -83,7 +83,14 @@ function teardownPolicyStack(el: StyleableElement, stack: PolicyStack): void {
     stack.rootLockDoc = null;
   }
   syncTouchScrollGuard(el, stack, false);
-  syncElementTouchAction(el.style, getElementState(el), stack, null, isEditableElement(el));
+  const elState = getElementState(el);
+  const editable = isEditableElement(el);
+  if (removedEntry) {
+    syncElementTouchAction(el.style, elState, removedEntry, null, editable);
+  }
+  for (const lease of stack.leases) {
+    syncElementTouchAction(el.style, elState, lease, null, editable);
+  }
   syncElementUserSelect(el, stack, false);
   for (const prop of stack.saved.keys()) {
     applyOrRestoreProp(el.style, stack.saved, prop, '');
@@ -110,7 +117,6 @@ interface PolicyFlagsContext {
 interface AggregatedLeases {
   readonly merged: SurfacePolicyRequirements;
   readonly managedMerged: SurfacePolicyRequirements | null;
-  readonly cssMode: Exclude<TouchActionMode, 'manual'>;
   readonly anyActive: boolean;
   readonly optMiddle: boolean;
   readonly optSide: boolean;
@@ -124,7 +130,6 @@ function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
     return {
       merged: req,
       managedMerged: entry.mode !== 'manual' ? req : null,
-      cssMode: entry.mode === 'manual' ? 'auto' : entry.mode,
       anyActive: entry.active,
       optMiddle: Boolean(entry.opts.suppressMiddleClickAutoscroll),
       optSide: Boolean(entry.opts.suppressSideButtonNavigation),
@@ -133,9 +138,6 @@ function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
   }
   const allReqs: SurfacePolicyRequirements[] = [];
   const managedReqs: SurfacePolicyRequirements[] = [];
-  let hasAuto = false;
-  let hasPanY = false;
-  let hasPanX = false;
   let anyActive = false;
   let optMiddle = false;
   let optSide = false;
@@ -144,31 +146,16 @@ function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
   for (const lease of leases) {
     const req = lease.opts.preservePinchZoom ? { ...lease.req, preservePinchZoom: true } : lease.req;
     allReqs.push(req);
-    if (lease.mode !== 'manual') {
-      managedReqs.push(req);
-      const ta = computeTouchAction(req, lease.mode);
-      if (ta && ta !== 'manipulation') {
-        if (lease.mode === 'auto') hasAuto = true;
-        else if (lease.mode === 'pan-y') hasPanY = true;
-        else if (lease.mode === 'pan-x') hasPanX = true;
-      }
-    }
+    if (lease.mode !== 'manual') managedReqs.push(req);
     if (lease.active) anyActive = true;
     if (lease.opts.suppressMiddleClickAutoscroll) optMiddle = true;
     if (lease.opts.suppressSideButtonNavigation) optSide = true;
     if (lease.opts.suppressRightDragContextMenu) optRightDrag = true;
   }
 
-  let cssMode: Exclude<TouchActionMode, 'manual'> = 'auto';
-  if (!hasAuto && !(hasPanY && hasPanX)) {
-    if (hasPanY) cssMode = 'pan-y';
-    else if (hasPanX) cssMode = 'pan-x';
-  }
-
   return {
     merged: mergePolicies(allReqs),
     managedMerged: managedReqs.length > 0 ? mergePolicies(managedReqs) : null,
-    cssMode,
     anyActive,
     optMiddle,
     optSide,
@@ -179,12 +166,19 @@ function aggregateLeases(leases: PolicyStack['leases']): AggregatedLeases {
 function syncTouchActionStyle(
   el: StyleableElement,
   stack: PolicyStack,
-  managedMerged: SurfacePolicyRequirements | null,
-  cssMode: Exclude<TouchActionMode, 'manual'>,
   editable: boolean,
+  removedEntry?: LeaseEntry,
 ): void {
-  const entry = managedMerged && !editable ? { policy: managedMerged, mode: cssMode } : null;
-  const taChanged = syncElementTouchAction(el.style, getElementState(el), stack, entry, editable);
+  const elState = getElementState(el);
+  let taChanged = false;
+  if (removedEntry) {
+    taChanged = syncElementTouchAction(el.style, elState, removedEntry, null, editable) || taChanged;
+  }
+  for (const lease of stack.leases) {
+    const req = lease.opts.preservePinchZoom ? { ...lease.req, preservePinchZoom: true } : lease.req;
+    const entry = lease.mode !== 'manual' && !editable ? { policy: req, mode: lease.mode } : null;
+    taChanged = syncElementTouchAction(el.style, elState, lease, entry, editable) || taChanged;
+  }
   // iOS/iPadOS WebKit caches `touch-action` in `RenderLayer::EventRegion` inside the UIProcess compositor and
   // only flushes `invalidateEventRegion` during `Page::updateRendering()`: schedule a coalesced rAF when
   // `touch-action` mutates post-mount (e.g. `quickScale` Tap #1 -> Tap #2 or `handle.update()`) so WebKit commits
@@ -252,27 +246,35 @@ function syncPolicyFlags(ctx: PolicyFlagsContext): void {
   syncRightDragWindow(doc, stack, isRightMouseActive, anyActive);
 }
 
-function syncPolicyStack(el: StyleableElement, stack: PolicyStack, fromUpdate?: boolean): void {
+function syncPolicyStack(
+  el: StyleableElement,
+  stack: PolicyStack,
+  fromUpdate?: boolean,
+  removedEntry?: LeaseEntry,
+): void {
   if (stack.leases.size === 0) {
-    teardownPolicyStack(el, stack);
+    teardownPolicyStack(el, stack, removedEntry);
     return;
   }
 
-  const { merged, managedMerged, cssMode, anyActive, optMiddle, optSide, optRightDrag } = aggregateLeases(stack.leases);
+  const { merged, managedMerged, anyActive, optMiddle, optSide, optRightDrag } = aggregateLeases(stack.leases);
   const editable = isEditableElement(el);
   const style = el.style;
   stack.anyActive = anyActive;
 
-  syncTouchActionStyle(el, stack, managedMerged, cssMode, editable);
+  syncTouchActionStyle(el, stack, editable, removedEntry);
 
   const elState = getElementState(el);
   const wasTap2Lock = stack.touchNeedTap2Lock;
+  const ta = style.getPropertyValue('touch-action');
+  const allowsY = ta.includes('pan-y');
+  const allowsX = ta.includes('pan-x');
   const wantsGuard =
     Boolean(managedMerged) &&
     !editable &&
     (Boolean(managedMerged?.deferTouch) ||
-      (cssMode === 'pan-y' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
-      (cssMode === 'pan-x' && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
+      (allowsY && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanY)) ||
+      (allowsX && Boolean(managedMerged?.claimPinchZoom || managedMerged?.claimPanX)));
   // Keep an already-armed conditional touch guard attached until the active touch lifts (mid-touch CSS touch-action narrowing doesn't take effect until next touchstart)
   stack.wantsTouchGuard = wantsGuard;
   const needTouchGuard =
@@ -349,6 +351,7 @@ export function applySurfacePolicy(
       rightDragTimer: null,
       rightDragDocAc: null,
       touchGuardAc: null,
+      touchGuardDoc: null,
       wantsTouchGuard: false,
       anyActive: false,
       touchLock: false,
@@ -377,9 +380,9 @@ export function applySurfacePolicy(
   stack.mounted = true;
 
   let released = false;
-  const resync = (fromUpdate?: boolean) => {
+  const resync = (fromUpdate?: boolean, removedEntry?: LeaseEntry) => {
     const current = POLICY_STACKS.get(el);
-    if (current) syncPolicyStack(el, current, fromUpdate);
+    if (current) syncPolicyStack(el, current, fromUpdate, removedEntry);
   };
 
   return {
@@ -403,7 +406,7 @@ export function applySurfacePolicy(
       const current = POLICY_STACKS.get(el);
       if (current) {
         current.leases.delete(entry);
-        syncPolicyStack(el, current);
+        resync(false, entry);
       }
     },
   };

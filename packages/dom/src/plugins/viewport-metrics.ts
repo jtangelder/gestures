@@ -198,7 +198,11 @@ export function viewportMetricsPlugin(): AttachPlugin {
     const win = doc.defaultView;
     const elState = getElementState(ctx.target);
 
-    const usesViewportCoords = () => !elState.projector || elState.projector.id === 'viewport';
+    const getProjector = () => elState.projectors?.get(ctx.session);
+    const usesViewportCoords = () => {
+      const p = getProjector();
+      return !p || p.id === 'viewport';
+    };
     const syncBoundsOrigin = () => {
       if (usesViewportCoords()) {
         const r = typeof ctx.target.getBoundingClientRect === 'function' ? ctx.target.getBoundingClientRect() : null;
@@ -259,8 +263,9 @@ export function viewportMetricsPlugin(): AttachPlugin {
       const refreshDir = !skipDirection || pendingDirection;
       pendingSync = false;
       pendingDirection = false;
-      elState.projector?.invalidate();
-      elState.projector?.sync?.();
+      const p = getProjector();
+      p?.invalidate();
+      p?.sync?.();
       if (refreshDir) refreshDirectionMetric();
       syncBoundsOrigin();
     };
@@ -276,7 +281,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
       // Invalidate projector synchronously on stroke end, but defer `getBoundingClientRect()` / `getComputedStyle()`
       // to `requestAnimationFrame` so `pointerup` (counted directly toward W3C INP / LoAF `forcedStyleAndLayoutDuration`)
       // never forces synchronous style+layout recalculation right after `surfacePolicyPlugin` restores `user-select`.
-      elState.projector?.invalidate();
+      getProjector()?.invalidate();
       if (syncRafId !== null) return;
       if (win && typeof win.requestAnimationFrame === 'function') {
         syncRafId = win.requestAnimationFrame(() => {
@@ -303,9 +308,9 @@ export function viewportMetricsPlugin(): AttachPlugin {
     };
     const nextUpdate = ctx.update;
     ctx.update = (patch) => {
-      const prevProjector = elState.projector;
+      const prevProjector = getProjector();
       nextUpdate(patch);
-      if (!ctx.signal.aborted && elState.projector !== prevProjector) {
+      if (!ctx.signal.aborted && getProjector() !== prevProjector) {
         if (isStrokeBusy()) pendingSync = true;
         else syncBoundsOrigin();
       }
@@ -326,8 +331,9 @@ export function viewportMetricsPlugin(): AttachPlugin {
           cancelDeferredSync();
           pendingSync = false;
           pendingDirection = false;
-          elState.projector?.invalidate();
-          elState.projector?.sync?.();
+          const p = getProjector();
+          p?.invalidate();
+          p?.sync?.();
           const r =
             usesViewportCoords() && typeof ctx.target.getBoundingClientRect === 'function'
               ? ctx.target.getBoundingClientRect()
@@ -350,7 +356,7 @@ export function viewportMetricsPlugin(): AttachPlugin {
 
     const onScrollDirty = () => {
       pendingSync = true;
-      if (!isStrokeBusy()) elState.projector?.invalidate();
+      if (!isStrokeBusy()) getProjector()?.invalidate();
     };
     const onScrollEnd = () => {
       // Scrolling changes viewport offsets/projector rects, never direction (avoid N getComputedStyle calls)

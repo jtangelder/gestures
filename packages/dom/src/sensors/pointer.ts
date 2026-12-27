@@ -17,6 +17,7 @@ import {
   eventOrigin,
   flatContains,
   getElementState,
+  getSessionProjector,
   readModifiers,
   recordDocumentTouchTime,
 } from '../sensor-state.js';
@@ -92,7 +93,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
       ): DirectContact | null => {
         const cx = event.clientX;
         const cy = event.clientY;
-        const projected = elState.projector?.projectPoint(cx, cy);
+        const projected = getSessionProjector(elState, ownerSession)?.projectPoint(cx, cy);
         if (projected === null && !prev) return null;
         const pt = projected === null ? prev : projected;
         const rawPressure = Number.isFinite(event.pressure) ? Math.max(0, Math.min(1, event.pressure)) : 0;
@@ -393,14 +394,14 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           else clearAll();
           if (signal.aborted) return;
           dispatcher = getDocumentDispatcher((doc = target.ownerDocument));
-          elState.projector?.invalidate?.();
+          getSessionProjector(elState, ownerSession)?.invalidate?.();
         }
 
         const deviceKind = deviceKindOf(event);
         if ((allowedKinds && !allowedKinds.includes(deviceKind)) || dispatcher.isBlocked(event, target)) return;
 
         // Cold-boundary projector sync before normalizing contact #1 (zero pointermove / Finger-2 reflows)
-        if (contactsByKey.size === 0) elState.projector?.sync?.();
+        if (contactsByKey.size === 0) getSessionProjector(elState, ownerSession)?.sync?.();
 
         // Pre-validate trust replacement, 32-contact cap, and null projection before mutating shared elState/DOC_TOUCH_TIMES
         const canReplace = (contact: DirectContact) => event.isTrusted || !contact.isTrusted;

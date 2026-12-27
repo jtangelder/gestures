@@ -5,6 +5,7 @@ import {
   getDocumentPenCount,
   getElementState,
   getLastDocumentTouchTime,
+  getSessionProjector,
   matchesSurfacePolicy,
   readModifiers,
 } from '../sensor-state.js';
@@ -68,7 +69,8 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
           // Suppress iPadOS Pencil split-pipeline hover events while a pen contact is active
           return;
         }
-        const projected = elState.projector ? elState.projector.projectPoint(event.clientX, event.clientY) : undefined;
+        const projector = getSessionProjector(elState, ownerSession);
+        const projected = projector ? projector.projectPoint(event.clientX, event.clientY) : undefined;
         if (projected === null) return;
         const rawDevId = event.persistentDeviceId;
         const contact: DirectContact = {
@@ -136,7 +138,7 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
                 !hasActiveSession() &&
                 !(ev.pointerType === 'mouse' && isPostTouch(ev, doc))
               ) {
-                elState.projector?.sync?.();
+                getSessionProjector(elState, ownerSession)?.sync?.();
               }
             },
             { passive: true, signal: listenerSignal },

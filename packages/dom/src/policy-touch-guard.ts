@@ -8,6 +8,7 @@ export interface TouchPointSnap {
 
 export interface TouchGuardState {
   touchGuardAc: AbortController | null;
+  touchGuardDoc: Document | null;
   wantsTouchGuard: boolean;
   anyActive: boolean;
   touchLock: boolean;
@@ -43,19 +44,30 @@ function getLocalTouchInfo(
  * or a rapid Tap #2 moves vertically (e.g. `quickScale`), with zero hot-path layout reads.
  */
 export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enabled: boolean): void {
+  const doc = el.ownerDocument;
   if (!enabled) {
     if (stack.touchGuardAc) {
       stack.touchGuardAc.abort();
       stack.touchGuardAc = null;
     }
+    stack.touchGuardDoc = null;
     stack.touchLock = false;
     stack.tap1Down = null;
     stack.lastTapEnd = null;
     return;
   }
-  if (stack.touchGuardAc) return;
+  if (stack.touchGuardAc) {
+    if (stack.touchGuardDoc === doc) return;
+    stack.touchGuardAc.abort();
+    stack.touchGuardAc = null;
+    stack.touchGuardDoc = null;
+    stack.touchLock = false;
+    stack.tap1Down = null;
+    stack.lastTapEnd = null;
+  }
   const ac = new AbortController();
   stack.touchGuardAc = ac;
+  stack.touchGuardDoc = doc;
   const nonPassive: AddEventListenerOptions = { passive: false, signal: ac.signal };
   const passive: AddEventListenerOptions = { passive: true, signal: ac.signal };
   let cachedOrigin: EventTarget | null = null;
@@ -76,7 +88,7 @@ export function syncTouchScrollGuard(el: Element, stack: TouchGuardState, enable
     cachedOrigin = null;
     cachedEditable = false;
   };
-  bindPageVisibilityCancel(el.ownerDocument, resetTouchState, ac.signal);
+  bindPageVisibilityCancel(doc, resetTouchState, ac.signal);
 
   el.addEventListener(
     'touchstart',
