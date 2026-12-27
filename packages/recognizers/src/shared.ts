@@ -125,3 +125,33 @@ export function exceedsOriginLimit(
   return false;
 }
 
+/** Filters out contacts whose epoch is in `ignored`, returning `contacts` unchanged when `ignored` is empty. */
+export function filterIgnoredContacts(
+  ignored: ReadonlySet<number>,
+  contacts: readonly DirectContact[],
+): readonly DirectContact[] {
+  return ignored.size === 0 ? contacts : contacts.filter((c) => !ignored.has(c.epoch));
+}
+
+/** Returns true when a direct move frame contains only ignored contact epochs. */
+export function isIgnoredOnlyMove(ignored: ReadonlySet<number>, frame: DirectContactFrame): boolean {
+  return ignored.size > 0 && frame.changed.length > 0 && frame.changed.every((c) => ignored.has(c.epoch));
+}
+
+/** Drops lifted/cancelled epochs from `ignored` and returns true when only ignored contacts changed while `>= minPointers` remain. */
+export function shouldIgnoreUpOrCancel(
+  ignored: Set<number>,
+  frame: DirectContactFrame,
+  minPointers: number,
+): boolean {
+  if (ignored.size === 0) return false;
+  let droppedCount = 0;
+  for (const c of frame.changed) {
+    if (ignored.delete(c.epoch)) droppedCount++;
+  }
+  return (
+    droppedCount > 0 &&
+    droppedCount === frame.changed.length &&
+    filterIgnoredContacts(ignored, frame.active).length >= minPointers
+  );
+}

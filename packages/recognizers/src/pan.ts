@@ -21,10 +21,13 @@ import {
   createVelocityEngine,
   defaultSlop,
   feedVelocity,
+  filterIgnoredContacts,
   isDirectFrameTrusted,
+  isIgnoredOnlyMove,
   isMouseBlocked,
   makeRecognizerId,
   normalizeOptions,
+  shouldIgnoreUpOrCancel,
   surfaceCenter,
 } from './shared.js';
 
@@ -97,113 +100,133 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   const { id, explicitId } = makeRecognizerId('pan', cfg.id);
   // Chromium Aura/Android uses an 80ms UP stop tolerance for mouse (button-release micro-pause) vs 40ms for touch
   const velocity = createVelocityEngine();
-
-  let epochs: number[] = [];
   const ignoredEpochs = new Set<number>();
-  let anchorX = 0;
-  let anchorY = 0;
-  let startX = 0;
-  let startY = 0;
-  let lastCenterX = 0;
-  let lastCenterY = 0;
-  let baseX = 0;
-  let baseY = 0;
-  let rawX = 0;
-  let rawY = 0;
 
-  let phase: 'idle' | 'possible' | 'active' = 'idle';
-  let lockedAxis: 'x' | 'y' | 'both' | null = null;
-  let slopX = 0;
-  let slopY = 0;
-  let slopDist = 0;
-  let catchUpMax = 0;
-  let lastDirX = 0;
-  let lastDirY = 0;
-  let counterX = 0;
-  let counterY = 0;
-  let prevTargetX = 0;
-  let prevTargetY = 0;
-  let totalX = 0;
-  let totalY = 0;
-  let activeModality: 'direct' | 'wheel' | null = null;
-  let lastWheelTime = 0;
-  let slopBypassed = false;
-  let deviceKind: DeviceKind = 'touch';
-  let streamTrusted = true;
+  const panState: {
+    phase: 'idle' | 'possible' | 'active';
+    lockedAxis: 'x' | 'y' | 'both' | null;
+    activeModality: 'direct' | 'wheel' | null;
+    slopBypassed: boolean;
+    deviceKind: DeviceKind;
+    streamTrusted: boolean;
+    totalX: number;
+    totalY: number;
+    lastWheelTime: number;
+  } = {
+    phase: 'idle',
+    lockedAxis: null,
+    activeModality: null,
+    slopBypassed: false,
+    deviceKind: 'touch',
+    streamTrusted: true,
+    totalX: 0,
+    totalY: 0,
+    lastWheelTime: 0,
+  };
 
-  const filterIgnored = (contacts: readonly DirectContact[]): readonly DirectContact[] =>
-    ignoredEpochs.size === 0 ? contacts : contacts.filter((c) => !ignoredEpochs.has(c.epoch));
+  const centroid: {
+    epochs: number[];
+    anchorX: number;
+    anchorY: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    baseX: number;
+    baseY: number;
+    rawX: number;
+    rawY: number;
+  } = {
+    epochs: [],
+    anchorX: 0,
+    anchorY: 0,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    baseX: 0,
+    baseY: 0,
+    rawX: 0,
+    rawY: 0,
+  };
+
+  const slop = { x: 0, y: 0, dist: 0, catchUpMax: 0, prevTargetX: 0, prevTargetY: 0 };
+  const axisDir = { x: 0, y: 0, counterX: 0, counterY: 0 };
+  const projected = { x: 0, y: 0 };
+  const consumed = { x: 0, y: 0 };
+
+  const updateAxisDirection = (axis: 'x' | 'y', delta: number): void => {
+    if (delta === 0) return;
+    const counterKey = axis === 'x' ? 'counterX' : 'counterY';
+    const dir = axisDir[axis];
+    if (dir === 0) {
+      if (Math.abs(delta) >= 0.5) axisDir[axis] = Math.sign(delta);
+    } else if (delta * dir > 0) {
+      axisDir[counterKey] = 0;
+    } else if ((axisDir[counterKey] += Math.abs(delta)) >= DIR_REVERSAL_PX) {
+      axisDir[axis] = Math.sign(delta);
+      axisDir[counterKey] = 0;
+    }
+  };
 
   const updateCentroid = (contacts: readonly DirectContact[]) => {
     const center = centroidOf(contacts);
-    lastCenterX = center.x;
-    lastCenterY = center.y;
-    let sameEpochs = contacts.length === epochs.length;
+    centroid.lastX = center.x;
+    centroid.lastY = center.y;
+    let sameEpochs = contacts.length === centroid.epochs.length;
     if (sameEpochs) {
       for (let i = 0; i < contacts.length; i++) {
-        if (!epochs.includes((contacts[i] as DirectContact).epoch)) {
+        if (!centroid.epochs.includes((contacts[i] as DirectContact).epoch)) {
           sameEpochs = false;
           break;
         }
       }
     }
     if (!sameEpochs) {
-      epochs = contacts.map((c) => c.epoch);
-      baseX = rawX;
-      baseY = rawY;
-      anchorX = center.x;
-      anchorY = center.y;
+      centroid.epochs = contacts.map((c) => c.epoch);
+      centroid.baseX = centroid.rawX;
+      centroid.baseY = centroid.rawY;
+      centroid.anchorX = center.x;
+      centroid.anchorY = center.y;
     } else {
-      rawX = baseX + (center.x - anchorX);
-      rawY = baseY + (center.y - anchorY);
+      centroid.rawX = centroid.baseX + (center.x - centroid.anchorX);
+      centroid.rawY = centroid.baseY + (center.y - centroid.anchorY);
     }
     return center;
   };
 
   const reset = () => {
     velocity.reset();
-    epochs = [];
     ignoredEpochs.clear();
-    lastCenterX = lastCenterY = startX = startY = 0;
-    phase = 'idle';
-    lockedAxis = null;
-    activeModality = null;
-    anchorX =
-      anchorY =
-      baseX =
-      baseY =
-      rawX =
-      rawY =
-      slopX =
-      slopY =
-      slopDist =
-      catchUpMax =
-      lastDirX =
-      lastDirY =
-      counterX =
-      counterY =
-      prevTargetX =
-      prevTargetY =
-      totalX =
-      totalY =
-      lastWheelTime =
+    centroid.epochs = [];
+    centroid.anchorX =
+      centroid.anchorY =
+      centroid.startX =
+      centroid.startY =
+      centroid.lastX =
+      centroid.lastY =
+      centroid.baseX =
+      centroid.baseY =
+      centroid.rawX =
+      centroid.rawY =
         0;
-    slopBypassed = false;
-    streamTrusted = true;
+    panState.phase = 'idle';
+    panState.lockedAxis = null;
+    panState.activeModality = null;
+    panState.slopBypassed = false;
+    panState.streamTrusted = true;
+    panState.totalX = panState.totalY = panState.lastWheelTime = 0;
+    slop.x = slop.y = slop.dist = slop.catchUpMax = slop.prevTargetX = slop.prevTargetY = 0;
+    axisDir.x = axisDir.y = axisDir.counterX = axisDir.counterY = 0;
   };
 
   const resolveWheelAxis = (axis: PanAxis, dx: number, dy: number): 'x' | 'y' | 'both' =>
     axis === 'lock' ? (Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y') : axis;
 
-  let projX = 0;
-  let projY = 0;
-  let consX = 0;
-  let consY = 0;
-
   const projectAxis = (dx: number, dy: number, override?: 'x' | 'y' | 'both' | null): void => {
-    const mode = override ?? lockedAxis ?? (cfg.axis === 'x' || cfg.axis === 'y' ? cfg.axis : 'both');
-    projX = mode === 'y' ? 0 : dx;
-    projY = mode === 'x' ? 0 : dy;
+    const mode = override ?? panState.lockedAxis ?? (cfg.axis === 'x' || cfg.axis === 'y' ? cfg.axis : 'both');
+    projected.x = mode === 'y' ? 0 : dx;
+    projected.y = mode === 'x' ? 0 : dy;
   };
 
   const buildResult = (p: {
@@ -221,10 +244,13 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     readonly boundary?: 'min' | 'max' | undefined;
   }): RecognizerResult<PanPayload> => {
     projectAxis(p.vel.vx, p.vel.vy);
-    let vx = projX;
-    let vy = projY;
+    let vx = projected.x;
+    let vy = projected.y;
     // 1D anti-whiplash: 2D LSQ dot-product can stay positive via orthogonal drift while the locked axis reversed
-    if (p.modality === 'direct' && ((lockedAxis === 'x' && vx * lastDirX < 0) || (lockedAxis === 'y' && vy * lastDirY < 0))) {
+    if (
+      p.modality === 'direct' &&
+      ((panState.lockedAxis === 'x' && vx * axisDir.x < 0) || (panState.lockedAxis === 'y' && vy * axisDir.y < 0))
+    ) {
       vx = vy = 0;
     }
     const { direction, reducedMotion } = p.ctx.metrics;
@@ -233,21 +259,21 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       payload: {
         x: p.x,
         y: p.y,
-        startX: p.modality === 'direct' ? startX : p.x,
-        startY: p.modality === 'direct' ? startY : p.y,
+        startX: p.modality === 'direct' ? centroid.startX : p.x,
+        startY: p.modality === 'direct' ? centroid.startY : p.y,
         deltaX: p.deltaX,
         deltaY: p.deltaY,
-        totalX,
-        totalY,
+        totalX: panState.totalX,
+        totalY: panState.totalY,
         vx,
         vy,
         speed: Math.hypot(vx, vy),
-        lockedAxis,
+        lockedAxis: panState.lockedAxis,
         direction,
         reducedMotion,
         pointers: p.pointers,
         modality: p.modality,
-        deviceKind: p.modality === 'direct' ? deviceKind : p.modality,
+        deviceKind: p.modality === 'direct' ? panState.deviceKind : p.modality,
         modifiers: 'modifiers' in p.frame ? p.frame.modifiers : 0,
         ...(p.boundary !== undefined ? { boundary: p.boundary } : {}),
         timeStamp: p.frame.timeStamp,
@@ -258,8 +284,8 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
 
   const tryConsumeOrYield = (ctx: RecognizerContext, dx: number, dy: number): boolean => {
     if (!cfg.canConsume) {
-      consX = dx;
-      consY = dy;
+      consumed.x = dx;
+      consumed.y = dy;
       return true;
     }
     const { consumedX, consumedY } = cfg.canConsume(dx, dy);
@@ -268,8 +294,8 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     if ((Math.abs(remX) > EPS || Math.abs(remY) > EPS) && Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) {
       if (ctx.yieldBoundary(remX, remY)) return false;
     }
-    consX = consumedX;
-    consY = consumedY;
+    consumed.x = consumedX;
+    consumed.y = consumedY;
     return true;
   };
 
@@ -284,16 +310,18 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     return (axis === 'x' && absX < absY) || (axis === 'y' && absY < absX);
   };
 
-  const holdState = (): RecognizerResult<PanPayload> => ({ state: phase === 'active' ? 'unchanged' : phase });
+  const holdState = (): RecognizerResult<PanPayload> => ({
+    state: panState.phase === 'active' ? 'unchanged' : panState.phase,
+  });
 
   const onSemantic = (frame: Extract<InputFrame, { kind: 'semantic' }>, ctx: RecognizerContext): RecognizerResult<PanPayload> => {
     if (frame.action !== 'nudge' || cfg.acceptSemantic === false) return holdState();
     projectAxis(frame.deltaX, frame.deltaY);
-    const dx = projX;
-    const dy = projY;
+    const dx = projected.x;
+    const dy = projected.y;
     if (dx === 0 && dy === 0 && frame.boundary === undefined) return holdState();
-    totalX += dx;
-    totalY += dy;
+    panState.totalX += dx;
+    panState.totalY += dy;
     const center = surfaceCenter(ctx.metrics);
     return buildResult({
       state: 'changed',
@@ -317,12 +345,13 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     axis: PanAxis,
   ): RecognizerResult<PanPayload> => {
     const isClosing = frame.phase === 'cancel' || frame.phase === 'end';
-    const isWheel = frame.modality === 'scroll' && (cfg.acceptWheel !== false || (isClosing && activeModality === 'wheel'));
+    const isWheel =
+      frame.modality === 'scroll' && (cfg.acceptWheel !== false || (isClosing && panState.activeModality === 'wheel'));
     if (!isWheel) return holdState();
-    if (activeModality && activeModality !== 'wheel') return { state: 'unchanged' };
-    if (activeModality === null && phase === 'possible') return holdState();
+    if (panState.activeModality && panState.activeModality !== 'wheel') return { state: 'unchanged' };
+    if (panState.activeModality === null && panState.phase === 'possible') return holdState();
 
-    const isActive = activeModality === 'wheel';
+    const isActive = panState.activeModality === 'wheel';
     const isMomentumStop = frame.isMomentum && !cfg.acceptMomentum;
     if (isClosing || isMomentumStop) {
       if (!isActive) return { state: frame.phase === 'cancel' ? 'failed' : 'idle' };
@@ -335,10 +364,10 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
         y: frame.y,
         deltaX: 0,
         deltaY: 0,
-        vel: velocity.compute(lastWheelTime),
+        vel: velocity.compute(panState.lastWheelTime),
         pointers: 0,
         modality: 'wheel',
-        isTrusted: streamTrusted && frame.isTrusted,
+        isTrusted: panState.streamTrusted && frame.isTrusted,
         boundary: undefined,
       });
       reset();
@@ -351,30 +380,30 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     if (!isActive) {
       if (!inDx && !inDy) return { state: 'idle' };
       if (isAxisMismatch(axis, inDx, inDy)) return { state: 'failed' };
-      totalX = 0;
-      totalY = 0;
+      panState.totalX = 0;
+      panState.totalY = 0;
       velocity.reset();
-      lockedAxis = resolveWheelAxis(axis, inDx, inDy);
+      panState.lockedAxis = resolveWheelAxis(axis, inDx, inDy);
     }
 
-    streamTrusted = streamTrusted && frame.isTrusted;
+    panState.streamTrusted = panState.streamTrusted && frame.isTrusted;
     projectAxis(inDx, inDy);
-    if (!tryConsumeOrYield(ctx, projX, projY)) {
+    if (!tryConsumeOrYield(ctx, projected.x, projected.y)) {
       reset();
       return { state: 'cancelled', cancelReason: 'yielded' };
     }
-    if (!isActive && cfg.canConsume && Math.abs(consX) < EPS && Math.abs(consY) < EPS) {
+    if (!isActive && cfg.canConsume && Math.abs(consumed.x) < EPS && Math.abs(consumed.y) < EPS) {
       reset();
       return { state: 'failed' };
     }
-    const dx = consX;
-    const dy = consY;
-    totalX += dx;
-    totalY += dy;
-    lastWheelTime = frame.timeStamp;
-    velocity.addSample(frame.timeStamp, totalX, totalY);
-    activeModality = 'wheel';
-    phase = 'active';
+    const dx = consumed.x;
+    const dy = consumed.y;
+    panState.totalX += dx;
+    panState.totalY += dy;
+    panState.lastWheelTime = frame.timeStamp;
+    velocity.addSample(frame.timeStamp, panState.totalX, panState.totalY);
+    panState.activeModality = 'wheel';
+    panState.phase = 'active';
     return buildResult({
       state: isActive ? 'changed' : 'began',
       ctx,
@@ -386,7 +415,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       vel: velocity.compute(frame.timeStamp),
       pointers: 0,
       modality: 'wheel',
-      isTrusted: streamTrusted,
+      isTrusted: panState.streamTrusted,
       boundary: undefined,
     });
   };
@@ -396,55 +425,54 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     axis: PanAxis,
     dist: number,
   ): 'activated' | 'possible' | 'failed' => {
-    const slop = slopBypassed ? 0 : defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx);
+    const baseSlop = defaultSlop(panState.deviceKind, ctx.metrics.visualScale, cfg.slopPx);
+    const activeSlop = panState.slopBypassed ? 0 : baseSlop;
     // Keep a tiny directional threshold after hold handoff so sub-pixel jitter does not wrong-lock or fail axis-constrained pan
     const lockGate =
-      slopBypassed && axis !== 'both' && cfg.slopPx !== 0
-        ? Math.min(defaultSlop(deviceKind, ctx.metrics.visualScale, cfg.slopPx), 4)
-        : slop;
+      panState.slopBypassed && axis !== 'both' && cfg.slopPx !== 0 ? Math.min(baseSlop, 4) : activeSlop;
     if (dist === 0 || dist < lockGate) return 'possible';
-    const absX = Math.abs(rawX);
-    const absY = Math.abs(rawY);
+    const absX = Math.abs(centroid.rawX);
+    const absY = Math.abs(centroid.rawY);
     if ((axis === 'x' && absY > absX * LOCK_CONE_TAN) || (axis === 'y' && absX > absY * LOCK_CONE_TAN)) {
       return 'failed';
     }
-    lockedAxis = axis === 'lock' ? (absX >= absY ? 'x' : 'y') : axis;
-    slopDist = slop;
-    catchUpMax = dist;
-    slopX = (rawX / dist) * slop;
-    slopY = (rawY / dist) * slop;
-    totalX = 0;
-    totalY = 0;
-    phase = 'active';
-    activeModality = 'direct';
+    panState.lockedAxis = axis === 'lock' ? (absX >= absY ? 'x' : 'y') : axis;
+    slop.dist = activeSlop;
+    slop.catchUpMax = dist;
+    slop.x = (centroid.rawX / dist) * activeSlop;
+    slop.y = (centroid.rawY / dist) * activeSlop;
+    panState.totalX = 0;
+    panState.totalY = 0;
+    panState.phase = 'active';
+    panState.activeModality = 'direct';
     return 'activated';
   };
 
   const onDirectDown = (frame: DirectContactFrame, minPtrs: number, maxPtrs: number): RecognizerResult<PanPayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
       for (const c of frame.changed) ignoredEpochs.add(c.epoch);
-      if (phase === 'active') return { state: 'unchanged' };
-      const kept = filterIgnored(frame.active);
+      if (panState.phase === 'active') return { state: 'unchanged' };
+      const kept = filterIgnoredContacts(ignoredEpochs, frame.active);
       if (kept.length > 0) return holdState();
       reset();
       return { state: 'failed' };
     }
-    const active = filterIgnored(frame.active);
+    const active = filterIgnoredContacts(ignoredEpochs, frame.active);
     if (active.length === frame.changed.length) {
-      if (phase === 'active') return cancelOrFail(true);
-      if (phase === 'possible') reset();
+      if (panState.phase === 'active') return cancelOrFail(true);
+      if (panState.phase === 'possible') reset();
     }
-    if (active.length > maxPtrs) return cancelOrFail(phase === 'active');
+    if (active.length > maxPtrs) return cancelOrFail(panState.phase === 'active');
     if (active.length >= minPtrs) {
-      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      panState.streamTrusted = panState.streamTrusted && isDirectFrameTrusted(frame);
       const center = updateCentroid(active);
-      deviceKind = active[0]?.deviceKind ?? 'touch';
-      if (phase === 'idle') {
-        startX = center.x;
-        startY = center.y;
-        totalX = totalY = 0;
-        phase = 'possible';
-        velocity.addSample(frame.timeStamp, rawX, rawY);
+      panState.deviceKind = active[0]?.deviceKind ?? 'touch';
+      if (panState.phase === 'idle') {
+        centroid.startX = center.x;
+        centroid.startY = center.y;
+        panState.totalX = panState.totalY = 0;
+        panState.phase = 'possible';
+        velocity.addSample(frame.timeStamp, centroid.rawX, centroid.rawY);
       }
     }
     return holdState();
@@ -457,100 +485,82 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     minPtrs: number,
     maxPtrs: number,
   ): RecognizerResult<PanPayload> => {
-    if (ignoredEpochs.size > 0 && frame.changed.length > 0 && frame.changed.every((c) => ignoredEpochs.has(c.epoch))) {
-      return holdState();
-    }
-    const active = filterIgnored(frame.active);
+    if (isIgnoredOnlyMove(ignoredEpochs, frame)) return holdState();
+    const active = filterIgnoredContacts(ignoredEpochs, frame.active);
     if (active.length < minPtrs || active.length > maxPtrs) return holdState();
-    if (phase === 'idle') {
+    if (panState.phase === 'idle') {
       if (minPtrs < 2) return holdState();
-      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      panState.streamTrusted = panState.streamTrusted && isDirectFrameTrusted(frame);
       const center = updateCentroid(active);
-      startX = center.x;
-      startY = center.y;
-      deviceKind = active[0]?.deviceKind ?? 'touch';
-      totalX = totalY = 0;
-      phase = 'possible';
-      velocity.addSample(frame.timeStamp, rawX, rawY);
+      centroid.startX = center.x;
+      centroid.startY = center.y;
+      panState.deviceKind = active[0]?.deviceKind ?? 'touch';
+      panState.totalX = panState.totalY = 0;
+      panState.phase = 'possible';
+      velocity.addSample(frame.timeStamp, centroid.rawX, centroid.rawY);
       return { state: 'possible' };
     }
-    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-    const prevRX = rawX;
-    const prevRY = rawY;
+    panState.streamTrusted = panState.streamTrusted && isDirectFrameTrusted(frame);
+    const prevRX = centroid.rawX;
+    const prevRY = centroid.rawY;
     const center = updateCentroid(active);
-    const dRawX = rawX - prevRX;
-    const dRawY = rawY - prevRY;
-    if (dRawX !== 0) {
-      if (lastDirX === 0) {
-        if (Math.abs(dRawX) >= 0.5) lastDirX = Math.sign(dRawX);
-      } else if (dRawX * lastDirX > 0) {
-        counterX = 0;
-      } else if ((counterX += Math.abs(dRawX)) >= DIR_REVERSAL_PX) {
-        lastDirX = Math.sign(dRawX);
-        counterX = 0;
-      }
-    }
-    if (dRawY !== 0) {
-      if (lastDirY === 0) {
-        if (Math.abs(dRawY) >= 0.5) lastDirY = Math.sign(dRawY);
-      } else if (dRawY * lastDirY > 0) {
-        counterY = 0;
-      } else if ((counterY += Math.abs(dRawY)) >= DIR_REVERSAL_PX) {
-        lastDirY = Math.sign(dRawY);
-        counterY = 0;
-      }
-    }
-    feedVelocity(velocity, frame, rawX, rawY, baseX - anchorX, baseY - anchorY);
+    updateAxisDirection('x', centroid.rawX - prevRX);
+    updateAxisDirection('y', centroid.rawY - prevRY);
+    feedVelocity(
+      velocity,
+      frame,
+      centroid.rawX,
+      centroid.rawY,
+      centroid.baseX - centroid.anchorX,
+      centroid.baseY - centroid.anchorY,
+    );
 
-    const dist = Math.hypot(rawX, rawY);
-    const isFirstActive = phase === 'possible';
+    const dist = Math.hypot(centroid.rawX, centroid.rawY);
+    const isFirstActive = panState.phase === 'possible';
     if (isFirstActive) {
       const outcome = activateDirectPan(ctx, axis, dist);
       if (outcome === 'possible') return { state: 'possible' };
       if (outcome === 'failed') return cancelOrFail(false);
     }
 
-    if (dist > catchUpMax) catchUpMax = dist;
-    const t = Math.min(1, Math.max(0, (catchUpMax - slopDist) / CATCH_UP_DISTANCE_PX));
+    if (dist > slop.catchUpMax) slop.catchUpMax = dist;
+    const t = Math.min(1, Math.max(0, (slop.catchUpMax - slop.dist) / CATCH_UP_DISTANCE_PX));
     const blend = t * t * (3 - 2 * t);
-    projectAxis(
-      rawX - slopX * (1 - blend),
-      rawY - slopY * (1 - blend),
-    );
-    const targetX = projX;
-    const targetY = projY;
-    const stepX = targetX - prevTargetX;
-    const stepY = targetY - prevTargetY;
-    const prevTX = prevTargetX;
-    const prevTY = prevTargetY;
-    prevTargetX = targetX;
-    prevTargetY = targetY;
+    projectAxis(centroid.rawX - slop.x * (1 - blend), centroid.rawY - slop.y * (1 - blend));
+    const targetX = projected.x;
+    const targetY = projected.y;
+    const stepX = targetX - slop.prevTargetX;
+    const stepY = targetY - slop.prevTargetY;
+    const prevTX = slop.prevTargetX;
+    const prevTY = slop.prevTargetY;
+    slop.prevTargetX = targetX;
+    slop.prevTargetY = targetY;
     let probeX = stepX;
     let probeY = stepY;
     if (isFirstActive && cfg.canConsume && stepX === 0 && stepY === 0) {
-      projectAxis(rawX, rawY);
-      probeX = projX;
-      probeY = projY;
+      projectAxis(centroid.rawX, centroid.rawY);
+      probeX = projected.x;
+      probeY = projected.y;
     }
     if (!tryConsumeOrYield(ctx, probeX, probeY)) {
       reset();
       return { state: 'cancelled', cancelReason: 'yielded' };
     }
-    if (isFirstActive && cfg.canConsume && Math.abs(consX) < EPS && Math.abs(consY) < EPS) {
-      phase = 'possible';
-      activeModality = null;
-      lockedAxis = null;
-      prevTargetX = prevTX;
-      prevTargetY = prevTY;
+    if (isFirstActive && cfg.canConsume && Math.abs(consumed.x) < EPS && Math.abs(consumed.y) < EPS) {
+      panState.phase = 'possible';
+      panState.activeModality = null;
+      panState.lockedAxis = null;
+      slop.prevTargetX = prevTX;
+      slop.prevTargetY = prevTY;
       return { state: 'possible' };
     }
     if (isFirstActive) {
       for (const c of active) ctx.requestCapture(c.epoch);
     }
-    const dx = stepX === 0 && stepY === 0 ? 0 : consX;
-    const dy = stepX === 0 && stepY === 0 ? 0 : consY;
-    totalX += dx;
-    totalY += dy;
+    const dx = stepX === 0 && stepY === 0 ? 0 : consumed.x;
+    const dy = stepX === 0 && stepY === 0 ? 0 : consumed.y;
+    panState.totalX += dx;
+    panState.totalY += dy;
     return buildResult({
       state: isFirstActive ? 'began' : 'changed',
       ctx,
@@ -559,10 +569,10 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       y: center.y,
       deltaX: dx,
       deltaY: dy,
-      vel: velocity.compute(frame.timeStamp, deviceKind === 'mouse'),
+      vel: velocity.compute(frame.timeStamp, panState.deviceKind === 'mouse'),
       pointers: active.length,
       modality: 'direct',
-      isTrusted: streamTrusted,
+      isTrusted: panState.streamTrusted,
       boundary: undefined,
     });
   };
@@ -572,28 +582,21 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     ctx: RecognizerContext,
     minPtrs: number,
   ): RecognizerResult<PanPayload> => {
-    if (ignoredEpochs.size > 0) {
-      let droppedCount = 0;
-      for (const c of frame.changed) {
-        if (ignoredEpochs.delete(c.epoch)) droppedCount++;
-      }
-      if (droppedCount > 0 && droppedCount === frame.changed.length) {
-        const activeAfter = filterIgnored(frame.active);
-        if (activeAfter.length >= minPtrs) return holdState();
-      }
-    }
-    const active = filterIgnored(frame.active);
-    if (phase === 'idle') return { state: 'idle' };
+    if (shouldIgnoreUpOrCancel(ignoredEpochs, frame, minPtrs)) return holdState();
+    const active = filterIgnoredContacts(ignoredEpochs, frame.active);
+    if (panState.phase === 'idle') return { state: 'idle' };
     if (active.length >= minPtrs) {
-      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
+      panState.streamTrusted = panState.streamTrusted && isDirectFrameTrusted(frame);
       updateCentroid(active);
       return holdState();
     }
-    if (frame.phase === 'cancel' || phase !== 'active') return cancelOrFail(phase === 'active');
-    const isMouse = deviceKind === 'mouse';
+    if (frame.phase === 'cancel' || panState.phase !== 'active') return cancelOrFail(panState.phase === 'active');
+    const isMouse = panState.deviceKind === 'mouse';
     velocity.endSample(frame.timeStamp, isMouse);
     const endCenter =
-      active.length === 0 && frame.changed.length > 0 ? centroidOf(frame.changed) : { x: lastCenterX, y: lastCenterY };
+      active.length === 0 && frame.changed.length > 0
+        ? centroidOf(frame.changed)
+        : { x: centroid.lastX, y: centroid.lastY };
     const result = buildResult({
       state: 'ended',
       ctx,
@@ -605,7 +608,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       vel: velocity.compute(frame.timeStamp, isMouse),
       pointers: active.length,
       modality: 'direct',
-      isTrusted: streamTrusted && isDirectFrameTrusted(frame),
+      isTrusted: panState.streamTrusted && isDirectFrameTrusted(frame),
       boundary: undefined,
     });
     reset();
@@ -613,7 +616,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   };
 
   const onDirect = (frame: DirectContactFrame, ctx: RecognizerContext, axis: PanAxis): RecognizerResult<PanPayload> => {
-    if (activeModality && activeModality !== 'direct') return { state: 'unchanged' };
+    if (panState.activeModality && panState.activeModality !== 'direct') return { state: 'unchanged' };
     const minPtrs = Math.max(1, cfg.pointers ?? 1);
     const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
 
@@ -655,7 +658,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       const axis = cfg.axis ?? 'both';
       if (cfg.acceptWheel === false || frame.modality !== 'scroll') return 'passthrough';
       if (frame.isMomentum && !cfg.acceptMomentum) return 'passthrough';
-      if (activeModality === 'wheel') return 'intercept';
+      if (panState.activeModality === 'wheel') return 'intercept';
       if ((!frame.deltaX && !frame.deltaY) || isAxisMismatch(axis, frame.deltaX, frame.deltaY)) {
         return 'passthrough';
       }
@@ -663,7 +666,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
         const inDx = -frame.deltaX;
         const inDy = -frame.deltaY;
         projectAxis(inDx, inDy, resolveWheelAxis(axis, inDx, inDy));
-        const { consumedX, consumedY } = cfg.canConsume(projX, projY);
+        const { consumedX, consumedY } = cfg.canConsume(projected.x, projected.y);
         if (Math.abs(consumedX) < EPS && Math.abs(consumedY) < EPS) return 'passthrough';
       }
       return 'intercept';
@@ -675,13 +678,13 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       const maxPtrs = cfg.maxPointers !== undefined ? Math.max(minPtrs, cfg.maxPointers) : Infinity;
       if (count >= minPtrs && count <= maxPtrs) {
         const center = updateCentroid(seed.activeContacts);
-        startX = center.x;
-        startY = center.y;
-        phase = 'possible';
-        slopBypassed = true;
-        deviceKind = seed.activeContacts[0]?.deviceKind ?? 'touch';
-        streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
-        velocity.addSample(seed.timeStamp, rawX, rawY);
+        centroid.startX = center.x;
+        centroid.startY = center.y;
+        panState.phase = 'possible';
+        panState.slopBypassed = true;
+        panState.deviceKind = seed.activeContacts[0]?.deviceKind ?? 'touch';
+        panState.streamTrusted = seed.activeContacts.every((c) => c.isTrusted);
+        velocity.addSample(seed.timeStamp, centroid.rawX, centroid.rawY);
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<PanPayload> {
@@ -695,3 +698,4 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     reset,
   };
 }
+

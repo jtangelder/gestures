@@ -67,48 +67,74 @@ export function quickScale(
   let cfg: QuickScaleOptions = normalizeOptions<QuickScaleOptions, QuickScalePayload>(optionsOrOnChange, 'onChange');
   const { id, explicitId } = makeRecognizerId('quick-scale', cfg.id);
 
-  let stage: 'idle' | 'tap1-down' | 'await-tap2' | 'tap2-down' | 'scaling' = 'idle';
-  let trackedEpoch: ContactEpoch | undefined;
-  let lastCtx: RecognizerContext | null = null;
-  let downTime = 0;
-  let tap1UpTime = 0;
-  let focalX = 0;
-  let focalY = 0;
-  let dragStartX = 0;
-  let dragStartY = 0;
-  let dragOriginY = 0;
-  let lastTotalY = 0;
-  let lastScale = 1;
-  let deviceKind: DeviceKind = 'touch';
-  let streamTrusted = true;
-  let timer: TimerId | undefined;
+  const qs: {
+    stage: 'idle' | 'tap1-down' | 'await-tap2' | 'tap2-down' | 'scaling';
+    epoch: ContactEpoch | undefined;
+    lastCtx: RecognizerContext | null;
+    downTime: number;
+    tap1UpTime: number;
+    focalX: number;
+    focalY: number;
+    dragStartX: number;
+    dragStartY: number;
+    dragOriginY: number;
+    lastTotalY: number;
+    lastScale: number;
+    deviceKind: DeviceKind;
+    trusted: boolean;
+    timer: TimerId | undefined;
+  } = {
+    stage: 'idle',
+    epoch: undefined,
+    lastCtx: null,
+    downTime: 0,
+    tap1UpTime: 0,
+    focalX: 0,
+    focalY: 0,
+    dragStartX: 0,
+    dragStartY: 0,
+    dragOriginY: 0,
+    lastTotalY: 0,
+    lastScale: 1,
+    deviceKind: 'touch',
+    trusted: true,
+    timer: undefined,
+  };
 
-  const isArmed = () => stage === 'await-tap2' || stage === 'tap2-down' || stage === 'scaling';
+  const isArmed = () => qs.stage === 'await-tap2' || qs.stage === 'tap2-down' || qs.stage === 'scaling';
 
   const clearTimer = (ctx?: RecognizerContext) => {
-    const cancelCtx = ctx ?? lastCtx;
-    if (cancelCtx && timer !== undefined) cancelCtx.cancelTimer(timer);
-    timer = undefined;
+    const cancelCtx = ctx ?? qs.lastCtx;
+    if (cancelCtx && qs.timer !== undefined) cancelCtx.cancelTimer(qs.timer);
+    qs.timer = undefined;
   };
 
   const reset = (ctx?: RecognizerContext) => {
-    const syncCtx = ctx ?? lastCtx;
+    const syncCtx = ctx ?? qs.lastCtx;
     clearTimer(syncCtx ?? undefined);
     const wasArmed = isArmed();
-    stage = 'idle';
-    trackedEpoch = undefined;
-    downTime = tap1UpTime = focalX = focalY = dragStartX = dragStartY = dragOriginY = lastTotalY = 0;
-    lastScale = 1;
-    streamTrusted = true;
-    lastCtx = null;
+    qs.stage = 'idle';
+    qs.epoch = undefined;
+    qs.downTime =
+      qs.tap1UpTime =
+      qs.focalX =
+      qs.focalY =
+      qs.dragStartX =
+      qs.dragStartY =
+      qs.dragOriginY =
+      qs.lastTotalY =
+        0;
+    qs.lastScale = 1;
+    qs.trusted = true;
+    qs.lastCtx = null;
     if (wasArmed) syncCtx?.syncPolicy?.();
   };
 
   const holdState = (): RecognizerResult<QuickScalePayload> => ({
-    state: stage === 'scaling' ? 'unchanged' : stage === 'idle' ? 'idle' : 'possible',
+    state: qs.stage === 'scaling' ? 'unchanged' : qs.stage === 'idle' ? 'idle' : 'possible',
   });
 
-  const resolveMaxIti = (kind: typeof deviceKind) => cfg.maxIntervalMs ?? pickByDevice(kind, 500, 400, 300);
+  const resolveMaxIti = (kind: DeviceKind) => cfg.maxIntervalMs ?? pickByDevice(kind, 500, 400, 300);
 
   const onDown = (
     frame: DirectContactFrame,
@@ -117,12 +143,12 @@ export function quickScale(
     scaleFactor: number,
   ): RecognizerResult<QuickScalePayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary)) {
-      if (stage === 'scaling') return { state: 'unchanged' };
+      if (qs.stage === 'scaling') return { state: 'unchanged' };
       reset(ctx);
       return { state: 'failed' };
     }
-    if (frame.active.length > 1 || stage === 'scaling') {
-      const was = stage === 'scaling';
+    if (frame.active.length > 1 || qs.stage === 'scaling') {
+      const was = qs.stage === 'scaling';
       reset(ctx);
       return { state: was ? 'cancelled' : 'failed' };
     }
@@ -130,45 +156,45 @@ export function quickScale(
     if (!pt) return { state: 'idle' };
 
     // Stale-pointer recovery: fresh single-contact down replaces stale tap1-down/tap2-down state
-    if ((stage === 'tap1-down' || stage === 'tap2-down') && frame.active.length === frame.changed.length) {
+    if ((qs.stage === 'tap1-down' || qs.stage === 'tap2-down') && frame.active.length === frame.changed.length) {
       reset(ctx);
-      lastCtx = ctx;
+      qs.lastCtx = ctx;
     }
 
-    if (stage === 'idle') {
-      stage = 'tap1-down';
-      trackedEpoch = pt.epoch;
-      downTime = frame.timeStamp;
-      focalX = pt.x;
-      focalY = pt.y;
-      deviceKind = pt.deviceKind;
-      streamTrusted = isDirectFrameTrusted(frame);
-      timer = ctx.scheduleTimer(maxTapDur);
+    if (qs.stage === 'idle') {
+      qs.stage = 'tap1-down';
+      qs.epoch = pt.epoch;
+      qs.downTime = frame.timeStamp;
+      qs.focalX = pt.x;
+      qs.focalY = pt.y;
+      qs.deviceKind = pt.deviceKind;
+      qs.trusted = isDirectFrameTrusted(frame);
+      qs.timer = ctx.scheduleTimer(maxTapDur);
       return { state: 'possible' };
     }
 
-    if (stage === 'await-tap2') {
-      const iti = frame.timeStamp - tap1UpTime;
-      const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
-      const maxIti = resolveMaxIti(deviceKind);
-      const interSlop = (cfg.interTapSlopPx ?? pickByDevice(deviceKind, 5, 14, 80)) / scaleFactor;
+    if (qs.stage === 'await-tap2') {
+      const iti = frame.timeStamp - qs.tap1UpTime;
+      const minIti = cfg.minIntervalMs ?? (qs.deviceKind === 'touch' ? 40 : 0);
+      const maxIti = resolveMaxIti(qs.deviceKind);
+      const interSlop = (cfg.interTapSlopPx ?? pickByDevice(qs.deviceKind, 5, 14, 80)) / scaleFactor;
       clearTimer(ctx);
       if (
-        pt.deviceKind !== deviceKind ||
+        pt.deviceKind !== qs.deviceKind ||
         iti < minIti ||
         iti > maxIti ||
-        Math.hypot(pt.x - focalX, pt.y - focalY) > interSlop
+        Math.hypot(pt.x - qs.focalX, pt.y - qs.focalY) > interSlop
       ) {
         reset(ctx);
         return { state: 'failed' };
       }
-      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-      stage = 'tap2-down';
-      trackedEpoch = pt.epoch;
-      focalX = dragStartX = pt.x;
-      focalY = dragStartY = dragOriginY = pt.y;
-      lastTotalY = 0;
-      lastScale = 1;
+      qs.trusted = qs.trusted && isDirectFrameTrusted(frame);
+      qs.stage = 'tap2-down';
+      qs.epoch = pt.epoch;
+      qs.focalX = qs.dragStartX = pt.x;
+      qs.focalY = qs.dragStartY = qs.dragOriginY = pt.y;
+      qs.lastTotalY = 0;
+      qs.lastScale = 1;
       return { state: 'possible' };
     }
     return { state: 'possible' };
@@ -180,28 +206,28 @@ export function quickScale(
     sens: number,
     state: 'began' | 'changed',
   ): RecognizerResult<QuickScalePayload> => {
-    const totalY = ptY - dragOriginY;
-    const deltaY = totalY - lastTotalY;
-    lastTotalY = totalY;
+    const totalY = ptY - qs.dragOriginY;
+    const deltaY = totalY - qs.lastTotalY;
+    qs.lastTotalY = totalY;
     const rawExp = totalY * sens;
     const clampedExp = Number.isFinite(rawExp) ? Math.max(-20, Math.min(20, rawExp)) : 0;
     const scale = Math.exp(clampedExp);
-    const deltaScale = lastScale > 0 && Number.isFinite(scale) ? scale / lastScale : 1;
-    lastScale = scale;
+    const deltaScale = qs.lastScale > 0 && Number.isFinite(scale) ? scale / qs.lastScale : 1;
+    qs.lastScale = scale;
     return {
       state,
       payload: {
         scale,
         deltaScale,
-        focalX,
-        focalY,
+        focalX: qs.focalX,
+        focalY: qs.focalY,
         deltaY,
         totalY,
         pointers: 1,
-        deviceKind,
+        deviceKind: qs.deviceKind,
         modifiers: frame.modifiers,
         timeStamp: frame.timeStamp,
-        isTrusted: streamTrusted,
+        isTrusted: qs.trusted,
       },
     };
   };
@@ -214,15 +240,15 @@ export function quickScale(
     dragSlop: number,
     sens: number,
   ): RecognizerResult<QuickScalePayload> => {
-    if (stage === 'idle' || stage === 'await-tap2') return holdState();
-    const pt = frame.active.find((c) => c.epoch === trackedEpoch);
-    if (!pt || frame.changed.every((c) => c.epoch !== trackedEpoch)) return holdState();
-    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-    if (stage === 'tap1-down') {
-      const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
+    if (qs.stage === 'idle' || qs.stage === 'await-tap2') return holdState();
+    const pt = frame.active.find((c) => c.epoch === qs.epoch);
+    if (!pt || frame.changed.every((c) => c.epoch !== qs.epoch)) return holdState();
+    qs.trusted = qs.trusted && isDirectFrameTrusted(frame);
+    if (qs.stage === 'tap1-down') {
+      const slop = defaultSlop(qs.deviceKind, scaleFactor, cfg.tapSlopPx);
       if (
-        frame.timeStamp - downTime > maxTapDur ||
-        Math.hypot(pt.x - focalX, pt.y - focalY) > slop
+        frame.timeStamp - qs.downTime > maxTapDur ||
+        Math.hypot(pt.x - qs.focalX, pt.y - qs.focalY) > slop
       ) {
         reset(ctx);
         return { state: 'failed' };
@@ -230,9 +256,9 @@ export function quickScale(
       return { state: 'possible' };
     }
 
-    if (stage === 'tap2-down') {
-      const dx = pt.x - dragStartX;
-      const dy = pt.y - dragStartY;
+    if (qs.stage === 'tap2-down') {
+      const dx = pt.x - qs.dragStartX;
+      const dy = pt.y - qs.dragStartY;
       const dist = Math.hypot(dx, dy);
       if (dist === 0 || dist < dragSlop) return { state: 'possible' };
       const maxAngle = cfg.maxAngleDeg ?? 45;
@@ -241,8 +267,8 @@ export function quickScale(
         reset(ctx);
         return { state: 'failed' };
       }
-      dragOriginY = dragStartY + Math.sign(dy) * Math.min(Math.abs(dy), dragSlop);
-      stage = 'scaling';
+      qs.dragOriginY = qs.dragStartY + Math.sign(dy) * Math.min(Math.abs(dy), dragSlop);
+      qs.stage = 'scaling';
       ctx.requestCapture(pt.epoch);
       return emitScale(frame, pt.y, sens, 'began');
     }
@@ -255,55 +281,55 @@ export function quickScale(
     maxTapDur: number,
     scaleFactor: number,
   ): RecognizerResult<QuickScalePayload> => {
-    if (stage === 'idle' || stage === 'await-tap2') return holdState();
-    if (!isTrackedContactEnded(frame, trackedEpoch)) return holdState();
-    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
-    if (stage === 'tap1-down') {
+    if (qs.stage === 'idle' || qs.stage === 'await-tap2') return holdState();
+    if (!isTrackedContactEnded(frame, qs.epoch)) return holdState();
+    qs.trusted = qs.trusted && isDirectFrameTrusted(frame);
+    if (qs.stage === 'tap1-down') {
       clearTimer(ctx);
-      const up = frame.changed.find((c) => c.epoch === trackedEpoch);
-      const slop = defaultSlop(deviceKind, scaleFactor, cfg.tapSlopPx);
+      const up = frame.changed.find((c) => c.epoch === qs.epoch);
+      const slop = defaultSlop(qs.deviceKind, scaleFactor, cfg.tapSlopPx);
       if (
-        frame.timeStamp - downTime > maxTapDur ||
-        (up && Math.hypot(up.x - focalX, up.y - focalY) > slop)
+        frame.timeStamp - qs.downTime > maxTapDur ||
+        (up && Math.hypot(up.x - qs.focalX, up.y - qs.focalY) > slop)
       ) {
         reset(ctx);
         return { state: 'failed' };
       }
-      stage = 'await-tap2';
-      trackedEpoch = undefined;
-      tap1UpTime = frame.timeStamp;
-      timer = ctx.scheduleTimer(resolveMaxIti(deviceKind));
+      qs.stage = 'await-tap2';
+      qs.epoch = undefined;
+      qs.tap1UpTime = frame.timeStamp;
+      qs.timer = ctx.scheduleTimer(resolveMaxIti(qs.deviceKind));
       ctx.syncPolicy?.();
       return { state: 'possible' };
     }
-    if (stage === 'tap2-down') {
+    if (qs.stage === 'tap2-down') {
       reset(ctx);
       return { state: 'failed' };
     }
     const payload: QuickScalePayload = {
-      scale: lastScale,
+      scale: qs.lastScale,
       deltaScale: 1,
-      focalX,
-      focalY,
+      focalX: qs.focalX,
+      focalY: qs.focalY,
       deltaY: 0,
-      totalY: lastTotalY,
+      totalY: qs.lastTotalY,
       pointers: 0,
-      deviceKind,
+      deviceKind: qs.deviceKind,
       modifiers: frame.modifiers,
       timeStamp: frame.timeStamp,
-      isTrusted: streamTrusted,
+      isTrusted: qs.trusted,
     };
     reset(ctx);
     return { state: 'ended', payload };
   };
 
   const onCancelFrame = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> => {
-    if (stage === 'idle') return { state: 'idle' };
-    if (stage === 'await-tap2' && frame.active.length > 0) return { state: 'possible' };
-    if (stage !== 'await-tap2' && trackedEpoch !== undefined && frame.active.some((c) => c.epoch === trackedEpoch)) {
+    if (qs.stage === 'idle') return { state: 'idle' };
+    if (qs.stage === 'await-tap2' && frame.active.length > 0) return { state: 'possible' };
+    if (qs.stage !== 'await-tap2' && qs.epoch !== undefined && frame.active.some((c) => c.epoch === qs.epoch)) {
       return holdState();
     }
-    const was = stage === 'scaling';
+    const was = qs.stage === 'scaling';
     reset(ctx);
     return { state: was ? 'cancelled' : 'failed' };
   };
@@ -336,7 +362,7 @@ export function quickScale(
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
       if (frame.kind !== 'direct' || frame.phase === 'hover') return holdState();
-      lastCtx = ctx;
+      qs.lastCtx = ctx;
 
       const maxTapDur = cfg.maxTapDurationMs ?? 500;
       const scaleFactor = Math.max(1, ctx.metrics.visualScale);
@@ -351,17 +377,18 @@ export function quickScale(
       return holdState();
     },
     onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> {
-      lastCtx = ctx;
-      if (tid === timer) {
+      qs.lastCtx = ctx;
+      if (tid === qs.timer) {
         reset(ctx);
         return { state: 'failed' };
       }
       return holdState();
     },
     onCancel(_reason, ctx) {
-      lastCtx = ctx;
+      qs.lastCtx = ctx;
       reset(ctx);
     },
     reset: () => reset(),
   };
 }
+
