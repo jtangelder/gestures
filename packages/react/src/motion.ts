@@ -32,10 +32,16 @@ function buildOptionsPatch(prev: MotionOptions, next: MotionOptions): Omit<Motio
 export function useMotion(options: MotionOptions = {}): MotionController {
   const motionRef = useRef<MotionController | null>(null);
   const prevOptionsRef = useRef<MotionOptions>(options);
-  if (!motionRef.current) {
+  const boundSignalRef = useRef<MotionOptions['signal']>(undefined);
+  if (
+    !motionRef.current ||
+    (boundSignalRef.current?.aborted && options.signal !== boundSignalRef.current && !options.signal?.aborted)
+  ) {
+    motionRef.current?.stop();
     const { signal: _initialSignal, ...initialOpts } = options;
     motionRef.current = createMotion(initialOpts);
     prevOptionsRef.current = initialOpts;
+    boundSignalRef.current = undefined;
   }
   const motion = motionRef.current;
 
@@ -46,11 +52,13 @@ export function useMotion(options: MotionOptions = {}): MotionController {
       prevOptionsRef.current = options;
       if (patch) motion.updateOptions(patch);
     }
+    boundSignalRef.current = options.signal;
   });
 
   useIsomorphicLayoutEffect(() => {
     return () => {
       motion.stop();
+      boundSignalRef.current = undefined;
       motion.updateOptions({ signal: undefined, onUpdate: undefined, onSettle: undefined } as unknown as Omit<
         MotionOptions,
         'initial'
@@ -59,6 +67,8 @@ export function useMotion(options: MotionOptions = {}): MotionController {
       prevOptionsRef.current = rest;
     };
   }, [motion]);
+
+  useEffect(() => () => motion.stop(), [motion]);
 
   return motion;
 }

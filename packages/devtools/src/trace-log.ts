@@ -311,7 +311,7 @@ export function replayTrace(
     const frame = frames[i];
     if (!frame) continue;
     if (frame.timeStamp > maxTimeStamp) maxTimeStamp = frame.timeStamp;
-    clock?.set(frame.timeStamp);
+    clock?.set(maxTimeStamp);
     target.dispatch(frame);
   }
   const flushMs = options?.flushMs;

@@ -82,7 +82,7 @@ function resolveOwnerDocument(target: EventTarget): Document | null {
 }
 
 function resolveOwnerWindow(target: EventTarget, doc: Document | null): Window | null {
-  if ('document' in target && 'addEventListener' in target) return target as Window;
+  if (!('nodeType' in target) && 'document' in target && 'addEventListener' in target) return target as Window;
   return doc?.defaultView ?? null;
 }
 
