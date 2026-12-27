@@ -493,7 +493,17 @@ export class GestureSession {
         if (isAborted()) return;
         if (isPendingOrLive(slot.state) || slot.activated) {
           this.#cancelSlot(slot, reason, slot.index === suppressSlot);
-          if (isAborted()) return;
+          if (isAborted()) {
+            // If a re-entrant same-topology updateOptions() took over during onCancel, reset slots
+            // already cancelled/reset by this loop back to 'idle' without touching unvisited siblings.
+            if (!finalizeDispose && !this.#isStopped() && this.#generation === generation) {
+              for (const visited of this.#slots) {
+                if (isDone(visited.state)) clearSlotRuntime(visited);
+                if (visited === slot) break;
+              }
+            }
+            return;
+          }
         } else if (!finalizeDispose && isDone(slot.state)) {
           slot.recognizer.reset();
         }

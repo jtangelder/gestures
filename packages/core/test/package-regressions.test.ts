@@ -302,10 +302,18 @@ describe('@gestures/core package-level regressions', () => {
       const clock = createManualClock(0);
       const ref: { s?: GestureSession } = {};
       let leafBCancelled = 0;
+      let leafAMoves = 0;
       let innerCalled = false;
 
       const leafA = makeStubRecognizer('a', {
-        onFrame: (f) => (f.phase === 'down' ? { state: 'began', payload: {} } : { state: 'unchanged' }),
+        onFrame: (f) => {
+          if (f.phase === 'down') return { state: 'began', payload: {} };
+          if (f.phase === 'move') {
+            leafAMoves++;
+            return { state: 'began', payload: {} };
+          }
+          return { state: 'unchanged' };
+        },
         onCancel: (reason) => {
           if (reason === 'reconfigured' && !innerCalled) {
             innerCalled = true;
@@ -345,6 +353,9 @@ describe('@gestures/core package-level regressions', () => {
       // Outer #stopAll must have aborted when inner updateOptions bumped #reconfigGen
       expect(leafBCancelled).toBe(0);
       expect(leafB.config?.['tag']).toBe('inner');
+      // leafA must be reset back to 'idle' so subsequent move events are not dropped
+      s.dispatch(df('move', 16, [pt(1, 10, 0, 16)]));
+      expect(leafAMoves).toBe(1);
     });
   });
 
