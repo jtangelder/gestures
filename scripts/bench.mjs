@@ -13,7 +13,7 @@ import {
 } from '../packages/core/dist/index.mjs';
 import { MultiTouchGeometry } from '../packages/core/dist/geometry.mjs';
 import { createDirectContact } from '../packages/core/dist/testing.mjs';
-import { lsq2Restricted, VelocityEngine, wlsq2Central } from '../packages/core/dist/velocity.mjs';
+import { lsq2Restricted, impulse, VelocityEngine } from '../packages/core/dist/velocity.mjs';
 import {
   hold,
   pan,
@@ -28,13 +28,11 @@ import { createMotion, Spring, withPhysics } from '../packages/physics/dist/inde
 import {
   attach,
   attachSurface,
+  elementProjector,
   pointerSensor,
   trackpadSensor,
 } from '../packages/dom/dist/index.mjs';
-import { elementProjector } from '../packages/dom/dist/projectors.mjs';
 import {
-  analyzeAnomalies,
-  parseDomTrace,
   parseTrace,
   serializeTrace,
 } from '../packages/devtools/dist/index.mjs';
@@ -383,9 +381,9 @@ function collectBenchmarks() {
         ve.compute(t);
       }, { iters: 40000 }),
     );
-    const veW = new VelocityEngine({ strategy: wlsq2Central() });
+    const veW = new VelocityEngine({ strategy: impulse() });
     add(
-      bench('core: VelocityEngine (wlsq2Central)', (i) => {
+      bench('core: VelocityEngine (impulse)', (i) => {
         const t = i * 4;
         veW.addSample(t, i * 1.5, i * 0.7);
         veW.compute(t);
@@ -653,41 +651,6 @@ function collectBenchmarks() {
       bench('devtools: parseTrace (1000 frames strict)', () => {
         parseTrace(jsonl, { mode: 'strict' });
       }, { warmup: 3, iters: 20 }),
-    );
-
-    const domEntries = Array.from({ length: 2000 }, (_, i) => ({
-      type: i === 0 ? 'pointerdown' : i === 1999 ? 'pointerup' : 'pointermove',
-      timeStamp: i * 4,
-      pointerId: 1,
-      pointerType: 'touch',
-      clientX: i * 0.5,
-      clientY: 100,
-      pressure: 0.5,
-      isTrusted: true,
-      defaultPrevented: false,
-    }));
-    const domJsonl = [JSON.stringify({ v: 1 }), ...domEntries.map((e) => JSON.stringify(e))].join('\n');
-    add(
-      bench('devtools: parseDomTrace (2000 entries strict)', () => {
-        parseDomTrace(domJsonl, { mode: 'strict' });
-      }, { warmup: 3, iters: 20 }),
-    );
-
-    const bigDomEntries = Array.from({ length: 5000 }, (_, i) => ({
-      type: i === 0 ? 'pointerdown' : i === 4999 ? 'pointerup' : 'pointermove',
-      timeStamp: i * 4,
-      pointerId: 1,
-      pointerType: 'touch',
-      clientX: i * 0.5,
-      clientY: 100,
-      pressure: 0.5,
-      isTrusted: true,
-      defaultPrevented: false,
-    }));
-    add(
-      bench('devtools: analyzeAnomalies (5000 entries)', () => {
-        analyzeAnomalies(bigDomEntries);
-      }, { warmup: 5, iters: 40 }),
     );
   }
 

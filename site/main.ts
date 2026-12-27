@@ -389,6 +389,28 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
     return [
       race(
         exclusive(
+          quickScale({
+            onStart: cancelSpring,
+            onChange: (e) => {
+              applyPoseDelta({ scale: pose.scale * e.deltaScale });
+              els.cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
+              setHud(`Quick Scale ${pose.scale.toFixed(2)}×`, 'changed', 'active');
+            },
+            onEnd: () => {
+              setHud('Quick Scale ended', 'ended', 'recognized');
+              settleIfIdle(0, 0, true);
+            },
+            onCancel: ({ reason }) => {
+              if (reason === 'disposed') return;
+              if (activeContacts.length === 0) {
+                springToRest();
+                if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+                  setHud('Quick Scale cancelled', 'cancelled', 'idle');
+                  scheduleIdleHud();
+                }
+              }
+            },
+          }),
           tap({
             id: 'hero-dbltap',
             taps: 2,
@@ -408,28 +430,6 @@ function mountShowcase(announcePolite: (msg: string) => void): () => void {
             },
           }),
         ),
-        quickScale({
-          onStart: cancelSpring,
-          onChange: (e) => {
-            applyPoseDelta({ scale: pose.scale * e.deltaScale });
-            els.cardTitle.textContent = `Quick Scale ${pose.scale.toFixed(2)}×`;
-            setHud(`Quick Scale ${pose.scale.toFixed(2)}×`, 'changed', 'active');
-          },
-          onEnd: () => {
-            setHud('Quick Scale ended', 'ended', 'recognized');
-            settleIfIdle(0, 0, true);
-          },
-          onCancel: ({ reason }) => {
-            if (reason === 'disposed') return;
-            if (activeContacts.length === 0) {
-              springToRest();
-              if (reason !== 'arbitration-denied' && reason !== 'escalated') {
-                setHud('Quick Scale cancelled', 'cancelled', 'idle');
-                scheduleIdleHud();
-              }
-            }
-          },
-        }),
         simultaneous(
           pan({
             axis: 'both',

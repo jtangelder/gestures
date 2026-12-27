@@ -13,7 +13,7 @@ pnpm add -D @gestures/devtools
 
 ## 1. Record raw browser events passively (zero observer effect)
 
-`DomTraceRecorder` uses strictly `{ passive: true }` listeners on pointer, wheel, Safari `GestureEvent`, `dragstart`, and `selectstart` events — never `touchstart`/`touchmove`/`touchend`, so it won't interfere with VoiceOver click handling or compositor scrolling.
+`DomTraceRecorder` uses strictly `{ passive: true }` listeners on pointer, wheel, Safari `GestureEvent`, `dragstart`, `selectstart`, and `contextmenu` events — never `touchstart`/`touchmove`/`touchend`, so it won't interfere with VoiceOver click handling or compositor scrolling. Use `recorder.size` to read the buffered entry count in O(1) without copying `entries()`.
 
 ```ts
 import { DomTraceRecorder } from '@gestures/devtools';
@@ -23,7 +23,7 @@ const stop = recorder.start(stageEl);
 
 // When the user clicks "Export bug trace":
 stop();
-const jsonl = recorder.exportJsonl({ surface: 'canvas' });
+const jsonl = recorder.exportJsonl({ surface: 'canvas', count: recorder.size });
 ```
 
 > **Two distinct JSONL formats:** `DomTraceRecorder.exportJsonl()` outputs raw DOM event records (`DomTraceEntry`) for inspection. `parseTrace()` and `replayTrace()` consume canonical `InputFrame` JSONL produced by `serializeTrace()`.

@@ -295,6 +295,36 @@ function boot(): void {
       pushLog('lifecycle', label, `pos=(${Math.round(p.x)},${Math.round(p.y)}) via=${p.deviceKind}`);
     };
 
+    const quickScaleRec = cfg.enableQuickScale
+      ? quickScale({
+          id: 'quick-scale',
+          onStart: (p: QuickScalePayload) => {
+            originScale = stageCtrl.current.scale;
+            pushLog('lifecycle', 'QuickScale:start', `focal=(${Math.round(p.focalX)},${Math.round(p.focalY)})`);
+          },
+          onChange: (p: QuickScalePayload) => {
+            stageCtrl.apply({ scale: originScale * p.scale });
+            showDetected('QuickScale', 'changed', 'direct', p, {
+              scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
+            });
+            pushLog('move', 'QuickScale:change', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
+          },
+          onEnd: (p: QuickScalePayload) => {
+            showDetected('QuickScale', 'ended', 'direct', p);
+            pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
+            settleIfNotPersisting();
+          },
+          onCancel: ({ reason }) => {
+            if (reason === 'disposed') return;
+            pushLog('lifecycle', 'QuickScale:cancel', `reason=${reason}`);
+            settleIfNotPersisting();
+            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
+              showDetected('QuickScale', 'cancelled', 'direct', { reason });
+            }
+          },
+        })
+      : null;
+
     const dbl = cfg.enableDoubleTap
       ? tap({ id: 'double-tap', taps: 2, onRecognize: makeTapCb('Double Tap', true) })
       : null;
@@ -306,11 +336,21 @@ function boot(): void {
         })
       : null;
 
+    // Place QuickScale first inside exclusive() so a Tap #2 drag never flushes Single Tap
     if (dbl && sgl) {
-      nodes.push(cfg.exclusiveDoubleTap ? exclusive(dbl, sgl) : simultaneous(dbl, sgl));
-    } else {
-      if (dbl) nodes.push(dbl);
-      if (sgl) nodes.push(sgl);
+      const tapGroup = cfg.exclusiveDoubleTap ? exclusive(dbl, sgl) : simultaneous(dbl, sgl);
+      nodes.push(
+        quickScaleRec
+          ? cfg.exclusiveDoubleTap
+            ? exclusive(quickScaleRec, dbl, sgl)
+            : exclusive(quickScaleRec, tapGroup)
+          : tapGroup,
+      );
+    } else if (dbl || sgl) {
+      const onlyTap = (dbl ?? sgl) as GestureNode;
+      nodes.push(quickScaleRec ? exclusive(quickScaleRec, onlyTap) : onlyTap);
+    } else if (quickScaleRec) {
+      nodes.push(quickScaleRec);
     }
 
     if (cfg.enableTwoFingerTap) {
@@ -361,7 +401,7 @@ function boot(): void {
       });
 
     const panRec = cfg.enablePan && !cfg.sequenceHoldToPan ? createPanRecognizer('pan') : null;
-    const seqPanActive = cfg.enableHold && cfg.sequenceHoldToPan;
+    const seqPanActive = cfg.enableHold && cfg.enablePan && cfg.sequenceHoldToPan;
     const hasAnyPan = Boolean(panRec || seqPanActive || cfg.enableTransform);
 
     // 3. Swipe recognizer — when composed alongside pan/transform, uses fling mode so fast release always flicks
@@ -430,7 +470,7 @@ function boot(): void {
         },
       });
 
-      if (cfg.sequenceHoldToPan) {
+      if (cfg.enablePan && cfg.sequenceHoldToPan) {
         const seqPan = createPanRecognizer('seq-pan');
         if (swipeRec) {
           nodes.push(sequence(holdRec, simultaneous(seqPan, swipeRec)));
@@ -506,47 +546,18 @@ function boot(): void {
         })
       : null;
 
-    // 5. Specialized 1F drags (QuickScale) precede generic Pan/Transform so they win race ties
-    if (cfg.enableQuickScale) {
-      nodes.push(
-        quickScale({
-          id: 'quick-scale',
-          onStart: (p: QuickScalePayload) => {
-            originScale = stageCtrl.current.scale;
-            pushLog('lifecycle', 'QuickScale:start', `focal=(${Math.round(p.focalX)},${Math.round(p.focalY)})`);
-          },
-          onChange: (p: QuickScalePayload) => {
-            stageCtrl.apply({ scale: originScale * p.scale });
-            showDetected('QuickScale', 'changed', 'direct', p, {
-              scaleRot: `${stageCtrl.current.scale.toFixed(2)}× · ${stageCtrl.current.rotDeg.toFixed(1)}°`,
-            });
-            pushLog('move', 'QuickScale:change', `scale=${p.scale.toFixed(2)}× dy=${round(p.deltaY)}`);
-          },
-          onEnd: (p: QuickScalePayload) => {
-            showDetected('QuickScale', 'ended', 'direct', p);
-            pushLog('lifecycle', 'QuickScale:end', `scale=${p.scale.toFixed(2)}×`);
-            settleIfNotPersisting();
-          },
-          onCancel: ({ reason }) => {
-            if (reason === 'disposed') return;
-            pushLog('lifecycle', 'QuickScale:cancel', `reason=${reason}`);
-            settleIfNotPersisting();
-            if (reason !== 'arbitration-denied' && reason !== 'escalated') {
-              showDetected('QuickScale', 'cancelled', 'direct', { reason });
-            }
-          },
-        }),
-      );
-    }
-
     if (cfg.panSimultaneousMulti && panRec && (pinchRec || rotateRec)) {
       const rest: GestureNode[] = [];
       if (swipeRec && !swipePlaced) {
         rest.push(swipeRec);
         swipePlaced = true;
       }
-      if (pinchRec) rest.push(pinchRec);
-      if (rotateRec) rest.push(rotateRec);
+      if (pinchRec && rotateRec) {
+        rest.push(cfg.pinchRotateSimultaneous ? simultaneous(pinchRec, rotateRec) : race(pinchRec, rotateRec));
+      } else {
+        if (pinchRec) rest.push(pinchRec);
+        if (rotateRec) rest.push(rotateRec);
+      }
       const [second, ...more] = rest;
       if (second) nodes.push(simultaneous(panRec, second, ...more));
     } else {

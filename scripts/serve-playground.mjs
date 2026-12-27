@@ -61,5 +61,5 @@ const server = createServer((req, res) => {
 });
 
 server.listen(port, host, () => {
-  console.log(`@gestures V1 Playground dev server listening on http://${host}:${port}`);
+  console.log(`@gestures Playground dev server listening on http://${host}:${port}`);
 });

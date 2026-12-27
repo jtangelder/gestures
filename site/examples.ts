@@ -133,7 +133,7 @@ export function Canvas({ onPan, onZoom }: { onPan: (dx: number, dy: number) => v
 
 // Declarative component + persistent MotionController
 export function DraggableCard() {
-  const cardRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const motion = useMotion({
     bounds: { x: [-120, 120] },
     onUpdate: ({ x }) => {
@@ -217,10 +217,9 @@ function gesturable(node: HTMLElement) {
   {
     id: 'replay',
     label: 'Replay',
-    install: 'pnpm add -D @gestures/devtools',
+    install: 'pnpm add -D @gestures/devtools @gestures/core',
     code: `// 1. In the browser: capture normalized zero-PII JSONL
-import type { InputFrame } from '@gestures/core';
-import { attachSurface } from '@gestures/dom';
+import { attachSurface, type InputFrame } from '@gestures/dom';
 import { serializeTrace } from '@gestures/devtools/trace';
 const frames: InputFrame[] = [];
 attachSurface(el, { onFrame: (f) => frames.push(f), gestures });
@@ -257,7 +256,7 @@ const KEYWORDS = new Set([
 ]);
 
 const TOKEN_RE =
-  /(\/\/[^\n]*|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)\b|\b[A-Za-z_$][\w$]*\b(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_$][\w$]*\b)/g;
+  /(\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\b(?:0x[\da-fA-F]+|\d+(?:\.\d+)?)\b|\b[A-Za-z_$][\w$]*\b(?=\s*\()|\b[A-Z][A-Za-z0-9_]*\b|\b[A-Za-z_$][\w$]*\b)/g;
 
 /** Safely renders syntax-highlighted code using DOM text nodes (zero innerHTML). */
 export function renderHighlightedCode(target: HTMLElement, code: string): void {
@@ -271,7 +270,7 @@ export function renderHighlightedCode(target: HTMLElement, code: string): void {
     const token = match[0];
     let cls: string | null = null;
     if (token.startsWith('//')) cls = 'tok-com';
-    else if (token.startsWith("'") || token.startsWith('`')) cls = 'tok-str';
+    else if (token.startsWith("'") || token.startsWith('"') || token.startsWith('`')) cls = 'tok-str';
     else if (/^\d/.test(token)) cls = 'tok-num';
     else if (KEYWORDS.has(token)) cls = 'tok-kw';
     else if (/^[A-Z]/.test(token)) cls = 'tok-type';

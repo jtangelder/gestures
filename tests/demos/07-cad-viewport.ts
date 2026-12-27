@@ -9,7 +9,7 @@
  * - `acceptWheel`: routing **Indirect Manipulation** frames to the orbit pan only.
  * - `elementProjector` for hit-testing the transformed cube face in its local plane.
  */
-import { attachSurface, elementProjector, simultaneous } from '@gestures/dom';
+import { attachSurface, elementProjector, exclusive, simultaneous } from '@gestures/dom';
 import { pan, pinch, rotate, tap } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
 
@@ -157,13 +157,20 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   // Also test elementProjector on the cube face.
   // Using `tap` (not `pan`) lets drags starting directly on the cube orbit the camera cleanly while
-  // tapping the face still resolves hit coordinates in the cube's local plane.
+  // double-tapping resets the view and single-tapping resolves hit coordinates in the cube's local plane.
   const cubeHandle = attachSurface(cube, {
     projector: cubeProj,
-    gestures: tap({
-      id: 'cube-face',
-      onRecognize: (p) => log(`cube face hit (${Math.round(p.x)}, ${Math.round(p.y)})`),
-    }),
+    gestures: exclusive(
+      tap({
+        id: 'cube-reset-dtap',
+        taps: 2,
+        onRecognize: resetView,
+      }),
+      tap({
+        id: 'cube-face',
+        onRecognize: (p) => log(`cube face hit (${Math.round(p.x)}, ${Math.round(p.y)})`),
+      }),
+    ),
   });
 
   // --- Controls ---

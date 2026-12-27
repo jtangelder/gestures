@@ -10,7 +10,7 @@
  * - `swipe({ mode: 'fling' })` composed `simultaneous`ly with pan for navigate / dismiss.
  * - An `elementProjector` so recognizers receive element-local coordinates.
  */
-import { attachSurface, elementProjector, exclusive, simultaneous } from '@gestures/dom';
+import { attachSurface, elementProjector, exclusive, race, simultaneous } from '@gestures/dom';
 import { createMotion, withPhysics, type MotionState } from '@gestures/physics';
 import { quickScale, swipe, tap, transform } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
@@ -91,23 +91,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   const handle = attachSurface(viewport, {
     projector,
-    // Top level is `simultaneous`: zoom/pan, taps and swipe all observe the same contacts;
-    // each handler guards its own action (e.g. swipe ignores zoomed photos).
-    gestures: simultaneous(
-      // withPhysics wraps the whole subtree with one controller, so transform and quickScale write to the same pose.
-      withPhysics(
-        simultaneous(
-          // Wider than the motion's [1, 4] scale bounds so pinches can overshoot and rubber-band back.
-          // allowRotate: false — a photo viewer should not tilt.
-          transform({ minScale: 0.7, maxScale: 4.5, allowRotate: false }),
-          // One-handed zoom: tap, then drag vertically on the second touch.
-          quickScale({ onStart: () => log('quickScale:start') }),
-        ),
-        motion,
-      ),
-      // `exclusive` gives earlier children priority: the single tap waits until the double tap fails,
-      // so a double-tap zooms without also toggling chrome.
+    // `race` arbitrates between one-handed tap/quickScale gestures and continuous 2D transform + fling swipe.
+    gestures: race(
+      // `exclusive` gives earlier children priority: quickScale wins Tap #2 drag, double-tap beats single-tap.
       exclusive(
+        withPhysics(quickScale({ onStart: () => log('quickScale:start') }), motion),
         tap({
           taps: 2,
           onRecognize: (p) => {
@@ -129,21 +117,26 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
           },
         }),
       ),
-      // 'fling' mode relaxes swipe's strict duration/cone gates so it can coexist with a concurrent pan.
-      swipe({
-        mode: 'fling',
-        onRecognize: (p) => {
-          // When zoomed in, a fast drag means "pan the photo", not "next photo".
-          if (motion.state.scale > 1.05) return;
-          if (p.direction === 'left') setPhoto(photoIdx + 1);
-          else if (p.direction === 'right') setPhoto(photoIdx - 1);
-          else if (p.direction === 'down') {
-            dismissed = true;
-            log('swipe-down -> dismiss');
-            render(motion.state);
-          }
-        },
-      }),
+      simultaneous(
+        // Wider than the motion's [1, 4] scale bounds so pinches can overshoot and rubber-band back.
+        // allowRotate: false — a photo viewer should not tilt.
+        withPhysics(transform({ minScale: 0.7, maxScale: 4.5, allowRotate: false }), motion),
+        // 'fling' mode relaxes swipe's strict duration/cone gates so it can coexist with a concurrent pan.
+        swipe({
+          mode: 'fling',
+          onRecognize: (p) => {
+            // When zoomed in, a fast drag means "pan the photo", not "next photo".
+            if (motion.state.scale > 1.05) return;
+            if (p.direction === 'left') setPhoto(photoIdx + 1);
+            else if (p.direction === 'right') setPhoto(photoIdx - 1);
+            else if (p.direction === 'down') {
+              dismissed = true;
+              log('swipe-down -> dismiss');
+              render(motion.state);
+            }
+          },
+        }),
+      ),
     ),
   });
 

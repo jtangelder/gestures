@@ -32,7 +32,7 @@ export function mount(root: HTMLElement): DemoCleanup {
   const handles: GestureHandle[] = [];
 
   const sync = () => {
-    const traceEntries = recorder.entries().length;
+    const traceEntries = recorder.size;
     diag.textContent = `Trace · entries=${traceEntries} · faders=[${faders.map((v) => Math.round(v * 100)).join(', ')}]`;
     setStatus(`Active mixer · entries=${traceEntries}`);
     report({ faders: [...faders], pans: [...pans], traceEntries });

@@ -31,7 +31,9 @@ const recorder = new DomTraceRecorder({ maxEntries: 5000 });
 const stop = recorder.start(stageEl);
 // ... later:
 stop();
-const domJsonl = recorder.exportJsonl({ surface: 'canvas' });
+// Check recorded count in O(1) without copying via recorder.size
+const count = recorder.size;
+const domJsonl = recorder.exportJsonl({ surface: 'canvas', count });
 ```
 
 ### 2. Canonical `InputFrame` replay (Vitest / Node)

@@ -34,7 +34,7 @@ import { GestureSurface, simultaneous, useMotion, useSurface, withPhysics } from
 import { pan, pinch } from '@gestures/recognizers';
 
 export function PhysicsTrack() {
-  const trackEl = useRef<HTMLDivElement>(null);
+  const trackEl = useRef<HTMLDivElement | null>(null);
   const motion = useMotion({
     bounds: { x: [-180, 180] },
     onUpdate: ({ x }) => {

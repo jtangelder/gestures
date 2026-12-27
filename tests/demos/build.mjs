@@ -99,7 +99,7 @@ export const DEMOS = [
     gestures: [
       { name: 'One-finger drag or left-drag (or scroll)', how: 'orbit the model' },
       { name: 'Two-finger drag or middle-drag', how: 'pan the view' },
-      { name: 'Two-finger twist or right-drag', how: 'roll the camera; a plain right-click still opens the context menu' },
+      { name: 'Two-finger twist or right-drag', how: 'roll the camera (Windows preserves plain right-click context menu; macOS/Linux suppress it on pointerdown so right-drag never aborts)' },
       { name: 'Pinch or Ctrl/⌘ + scroll', how: 'zoom in and out' },
       { name: 'Double-tap or Reset View button', how: 'return to the starting camera' },
     ],
@@ -270,6 +270,7 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
 <script>
 (() => {
   const path = location.pathname;
+  const noSlashDir = !path.endsWith('/') && !path.endsWith('.html');
   const base = path.endsWith('/')
     ? path
     : path.endsWith('.html')
@@ -278,6 +279,12 @@ export async function buildDemos({ outDir = defaultOutDir, siteHome = '' } = {})
   for (const a of document.querySelectorAll('a[data-demo]')) {
     const file = a.getAttribute('data-demo');
     if (file) a.setAttribute('href', base + file);
+  }
+  if (noSlashDir) {
+    for (const a of document.querySelectorAll('header a[href^="../"]')) {
+      const href = a.getAttribute('href');
+      if (href) a.setAttribute('href', href.slice(3));
+    }
   }
 })();
 </script>

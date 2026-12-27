@@ -7,10 +7,11 @@
  * - A 3-detent bottom sheet: `withPhysics(pan({ axis: 'y' }), motion)` with `bounds` + `snap` detents
  *   + `'ios'` decay, so a fling lands on the nearest detent.
  * - `canConsume` for scroll-to-sheet handoff with the sheet's inner scrollable list.
- * - `touchActionMode: 'pan-y'` so the inner list keeps native compositor scrolling.
+ * - Dynamic `touchActionMode`: `'auto'` while collapsed/half-open so dragging works on touch, switching
+ *   to `'pan-y'` once fully open so the inner list keeps native compositor scrolling.
  * - Escape keydown listener as the non-gesture dismiss path.
  */
-import { attachSurface, elementProjector } from '@gestures/dom';
+import { attachSurface, elementProjector, type GestureHandle, type TouchActionMode } from '@gestures/dom';
 import { createMotion, withPhysics } from '@gestures/physics';
 import { pan } from '@gestures/recognizers';
 import { autoMount, clamp, el, log, report, setStatus, type DemoCleanup } from './shared.js';
@@ -84,6 +85,15 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
 
   // y = sheet's downward offset. On release, decay projects the fling, then `snap` springs to the
   // nearest detent; `bounds` + default rubber band resist dragging past full-open / collapsed.
+  let sheetHandle: GestureHandle | null = null;
+  let sheetTouchAction: TouchActionMode = 'auto';
+  const syncSheetTouchAction = (y: number) => {
+    const next: TouchActionMode = y <= 1 ? 'pan-y' : 'auto';
+    if (next !== sheetTouchAction && sheetHandle) {
+      sheetTouchAction = next;
+      sheetHandle.update({ touchActionMode: next });
+    }
+  };
   const sheetMotion = createMotion({
     initial: { y: 260 },
     bounds: { y: [0, 260] },
@@ -91,7 +101,11 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
     decay: 'ios',
     onUpdate: (s) => {
       sheet.style.transform = `translate3d(0, ${s.y.toFixed(1)}px, 0)`;
+      syncSheetTouchAction(s.y);
       updateDrawer();
+    },
+    onSettle: (s) => {
+      syncSheetTouchAction(s.y);
     },
   });
 
@@ -139,9 +153,9 @@ export function mount(root: HTMLElement, controls: HTMLElement): DemoCleanup {
   // --- Gestures: bottom sheet ---
 
   // 3-detent bottom sheet with scroll-to-sheet handoff when cached listScrollTop === 0
-  const sheetHandle = attachSurface(sheet, {
-    // Vertical touch panning stays native-capable so the inner list can scroll on the compositor.
-    touchActionMode: 'pan-y',
+  sheetHandle = attachSurface(sheet, {
+    // Starts collapsed (y = 260) in 'auto' mode so touch dragging reaches JS; switches to 'pan-y' at full open.
+    touchActionMode: 'auto',
     // withPhysics turns pan deltas + release velocity into sheet motion (drag, fling, detent snap).
     gestures: withPhysics(
       pan({

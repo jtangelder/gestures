@@ -208,6 +208,10 @@ export function mount(root: HTMLElement): DemoCleanup {
 
   makeCard('card-1', 'Audit touch-action', 0);
   makeCard('card-2', 'Write E2E tests', 0);
+  makeCard('card-5', 'Verify Safari rAF flush', 0);
+  makeCard('card-6', 'Check RTL edge swipe', 0);
+  makeCard('card-7', 'Test stylus palm guard', 0);
+  makeCard('card-8', 'Profile pointermove INP', 0);
   makeCard('card-3', 'Ship v1.0', 1);
   makeCard('card-4', 'Polish docs', 2);
   updateState();

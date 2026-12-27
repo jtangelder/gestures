@@ -9,6 +9,6 @@ Auto-generated TypeScript API reference for all `@gestures/*` packages and tree-
 | **`@gestures/physics`** | — | Pure ES2022 (zero DOM) |
 | **`@gestures/dom`** | — | Browser (Chrome/Edge ≥ 90, Firefox ≥ 90, Safari/iOS ≥ 15.0) |
 | **`@gestures/react`** | — | React ≥ 18 (browser) |
-| **`@gestures/devtools`** | `/trace` | Node ≥ 22 & browser |
+| **`@gestures/devtools`** | `/trace` | Node ≥ 18 & browser |
 
 Use the navigation menu or press `/` to search any recognizer, option interface, sensor, or projector.
