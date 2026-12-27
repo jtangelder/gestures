@@ -1,3 +1,5 @@
+import { finiteOr } from './shared.js';
+
 export interface CameraState {
   readonly x: number;
   readonly y: number;
@@ -50,11 +52,11 @@ export function applyFocalTransform(
   delta: FocalDelta,
   bounds?: FocalBounds,
 ): CameraState {
-  const sScale = state.scale > 0 ? state.scale : 1;
+  const sScale = Number.isFinite(state.scale) && state.scale > 0 ? state.scale : 1;
   const fx = delta.focalX;
   const fy = delta.focalY;
-  const minS = Math.max(1e-4, bounds?.minScale ?? 1e-4);
-  const maxS = Math.max(minS, bounds?.maxScale ?? Infinity);
+  const minS = Math.max(1e-4, finiteOr(bounds?.minScale, 1e-4));
+  const maxS = Math.max(minS, finiteOr(bounds?.maxScale, Infinity));
   const dr = delta.deltaRotationRad ?? 0;
   const dScale =
     delta.deltaScale !== undefined && Number.isFinite(delta.deltaScale) && delta.deltaScale > 0

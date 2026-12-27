@@ -98,6 +98,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   let sharedOpts: WithPhysicsOptions | undefined = initExternal ? undefined : optionsOrMotion;
   const activeLeaves = new Set<object>();
   let liveLeaves = 0;
+  let swapGen = 0;
   let syncedRm: boolean | undefined;
   let metricW = 0;
   let metricH = 0;
@@ -295,27 +296,36 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           nextInner = innerCfg;
           if (nextExtMotion) {
             if (nextExtMotion !== motion) {
+              const gen = ++swapGen;
               const prevMotion = motion;
               const wasOwned = sharedOpts !== undefined;
-              if (wasOwned) prevMotion?.dispose();
-              else if (activeLeaves.size > 0) prevMotion?.release();
-              motion = nextExtMotion;
+              const wasActive = activeLeaves.size > 0;
+              motion = undefined;
               sharedOpts = undefined;
+              if (wasOwned) prevMotion?.dispose();
+              else if (wasActive) prevMotion?.release();
+              if (swapGen !== gen) return;
+              motion = nextExtMotion;
               if (syncedRm !== undefined) setMotionAutoReducedMotion(motion, syncedRm);
               if (activeLeaves.size > 0) motion.grab();
             }
           } else if (nextPhys && nextPhys !== sharedOpts) {
             const wasOwned = sharedOpts !== undefined;
-            const prevMotion = motion;
-            sharedOpts = nextPhys;
             if (wasOwned) {
+              sharedOpts = nextPhys;
               if (motion) {
                 if (syncedRm !== undefined) setMotionAutoReducedMotion(motion, syncedRm);
                 replaceMotionOptions(motion, nextPhys);
               }
             } else {
-              if (activeLeaves.size > 0) prevMotion?.release();
+              const gen = ++swapGen;
+              const prevMotion = motion;
+              const wasActive = activeLeaves.size > 0;
               motion = undefined;
+              sharedOpts = undefined;
+              if (wasActive) prevMotion?.release();
+              if (swapGen !== gen) return;
+              sharedOpts = nextPhys;
               if (activeLeaves.size > 0) getMotion().grab();
             }
           }
@@ -362,15 +372,15 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         inner.onCancel(reason, ctx);
       },
       reset() {
+        const wasLive = activeLeaves.delete(leafToken);
         inner.reset();
+        if (wasLive && activeLeaves.size === 0) motion?.release();
       },
       onDispose() {
         const wasActive = activeLeaves.delete(leafToken);
         inner.onDispose?.();
-        if (--liveLeaves <= 0) {
-          if (sharedOpts) motion?.dispose();
-          else if (wasActive && activeLeaves.size === 0) motion?.release();
-        }
+        if (--liveLeaves <= 0 && sharedOpts) motion?.dispose();
+        else if (!sharedOpts && wasActive && activeLeaves.size === 0) motion?.release();
       },
     };
   };

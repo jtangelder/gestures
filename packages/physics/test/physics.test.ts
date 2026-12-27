@@ -198,6 +198,33 @@ describe('Analytical Spring', () => {
     expect(rubberBand(10, Number.NaN)).toBe(0);
     expect(rubberBandInverse(-0.275, Infinity)).toBeCloseTo(-0.5, 6);
     expect(rubberBandInverse(Number.NaN, 80)).toBe(0);
+
+    // applyFocalTransform handles non-finite bounds.minScale/maxScale and state.scale
+    const camBadMin = applyFocalTransform(
+      { x: 100, y: 50, scale: 1, rotationRad: 0 },
+      { focalX: 100, focalY: 50, deltaScale: 1.1 },
+      { minScale: Infinity, maxScale: 10 },
+    );
+    expect(Number.isFinite(camBadMin.x)).toBe(true);
+    expect(Number.isFinite(camBadMin.scale)).toBe(true);
+    expect(camBadMin.scale).toBeCloseTo(1.1, 6);
+    const camBadMax = applyFocalTransform(
+      { x: 100, y: 50, scale: 1, rotationRad: 0 },
+      { focalX: 100, focalY: 50, deltaScale: 1.1 },
+      { minScale: 0.5, maxScale: Number.NaN },
+    );
+    expect(Number.isFinite(camBadMax.scale)).toBe(true);
+    const camInfState = applyFocalTransform(
+      { x: 10, y: 20, scale: Infinity, rotationRad: 0 },
+      { focalX: 10, focalY: 20, deltaScale: 1.1 },
+    );
+    expect(Number.isFinite(camInfState.x)).toBe(true);
+    expect(Number.isFinite(camInfState.scale)).toBe(true);
+
+    // Spring must not settle prematurely at target zero-crossings when veps / w0 > eps
+    const slowSpring = new Spring({ from: 0, to: 1, durationMs: 500, bounce: 0.3, precision: 1e-4 });
+    expect(slowSpring.evaluate(610).done).toBe(false);
+    expect(slowSpring.evaluate(5000).done).toBe(true);
   });
 });
 

@@ -53,8 +53,12 @@ export function compileSpring(options: SpringOptions): (timeMs: number) => Sprin
   const doneSample: SpringSample = { value: to, velocity: 0, done: true };
   if (reduced) return () => doneSample;
 
-  const sampleAt = (y: number, v: number): SpringSample =>
-    Math.abs(y) <= eps && Math.abs(v) <= veps ? doneSample : { value: to + y, velocity: v, done: false };
+  const invW0 = 1 / w0;
+  const eps2 = eps * eps;
+  const sampleAt = (y: number, v: number): SpringSample => {
+    const vw = v * invW0;
+    return y * y + vw * vw <= eps2 && Math.abs(v) <= veps ? doneSample : { value: to + y, velocity: v, done: false };
+  };
 
   if (z < 1 - 1e-6) {
     const zw0 = z * w0;

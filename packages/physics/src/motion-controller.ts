@@ -3,6 +3,7 @@ import { projectDecay } from './decay.js';
 import {
   applyBound,
   AXES,
+  axisOverscroll,
   boundOut,
   clampFloor,
   clampToBounds,
@@ -170,11 +171,11 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   const curTime = () => ticker.now() + clockShift;
 
   const init = opts.initial;
-  const initFloor = scaleFloorFor(typeof opts.bounds === 'object' ? opts.bounds : undefined);
+  const probeScale = Math.max(1e-4, finiteOr(init?.scale, 1));
   const raw: Record<AxisKey, number> = {
     x: finiteOr(init?.x, 0),
     y: finiteOr(init?.y, 0),
-    scale: Math.max(initFloor, finiteOr(init?.scale, 1)),
+    scale: probeScale,
     rotationRad: finiteOr(init?.rotationRad, 0),
   };
   const pos: Record<AxisKey, number> = { ...raw };
@@ -266,15 +267,14 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
   const axisFloor = (axis: AxisKey, b?: MotionBounds) => (axis === 'scale' ? scaleFloorFor(b) : undefined);
 
-  const axisOverscroll = (value: number, bounds?: AxisBounds): number =>
-    !bounds ? 0 : value > bounds[1] ? value - bounds[1] : value < bounds[0] ? value - bounds[0] : 0;
-
   const syncOverscroll = (b = resolveBounds()) => {
     over.x = axisOverscroll(pos.x, b?.x);
     over.y = axisOverscroll(pos.y, b?.y);
     over.scale = axisOverscroll(pos.scale, b?.scale);
   };
-  syncOverscroll();
+  const initBounds = resolveBounds();
+  raw.scale = pos.scale = Math.max(scaleFloorFor(initBounds), probeScale);
+  syncOverscroll(pos.scale === probeScale ? initBounds : undefined);
 
   let animGen = 0;
 
@@ -351,7 +351,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   ): number => {
     const v = finiteOr(rawV, 0);
     const bounds = resolvedBounds?.[axis];
-    const snap = opts.snap?.[axis];
+    const rawSnap = opts.snap?.[axis];
+    const snap = Array.isArray(rawSnap) && rawSnap.length === 0 ? undefined : rawSnap;
     const current = pos[axis];
     const isSpatial = axis === 'x' || axis === 'y';
     const rate = isSpatial ? resolveDecay(opts.decay) : 0;
@@ -359,15 +360,15 @@ export function createMotion(options: MotionOptions = {}): MotionController {
 
     // 1. Overscrolled past a bound: rebound directly via Spring (never coast further outside)
     if (isOut(current, bounds)) {
-      const clampedEdge = clampToBounds(current, bounds);
-      const target = snap ? clampToBounds(resolveSnap(snap, clampedEdge, current, v), bounds) : clampedEdge;
+      const clampedEdge = clampTarget(axis, current, resolvedBounds);
+      const target = snap ? clampTarget(axis, resolveSnap(snap, clampedEdge, current, v), resolvedBounds) : clampedEdge;
       settleAxisTo(axis, target, v * OVERSCROLL_RELEASE_DAMPING, startMs);
       return target;
     }
 
     // 2. Snap detents configured: project landing (when decay enabled) then spring to resolved detent
     if (snap) {
-      const target = clampToBounds(resolveSnap(snap, project(), current, v), bounds);
+      const target = clampTarget(axis, resolveSnap(snap, project(), current, v), resolvedBounds);
       if (Math.abs(target - current) < 1e-4 && Math.abs(v) < 1) setAxisRest(axis, target);
       else settleAxisTo(axis, target, v, startMs);
       return target;
@@ -473,13 +474,13 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     }
     if (anim) {
       if (isOut(anim.target, nextBound)) {
-        settleAxisTo(axis, clampToBounds(anim.target, nextBound), vel[axis], now);
+        settleAxisTo(axis, clampTarget(axis, anim.target, b), vel[axis], now);
         return true;
       }
       return false;
     }
     if (isOut(pos[axis], nextBound)) {
-      settleAxisTo(axis, clampToBounds(pos[axis], nextBound), 0, now);
+      settleAxisTo(axis, clampTarget(axis, pos[axis], b), 0, now);
       return true;
     }
     return false;

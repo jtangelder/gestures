@@ -2371,5 +2371,126 @@ describe('withPhysics() composition integration', () => {
     wrapped.onDispose?.();
     m4.dispose();
   });
+
+  it('normalizes inverted AxisBounds, empty snap arrays, dynamic initial.scale, and snap.scale floor', () => {
+    // 1. Inverted bounds [300, 0] clamp idempotently and do not teleport/oscillate
+    const t1 = createTestTicker(0);
+    const mInv = createMotion({ bounds: { x: [300, 0] }, rubberBand: false, ticker: t1 });
+    mInv.jumpTo({ x: 150 });
+    expect(mInv.state.x).toBe(150);
+    expect(mInv.state.overscrollX).toBe(0);
+    mInv.jumpTo({ x: -20 });
+    expect(mInv.state.x).toBe(0);
+    mInv.jumpTo({ x: 400 });
+    expect(mInv.state.x).toBe(300);
+    mInv.dispose();
+
+    // 2. Empty snap: { x: [] } falls through to decay/rest on in-bounds fling
+    const t2 = createTestTicker(0);
+    const mSnap = createMotion({
+      bounds: { x: [-500, 500] },
+      snap: { x: [] },
+      decay: 'ios',
+      bounceOnBoundary: false,
+      ticker: t2,
+    });
+    mSnap.fling({ vx: 1500 });
+    expect(mSnap.state.phase).toBe('decaying');
+    mSnap.dispose();
+
+    // 3. initial.scale < 0.05 preserved under dynamic bounds() resolver
+    const mScale = createMotion({
+      initial: { scale: 0.01 },
+      bounds: (s) => ({ scale: [0.01, 20], x: [-100 * s.scale, 100 * s.scale] }),
+      rubberBand: false,
+    });
+    expect(mScale.state.scale).toBeCloseTo(0.01, 6);
+    mScale.dispose();
+
+    // 4. snap.scale respects scaleFloorFor (never jumps to 0 on settle)
+    const t4 = createTestTicker(0);
+    const mSnapScale = createMotion({
+      initial: { scale: 0.2 },
+      snap: { scale: (s) => Math.round(s * 2) / 2 },
+      ticker: t4,
+    });
+    mSnapScale.release();
+    t4.drain();
+    expect(mSnapScale.state.scale).toBeGreaterThanOrEqual(0.05);
+    mSnapScale.dispose();
+  });
+
+  it('guards withPhysics external/owned swap re-entrancy, multi-leaf onDispose release, and reset() cleanup', () => {
+    const ctx = {
+      surfaceId: asSurfaceId(1),
+      metrics: { width: 200, height: 100, visualScale: 1, direction: 'ltr' as const, reducedMotion: false },
+      scheduleTimer: () => asTimerId(0),
+      cancelTimer: () => {},
+      requestCapture: () => {},
+      yieldBoundary: () => false,
+    };
+
+    // 1. Re-entrant updateOptions inside prevMotion.release() -> onSettle must not dispose caller-owned mOld
+    const t1 = createTestTicker(0);
+    const mThird = createMotion({ bounds: { x: [0, 200] }, ticker: t1 });
+    const sessRef: { current?: GestureSession } = {};
+    const mOld = createMotion({
+      bounds: { x: [0, 200] },
+      ticker: t1,
+      onSettle() {
+        sessRef.current?.updateOptions({ gestures: withPhysics(pan({ id: 'p', slopPx: 0 }), mThird) });
+      },
+    });
+    sessRef.current = new GestureSession({ gestures: withPhysics(pan({ id: 'p', slopPx: 0 }), mOld) });
+    const cd = createDirectContact({ epoch: 1, pointerId: 1, x: 10, y: 10, timeStamp: 0 });
+    const cm = createDirectContact({ epoch: 1, pointerId: 1, x: 60, y: 10, timeStamp: 16 });
+    sessRef.current.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [cd], changed: [cd], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    sessRef.current.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, active: [cm], changed: [cm], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(mOld.state.phase).toBe('dragging');
+    sessRef.current.updateOptions({ gestures: withPhysics(pan({ id: 'p', slopPx: 0 }), { bounds: { x: [0, 200] } }) });
+    // mOld must still be live (not disposed)
+    mOld.jumpTo({ x: 123 });
+    expect(mOld.state.x).toBe(123);
+    sessRef.current.dispose();
+    mOld.dispose();
+    mThird.dispose();
+
+    // 2. Multi-leaf onDispose releases externalMotion even when active leaf disposes before inactive leaf
+    const t2 = createTestTicker(0);
+    const mMulti = createMotion({ bounds: { x: [0, 100] }, rubberBand: 60, ticker: t2 });
+    const s2: { current?: GestureSession } = {};
+    s2.current = new GestureSession({
+      gestures: withPhysics(simultaneous(pan({ id: 'pm', slopPx: 0 }), pinch({ id: 'zm' })), mMulti),
+      onEmit(snap) {
+        if (snap.state === 'ended') s2.current?.dispose();
+      },
+    });
+    const m1 = createDirectContact({ epoch: 1, pointerId: 1, x: 180, y: 10, timeStamp: 16 });
+    const mu = createDirectContact({ epoch: 1, pointerId: 1, x: 180, y: 10, timeStamp: 32, buttons: 0 });
+    s2.current.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [cd], changed: [cd], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    s2.current.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, active: [m1], changed: [m1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(mMulti.state.phase).toBe('dragging');
+    s2.current.dispatch({ kind: 'direct', phase: 'up', timeStamp: 32, active: [], changed: [mu], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(mMulti.state.phase).not.toBe('dragging');
+    mMulti.dispose();
+
+    // 3. reset() releases motion when onEmit cancels/reconfigures on 'ended'
+    const t3 = createTestTicker(0);
+    const mReset = createMotion({ bounds: { x: [0, 100] }, rubberBand: 60, ticker: t3 });
+    const s3: { current?: GestureSession } = {};
+    s3.current = new GestureSession({
+      gestures: withPhysics(pan({ id: 'pr', slopPx: 0 }), mReset),
+      onEmit(snap) {
+        if (snap.state === 'ended') s3.current?.cancelAll('reconfigured');
+      },
+    });
+    s3.current.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [cd], changed: [cd], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    s3.current.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, active: [m1], changed: [m1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    s3.current.dispatch({ kind: 'direct', phase: 'up', timeStamp: 32, active: [], changed: [mu], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(mReset.state.phase).not.toBe('dragging');
+    s3.current.dispose();
+    mReset.dispose();
+    void ctx;
+  });
 });
 

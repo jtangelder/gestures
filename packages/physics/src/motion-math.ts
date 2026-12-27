@@ -114,8 +114,11 @@ export const MIN_DECAY_LAUNCH_VEL = 60;
 export const DECAY_STOP_VEL = 12;
 export const MIN_SCALE_FLOOR = 0.05;
 const ABS_MIN_SCALE_FLOOR = 1e-4;
+export const boundMin = (bounds: AxisBounds): number => (bounds[0] <= bounds[1] ? bounds[0] : bounds[1]);
+export const boundMax = (bounds: AxisBounds): number => (bounds[0] <= bounds[1] ? bounds[1] : bounds[0]);
+
 export const scaleFloorFor = (bounds?: MotionBounds): number => {
-  const min = bounds?.scale?.[0];
+  const min = bounds?.scale ? boundMin(bounds.scale) : undefined;
   return min !== undefined && Number.isFinite(min) && min > 0 && min < MIN_SCALE_FLOOR
     ? Math.max(ABS_MIN_SCALE_FLOOR, min)
     : MIN_SCALE_FLOOR;
@@ -126,11 +129,18 @@ export const AXES: readonly AxisKey[] = ['scale', 'rotationRad', 'x', 'y'];
 // Cap inverted overscroll so grabbing a deep wall-bounce or shrunk-bound pose never hits the rubberBandInverse singularity
 const MAX_INVERT_RATIO = 0.9;
 
+export const axisOverscroll = (value: number, bounds?: AxisBounds): number => {
+  if (!bounds) return 0;
+  const min = boundMin(bounds);
+  const max = boundMax(bounds);
+  return value > max ? value - max : value < min ? value - min : 0;
+};
+
 export const isOut = (value: number, bounds?: AxisBounds): boolean =>
-  Boolean(bounds && (value < bounds[0] || value > bounds[1]));
+  Boolean(bounds && (value < boundMin(bounds) || value > boundMax(bounds)));
 
 export const sameAxisBounds = (a?: AxisBounds, b?: AxisBounds): boolean =>
-  a === b || (a !== undefined && b !== undefined && a[0] === b[0] && a[1] === b[1]);
+  a === b || (a !== undefined && b !== undefined && boundMin(a) === boundMin(b) && boundMax(a) === boundMax(b));
 
 export function createDefaultTicker(): MotionTicker {
   const host = globalThis as unknown as GlobalTickerHost;
@@ -194,7 +204,7 @@ export function resolveRubberDim(opt: RubberBandConfig | undefined, axis: AxisKe
     }
   }
   if (axis === 'scale' && bounds) {
-    const span = bounds[1] - bounds[0];
+    const span = boundMax(bounds) - boundMin(bounds);
     return Number.isFinite(span) ? Math.max(0.25, span * 0.4) : 1;
   }
   if (axis === 'rotationRad') return Math.PI / 3;
@@ -203,7 +213,9 @@ export function resolveRubberDim(opt: RubberBandConfig | undefined, axis: AxisKe
 
 export function clampToBounds(value: number, bounds?: AxisBounds): number {
   if (!bounds) return value;
-  return value < bounds[0] ? bounds[0] : value > bounds[1] ? bounds[1] : value;
+  const min = boundMin(bounds);
+  const max = boundMax(bounds);
+  return value < min ? min : value > max ? max : value;
 }
 
 export const clampFloor = (value: number, minFloor?: number): number =>
@@ -217,7 +229,8 @@ export function applyBound(raw: number, bounds: AxisBounds | undefined, rubberDi
     boundOut.over = 0;
     return;
   }
-  const [min, max] = bounds;
+  const min = boundMin(bounds);
+  const max = boundMax(bounds);
   if (raw > max) {
     boundOut.over = rubberDim > 0 ? rubberBand(raw - max, rubberDim) : 0;
     boundOut.value = max + boundOut.over;
@@ -240,7 +253,8 @@ export function invertBound(
   minFloor?: number,
 ): number {
   if (!bounds || rubberDim <= 0) return value;
-  const [min, max] = bounds;
+  const min = boundMin(bounds);
+  const max = boundMax(bounds);
   const maxOver = rubberDim * MAX_INVERT_RATIO;
   let raw = value;
   if (value > max) raw = max + rubberBandInverse(Math.min(value - max, maxOver), rubberDim);
@@ -271,7 +285,7 @@ export function computeBoundaryImpact(
   bounds: AxisBounds,
   rate: number,
 ): BoundaryImpact | null {
-  const bound = v >= 0 ? bounds[1] : bounds[0];
+  const bound = v >= 0 ? boundMax(bounds) : boundMin(bounds);
   const hit = decayHitBoundary(current, v, bound, rate);
   return hit.hit ? { bound, timeMs: hit.timeMs, velocity: hit.velocity } : null;
 }
