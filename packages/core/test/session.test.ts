@@ -3424,5 +3424,256 @@ describe('Algebra & GestureSession', () => {
     expect(predRuns).toBe(1);
     session.dispose();
   });
+
+  it('preserves live recognizer plan on repeated same-topology updateOptions()', () => {
+    let enabled = true;
+    const liveRec: Recognizer<string> = {
+      ...makeStubRecognizer('live-keep', {
+        onFrame: () => ({ state: 'began', payload: 'ok' }),
+      }),
+      get config() {
+        return { enabled };
+      },
+      updateOptions(next) {
+        if (typeof next['enabled'] === 'boolean') enabled = next['enabled'];
+      },
+    };
+    const desc1: Recognizer<string> = { ...makeStubRecognizer('live-keep'), config: { enabled: true } };
+    const desc2: Recognizer<string> = { ...makeStubRecognizer('live-keep'), config: { enabled: true } };
+    const session = new GestureSession({ gestures: [liveRec] });
+    session.dispatch(makeDownFrame(0));
+    session.updateOptions({ gestures: [desc1] });
+    expect(session.getRecognizer('live-keep')).toBe(liveRec);
+    // Second same-topology update must still compare against liveRec (not discarded desc1)
+    session.updateOptions({ gestures: [desc2] });
+    expect(session.getRecognizer('live-keep')).toBe(liveRec);
+    expect(session.isActive).toBe(true);
+    session.dispose();
+  });
+
+  it('blocks 2F+ race() peer after a competing 1F peer has already ended', () => {
+    const events: string[] = [];
+    const r1 = makeStubRecognizer('r1', {
+      policy: { minContacts: 1 },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'ended', payload: '1f' } : { state: 'idle' }),
+    });
+    const r2 = makeStubRecognizer('r2', {
+      policy: { minContacts: 2 },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' && f.active.length >= 2 ? { state: 'began', payload: '2f' } : { state: 'possible' }),
+    });
+    const session = new GestureSession({
+      gestures: race(r1, r2),
+      onEmit: (s) => events.push(`${s.recognizerId}:${s.state}`),
+    });
+    const c1 = makeDownFrame(0, 10, 10, 1).active[0] as DirectContactFrame['active'][number];
+    const c2 = makeDownFrame(10, 80, 10, 2).active[0] as DirectContactFrame['active'][number];
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 10, active: [c1, c2], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(events).toEqual(['r1:ended']);
+    session.dispose();
+  });
+
+  it('defers re-entrant dispose() during semantic cancel until unwind', () => {
+    const order: string[] = [];
+    const ref: { s?: GestureSession } = {};
+    const a = makeStubRecognizer('a', {
+      onFrame: () => ({ state: 'began', payload: 'a' }),
+      handlers: {
+        onCancel({ reason }) {
+          order.push(`a:cancel:${reason}:enter`);
+          ref.s?.dispose();
+          order.push('a:cancel:exit');
+        },
+      },
+    });
+    const b = makeStubRecognizer('b', {
+      onFrame: () => ({ state: 'began', payload: 'b' }),
+      handlers: {
+        onCancel({ reason }) {
+          order.push(`b:cancel:${reason}`);
+        },
+      },
+    });
+    const session = new GestureSession({ gestures: simultaneous(a, b) });
+    ref.s = session;
+    session.dispatch(makeDownFrame(0));
+    session.dispatch({ kind: 'semantic', action: 'cancel', timeStamp: 10, isTrusted: true });
+    expect(order).toEqual(['a:cancel:platform-cancel:enter', 'a:cancel:exit', 'b:cancel:disposed']);
+    expect(session.isDisposed).toBe(true);
+  });
+
+  it('flushes unblocked deferred queue and cancels peer-blocked non-historical queue when peer-blocked blocker cancels', () => {
+    const events: string[] = [];
+    const pan1 = makeStubRecognizer('pan1', {
+      policy: { minContacts: 1 },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'p1' } : { state: 'unchanged' }),
+    });
+    const g3 = makeStubRecognizer('g3', {
+      policy: { minContacts: 3 },
+      onFrame: (f) => (f.kind === 'direct' && f.active.length >= 3 ? { state: 'possible' } : { state: 'idle' }),
+    });
+    const g2 = makeStubRecognizer('g2', {
+      policy: { minContacts: 2 },
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down' && f.active.length >= 3) return { state: 'began', payload: 'g2' };
+        return { state: 'unchanged' };
+      },
+    });
+    const s = new GestureSession({
+      gestures: race(pan1, exclusive(g3, g2)),
+      onEmit: (sn) => events.push(`${sn.recognizerId}:${sn.state}`),
+    });
+    const c1 = makeDownFrame(0, 0, 0, 1).active[0] as DirectContactFrame['active'][number];
+    const c2 = makeDownFrame(5, 20, 0, 2).active[0] as DirectContactFrame['active'][number];
+    const c3 = makeDownFrame(10, 40, 0, 3).active[0] as DirectContactFrame['active'][number];
+    s.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    s.dispatch({ kind: 'direct', phase: 'down', timeStamp: 5, active: [c1, c2, c3], changed: [c2, c3], coalesced: [c2, c3], predicted: [], isTrusted: true, modifiers: 0 });
+    // Lift c3 (3F -> 2F): g3 is peer-blocked (2 < 3) and cancelled; g2 (2 >= 2) must flush immediately
+    s.dispatch({ kind: 'direct', phase: 'up', timeStamp: 15, active: [c1, c2], changed: [c3], coalesced: [c3], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(events).toContain('g2:began');
+    expect(events).toContain('pan1:cancelled');
+    s.dispose();
+
+    // Non-historical peer-blocked ended queue must NOT survive to cancel live 1F peer on later flush
+    const ev2: string[] = [];
+    let p1Started = false;
+    const p1 = makeStubRecognizer('p1', {
+      policy: { minContacts: 1 },
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down' && !p1Started) {
+          p1Started = true;
+          return { state: 'began', payload: 'p1' };
+        }
+        return { state: 'unchanged' };
+      },
+    });
+    const hi2 = makeStubRecognizer('hi2', {
+      policy: { minContacts: 2 },
+      onFrame: (f) => (f.kind === 'direct' && f.active.length >= 2 ? { state: 'possible' } : { state: 'idle' }),
+    });
+    const lo2 = makeStubRecognizer('lo2', {
+      policy: { minContacts: 2 },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' && f.active.length >= 2 ? { state: 'ended', payload: 'lo2' } : { state: 'unchanged' }),
+    });
+    const s2 = new GestureSession({
+      gestures: race(p1, exclusive(hi2, lo2)),
+      onEmit: (sn) => ev2.push(`${sn.recognizerId}:${sn.state}`),
+    });
+    s2.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [c1], predicted: [], isTrusted: true, modifiers: 0 });
+    s2.dispatch({ kind: 'direct', phase: 'down', timeStamp: 5, active: [c1, c2], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    // Lift c2 (2F -> 1F): hi2 cancels, lo2's current-stroke ended queue is now peer-blocked and must cancel
+    s2.dispatch({ kind: 'direct', phase: 'up', timeStamp: 15, active: [c1], changed: [c2], coalesced: [c2], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(ev2).toEqual(['p1:began']);
+    expect(s2.isPending).toBe(false);
+    s2.dispose();
+  });
+
+  it('locks sequence predecessors and relocks completed sequences on semantic dispatch and disabled-slot updateOptions', () => {
+    const events: string[] = [];
+    const t1 = makeStubRecognizer('t1', {
+      onFrame: (f) => (f.kind === 'semantic' && f.action === 'tap' ? { state: 'ended', payload: 't1' } : { state: 'idle' }),
+    });
+    const h1 = makeStubRecognizer('h1', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          events.push('h1:down');
+          return { state: 'possible' };
+        }
+        return { state: 'idle' };
+      },
+    });
+    const p2 = makeStubRecognizer('p2', {
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: 'p2' } : { state: 'idle' }),
+    });
+    const s = new GestureSession({ gestures: sequence(simultaneous(t1, h1), p2) });
+    s.dispatch({ kind: 'semantic', action: 'tap', timeStamp: 10, isTrusted: true });
+    s.dispatch(makeDownFrame(20));
+    expect(events).toEqual([]);
+    s.dispose();
+
+    // Disabling active indirect sequence step with 0 active contacts must relock its unlocked successor
+    let wheelEnabled = true;
+    const wheelStep: Recognizer<string> = {
+      ...makeStubRecognizer('ws', {
+        onFrame: (f) => (f.kind === 'indirect' && f.phase === 'start' ? { state: 'began', payload: 'w' } : { state: 'idle' }),
+      }),
+      get config() {
+        return { enabled: wheelEnabled };
+      },
+      updateOptions(next) {
+        if (typeof next['enabled'] === 'boolean') wheelEnabled = next['enabled'];
+      },
+    };
+    let succSawDown = false;
+    const dragStep = makeStubRecognizer('ds', {
+      policy: { claimPanX: true },
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          succSawDown = true;
+          return { state: 'began', payload: 'd' };
+        }
+        return { state: 'idle' };
+      },
+    });
+    const s2 = new GestureSession({ gestures: sequence(wheelStep, dragStep) });
+    s2.dispatch({ kind: 'indirect', modality: 'scroll', phase: 'start', x: 0, y: 0, deltaX: 10, deltaY: 0, isDiscrete: false, isMomentum: false, timeStamp: 10, isTrusted: true, modifiers: 0 });
+    expect(s2.policy.claimPanX).toBe(true);
+    const disabledWs: Recognizer<string> = { ...makeStubRecognizer('ws'), config: { enabled: false } };
+    s2.updateOptions({ gestures: sequence(disabledWs, dragStep) });
+    expect(s2.policy.claimPanX).toBeFalsy();
+    s2.dispatch(makeDownFrame(20));
+    expect(succSawDown).toBe(false);
+    s2.dispose();
+  });
+
+  it('exposes isPending while timers or deferred queues are active', () => {
+    const clock = createManualClock(0);
+    const blocker = makeStubRecognizer('b', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(200);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onTimer: () => ({ state: 'failed' }),
+    });
+    const s = new GestureSession({ clock, gestures: [blocker] });
+    expect(s.isPending).toBe(false);
+    s.dispatch(makeDownFrame(0));
+    expect(s.isPending).toBe(true);
+    clock.advance(200);
+    expect(s.isPending).toBe(false);
+    s.dispose();
+  });
+
+  it('initializes minContacts from policy before onMetricsChange fires during #bindPlan', () => {
+    let sawDuringBind: number | undefined;
+    const r1 = makeStubRecognizer('r1', {
+      policy: { minContacts: 1 },
+      onFrame: (f) => (f.kind === 'direct' && f.phase === 'down' ? { state: 'began', payload: '1' } : { state: 'unchanged' }),
+    });
+    const sessionRef: { current?: GestureSession } = {};
+    const r2: Recognizer<string> = {
+      ...makeStubRecognizer('r2', {
+        policy: { minContacts: 2 },
+        onFrame: (f) => {
+          if (f.kind === 'direct' && f.phase === 'down') {
+            sawDuringBind = f.active.length;
+            return { state: 'began', payload: '2' };
+          }
+          return { state: 'unchanged' };
+        },
+      }),
+      onMetricsChange() {
+        // Trigger a re-entrant 1F dispatch while #bindPlan is still executing
+        sessionRef.current?.dispatch(makeDownFrame(5));
+      },
+    };
+    sessionRef.current = new GestureSession({ gestures: race(r1, r2) });
+    sessionRef.current.updateMetrics({ width: 100 });
+    expect(sawDuringBind).toBeUndefined();
+    sessionRef.current.dispose();
+  });
 });
 

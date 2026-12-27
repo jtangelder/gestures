@@ -211,6 +211,25 @@ describe('VelocityEngine', () => {
     expect(res).toBe(0);
   });
 
+  it('replaces the last committed sample with a sub-minGapMs pending tail instead of appending a tiny-dt spike', () => {
+    // 1. Steady +1000 px/s rightward swipe with 0.2ms -1px lift-off peel must stay positive in impulse()
+    const imp = new VelocityEngine({ strategy: impulse(), minSpeedPxPerSec: 0 });
+    imp.addSample(0, 0, 0);
+    imp.addSample(4, 4, 0);
+    imp.addSample(8, 8, 0);
+    imp.addSample(12, 12, 0);
+    imp.addSample(16, 16, 0);
+    imp.addSample(16.2, 15, 0);
+    imp.endSample(18);
+    expect(imp.compute(18).vx).toBeGreaterThan(0);
+
+    // 2. Single committed sample + 0.1ms 1px jitter must not emit an 8000 px/s spike in lsq2Restricted()
+    const lsq = new VelocityEngine({ strategy: lsq2Restricted() });
+    lsq.addSample(0, 0, 0);
+    lsq.addSample(0.1, 1, 0);
+    expect(lsq.compute(0.1).vx).toBe(0);
+  });
+
   it('ignores non-finite timestamps and coordinates in VelocityEngine.addSample without poisoning state', () => {
     const ve = new VelocityEngine();
     ve.addSample(0, 0, 0);

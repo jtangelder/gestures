@@ -191,6 +191,10 @@ export class GestureSession {
     return this.#hasLive();
   }
 
+  get isPending(): boolean {
+    return this.#activeTimers.size > 0 || this.#slots.some((slot) => Boolean(slot.deferred));
+  }
+
   getRecognizer(id: RecognizerId | string): Recognizer<unknown> | undefined {
     return this.#slots.find((slot) => (slot.recognizer.id as string) === (id as string))?.recognizer;
   }
@@ -249,6 +253,7 @@ export class GestureSession {
         if (cancelledAny && !isStale()) {
           for (const slot of this.#slots) slot.minContacts = slot.recognizer.policy.minContacts ?? 1;
           this.#flushDeferred();
+          if (!isStale() && this.#activeContacts.length === 0) this.#maybeResetIdle('all', true);
         }
       } else {
         this.#stopAll('reconfigured', false, -1, true);
@@ -293,7 +298,7 @@ export class GestureSession {
 
     if (isSemantic && frame.action === 'cancel') {
       const hadActive = this.#hasLive();
-      this.#stopAll('platform-cancel');
+      this.#runReentrantSafe(() => this.#stopAll('platform-cancel'));
       return hadActive;
     }
 
@@ -347,6 +352,7 @@ export class GestureSession {
         if (!isLive(currentState) && this.#slots.length > 1 && this.#isPeerBlocked(i, contactCount, isWinning)) {
           if (isDirect && phase !== 'hover' && isPossible(currentState)) {
             this.#cancelSlot(slot, 'arbitration-denied');
+            if (this.#generation === generation) this.#flushDeferred();
           }
           continue;
         }
@@ -381,12 +387,9 @@ export class GestureSession {
             }
           }
         }
-        if (isSemantic && this.#activeContacts.length === 0) {
-          if (this.#activeTimers.size === 0 && !this.#slots.some((slot) => isPendingOrLive(slot.state))) {
-            this.#resetSlots('non-idle');
-          }
-        } else if ((isEndPhase || this.#frameEnded) && this.#activeContacts.length === 0) {
-          this.#maybeResetIdle();
+        if (this.#activeContacts.length === 0) {
+          if (isSemantic) this.#maybeResetIdle('non-idle');
+          else if (isEndPhase || this.#frameEnded) this.#maybeResetIdle('all');
         }
       }
       return this.#frameCommitted;
@@ -506,24 +509,33 @@ export class GestureSession {
     }
   }
 
-  #maybeResetIdle(): void {
-    if (this.#pendingUnlockSlots.size > 0) {
-      let lockedPred = false;
-      for (const succIndex of this.#pendingUnlockSlots) {
-        for (const predIndex of this.#plan.sequencePredecessors[succIndex] as ReadonlySet<number>) {
-          const pred = this.#slots[predIndex] as SessionSlot;
-          if (pred.unlocked && !isPendingOrLive(pred.state)) {
-            pred.unlocked = false;
-            lockedPred = true;
+  #maybeResetIdle(resetMode: 'all' | 'non-idle' = 'all', suppressPolicyNotify = false): void {
+    const prevSuppress = this.#suppressPolicyNotify;
+    if (suppressPolicyNotify) this.#suppressPolicyNotify = true;
+    try {
+      if (this.#pendingUnlockSlots.size > 0) {
+        let lockedPred = false;
+        for (const succIndex of this.#pendingUnlockSlots) {
+          for (const predIndex of this.#plan.sequencePredecessors[succIndex] as ReadonlySet<number>) {
+            const pred = this.#slots[predIndex] as SessionSlot;
+            if (pred.unlocked && !isPendingOrLive(pred.state)) {
+              pred.unlocked = false;
+              lockedPred = true;
+            }
           }
         }
+        if (lockedPred) this.#syncPolicy(true);
       }
-      if (lockedPred) this.#syncPolicy(true);
-    }
-    if (this.#activeTimers.size === 0 && !this.#hasLive()) {
-      this.#resetSlots('all');
-    } else if (this.#hasSequence && this.#hasUnlockedSuccessor) {
-      this.#relockIdleSequences();
+      const canReset =
+        this.#activeTimers.size === 0 &&
+        (resetMode === 'non-idle' ? !this.#slots.some((slot) => isPendingOrLive(slot.state)) : !this.#hasLive());
+      if (canReset) {
+        this.#resetSlots(resetMode, suppressPolicyNotify);
+      } else if (this.#hasSequence && this.#hasUnlockedSuccessor) {
+        this.#relockIdleSequences();
+      }
+    } finally {
+      this.#suppressPolicyNotify = prevSuppress;
     }
   }
 
@@ -756,9 +768,9 @@ export class GestureSession {
 
   #bindPlan(plan: CompiledGesturePlan, preserveLeaves?: boolean, notifyPolicy?: boolean): void {
     const generation = preserveLeaves ? this.#generation : ++this.#generation;
-    this.#plan = plan;
-    this.#hasSequence = plan.sequenceComponents.length > 0;
     if (!preserveLeaves) {
+      this.#plan = plan;
+      this.#hasSequence = plan.sequenceComponents.length > 0;
       const prevLeaves = this.#slots.map((slot) => slot.recognizer);
       this.#slots = plan.leaves.map((leaf, i) =>
         createSessionSlot(
@@ -972,7 +984,11 @@ export class GestureSession {
         const historicalEnd = slot.deferredEpoch < this.#strokeEpoch && hasEnded(queue);
         if (onlyHistorical && !historicalEnd) continue;
 
-        if (!this.#isSlotEnabled(slot) || this.#hasBlocker(slot.index, isWinning)) {
+        if (
+          !this.#isSlotEnabled(slot) ||
+          this.#hasBlocker(slot.index, isWinning) ||
+          (!historicalEnd && this.#slots.length > 1 && this.#isPeerBlocked(slot.index, this.#activeContacts.length, isWinning))
+        ) {
           if (isPossible(slot.state)) cancelledAny = true;
           this.#cancelSlot(slot, this.#isSlotEnabled(slot) ? 'arbitration-denied' : 'reconfigured');
         } else {

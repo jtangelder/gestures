@@ -35,7 +35,7 @@ export function createSessionSlot(
     index,
     recognizer,
     context,
-    minContacts: 1,
+    minContacts: recognizer.policy.minContacts ?? 1,
     state: 'idle',
     unlocked,
     untrusted: false,
@@ -123,7 +123,8 @@ export function isPeerBlockedSlot(
     if (
       matchPeer(peer.state) &&
       isCompetingSlots(plan.simultaneousWith, plan.sequenceAncestors, slotIndex, peerIndex) &&
-      (minContacts < 2 ||
+      (peer.state === 'ended' ||
+        minContacts < 2 ||
         contactCount < minContacts ||
         peer.minContacts >= minContacts ||
         blockers.has(peerIndex))

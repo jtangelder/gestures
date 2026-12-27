@@ -54,7 +54,7 @@ export interface DirectContact {
   /** Normalized pressure in [0, 1]. */
   readonly pressure: number;
   readonly hasPressure: boolean;
-  /** Radians in [0, pi/2]; defaults to pi/2 (perpendicular), never 0. */
+  /** Radians in [0, pi/2]; defaults to pi/2 (perpendicular) when tilt/altitude is unavailable (0 is preserved for flat pens). */
   readonly altitudeAngle: number;
   /** Radians in [0, 2*pi], CW from +X. */
   readonly azimuthAngle: number;

@@ -119,13 +119,13 @@ export class VelocityEngine {
   readonly #minSpeed: number;
   readonly #maxSpeed: number;
 
-  // Pre-allocated ring buffers + linear scratch slices (+1 for pending trailing sample) stay allocation-free
+  // Pre-allocated ring buffers + linear scratch slices stay allocation-free
   readonly #ringT = new Float64Array(RING_CAPACITY);
   readonly #ringX = new Float64Array(RING_CAPACITY);
   readonly #ringY = new Float64Array(RING_CAPACITY);
-  readonly #workT = new Float64Array(RING_CAPACITY + 1);
-  readonly #workX = new Float64Array(RING_CAPACITY + 1);
-  readonly #workY = new Float64Array(RING_CAPACITY + 1);
+  readonly #workT = new Float64Array(RING_CAPACITY);
+  readonly #workX = new Float64Array(RING_CAPACITY);
+  readonly #workY = new Float64Array(RING_CAPACITY);
 
   #head = 0;
   #size = 0;
@@ -201,8 +201,7 @@ export class VelocityEngine {
   }
 
   compute(nowMs?: number, isMouse = false): VelocityEstimate {
-    const totalSamples = this.#size + (this.#hasPending ? 1 : 0);
-    if (totalSamples < 2 || (nowMs !== undefined && this.#isStale(nowMs, isMouse))) return ZERO_VELOCITY;
+    if (this.#size < 2 || (nowMs !== undefined && this.#isStale(nowMs, isMouse))) return ZERO_VELOCITY;
     const latestT = this.#latestSampleTime();
     const cutoff = latestT - this.#horizonMs;
     const start = (this.#head - this.#size) & RING_MASK;
@@ -217,13 +216,14 @@ export class VelocityEngine {
         count++;
       }
     }
-    if (this.#hasPending && this.#pendT >= cutoff) {
-      this.#workT[count] = this.#pendT;
-      this.#workX[count] = this.#pendX;
-      this.#workY[count] = this.#pendY;
-      count++;
-    }
     if (count < 2) return ZERO_VELOCITY;
+    if (this.#hasPending) {
+      // Replace the last committed sample so trailing motion is preserved while every consecutive
+      // interval stays >= minSampleGapMs (preventing tiny-dt explosions in impulse()/LSQ2).
+      this.#workT[count - 1] = this.#pendT;
+      this.#workX[count - 1] = this.#pendX;
+      this.#workY[count - 1] = this.#pendY;
+    }
     const refTime = nowMs ?? latestT;
     let vx: number;
     let vy: number;
