@@ -289,6 +289,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
         return cachedCfg;
       },
       updateOptions(next) {
+        const gen = ++swapGen;
         const wrappedNext = next as unknown as WrappedPhysicsConfig;
         let nextInner: Readonly<Record<string, unknown>> | undefined = next;
         if (wrappedNext && PHYSICS_CONFIG_TAG in wrappedNext) {
@@ -296,7 +297,6 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
           nextInner = innerCfg;
           if (nextExtMotion) {
             if (nextExtMotion !== motion) {
-              const gen = ++swapGen;
               const prevMotion = motion;
               const wasOwned = sharedOpts !== undefined;
               const wasActive = activeLeaves.size > 0;
@@ -316,9 +316,9 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
               if (motion) {
                 if (syncedRm !== undefined) setMotionAutoReducedMotion(motion, syncedRm);
                 replaceMotionOptions(motion, nextPhys);
+                if (swapGen !== gen) return;
               }
             } else {
-              const gen = ++swapGen;
               const prevMotion = motion;
               const wasActive = activeLeaves.size > 0;
               motion = undefined;
