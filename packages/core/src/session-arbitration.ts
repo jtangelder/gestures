@@ -1,13 +1,56 @@
 import type { CompiledGesturePlan } from './algebra.js';
 import type {
+  ContactEpoch,
   DirectContact,
   GestureEmitState,
   Recognizer,
+  RecognizerContext,
   RecognizerState,
 } from './types.js';
 
 /** Queued emission recorded while a recognizer waits for a higher-priority exclusive() sibling to settle. */
 export type QueuedEvent = [state: GestureEmitState, payload: unknown, timeStamp: number, isTrusted: boolean];
+
+/** Unified per-recognizer slot owned by GestureSession (replaces parallel slot arrays). */
+export interface SessionSlot {
+  readonly index: number;
+  readonly recognizer: Recognizer<unknown>;
+  readonly context: RecognizerContext;
+  minContacts: number;
+  state: RecognizerState;
+  unlocked: boolean;
+  untrusted: boolean;
+  deferred: QueuedEvent[] | undefined;
+  deferredEpoch: number;
+  pendingCaptures: ContactEpoch[] | undefined;
+}
+
+export function createSessionSlot(
+  index: number,
+  recognizer: Recognizer<unknown>,
+  context: RecognizerContext,
+  unlocked: boolean,
+): SessionSlot {
+  return {
+    index,
+    recognizer,
+    context,
+    minContacts: 1,
+    state: 'idle',
+    unlocked,
+    untrusted: false,
+    deferred: undefined,
+    deferredEpoch: 0,
+    pendingCaptures: undefined,
+  };
+}
+
+export function clearSlotRuntime(slot: SessionSlot): void {
+  slot.state = 'idle';
+  slot.untrusted = false;
+  slot.deferred = undefined;
+  slot.pendingCaptures = undefined;
+}
 
 export const isLive = (state: RecognizerState | undefined): boolean => state === 'began' || state === 'changed';
 export const isWinning = (state: RecognizerState | undefined): state is GestureEmitState => isLive(state) || state === 'ended';
@@ -56,36 +99,34 @@ export function isCompetingSlots(
 
 export function hasBlockerState(
   blockedBy: readonly ReadonlySet<number>[],
-  states: readonly RecognizerState[],
-  slot: number,
+  slots: readonly SessionSlot[],
+  slotIndex: number,
   predicate: (state: RecognizerState | undefined) => boolean,
 ): boolean {
-  for (const blockerSlot of blockedBy[slot] as ReadonlySet<number>) {
-    if (predicate(states[blockerSlot])) return true;
+  for (const blockerIndex of blockedBy[slotIndex] as ReadonlySet<number>) {
+    if (predicate(slots[blockerIndex]?.state)) return true;
   }
   return false;
 }
 
 export function isPeerBlockedSlot(
-  simultaneousWith: readonly ReadonlySet<number>[],
-  sequenceAncestors: readonly ReadonlySet<number>[],
-  blockedBy: readonly ReadonlySet<number>[],
-  states: readonly RecognizerState[],
-  leafMinContacts: readonly number[],
-  slot: number,
+  plan: CompiledGesturePlan,
+  slots: readonly SessionSlot[],
+  slotIndex: number,
   contactCount: number,
   matchPeer: (state: RecognizerState | undefined) => boolean,
 ): boolean {
-  const minContacts = leafMinContacts[slot] ?? 1;
-  const blockers = blockedBy[slot] as ReadonlySet<number>;
-  for (let peerSlot = 0; peerSlot < states.length; peerSlot++) {
+  const minContacts = slots[slotIndex]?.minContacts ?? 1;
+  const blockers = plan.blockedBy[slotIndex] as ReadonlySet<number>;
+  for (let peerIndex = 0; peerIndex < slots.length; peerIndex++) {
+    const peer = slots[peerIndex] as SessionSlot;
     if (
-      matchPeer(states[peerSlot]) &&
-      isCompetingSlots(simultaneousWith, sequenceAncestors, slot, peerSlot) &&
+      matchPeer(peer.state) &&
+      isCompetingSlots(plan.simultaneousWith, plan.sequenceAncestors, slotIndex, peerIndex) &&
       (minContacts < 2 ||
         contactCount < minContacts ||
-        (leafMinContacts[peerSlot] ?? 1) >= minContacts ||
-        blockers.has(peerSlot))
+        peer.minContacts >= minContacts ||
+        blockers.has(peerIndex))
     ) {
       return true;
     }
@@ -126,7 +167,7 @@ export function pendingComponentSlots(
 
 export function hasUnlockedSequenceSuccessor(
   sequencePredecessors: readonly ReadonlySet<number>[],
-  unlocked: readonly boolean[],
+  slots: readonly SessionSlot[],
 ): boolean {
-  return sequencePredecessors.some((p, i) => p.size > 0 && Boolean(unlocked[i]));
+  return sequencePredecessors.some((preds, i) => preds.size > 0 && Boolean(slots[i]?.unlocked));
 }
