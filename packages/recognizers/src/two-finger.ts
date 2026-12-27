@@ -84,6 +84,7 @@ export interface TwoFingerSpec<TOpts extends TwoFingerBaseOptions<TPayload>, TPa
     state: TwoFingerState,
     holdState: () => RecognizerResult<TPayload>,
     reset: () => void,
+    cfg: TOpts,
   ) => RecognizerResult<TPayload>;
   readonly onDirectDown: (snap: GeometrySnapshot, state: TwoFingerState) => void;
   readonly onDirectMove: (
@@ -126,7 +127,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
   };
 
   const holdState = (): RecognizerResult<TPayload> => ({
-    state: state.phase === 'active' ? 'unchanged' : state.phase,
+    state: state.phase === 'idle' ? 'idle' : 'unchanged',
   });
 
   const onDirectDown = (frame: DirectContactFrame): RecognizerResult<TPayload> => {
@@ -139,7 +140,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
       state.lastFocalX = snap.centroidX;
       state.lastFocalY = snap.centroidY;
     }
-    return holdState();
+    return { state: state.phase === 'active' ? 'unchanged' : state.phase };
   };
 
   const onDirectMove = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<TPayload> => {
@@ -230,7 +231,7 @@ export function createTwoFingerRecognizer<TOpts extends TwoFingerBaseOptions<TPa
           if (wasPossible) reset();
           return { state: wasPossible ? 'failed' : 'idle' };
         }
-        return spec.onIndirect(indFrame, state, holdState, reset);
+        return spec.onIndirect(indFrame, state, holdState, reset, cfg);
       }
       if (frame.kind !== 'direct' || frame.phase === 'hover' || state.source === 'indirect') return holdState();
       state.lastModifiers = frame.modifiers;

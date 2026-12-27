@@ -2,6 +2,7 @@ import type {
   ActivationSeed,
   CancelReason,
   DeviceKind,
+  DirectContact,
   DirectContactFrame,
   GestureEmitState,
   IndirectManipulationFrame,
@@ -25,6 +26,7 @@ import {
   isDirectFrameTrusted,
   isIgnoredOnlyMove,
   isMouseBlocked,
+  isMouseContactAllowed,
   makeRecognizerId,
   normalizeOptions,
   shouldIgnoreUpOrCancel,
@@ -104,12 +106,13 @@ const RAD_TO_DEG = 180 / Math.PI;
 const DEG_TO_RAD = Math.PI / 180;
 const ZERO_VEL: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
 const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
+const resolveMinSpan = (v: number | undefined): number => (v !== undefined && Number.isFinite(v) && v >= 0 ? v : 16);
 
 /** Unified 2D affine pan+pinch+rotate camera manipulator with pre-clamped focal math (zero zoom-limit drift). */
 export function transform(optionsOrOnChange?: TransformOptions | ((payload: TransformPayload) => void)): Recognizer<TransformPayload> {
   let cfg: TransformOptions = normalizeOptions<TransformOptions, TransformPayload>(optionsOrOnChange, 'onChange');
   const { id, explicitId } = makeRecognizerId('transform', cfg.id);
-  const geom = new MultiTouchGeometry({ minSpanPx: cfg.minSpanPx ?? 16 });
+  const geom = new MultiTouchGeometry({ minSpanPx: resolveMinSpan(cfg.minSpanPx) });
   const vel = createVelocityEngine();
   const ignoredEpochs = new Set<number>();
 
@@ -229,7 +232,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
   };
 
   const holdState = (): RecognizerResult<TransformPayload> => ({
-    state: stroke.mode !== 'none' ? 'unchanged' : stroke.geomSeeded || stroke.indirectPossible ? 'possible' : 'idle',
+    state: stroke.mode !== 'none' || stroke.geomSeeded || stroke.indirectPossible ? 'unchanged' : 'idle',
   });
 
   const makePayload = (p: {
@@ -297,27 +300,34 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     },
     updateOptions(next) {
       cfg = { ...(next as TransformOptions) };
-      geom.setMinSpanPx(cfg.minSpanPx ?? 16);
+      geom.setMinSpanPx(resolveMinSpan(cfg.minSpanPx));
     },
     shouldInterceptWheel(frame: IndirectScrollFrame | IndirectPinchFrame): 'intercept' | 'passthrough' {
+      if (stroke.mode === 'direct' || stroke.geomSeeded) return 'passthrough';
       if (frame.modality === 'pinch' && cfg.acceptIndirect !== false) return 'intercept';
       const wheelAllowed = cfg.acceptWheel ?? cfg.acceptIndirect !== false;
       if (frame.modality === 'scroll' && wheelAllowed && (!frame.isMomentum || Boolean(cfg.acceptMomentum))) {
+        if (stroke.mode !== 'indirect' && !frame.deltaX && !frame.deltaY) return 'passthrough';
         return 'intercept';
       }
       return 'passthrough';
     },
     onActivate(seed: ActivationSeed) {
       resetGesture();
+      const allowed: DirectContact[] = [];
+      for (const c of seed.activeContacts) {
+        if (isMouseContactAllowed(c, cfg.buttons)) allowed.push(c);
+        else ignoredEpochs.add(c.epoch);
+      }
       const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
-      if (seed.activeContacts.length >= minPtrs) {
+      if (allowed.length >= minPtrs) {
         stroke.slopBypassed = true;
-        const snap = geom.update(seed.activeContacts);
+        const snap = geom.update(allowed);
         stroke.geomSeeded = true;
         stroke.startSpan = snap.span;
-        stroke.deviceKind = seed.activeContacts[0]?.deviceKind ?? 'touch';
+        stroke.deviceKind = allowed[0]?.deviceKind ?? 'touch';
         vel.addSample(seed.timeStamp, snap.totalX, snap.totalY);
-        stroke.trusted = seed.activeContacts.every((c) => c.isTrusted);
+        stroke.trusted = allowed.every((c) => c.isTrusted);
       }
     },
     onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
@@ -411,7 +421,10 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     return holdState();
   }
 
-  function onIndirectEndOrCancel(frame: IndirectManipulationFrame): RecognizerResult<TransformPayload> {
+  function onIndirectEndOrCancel(
+    frame: IndirectManipulationFrame,
+    ctx: RecognizerContext,
+  ): RecognizerResult<TransformPayload> {
     if (stroke.mode !== 'indirect') {
       const wasPossible = stroke.indirectPossible;
       if (wasPossible) resetGesture();
@@ -428,12 +441,13 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     let dy = 0;
     let dScale = 1;
     let dRot = 0;
-    if (frame.modality === 'pinch' || frame.modality === 'rotate') {
+    if (cfg.acceptIndirect !== false && (frame.modality === 'pinch' || frame.modality === 'rotate')) {
       const rawScale = frame.modality === 'pinch' ? frame.deltaScale : 1;
       const ds = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
       const rawRot = frame.deltaRotationRad ?? 0;
       const dr = cfg.allowRotate === false || !Number.isFinite(rawRot) ? 0 : rawRot;
       if (Math.abs(ds - 1) >= 1e-6 || Math.abs(dr) >= 1e-6) {
+        resolveOrigin(ctx);
         const s = applyStep(fx, fy, fx, fy, ds, dr, origin.x, origin.y);
         dx = s.dx;
         dy = s.dy;
@@ -573,7 +587,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     if (stroke.indirectModality !== 'none' && stroke.indirectModality !== group) return holdState();
     stroke.lastModifiers = frame.modifiers;
 
-    if (isClosing) return onIndirectEndOrCancel(frame);
+    if (isClosing) return onIndirectEndOrCancel(frame, ctx);
     const first = stroke.mode === 'none';
     if (frame.modality === 'pinch' || frame.modality === 'rotate') return onIndirectPinchRotate(frame, ctx, first);
     if (frame.modality === 'scroll') return onIndirectScroll(frame, first);
@@ -629,18 +643,24 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
         resetGesture();
         return { state: 'cancelled' };
       }
+      const liveIgnored = frame.active.filter((c) => ignoredEpochs.has(c.epoch)).map((c) => c.epoch);
       resetGesture();
+      for (const epoch of liveIgnored) ignoredEpochs.add(epoch);
     }
+    for (const c of frame.active) {
+      if (!isMouseContactAllowed(c, cfg.buttons)) ignoredEpochs.add(c.epoch);
+    }
+    const allowed = filterIgnoredContacts(ignoredEpochs, frame.active);
     stroke.lastModifiers = frame.modifiers;
-    if (active.length < minPtrs) return holdState();
+    if (allowed.length < minPtrs) return holdState();
     stroke.trusted = stroke.trusted && isDirectFrameTrusted(frame);
-    stroke.deviceKind = active[0]?.deviceKind ?? 'touch';
-    const snap = geom.update(active);
+    stroke.deviceKind = allowed[0]?.deviceKind ?? 'touch';
+    const snap = geom.update(allowed);
     if (!stroke.geomSeeded) {
       stroke.geomSeeded = true;
       stroke.startSpan = snap.span;
       vel.addSample(frame.timeStamp, snap.totalX, snap.totalY);
-    } else if (stroke.mode === 'none' && active.length >= 2) {
+    } else if (stroke.mode === 'none' && allowed.length >= 2) {
       stroke.startSpan = snap.span;
     }
     return { state: stroke.mode === 'direct' ? 'unchanged' : 'possible' };
@@ -666,8 +686,10 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       stroke.deviceKind = p0?.deviceKind ?? 'touch';
       return { state: 'possible' };
     }
-    const minSpan = cfg.minSpanPx ?? 16;
-    if (stroke.startSpan < minSpan && snap.span >= minSpan) stroke.startSpan = snap.span;
+    const minSpan = resolveMinSpan(cfg.minSpanPx);
+    if ((stroke.startSpan <= 0 || stroke.startSpan < minSpan) && snap.span > 0 && snap.span >= minSpan) {
+      stroke.startSpan = snap.span;
+    }
 
     const first = stroke.mode === 'none';
     if (first) {
@@ -747,7 +769,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
 
   function onDirect(frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<TransformPayload> {
     if (frame.phase === 'hover') return holdState();
-    if (stroke.mode === 'indirect') return { state: 'unchanged' };
+    if (stroke.mode === 'indirect' || stroke.indirectPossible) return { state: 'unchanged' };
     const minPtrs = cfg.allowSinglePointerPan === false ? 2 : 1;
 
     if (frame.phase === 'down') return onDirectDown(frame, minPtrs);

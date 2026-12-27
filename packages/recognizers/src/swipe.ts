@@ -7,11 +7,21 @@ import type {
   InputFrame,
   ModifierMask,
   Recognizer,
+  RecognizerContext,
   RecognizerResult,
   SurfacePolicyRequirements,
+  TimerId,
 } from '@gestures/core';
 import { impulse, VelocityEngine } from '@gestures/core/velocity';
-import { centroidOf, feedVelocity, isDirectFrameTrusted, isMouseBlocked, makeRecognizerId, normalizeOptions } from './shared.js';
+import {
+  centroidOf,
+  feedVelocity,
+  isDirectFrameTrusted,
+  isMouseBlocked,
+  isMouseContactAllowed,
+  makeRecognizerId,
+  normalizeOptions,
+} from './shared.js';
 
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
@@ -82,8 +92,18 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
   let pathDist = 0;
   let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
+  let durTimer: TimerId | undefined;
+  let lastCtx: RecognizerContext | undefined;
 
-  const reset = () => {
+  const clearTimer = (ctx?: RecognizerContext) => {
+    const targetCtx = ctx ?? lastCtx;
+    if (targetCtx && durTimer !== undefined) targetCtx.cancelTimer(durTimer);
+    durTimer = undefined;
+    lastCtx = undefined;
+  };
+
+  const reset = (ctx?: RecognizerContext) => {
+    clearTimer(ctx);
     tracking = false;
     waiting = false;
     frozen = false;
@@ -93,7 +113,14 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     vel.reset();
   };
 
-  const startTracking = (contacts: readonly DirectContact[], timeStamp: number, trusted: boolean) => {
+  const startTracking = (
+    contacts: readonly DirectContact[],
+    timeStamp: number,
+    trusted: boolean,
+    ctx: RecognizerContext,
+    maxDur: number,
+  ) => {
+    clearTimer(ctx);
     const pos = centroidOf(contacts);
     tracking = true;
     waiting = false;
@@ -108,6 +135,10 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     streamTrusted = trusted;
     vel.reset();
     vel.addSample(timeStamp, pos.x, pos.y);
+    if (Number.isFinite(maxDur)) {
+      lastCtx = ctx;
+      durTimer = ctx.scheduleTimer(maxDur);
+    }
   };
 
   const resolveSwipeDirection = (x: number, y: number): SwipeDirection => {
@@ -117,6 +148,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
 
   const evaluateSwipeRelease = (
     frame: DirectContactFrame,
+    ctx: RecognizerContext,
     targetPtrs: number,
     isFling: boolean,
     maxDur: number,
@@ -133,10 +165,11 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     const evalTime = frozen ? freezeTime : frame.timeStamp;
     vel.endSample(evalTime, kind === 'mouse');
     const v = vel.compute(evalTime, kind === 'mouse');
-    reset();
+    reset(ctx);
 
-    const minDist = cfg.minDistancePx ?? 30;
-    const minVel = cfg.minVelocityPxPerSec ?? 300;
+    const scale = Math.max(1, ctx.metrics.visualScale);
+    const minDist = (cfg.minDistancePx ?? 30) / scale;
+    const minVel = (cfg.minVelocityPxPerSec ?? 300) / scale;
     const maxDeg = cfg.maxAngleDeg ?? (isFling ? 45 : 35);
     const tanMax = maxDeg >= 90 ? Infinity : Math.tan((maxDeg * Math.PI) / 180) + 1e-9;
     const dirs = cfg.directions ?? ['left', 'right', 'up', 'down'];
@@ -188,28 +221,38 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     };
   };
 
-  const onDown = (frame: DirectContactFrame, targetPtrs: number): RecognizerResult<SwipePayload> => {
+  const onDown = (
+    frame: DirectContactFrame,
+    ctx: RecognizerContext,
+    targetPtrs: number,
+    maxDur: number,
+  ): RecognizerResult<SwipePayload> => {
     if (isMouseBlocked(frame, cfg.buttons, cfg.allowCtrlPrimary) || frame.active.length > targetPtrs) {
-      reset();
+      reset(ctx);
       return { state: 'failed' };
     }
-    if (tracking && frame.active.length === frame.changed.length) reset();
+    if (tracking && frame.active.length === frame.changed.length) reset(ctx);
     if (frame.active.length === targetPtrs) {
-      startTracking(frame.active, frame.timeStamp, isDirectFrameTrusted(frame));
+      startTracking(frame.active, frame.timeStamp, isDirectFrameTrusted(frame), ctx, maxDur);
     } else {
       waiting = frame.active.length > 0;
     }
     return { state: 'possible' };
   };
 
-  const onMove = (frame: DirectContactFrame, targetPtrs: number, maxDur: number): RecognizerResult<SwipePayload> => {
+  const onMove = (
+    frame: DirectContactFrame,
+    ctx: RecognizerContext,
+    targetPtrs: number,
+    maxDur: number,
+  ): RecognizerResult<SwipePayload> => {
     if (!tracking) {
       waiting = frame.active.length > 0 && frame.active.length < targetPtrs;
       return { state: waiting ? 'possible' : 'idle' };
     }
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     if (frame.timeStamp - startTime > maxDur) {
-      reset();
+      reset(ctx);
       return { state: 'failed' };
     }
     if (frozen || frame.active.length !== targetPtrs) return { state: 'possible' };
@@ -224,6 +267,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
 
   const onUp = (
     frame: DirectContactFrame,
+    ctx: RecognizerContext,
     targetPtrs: number,
     isFling: boolean,
     maxDur: number,
@@ -251,7 +295,7 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
       freezeTime = frame.timeStamp;
     }
     if (frame.active.length > 0) return { state: 'possible' };
-    return evaluateSwipeRelease(frame, targetPtrs, isFling, maxDur);
+    return evaluateSwipeRelease(frame, ctx, targetPtrs, isFling, maxDur);
   };
 
   return {
@@ -281,31 +325,51 @@ export function swipe(optionsOrOnRecognize?: SwipeOptions | ((payload: SwipePayl
     updateOptions(next) {
       cfg = { ...(next as SwipeOptions) };
     },
-    onActivate(seed: ActivationSeed) {
-      reset();
-      if (seed.activeContacts.length === Math.max(1, cfg.pointers ?? 1)) {
-        startTracking(seed.activeContacts, seed.timeStamp, seed.activeContacts.every((c) => c.isTrusted));
+    onActivate(seed: ActivationSeed, ctx: RecognizerContext) {
+      reset(ctx);
+      const targetPtrs = Math.max(1, cfg.pointers ?? 1);
+      const isFling = cfg.mode === 'fling';
+      const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
+      if (
+        seed.activeContacts.length === targetPtrs &&
+        seed.activeContacts.every((c) => isMouseContactAllowed(c, cfg.buttons))
+      ) {
+        startTracking(
+          seed.activeContacts,
+          seed.timeStamp,
+          seed.activeContacts.every((c) => c.isTrusted),
+          ctx,
+          maxDur,
+        );
       }
     },
-    onFrame(frame: InputFrame): RecognizerResult<SwipePayload> {
+    onFrame(frame: InputFrame, ctx: RecognizerContext): RecognizerResult<SwipePayload> {
       if (frame.kind !== 'direct') return { state: tracking || waiting ? 'possible' : 'idle' };
       const targetPtrs = Math.max(1, cfg.pointers ?? 1);
       const isFling = cfg.mode === 'fling';
       const maxDur = cfg.maxDurationMs ?? (isFling ? Infinity : 500);
 
-      if (frame.phase === 'down') return onDown(frame, targetPtrs);
-      if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, targetPtrs, maxDur);
-      if (frame.phase === 'up') return onUp(frame, targetPtrs, isFling, maxDur);
+      if (frame.phase === 'down') return onDown(frame, ctx, targetPtrs, maxDur);
+      if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, targetPtrs, maxDur);
+      if (frame.phase === 'up') return onUp(frame, ctx, targetPtrs, isFling, maxDur);
       if (frame.phase === 'cancel') {
         if (tracking && frame.active.length === targetPtrs) return { state: 'possible' };
-        reset();
+        reset(ctx);
         return { state: 'failed' };
       }
       return { state: tracking || waiting ? 'possible' : 'idle' };
     },
-    onCancel() {
-      reset();
+    onTimer(tid: TimerId, _now: number, ctx: RecognizerContext): RecognizerResult<SwipePayload> {
+      if (tid === durTimer && tracking) {
+        reset(ctx);
+        return { state: 'failed' };
+      }
+      return { state: tracking || waiting ? 'possible' : 'idle' };
     },
-    reset,
+    onCancel(_reason, ctx) {
+      reset(ctx);
+    },
+    reset: () => reset(),
+    onDispose: () => reset(),
   };
 }

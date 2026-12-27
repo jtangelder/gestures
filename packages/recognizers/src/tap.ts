@@ -76,6 +76,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
   let lastTapY = 0;
   let maxPtrs = 0;
   let pendingInterCheck = false;
+  let liftedInTap = false;
   let deviceKind: DeviceKind = 'touch';
   let streamTrusted = true;
   let durTimer: TimerId | undefined;
@@ -99,6 +100,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     tapCount = 0;
     downActive = false;
     pendingInterCheck = false;
+    liftedInTap = false;
     downTime = lastX = lastY = lastTapX = lastTapY = maxPtrs = 0;
     lastUpTime = -Infinity;
     streamTrusted = true;
@@ -197,6 +199,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       maxPtrs = frame.active.length;
       durTimer = ctx.scheduleTimer(maxDur);
     } else {
+      if (liftedInTap) return fail(ctx);
       maxPtrs = Math.max(maxPtrs, frame.active.length);
       if (pendingInterCheck && frame.active.length === targetPtrs) {
         pendingInterCheck = false;
@@ -251,11 +254,15 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
         lastY = lifted.y;
       }
     }
-    if (frame.active.length > 0) return { state: 'possible' };
+    if (frame.active.length > 0) {
+      liftedInTap = true;
+      return { state: 'possible' };
+    }
 
     clearTimers(ctx);
     downActive = false;
     pendingInterCheck = false;
+    liftedInTap = false;
     downByEpoch.clear();
     if (frame.timeStamp - downTime > maxDur || maxPtrs !== targetPtrs) return fail();
     const b = cfg.bounds;

@@ -119,11 +119,15 @@ export function pinch(optionsOrOnChange?: PinchOptions | ((payload: PinchPayload
         }),
       };
     },
-    onIndirect: (rawFrame, state, holdState, reset) => {
+    onIndirect: (rawFrame, state, holdState, reset, cfg) => {
       const frame = rawFrame as IndirectPinchFrame;
       if (frame.phase === 'end') {
         const endScale =
-          frame.scale > 0 ? frame.scale * semanticScale : lastScale * (frame.deltaScale > 0 ? frame.deltaScale : 1);
+          cfg.acceptIndirect === false
+            ? lastScale
+            : frame.scale > 0
+              ? frame.scale * semanticScale
+              : lastScale * (frame.deltaScale > 0 ? frame.deltaScale : 1);
         const dScale = emittedScale > 0 ? endScale / emittedScale : 1;
         const payload = makePayload(state, {
           scale: endScale,
@@ -188,7 +192,7 @@ export function pinch(optionsOrOnChange?: PinchOptions | ((payload: PinchPayload
       const effectiveScale = snap.rmsScale * semanticScale;
       if (first) {
         const minSpan = cfg.minSpanPx ?? 16;
-        if (startSpan < minSpan && snap.span >= minSpan) startSpan = snap.span;
+        if ((startSpan <= 0 || startSpan < minSpan) && snap.span > 0 && snap.span >= minSpan) startSpan = snap.span;
         const slop = (cfg.slopPx ?? 8) / Math.max(1, ctx.metrics.visualScale);
         const sSlop = cfg.scaleSlop ?? 0.05;
         // Require BOTH pixel span change >= slopPx AND scale ratio >= scaleSlop so close-together fingers don't misfire on 2px jitter

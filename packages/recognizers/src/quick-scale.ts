@@ -131,7 +131,7 @@ export function quickScale(
   };
 
   const holdState = (): RecognizerResult<QuickScalePayload> => ({
-    state: qs.stage === 'scaling' ? 'unchanged' : qs.stage === 'idle' ? 'idle' : 'possible',
+    state: qs.stage === 'idle' ? 'idle' : 'unchanged',
   });
 
   const resolveMaxIti = (kind: DeviceKind) => cfg.maxIntervalMs ?? pickByDevice(kind, 500, 400, 300);
@@ -262,7 +262,7 @@ export function quickScale(
       const dist = Math.hypot(dx, dy);
       if (dist === 0 || dist < dragSlop) return { state: 'possible' };
       const maxAngle = cfg.maxAngleDeg ?? 45;
-      const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180);
+      const tanCone = maxAngle >= 90 ? Infinity : Math.tan((maxAngle * Math.PI) / 180) + 1e-9;
       if (Math.abs(dy) === 0 || Math.abs(dx) > Math.abs(dy) * tanCone) {
         reset(ctx);
         return { state: 'failed' };
@@ -325,7 +325,7 @@ export function quickScale(
 
   const onCancelFrame = (frame: DirectContactFrame, ctx: RecognizerContext): RecognizerResult<QuickScalePayload> => {
     if (qs.stage === 'idle') return { state: 'idle' };
-    if (qs.stage === 'await-tap2' && frame.active.length > 0) return { state: 'possible' };
+    if (qs.stage === 'await-tap2' && frame.active.length > 0) return holdState();
     if (qs.stage !== 'await-tap2' && qs.epoch !== undefined && frame.active.some((c) => c.epoch === qs.epoch)) {
       return holdState();
     }
@@ -389,6 +389,7 @@ export function quickScale(
       reset(ctx);
     },
     reset: () => reset(),
+    onDispose: () => reset(),
   };
 }
 

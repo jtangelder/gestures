@@ -77,6 +77,16 @@ export function isMouseBlocked(
   return !allowCtrlPrimary && c.button === 0 && (frame.modifiers & MOD_CTRL) !== 0;
 }
 
+/** Checks whether a mouse contact uses an allowed button (falling back to W3C `buttons` bitmask when `button < 0`). */
+export function isMouseContactAllowed(contact: DirectContact, allowedButtons?: readonly number[]): boolean {
+  if (contact.deviceKind !== 'mouse') return true;
+  const allowed = allowedButtons ?? [0];
+  if (contact.button >= 0) return allowed.includes(contact.button);
+  let allowedMask = 0;
+  for (const b of allowed) allowedMask |= b === 0 ? 1 : b === 1 ? 4 : b === 2 ? 2 : 1 << b;
+  return (contact.buttons & allowedMask) !== 0;
+}
+
 /** Strict trust check requiring both the frame and all active/changed contacts to be trusted. */
 export function isDirectFrameTrusted(frame: DirectContactFrame): boolean {
   return frame.isTrusted && frame.active.every((c) => c.isTrusted) && frame.changed.every((c) => c.isTrusted);

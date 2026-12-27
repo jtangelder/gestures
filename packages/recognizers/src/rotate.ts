@@ -43,6 +43,7 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
   let lastRot = 0;
   let emittedRot = 0;
   let semanticRot = 0;
+  let indirectModality: null | 'pinch' | 'rotate' = null;
 
   const makePayload = (
     state: TwoFingerState,
@@ -75,13 +76,15 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
     }),
     matchesIndirect: (frame, cfg, state) => {
       const isClosing = state.source === 'indirect' && (frame.phase === 'end' || frame.phase === 'cancel');
-      const matchesRotate =
-        frame.modality === 'rotate' ||
-        (frame.modality === 'pinch' && ('deltaRotationRad' in frame && frame.deltaRotationRad !== undefined || isClosing));
+      const matchesRotate = isClosing
+        ? indirectModality === frame.modality
+        : frame.modality === 'rotate' ||
+          (frame.modality === 'pinch' && 'deltaRotationRad' in frame && frame.deltaRotationRad !== undefined);
       return matchesRotate && (cfg.acceptIndirect !== false || isClosing);
     },
     onReset: () => {
       lastRot = emittedRot = semanticRot = 0;
+      indirectModality = null;
     },
     onSeed: () => {
       lastRot = 0;
@@ -110,10 +113,15 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
         }),
       };
     },
-    onIndirect: (frame, state, _holdState, reset) => {
+    onIndirect: (frame, state, _holdState, reset, cfg) => {
       const dRot = frame.deltaRotationRad ?? 0;
       if (frame.phase === 'end') {
-        const finalRot = frame.modality === 'rotate' ? frame.rotationRad + semanticRot : lastRot + dRot;
+        const finalRot =
+          cfg.acceptIndirect === false
+            ? lastRot
+            : frame.modality === 'rotate'
+              ? frame.rotationRad + semanticRot
+              : lastRot + dRot;
         const payload = makePayload(state, {
           rotationRad: finalRot,
           deltaRotationRad: finalRot - emittedRot,
@@ -127,6 +135,7 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
         reset();
         return { state: 'ended', payload };
       }
+      indirectModality = frame.modality;
       state.streamTrusted = state.streamTrusted && frame.isTrusted;
       const indirectActive = state.source === 'indirect' && state.phase === 'active';
       const baseRot = indirectActive ? lastRot : semanticRot;
@@ -173,8 +182,9 @@ export function rotate(optionsOrOnChange?: RotateOptions | ((payload: RotatePayl
       const effectiveRot = snap.rotationRad + semanticRot;
       if (first) {
         const arc = (cfg.arcSlopPx ?? 12) / Math.max(1, ctx.metrics.visualScale);
-        const minRad = (cfg.minAngleDeg ?? 6) * DEG_TO_RAD;
-        const maxRad = (cfg.maxAngleDeg ?? 45) * DEG_TO_RAD;
+        const minDeg = cfg.minAngleDeg ?? 6;
+        const minRad = minDeg * DEG_TO_RAD;
+        const maxRad = (cfg.maxAngleDeg ?? Math.max(45, minDeg)) * DEG_TO_RAD;
         const radius = Math.max(snap.span * 0.5, 1);
         const limit = Math.min(maxRad, Math.max(minRad, arc / radius));
         if (Math.abs(snap.rotationRad) <= 1e-6 || Math.abs(snap.rotationRad) < limit) return { state: 'possible' };
