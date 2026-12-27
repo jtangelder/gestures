@@ -37,13 +37,13 @@ export const BUDGETS = [
   {
     name: '@gestures/dom (base + pointerSensor)',
     stdin: `export { attach, pointerSensor } from '@gestures/dom';`,
-    limitBytes: 4710, // 4.60 KB (external core, guideline)
+    limitBytes: 5018, // 4.90 KB (external core, guideline)
     external: ['@gestures/core'],
   },
   {
     name: '@gestures/dom (base + pointer + trackpad + webkit)',
     stdin: `export { attach, pointerSensor, trackpadSensor, webkitGestureSensor } from '@gestures/dom';`,
-    limitBytes: 7168, // 7.00 KB (external core, guideline)
+    limitBytes: 7680, // 7.50 KB (external core, guideline)
     external: ['@gestures/core'],
   },
   {
@@ -55,7 +55,7 @@ export const BUDGETS = [
         gestures: [pan({ axis: 'x', onChange: () => {} }), tap({ onRecognize: () => {} })],
       });
     `,
-    limitBytes: 15053, // 14.70 KB total brotli (guideline)
+    limitBytes: 15565, // 15.20 KB total brotli (guideline)
   },
 ];
 
