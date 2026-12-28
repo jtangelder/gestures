@@ -33,6 +33,7 @@ export function useMotion(options: MotionOptions = {}): MotionController {
   const motionRef = useRef<MotionController | null>(null);
   const prevOptionsRef = useRef<MotionOptions>(options);
   const boundSignalRef = useRef<MotionOptions['signal']>(undefined);
+  const wasHiddenRef = useRef(false);
   if (
     !motionRef.current ||
     (boundSignalRef.current?.aborted && options.signal !== boundSignalRef.current && !options.signal?.aborted)
@@ -42,21 +43,26 @@ export function useMotion(options: MotionOptions = {}): MotionController {
     motionRef.current = createMotion(initialOpts);
     prevOptionsRef.current = initialOpts;
     boundSignalRef.current = undefined;
+    wasHiddenRef.current = false;
   }
   const motion = motionRef.current;
 
   // Declared before cleanup effect so StrictMode / Activity reveal re-syncs detached signal & callbacks
   useIsomorphicLayoutEffect(() => {
-    if (prevOptionsRef.current !== options) {
-      const patch = buildOptionsPatch(prevOptionsRef.current, options);
-      prevOptionsRef.current = options;
-      if (patch) motion.updateOptions(patch);
+    const wasHidden = wasHiddenRef.current;
+    wasHiddenRef.current = false;
+    let patch = prevOptionsRef.current !== options ? buildOptionsPatch(prevOptionsRef.current, options) : null;
+    prevOptionsRef.current = options;
+    if (wasHidden && options.bounds !== undefined && (!patch || !('bounds' in patch))) {
+      patch = { ...(patch ?? {}), bounds: options.bounds };
     }
+    if (patch) motion.updateOptions(patch);
     boundSignalRef.current = options.signal;
   });
 
   useIsomorphicLayoutEffect(() => {
     return () => {
+      wasHiddenRef.current = true;
       motion.stop();
       if (!boundSignalRef.current?.aborted) boundSignalRef.current = undefined;
       motion.updateOptions({ signal: undefined, onUpdate: undefined, onSettle: undefined } as unknown as Omit<

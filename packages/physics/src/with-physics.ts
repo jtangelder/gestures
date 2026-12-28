@@ -25,6 +25,7 @@ export interface PhysicsRecognizerLike {
   onFrame(frame: never, ctx: never): unknown;
   onTimer?(timerId: never, now: number, ctx: never): unknown;
   onActivate?(seed: never, ctx: never): void;
+  isFreshStroke?(frame: never): boolean;
   updateOptions?(options: Readonly<Record<string, unknown>>): void;
   onMetricsChange?(metrics: PhysicsMetricsLike): void;
   onCancel(reason: never, ctx: never): void;
@@ -97,7 +98,9 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   // Present iff this wrapper owns `motion`; `undefined` when bound to a caller-managed MotionController
   let sharedOpts: WithPhysicsOptions | undefined = initExternal ? undefined : optionsOrMotion;
   const activeLeaves = new Set<object>();
+  let totalLeaves = 0;
   let liveLeaves = 0;
+  let lastPose: { readonly x: number; readonly y: number; readonly scale: number; readonly rotationRad: number } | undefined;
   let swapGen = 0;
   let syncedRm: boolean | undefined;
   let metricW = 0;
@@ -112,7 +115,9 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
 
   const getMotion = (): MotionController => {
     if (!motion) {
-      motion = createMotion(sharedOpts ?? {});
+      const baseOpts = sharedOpts ?? {};
+      motion = createMotion(lastPose ? { ...baseOpts, initial: lastPose } : baseOpts);
+      liveLeaves = totalLeaves;
       if (syncedRm !== undefined) setMotionAutoReducedMotion(motion, syncedRm);
     }
     return motion;
@@ -134,6 +139,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
   };
 
   const wrapLeaf = (inner: PhysicsRecognizerLike): PhysicsRecognizerLike => {
+    totalLeaves++;
     liveLeaves++;
     const leafToken = {};
     const isQuickScale = inner.kind.endsWith('quick-scale');
@@ -302,6 +308,7 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
               const wasActive = activeLeaves.size > 0;
               motion = undefined;
               sharedOpts = undefined;
+              lastPose = undefined;
               if (wasOwned) prevMotion?.dispose();
               else if (wasActive) prevMotion?.release();
               if (swapGen !== gen) return;
@@ -379,8 +386,18 @@ export function withPhysics<N extends PhysicsGestureNodeLike>(
       onDispose() {
         const wasActive = activeLeaves.delete(leafToken);
         inner.onDispose?.();
-        if (--liveLeaves <= 0 && sharedOpts) motion?.dispose();
-        else if (!sharedOpts && wasActive && activeLeaves.size === 0) motion?.release();
+        if (liveLeaves > 0) liveLeaves--;
+        if (liveLeaves <= 0 && sharedOpts) {
+          if (motion) {
+            const s = motion.state;
+            lastPose = { x: s.x, y: s.y, scale: s.scale, rotationRad: s.rotationRad };
+            const prev = motion;
+            motion = undefined;
+            prev.dispose();
+          }
+        } else if (!sharedOpts && wasActive && activeLeaves.size === 0) {
+          motion?.release();
+        }
       },
     };
   };

@@ -228,6 +228,18 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   ) => {
     const sp = resolveSpring(opts.spring);
     const fine = axis === 'scale' || axis === 'rotationRad';
+    const rawPrec = sp.precision;
+    const rawVelPrec = sp.velocityPrecision;
+    const precision = fine
+      ? rawPrec !== undefined && Number.isFinite(rawPrec) && rawPrec > 0
+        ? Math.min(rawPrec, 1e-3)
+        : 1e-3
+      : (rawPrec ?? 0.1);
+    const velocityPrecision = fine
+      ? rawVelPrec !== undefined && Number.isFinite(rawVelPrec) && rawVelPrec > 0
+        ? Math.min(rawVelPrec, 1e-2)
+        : 1e-2
+      : (rawVelPrec ?? 0.5);
     const evaluate = compileSpring({
       ...sp,
       ...(bounceOverride !== undefined ? { bounce: bounceOverride } : {}),
@@ -235,8 +247,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       to,
       velocity,
       reducedMotion: Boolean(isReducedMotion()),
-      precision: sp.precision ?? (fine ? 1e-3 : 0.1),
-      velocityPrecision: sp.velocityPrecision ?? (fine ? 1e-2 : 0.5),
+      precision,
+      velocityPrecision,
     });
     if (evaluate(0).done) {
       setAxisRest(axis, to);
@@ -253,8 +265,21 @@ export function createMotion(options: MotionOptions = {}): MotionController {
           setAxisRest(axis, to);
           return false;
         }
-        pos[axis] = raw[axis] = axis === 'scale' ? Math.max(scaleFloorFor(resolveBounds()), sample.value) : sample.value;
-        vel[axis] = sample.velocity;
+        const b = resolveBounds();
+        let val = axis === 'scale' ? Math.max(scaleFloorFor(b), sample.value) : sample.value;
+        let v = sample.velocity;
+        if (bounceOverride === undefined) {
+          const axisBound = b?.[axis];
+          if (axisBound !== undefined && resolveRubberDim(opts.rubberBand, axis, axisBound) <= 0) {
+            const clamped = clampToBounds(val, axisBound);
+            if (clamped !== val) {
+              val = clamped;
+              v = 0;
+            }
+          }
+        }
+        pos[axis] = raw[axis] = val;
+        vel[axis] = v;
         return true;
       },
     };

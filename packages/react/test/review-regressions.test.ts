@@ -71,4 +71,47 @@ describe('react review regressions', () => {
       expect(Activity).toBeDefined();
     }
   });
+
+  it('reconciles overscrolled position back inside bounds after Activity hide/reveal with a stable bounds reference', async () => {
+    const reactMod = await import('react');
+    const Activity = (reactMod as { Activity?: React.ComponentType<{ mode: 'visible' | 'hidden'; children: React.ReactNode }> }).Activity;
+    const stableBounds = { x: [0, 300] as const };
+    let latest: ReturnType<typeof useMotion> | undefined;
+    function Probe() {
+      latest = useMotion({
+        initial: { x: 280 },
+        bounds: stableBounds,
+        rubberBand: 80,
+        reducedMotion: true,
+      });
+      return null;
+    }
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    cleanups.push(() => act(() => root.unmount()));
+
+    if (Activity) {
+      act(() =>
+        root.render(createElement(Activity, { mode: 'visible', children: createElement(Probe) })),
+      );
+      const motion = latest;
+      if (!motion) throw new Error('expected motion controller');
+      motion.grab();
+      motion.move({ deltaX: 120, deltaY: 0 });
+      expect(motion.state.x).toBeGreaterThan(300);
+
+      // Hide while mid-overscroll (stops animations), then reveal with identical stableBounds ref
+      act(() =>
+        root.render(createElement(Activity, { mode: 'hidden', children: createElement(Probe) })),
+      );
+      act(() =>
+        root.render(createElement(Activity, { mode: 'visible', children: createElement(Probe) })),
+      );
+      expect(motion.state.x).toBeLessThanOrEqual(300);
+      expect(motion.state.overscrollX).toBe(0);
+    } else {
+      expect(Activity).toBeDefined();
+    }
+  });
 });

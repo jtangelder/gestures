@@ -2492,5 +2492,101 @@ describe('withPhysics() composition integration', () => {
     mReset.dispose();
     void ctx;
   });
+
+  it('survives dispose and re-attach on withPhysics(node, options) and preserves last pose', () => {
+    const cd = createDirectContact({ epoch: 1, pointerId: 1, x: 0, y: 0, timeStamp: 0 });
+    const cm = createDirectContact({ epoch: 1, pointerId: 1, x: 100, y: 0, timeStamp: 16 });
+    const cu = createDirectContact({ epoch: 1, pointerId: 1, x: 100, y: 0, timeStamp: 32, buttons: 0 });
+    let resumedPoseX = -1;
+    const states: number[] = [];
+
+    const wrapped = withPhysics(pan({ id: 'reattach-pan-inner', slopPx: 0 }), {
+      bounds: { x: [0, 300] },
+      decay: false,
+      rubberBand: false,
+      onUpdate: (st) => {
+        resumedPoseX = st.x;
+        states.push(st.x);
+      },
+    });
+    const sa = new GestureSession({ gestures: wrapped });
+    sa.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [cd], changed: [cd], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    sa.dispatch({ kind: 'direct', phase: 'move', timeStamp: 16, active: [cm], changed: [cm], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    sa.dispatch({ kind: 'direct', phase: 'up', timeStamp: 32, active: [], changed: [cu], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(resumedPoseX).toBe(100);
+    sa.dispose();
+
+    // Re-attach the exact same wrapped node into a fresh session (React hide/show path)
+    states.length = 0;
+    const sb = new GestureSession({ gestures: wrapped });
+    const cd2 = createDirectContact({ epoch: 2, pointerId: 1, x: 0, y: 0, timeStamp: 100 });
+    const cm2 = createDirectContact({ epoch: 2, pointerId: 1, x: 40, y: 0, timeStamp: 116 });
+    const cu2 = createDirectContact({ epoch: 2, pointerId: 1, x: 40, y: 0, timeStamp: 132, buttons: 0 });
+    sb.dispatch({ kind: 'direct', phase: 'down', timeStamp: 100, active: [cd2], changed: [cd2], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    sb.dispatch({ kind: 'direct', phase: 'move', timeStamp: 116, active: [cm2], changed: [cm2], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    sb.dispatch({ kind: 'direct', phase: 'up', timeStamp: 132, active: [], changed: [cu2], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });
+    expect(states.length).toBeGreaterThan(0);
+    expect(resumedPoseX).toBe(140);
+    sb.dispose();
+  });
+
+  it('hard-clamps spring samples under rubberBand: false so position never overshoots bounds', () => {
+    const ticker = createTestTicker(0);
+    let maxX = -Infinity;
+    let maxOver = 0;
+    const m = createMotion({
+      initial: { x: 250 },
+      bounds: { x: [0, 300] },
+      rubberBand: false,
+      spring: 'bouncy',
+      ticker,
+      onUpdate: (st) => {
+        if (st.x > maxX) maxX = st.x;
+        if (Math.abs(st.overscrollX) > maxOver) maxOver = Math.abs(st.overscrollX);
+      },
+    });
+    m.animateTo({ x: 300 }, { vx: 2000 });
+    ticker.drain();
+    expect(maxX).toBeLessThanOrEqual(300);
+    expect(maxOver).toBe(0);
+    expect(m.state.x).toBe(300);
+    m.dispose();
+  });
+
+  it('caps spring.precision separately for scale and rotation so precision: 1 still animates smoothly without focal drift', () => {
+    const ticker = createTestTicker(0);
+    const scales: number[] = [];
+    const rotations: number[] = [];
+    const m = createMotion({
+      initial: { x: 0, y: 0, scale: 1, rotationRad: 0 },
+      spring: { durationMs: 300, precision: 1, velocityPrecision: 10 },
+      ticker,
+      onUpdate: (st) => {
+        scales.push(st.scale);
+        rotations.push(st.rotationRad);
+      },
+    });
+    m.zoomTo(2, { x: 300, y: 200 });
+    ticker.advance(16);
+    const firstScale = m.state.scale;
+    expect(firstScale).toBeGreaterThan(1);
+    expect(firstScale).toBeLessThan(2);
+    ticker.drain();
+    expect(scales.length).toBeGreaterThan(3);
+    expect(m.state.scale).toBeCloseTo(2, 6);
+    // Focal pinning: (0 - 300) * 2 + 300 = -300, (0 - 200) * 2 + 200 = -200
+    expect(m.state.x).toBeCloseTo(-300, 1);
+    expect(m.state.y).toBeCloseTo(-200, 1);
+
+    rotations.length = 0;
+    m.animateTo({ rotationRad: Math.PI / 2 });
+    ticker.advance(16);
+    expect(m.state.rotationRad).toBeGreaterThan(0);
+    expect(m.state.rotationRad).toBeLessThan(Math.PI / 2);
+    ticker.drain();
+    expect(rotations.length).toBeGreaterThan(3);
+    expect(m.state.rotationRad).toBeCloseTo(Math.PI / 2, 6);
+    m.dispose();
+  });
 });
 
