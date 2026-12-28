@@ -1,6 +1,6 @@
 {
   "name": "@gestures/devtools",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "description": "Zero-PII JSONL trace recording and deterministic replay for @gestures.",
   "author": "J. Tangelder",
   "license": "MIT",

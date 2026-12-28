@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-28
+
 ### Added
 
 - `@gestures/core`: Exposed readonly `session.metrics` getter on `GestureSession`.
@@ -39,11 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `@gestures/core` & `@gestures/physics`: Fixed multi-touch escalation cleanup, untrusted stream taint propagation, re-entrant `dispose()`, `deferTouch` gating, `animateTo()` axis isolation, external `MotionController` lifecycle handling, and boundary bounce edge cases.
-- `@gestures/recognizers`: Fixed wheel `canConsume` handling, zero-slop gates, `hold` policy/shorthand, `PalmGuard` seed sync and binding/types, and `pan`/`transform`/`tap` payload and cleanup edge cases.
-- `@gestures/dom` & `@gestures/react`: Closed pending trackpad wheel/pinch idle tails on capture-phase trusted `pointerdown` before direct input, fixed `yieldBoundary` handoffs, `touch-action` ordering, pointer capture ref-counting, `webkitGestureSensor` precedence, metrics sync, projector factory handling, and `useMotion()` / React ref & layout lifecycle edge cases.
-- `@gestures/devtools`: Validated full `DirectContact` schema, captured wheel/gesture payloads, and reconciled pointer `defaultPrevented`.
-- Demos, playground, site & docs: Fixed playground toggles and demo bugs (lightbox, sheet, CAD, kanban), `scripts/bench.mjs`, and aligned READMEs, guides, site, and `AGENTS.md` with the focused API surface.
+- `@gestures/core` & `@gestures/physics`: Fixed `onActivate()`-seeded idle sequence successor lifecycle/timers/arbitration, re-entrant `updateOptions()` / `#stopAll()` / `#bindPlan()` & `prevLeaves` disposal, `slot.minContacts` refresh, historical unlock timestamp clamping and `#prepareCommit` re-arbitration, `VelocityEngine` pending-tail `dt`, multi-touch escalation cleanup, untrusted stream taint propagation, re-entrant `dispose()`, `deferTouch` gating, inverted bounds normalization, `animateTo()` axis isolation, external `MotionController` lifecycle handling, re-entrant `replaceMotionOptions()` guards, and boundary bounce edge cases.
+- `@gestures/recognizers`: Fixed `PalmGuard` mid-dispatch `#lastFrame` cache invalidation and indirect-gesture protection, multi-pointer disallowed mouse-button filtering across `pan`/`transform`/`tap`/`hold`/`swipe`, `rotate` active indirect modality lock, trust-taint prevention on ignored non-hover frames, `tap().onDispose()` timer cleanup, wheel `canConsume` handling, zero-slop gates, `hold` policy/shorthand/state taint, `swipe` timers/scale, and `pan`/`transform`/`tap` payload and cleanup edge cases.
+- `@gestures/dom` & `@gestures/react`: Scoped projectors per session across sibling handles (all sensors + `viewportMetricsPlugin`), replaced lossy multi-lease `cssMode` collapsing with per-lease `syncElementTouchAction()` ownership, rebound `syncTouchScrollGuard()` visibility/blur listeners on `ownerDocument` change across `adopt()`, aligned `DocumentCoordinator.canClaim()` with owner re-claim behind late peer barriers, closed pending trackpad wheel/pinch idle tails on capture-phase trusted `pointerdown` before direct input, fixed `yieldBoundary` handoffs, `touch-action` ordering, pointer capture ref-counting, `webkitGestureSensor` precedence, metrics sync, projector factory handling, Shadow DOM/adoption fixes, `useMotion()` teardown/signal-swap and recovery after aborted signal across React 19 `<Activity>` hide/reveal, and React ref & layout lifecycle edge cases.
+- `@gestures/devtools`: Validated full `DirectContact` schema, captured wheel/gesture payloads, reconciled pointer `defaultPrevented`, added dynamic realm/ShadowRoot rebinding on `DomTraceRecorder`, hardened `Window` checks, and kept `replayTrace()` clock monotonic for out-of-order frames.
+- Demos, playground, site & docs: Removed Vue, Svelte, and Replay examples from site Quick Start tabs (focused 6-tab 3×2 mobile grid), fixed playground toggles and demo bugs (lightbox, sheet, CAD, kanban), `scripts/bench.mjs`, and aligned READMEs, guides, site, and `AGENTS.md` with the focused API surface.
+- Tests & CI: Stabilized Safari `gestureend` / `wheel(ctrlKey: true)` timestamps in `plugins.test.ts` and aligned `DocumentCoordinator` and external `MotionController` fuzz properties in `tests/fuzz/`.
 
 ## [0.0.2] - 2026-12-26
 
@@ -85,6 +88,7 @@ Initial public release of the `@gestures/*` package suite.
 - **Diagnostics & Replay (`@gestures/devtools`)**: JSONL `TraceLog` serialization/replay (`@gestures/devtools/trace`), passive `DomTraceRecorder`, and WCAG/policy `auditSurface()` warnings.
 - **Verification & Demos**: 10 standalone demo apps, cross-browser Playwright E2E tests (Chromium, Firefox, WebKit), 15,330+ randomized `fast-check` fuzz runs, SSR/tree-shaking/external-TypeScript package contract tests, and automated OIDC npm release workflow.
 
-[Unreleased]: https://github.com/jtangelder/gestures/compare/v0.0.2...HEAD
+[Unreleased]: https://github.com/jtangelder/gestures/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jtangelder/gestures/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/jtangelder/gestures/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/jtangelder/gestures/releases/tag/v0.0.1

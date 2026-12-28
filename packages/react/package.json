@@ -1,6 +1,6 @@
 {
   "name": "@gestures/react",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "description": "React adapter for @gestures: useSurface, <GestureSurface>, and useMotion.",
   "author": "J. Tangelder",
   "license": "MIT",
