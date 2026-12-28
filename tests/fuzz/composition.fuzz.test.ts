@@ -1411,11 +1411,11 @@ describe('Gesture Composition Algebra Fuzzing', () => {
             const prevPreemptLen = preemptedLog.length;
 
             const outcome = coord.claim(ep, sid, { minContacts: act.minContacts });
-            if (hasOtherBarrier) {
-              expect(outcome).toBe('waiting-barrier');
-            } else if (prevOwner && prevOwner.surf === s) {
+            if (prevOwner && prevOwner.surf === s) {
               expect(outcome).toBe('claimed');
               modelOwner.set(act.epoch, { surf: s, minC: Math.max(prevOwner.minC, act.minContacts) });
+            } else if (hasOtherBarrier) {
+              expect(outcome).toBe('waiting-barrier');
             } else if (prevOwner && !(act.minContacts >= 2 && prevOwner.minC < 2)) {
               expect(outcome).toBe('denied');
             } else {

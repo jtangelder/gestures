@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import type { CoordinateProjector, InputFrame } from '@gestures/core';
+import { asContactEpoch, asSurfaceId, type CoordinateProjector, type InputFrame } from '@gestures/core';
 import { pan, pinch } from '@gestures/recognizers';
+import { DocumentCoordinator } from '../src/coordinator.js';
 import { attach, attachSurface, hoverSensor, pointerSensor, trackpadSensor, viewportMetricsPlugin, webkitGestureSensor } from '../src/index.js';
 import { applySurfacePolicy } from '../src/policy.js';
 import { pe, we } from './dom-test-helpers.js';
@@ -175,5 +176,34 @@ describe('@gestures/dom package-level regressions', () => {
     h1.dispose();
     h2.dispose();
     el.remove();
+  });
+
+  it('DocumentCoordinator.canClaim matches claim when an existing owner re-claims behind a late peer barrier', () => {
+    const coord = new DocumentCoordinator();
+    const elA = document.createElement('div');
+    const elB = document.createElement('div');
+    const owner = asSurfaceId(101);
+    const peer = asSurfaceId(102);
+    const ep = asContactEpoch(7);
+    const noop = { onDeny: () => {}, onPreempt: () => {}, onYieldReceive: () => false };
+    const offA = coord.registerSurface(elA, owner, noop);
+    const offB = coord.registerSurface(elB, peer, noop);
+
+    expect(coord.claim(ep, owner, { minContacts: 1 })).toBe('claimed');
+    coord.registerBarrier(ep, peer);
+
+    // Existing owner can still re-claim its own epoch despite a late barrier from peer
+    expect(coord.canClaim(ep, owner, { minContacts: 1 })).toBe(true);
+    expect(coord.claim(ep, owner, { minContacts: 1 })).toBe('claimed');
+    // Third surface is still blocked by peer's barrier
+    const elC = document.createElement('div');
+    const third = asSurfaceId(103);
+    const offC = coord.registerSurface(elC, third, noop);
+    expect(coord.canClaim(ep, third, { minContacts: 1 })).toBe(false);
+    expect(coord.claim(ep, third, { minContacts: 1 })).toBe('waiting-barrier');
+
+    offA();
+    offB();
+    offC();
   });
 });

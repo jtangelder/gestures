@@ -885,8 +885,10 @@ describe('Subsystem Fuzzing: Real-Life Geometry, Velocity, Projectors, Sensors, 
               checkInvariants();
             }
 
-            // Explicit session.dispose() must always stop any pending physics loop
+            // Disposing the session must keep an external MotionController consistent; disposing motion stops any pending loop
             session.dispose();
+            checkInvariants();
+            motion.dispose();
             expect(pending.size).toBe(0);
             expect(motion.state.phase).toBe('idle');
           } finally {

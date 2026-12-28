@@ -110,11 +110,11 @@ export class DocumentCoordinator {
   /** Read-only pre-check for atomic multi-epoch claim loops (avoids partial onDeny side effects). */
   canClaim(epoch: ContactEpoch, id: SurfaceId, opts: { readonly minContacts?: number } = {}): boolean {
     const rec = this.#epochs.get(epoch);
-    if (!rec) return true;
+    if (!rec || rec.owner === id) return true;
     for (const b of rec.barriers) {
       if (b !== id) return false;
     }
-    if (rec.owner === null || rec.owner === id) return true;
+    if (rec.owner === null) return true;
     return (opts.minContacts ?? 1) >= 2 && rec.ownerMinContacts < 2;
   }
 

@@ -913,10 +913,13 @@ describe('AttachPlugins and hoverSensor', () => {
 
       const gs = new Event('gesturestart', { bubbles: true, cancelable: true });
       Object.assign(gs, { scale: 1, rotation: 0, clientX: 50, clientY: 50 });
+      Object.defineProperty(gs, 'timeStamp', { value: 10 });
       const gc = new Event('gesturechange', { bubbles: true, cancelable: true });
       Object.assign(gc, { scale: 1.5, rotation: 0, clientX: 50, clientY: 50 });
+      Object.defineProperty(gc, 'timeStamp', { value: 20 });
       const ge = new Event('gestureend', { bubbles: true, cancelable: true });
       Object.assign(ge, { scale: 1.5, rotation: 0, clientX: 50, clientY: 50 });
+      Object.defineProperty(ge, 'timeStamp', { value: 30 });
       sibEl.dispatchEvent(gs);
       sibEl.dispatchEvent(gc);
       sibEl.dispatchEvent(ge);
@@ -1217,8 +1220,9 @@ describe('AttachPlugins and hoverSensor', () => {
       handle = attachSurface(el, {
         gestures: simultaneous(directCancelsOnIndirect, pinch({})),
       });
-      el.dispatchEvent(pe('pointerdown', 0, 0, 900, { pointerId: 30, pointerType: 'mouse' }));
-      document.dispatchEvent(pe('pointermove', 20, 0, 916, { pointerId: 30, pointerType: 'mouse' }));
+      const t0 = Math.max(10_000, Math.ceil(performance.now()) + 1000);
+      el.dispatchEvent(pe('pointerdown', 0, 0, t0, { pointerId: 30, pointerType: 'mouse' }));
+      document.dispatchEvent(pe('pointermove', 20, 0, t0 + 16, { pointerId: 30, pointerType: 'mouse' }));
       expect(document.documentElement.style.userSelect).toBe('none');
       const wheelPinch = new WheelEvent('wheel', {
         deltaX: 0,
@@ -1228,12 +1232,12 @@ describe('AttachPlugins and hoverSensor', () => {
         cancelable: true,
       });
       Object.defineProperty(wheelPinch, 'ctrlKey', { value: true });
-      Object.defineProperty(wheelPinch, 'timeStamp', { value: 932 });
+      Object.defineProperty(wheelPinch, 'timeStamp', { value: t0 + 32 });
       el.dispatchEvent(wheelPinch);
       expect(directLive).toBe(false);
       expect(handle.session.isActive).toBe(true);
       expect(document.documentElement.style.userSelect).toBe('');
-      document.dispatchEvent(pe('pointerup', 20, 0, 948, { pointerId: 30, pointerType: 'mouse' }));
+      document.dispatchEvent(pe('pointerup', 20, 0, t0 + 48, { pointerId: 30, pointerType: 'mouse' }));
     } finally {
       handle?.dispose();
       el.remove();
