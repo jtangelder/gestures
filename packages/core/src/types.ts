@@ -181,6 +181,7 @@ export type SemanticActionFrame =
   | {
       readonly kind: 'semantic';
       readonly action: 'cancel';
+      readonly reason?: CancelReason;
       readonly timeStamp: number;
       readonly isTrusted: boolean;
     };

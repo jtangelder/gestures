@@ -6,6 +6,7 @@ import type {
   GestureSession,
   IndirectPinchFrame,
   IndirectScrollFrame,
+  InputFrame,
   SurfacePolicyRequirements,
   TextDirection,
 } from '@gestures/core';
@@ -74,8 +75,26 @@ const DOC_SAFARI_END_TIMES = /* @__PURE__ */ new WeakMap<Document, number>();
 const DOC_TOUCH_TRACKERS = /* @__PURE__ */ new WeakMap<Document, [refs: number, ac: AbortController]>();
 const KEY_MOD_TRACKERS = /* @__PURE__ */ new WeakMap<Document, [mask: number, refs: number, ac: AbortController]>();
 
+const INDIRECT_OWNER_KEY = Symbol.for('@gestures/indirect-owner:v1');
+const indirectOwnerHost = globalThis as unknown as Record<symbol, WeakMap<Event, EventTarget> | undefined>;
 /** Maps a claimed indirect event to its claiming element so descendants stop ancestor double-consume without starving sibling handles on the same element. */
-export const claimedIndirectOwner = /* @__PURE__ */ new WeakMap<Event, EventTarget>();
+export const claimedIndirectOwner = (indirectOwnerHost[INDIRECT_OWNER_KEY] ??= /* @__PURE__ */ new WeakMap<Event, EventTarget>());
+
+const SESSION_FRAME_RECORDERS = /* @__PURE__ */ new WeakMap<GestureSession, (frame: InputFrame) => void>();
+
+/** Registers a passive frame recorder callback for a session so coordinator cancels appear in trace recordings. */
+export function setSessionFrameRecorder(
+  session: GestureSession,
+  recorder: ((frame: InputFrame) => void) | null,
+): void {
+  if (recorder) SESSION_FRAME_RECORDERS.set(session, recorder);
+  else SESSION_FRAME_RECORDERS.delete(session);
+}
+
+/** Emits an internally synthesized frame (e.g. coordinator cancel) to the session's registered `onFrame` recorder. */
+export function recordSessionFrame(session: GestureSession, frame: InputFrame): void {
+  SESSION_FRAME_RECORDERS.get(session)?.(frame);
+}
 
 /** Returns true when an emitted gesture payload originates from a non-direct (indirect/wheel/delta/semantic) modality. */
 export function isNonDirectPayload(payload: unknown): boolean {

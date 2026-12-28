@@ -874,4 +874,90 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     parent.remove();
     peer.remove();
   });
+
+  it('still suppresses trailing post-drag mouse click when onEnd calls handle.dispose()', () => {
+    vi.useFakeTimers();
+    const link = document.createElement('a');
+    link.href = '#';
+    const card = document.createElement('div');
+    link.appendChild(card);
+    document.body.appendChild(link);
+
+    const clicksSeen: number[] = [];
+    const onLinkClick = () => {
+      clicksSeen.push(1);
+    };
+    link.addEventListener('click', onLinkClick);
+
+    const handle = attachSurface(card, {
+      gestures: pan({
+        axis: 'x',
+        slopPx: 5,
+        onEnd: () => handle.dispose(),
+      }),
+    });
+
+    try {
+      card.dispatchEvent(pe('pointerdown', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 0, clientY: 0, button: 0, buttons: 1, timeStamp: 10 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, button: 0, buttons: 1, timeStamp: 26 }));
+      document.dispatchEvent(pe('pointerup', { pointerId: 1, pointerType: 'mouse', isPrimary: true, clientX: 30, clientY: 0, button: 0, buttons: 0, timeStamp: 42 }));
+      expect(handle.isDisposed).toBe(true);
+
+      const trailingClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+      card.dispatchEvent(trailingClick);
+      expect(trailingClick.defaultPrevented).toBe(true);
+      expect(clicksSeen).toHaveLength(0);
+
+      // Next normal click after setTimeout(0) passes unsuppressed
+      vi.advanceTimersByTime(10);
+      const laterClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+      card.dispatchEvent(laterClick);
+      expect(laterClick.defaultPrevented).toBe(false);
+      expect(clicksSeen).toHaveLength(1);
+    } finally {
+      handle.dispose();
+      link.removeEventListener('click', onLinkClick);
+      link.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it('records coordinator preemption/denial cancels on onFrame as semantic cancel frames with exact reason', () => {
+    const outer = document.createElement('div');
+    const inner = document.createElement('div');
+    outer.appendChild(inner);
+    document.body.appendChild(outer);
+
+    const childFrames: InputFrame[] = [];
+    const childCancels: string[] = [];
+    const hOuter = attachSurface(outer, {
+      gestures: pan({ pointers: 2, slopPx: 0 }),
+    });
+    const hInner = attachSurface(inner, {
+      onFrame: (f) => childFrames.push(f),
+      gestures: pan({
+        pointers: 1,
+        slopPx: 0,
+        onCancel: (p) => childCancels.push(p.reason),
+      }),
+    });
+
+    try {
+      const f1 = pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 10 });
+      inner.dispatchEvent(f1);
+      document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 10, buttons: 1, timeStamp: 20 }));
+      const f2 = pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 80, clientY: 10, buttons: 1, timeStamp: 30 });
+      inner.dispatchEvent(f2);
+      document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 120, clientY: 10, buttons: 1, timeStamp: 40 }));
+
+      expect(childCancels).toEqual(['escalated']);
+      const recordedCancel = childFrames.find((f) => f.kind === 'semantic' && f.action === 'cancel');
+      expect(recordedCancel).toBeDefined();
+      expect(recordedCancel && recordedCancel.kind === 'semantic' && recordedCancel.action === 'cancel' ? recordedCancel.reason : undefined).toBe('escalated');
+    } finally {
+      hInner.dispose();
+      hOuter.dispose();
+      outer.remove();
+    }
+  });
 });

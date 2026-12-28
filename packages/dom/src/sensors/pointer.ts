@@ -65,9 +65,18 @@ export function normalizeAltitudeAngle(event: ExtendedPointerEvent): number {
   return HALF_PI;
 }
 
-let epochSeq = 0;
-// Share one ContactEpoch per native pointerdown event so nested surfaces arbitrate the same contact
-const eventEpochs = /* @__PURE__ */ new WeakMap<Event, ContactEpoch>();
+const EPOCH_STATE_KEY = Symbol.for('@gestures/epoch-state:v1');
+interface SharedEpochState {
+  seq: number;
+  readonly events: WeakMap<Event, ContactEpoch>;
+}
+const sharedEpochHost = globalThis as unknown as Record<symbol, SharedEpochState | undefined>;
+// Share one ContactEpoch sequence and WeakMap per native pointerdown across nested surfaces AND multiple library copies
+const sharedEpochState: SharedEpochState = (sharedEpochHost[EPOCH_STATE_KEY] ??= {
+  seq: 0,
+  events: /* @__PURE__ */ new WeakMap<Event, ContactEpoch>(),
+});
+const eventEpochs = sharedEpochState.events;
 
 /**
  * Hardened Pointer Events L3 sensor with stale primary purge, synthetic cancel coords,
@@ -450,7 +459,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         }
 
         let epoch = chordBase?.epoch ?? eventEpochs.get(event);
-        if (!epoch) eventEpochs.set(event, (epoch = asContactEpoch(++epochSeq)));
+        if (!epoch) eventEpochs.set(event, (epoch = asContactEpoch(++sharedEpochState.seq)));
         const contact = normalize(event, epoch, chordBase);
         if (!contact) return;
 

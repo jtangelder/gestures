@@ -1,5 +1,6 @@
 import {
   GestureSession,
+  type CancelReason,
   type CoordinateProjector,
   type GestureNode,
   type GestureSnapshot,
@@ -7,7 +8,13 @@ import {
   type SemanticActionFrame,
   type Sensor,
 } from '@gestures/core';
-import { docNow, eventOrigin, getElementState, isEditableElement } from './sensor-state.js';
+import {
+  docNow,
+  eventOrigin,
+  getElementState,
+  isEditableElement,
+  setSessionFrameRecorder,
+} from './sensor-state.js';
 import { pointerSensor } from './sensors/pointer.js';
 import { syncElementTouchAction, type TouchActionMode } from './touch-action.js';
 
@@ -40,7 +47,7 @@ export type SemanticActionInput =
   | { readonly action: 'zoom'; readonly scaleFactor: number; readonly x?: number; readonly y?: number }
   | { readonly action: 'rotate'; readonly deltaRotationRad: number; readonly x?: number; readonly y?: number }
   | { readonly action: 'tap'; readonly x?: number; readonly y?: number }
-  | { readonly action: 'cancel' };
+  | { readonly action: 'cancel'; readonly reason?: CancelReason };
 
 export type ProjectorInput = CoordinateProjector | ((target: Element) => CoordinateProjector);
 
@@ -289,6 +296,9 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
   } else {
     // Register session in per-element Set so trackpadSensor supports order-independent Tick-#1 wheel checks
     sessions.add(session);
+    setSessionFrameRecorder(session, (frame) => {
+      if (!disposed) userOnFrame?.(frame);
+    });
 
     try {
       bindRealm();
@@ -352,6 +362,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     disposed = true;
     hasPendingProjector = false;
     activeDirect = false;
+    setSessionFrameRecorder(session, null);
     options.signal?.removeEventListener('abort', dispose);
     bindingController?.abort();
     ctx.dispatch = baseDispatch;

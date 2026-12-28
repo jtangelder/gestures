@@ -1,8 +1,8 @@
-import type { ContactEpoch, DirectContactFrame } from '@gestures/core';
+import type { CancelReason, ContactEpoch, DirectContactFrame } from '@gestures/core';
 import type { AttachPlugin } from '../attach.js';
 import { getDocumentCoordinator } from '../coordinator.js';
 import { tagPlugin, trackDirectActivity } from '../plugin-util.js';
-import { docNow, getElementState } from '../sensor-state.js';
+import { docNow, getElementState, recordSessionFrame } from '../sensor-state.js';
 
 /**
  * Pluggable per-Document transferable ownership coordinator (zero stopPropagation()):
@@ -23,10 +23,22 @@ export function coordinatorPlugin(): AttachPlugin {
     let claimingBegan = false;
 
     const surfaceId = ctx.session.surfaceId;
+    const cancelWithRecord = (reason: CancelReason, options?: { readonly suppressUncommittedBegan?: boolean }) => {
+      if (ctx.session.isActive || ctx.session.isPending || activeEpochs.size > 0 || pendingEpochs.size > 0) {
+        recordSessionFrame(ctx.session, {
+          kind: 'semantic',
+          action: 'cancel',
+          reason,
+          timeStamp: lastDirectFrame?.timeStamp ?? docNow(coordDoc),
+          isTrusted: lastDirectFrame?.isTrusted ?? true,
+        });
+      }
+      ctx.session.cancelAll(reason, options);
+    };
     const registerOnCoordinator = () =>
       coordinator.registerSurface(ctx.target, surfaceId, {
-        onDeny: () => ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: claimingBegan }),
-        onPreempt: () => ctx.session.cancelAll('escalated', { suppressUncommittedBegan: claimingBegan }),
+        onDeny: () => cancelWithRecord('arbitration-denied', { suppressUncommittedBegan: claimingBegan }),
+        onPreempt: () => cancelWithRecord('escalated', { suppressUncommittedBegan: claimingBegan }),
         onYieldReceive: (dx, dy, timeStamp, isTrusted) => {
           const ts = timeStamp ?? docNow(ctx.target.ownerDocument);
           const committed = direct.runNonDirect(() =>
@@ -133,7 +145,7 @@ export function coordinatorPlugin(): AttachPlugin {
             coordinator.leaveEpoch(ep, surfaceId);
             coordinator.observe(ep, surfaceId);
           }
-          ctx.session.cancelAll('arbitration-denied');
+          cancelWithRecord('arbitration-denied');
           return;
         }
         newlyClaimed.push(c.epoch);
@@ -197,7 +209,7 @@ export function coordinatorPlugin(): AttachPlugin {
             suppressDiscrete = false;
           } else if (snapshot.state === 'ended' && !direct.hasActiveDirect()) {
             elState.emitDenied = true;
-            ctx.session.cancelAll('arbitration-denied');
+            cancelWithRecord('arbitration-denied');
             return;
           }
         }
@@ -210,7 +222,7 @@ export function coordinatorPlugin(): AttachPlugin {
           const epochs = [...new Set([...activeEpochs, ...pendingEpochs])];
           if (epochs.length > 1 && epochs.some((ep) => !coordinator.canClaim(ep, surfaceId, { minContacts }))) {
             elState.emitDenied = true;
-            ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
+            cancelWithRecord('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
             return;
           }
           const claimedEpochs: ContactEpoch[] = [];
@@ -226,7 +238,7 @@ export function coordinatorPlugin(): AttachPlugin {
                   coordinator.observe(ep, surfaceId);
                 }
                 elState.emitDenied = true;
-                ctx.session.cancelAll('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
+                cancelWithRecord('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
                 return;
               }
               claimedEpochs.push(epoch);

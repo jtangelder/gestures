@@ -354,7 +354,7 @@ describe('AttachPlugins and hoverSensor', () => {
     }
   });
 
-  it('inputGuardsPlugin blocks IME composition, ignores <details> toggle, and cancels on dialog/popover toggle, fullscreenchange, and unprevented dragstart', () => {
+  it('inputGuardsPlugin blocks IME composition, ignores <details> and non-modal [popover] toggle, and cancels on modal <dialog> toggle, fullscreenchange, and unprevented dragstart', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);
 
@@ -380,19 +380,23 @@ describe('AttachPlugins and hoverSensor', () => {
     window.dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
     expect(events).toEqual(['start', 'cancel:drag-start']);
 
-    // <details> toggle must not cancel an active gesture, while modal <dialog> toggle must cancel
+    // <details> and non-modal [popover] toggles must not cancel an active gesture, while modal <dialog> toggle must cancel
     events.length = 0;
     const details = document.createElement('details');
+    const toast = document.createElement('div');
+    toast.setAttribute('popover', 'manual');
     const dialog = document.createElement('dialog');
     dialog.matches = (sel: string) => sel === ':modal';
-    document.body.append(details, dialog);
+    document.body.append(details, toast, dialog);
     el.dispatchEvent(pe('pointerdown', 0, 0, 150));
     document.dispatchEvent(pe('pointermove', 20, 0, 166));
     details.dispatchEvent(new Event('toggle', { bubbles: false }));
+    toast.dispatchEvent(new Event('toggle', { bubbles: false }));
     expect(events).toEqual(['start']);
     dialog.dispatchEvent(new Event('toggle', { bubbles: false }));
     expect(events).toEqual(['start', 'cancel:environment-change']);
     details.remove();
+    toast.remove();
     dialog.remove();
 
     // Environment change (fullscreenchange) cancels active pan
@@ -418,6 +422,37 @@ describe('AttachPlugins and hoverSensor', () => {
     el.dispatchEvent(pe('pointerdown', 10, 10, 500));
     document.dispatchEvent(pe('pointerup', 10, 10, 520));
     expect(events).toEqual(['tap']);
+
+    // Shadow DOM modal above light DOM modal must remain interactive
+    const lightModal = document.createElement('dialog');
+    lightModal.matches = (sel: string) => sel === ':modal';
+    const host = document.createElement('div');
+    const sr = host.attachShadow({ mode: 'open' });
+    const shadowModal = document.createElement('dialog');
+    shadowModal.matches = (sel: string) => sel === ':modal';
+    const shadowSurface = document.createElement('div');
+    shadowModal.appendChild(shadowSurface);
+    sr.appendChild(shadowModal);
+    document.body.append(lightModal, host);
+    const origQsa = document.querySelectorAll.bind(document);
+    const qsaSpy = vi.spyOn(document, 'querySelectorAll').mockImplementation((sel: string) =>
+      sel === 'dialog:modal' ? ([lightModal] as unknown as NodeListOf<Element>) : origQsa(sel),
+    );
+    const shadowEvents: string[] = [];
+    const hShadow = attach(shadowSurface, {
+      sensors: [pointerSensor()],
+      plugins: [inputGuardsPlugin()],
+      gestures: tap({ onRecognize: () => shadowEvents.push('tap') }),
+    });
+    const sdDown = pe('pointerdown', 10, 10, 600);
+    const sdUp = pe('pointerup', 10, 10, 620);
+    shadowSurface.dispatchEvent(sdDown);
+    document.dispatchEvent(sdUp);
+    expect(shadowEvents).toEqual(['tap']);
+    hShadow.dispose();
+    qsaSpy.mockRestore();
+    lightModal.remove();
+    host.remove();
 
     handle.dispose();
     el.remove();

@@ -202,6 +202,13 @@ function validateInputFrame(value: unknown): string | null {
     if (f['boundary'] !== undefined && f['boundary'] !== 'min' && f['boundary'] !== 'max') {
       return `unsupported semantic frame boundary "${safeDescribe(f['boundary'])}"`;
     }
+    if (
+      action === 'cancel' &&
+      f['reason'] !== undefined &&
+      (typeof f['reason'] !== 'string' || !VALID_CANCEL_REASONS.has(f['reason']))
+    ) {
+      return `unsupported semantic frame reason "${safeDescribe(f['reason'])}"`;
+    }
   }
   return null;
 }

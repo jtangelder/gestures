@@ -571,4 +571,89 @@ describe('@gestures/devtools', () => {
     const badVer = '{"v":{"toString":1}}';
     expect(() => parseTrace(badVer, { mode: 'strict' })).toThrow(TraceParseError);
   });
+
+  it('preserves and validates optional reason on semantic cancel frames during replay', () => {
+    const down: InputFrame = {
+      kind: 'direct',
+      phase: 'down',
+      timeStamp: 0,
+      changed: [{
+        epoch: asContactEpoch(1),
+        pointerId: 1,
+        deviceKind: 'touch',
+        isPrimary: true,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        pressure: 0.5,
+        hasPressure: false,
+        altitudeAngle: Math.PI / 2,
+        azimuthAngle: 0,
+        tiltX: 0,
+        tiltY: 0,
+        twist: 0,
+        tangentialPressure: 0,
+        button: 0,
+        buttons: 1,
+        isEraser: false,
+        timeStamp: 0,
+        isTrusted: true,
+      }],
+      active: [{
+        epoch: asContactEpoch(1),
+        pointerId: 1,
+        deviceKind: 'touch',
+        isPrimary: true,
+        x: 0,
+        y: 0,
+        width: 10,
+        height: 10,
+        pressure: 0.5,
+        hasPressure: false,
+        altitudeAngle: Math.PI / 2,
+        azimuthAngle: 0,
+        tiltX: 0,
+        tiltY: 0,
+        twist: 0,
+        tangentialPressure: 0,
+        button: 0,
+        buttons: 1,
+        isEraser: false,
+        timeStamp: 0,
+        isTrusted: true,
+      }],
+      coalesced: [],
+      predicted: [],
+      isTrusted: true,
+      modifiers: 0,
+    };
+    const cancel: InputFrame = {
+      kind: 'semantic',
+      action: 'cancel',
+      reason: 'escalated',
+      timeStamp: 100,
+      isTrusted: true,
+    };
+    const jsonl = serializeTrace([down, cancel]);
+    const parsed = parseTrace(jsonl, { mode: 'strict' });
+    expect(parsed).toHaveLength(2);
+
+    const badReason = JSON.stringify({ v: 1, frame: { kind: 'semantic', action: 'cancel', reason: 'not-a-reason', timeStamp: 1, isTrusted: true } });
+    expect(() => parseTrace(badReason, { mode: 'strict' })).toThrow(TraceParseError);
+
+    const clock = createManualClock(0);
+    const events: string[] = [];
+    const session = new GestureSession({
+      clock,
+      gestures: hold({
+        delayMs: 50,
+        onStart: () => events.push('start'),
+        onCancel: (p) => events.push(`cancel:${p.reason}`),
+      }),
+    });
+    replayTrace(parsed, session, clock, { flushMs: 100 });
+    expect(events).toEqual(['start', 'cancel:escalated']);
+    session.dispose();
+  });
 });

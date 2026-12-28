@@ -111,7 +111,9 @@ const EMPTY_PLAN: CompiledGesturePlan = {
   sequenceComponents: [],
 };
 
-let sessionSurfaceSeq = 0;
+const SURFACE_SEQ_KEY = Symbol.for('@gestures/surface-seq:v1');
+const surfaceSeqHost = globalThis as unknown as Record<symbol, { value: number } | undefined>;
+const sessionSurfaceSeq = (surfaceSeqHost[SURFACE_SEQ_KEY] ??= { value: 0 });
 const MAX_DEFERRED_EVENTS = 256;
 
 /** Pure headless gesture session with topological arbitration, timers, and re-entrant dispose(). */
@@ -161,8 +163,8 @@ export class GestureSession {
     this.#applyCallbacks(options);
     this.#ownsClock = !options.clock;
     this.#clock = options.clock ?? createRuntimeClock();
-    this.surfaceId = options.surfaceId ?? (++sessionSurfaceSeq as SurfaceId);
-    sessionSurfaceSeq = Math.max(sessionSurfaceSeq, this.surfaceId as number);
+    this.surfaceId = options.surfaceId ?? (++sessionSurfaceSeq.value as SurfaceId);
+    sessionSurfaceSeq.value = Math.max(sessionSurfaceSeq.value, this.surfaceId as number);
     this.#invokeHandlers = options.invokeHandlers ?? true;
     this.#metrics = {
       width: 0,
@@ -302,7 +304,7 @@ export class GestureSession {
 
     if (isSemantic && frame.action === 'cancel') {
       const hadActive = this.#hasLive();
-      this.#runReentrantSafe(() => this.#stopAll('platform-cancel'));
+      this.#runReentrantSafe(() => this.#stopAll(frame.reason ?? 'platform-cancel'));
       return hadActive;
     }
 

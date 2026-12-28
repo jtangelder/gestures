@@ -511,4 +511,39 @@ describe('Ref-Counted SurfacePolicy', () => {
     el.remove();
     sibling.remove();
   });
+
+  it('shares surfaceId counter, ContactEpoch map/counter, and claimedIndirectOwner across two library copies', async () => {
+    const outer = document.createElement('div');
+    const inner = document.createElement('div');
+    outer.appendChild(inner);
+    document.body.append(outer);
+
+    // Simulate two independent copies of @gestures/core + @gestures/dom loaded on the same page
+    vi.resetModules();
+    const copyA = await import('../src/index.js');
+    const copyApan = (await import('@gestures/recognizers')).pan;
+    vi.resetModules();
+    const copyB = await import('../src/index.js');
+    const copyBpan = (await import('@gestures/recognizers')).pan;
+
+    const starts: string[] = [];
+    const hOuter = copyA.attachSurface(outer, {
+      gestures: copyApan({ axis: 'x', slopPx: 0, onStart: () => starts.push('outer') }),
+    });
+    const hInner = copyB.attachSurface(inner, {
+      gestures: copyBpan({ axis: 'x', slopPx: 0, onStart: () => starts.push('inner') }),
+    });
+
+    try {
+      expect(hOuter.session.surfaceId).not.toBe(hInner.session.surfaceId);
+      inner.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1 }));
+      document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 25, clientY: 0, buttons: 1 }));
+      // Inner claims the shared epoch; outer must NOT also fire
+      expect(starts).toEqual(['inner']);
+    } finally {
+      hInner.dispose();
+      hOuter.dispose();
+      outer.remove();
+    }
+  });
 });

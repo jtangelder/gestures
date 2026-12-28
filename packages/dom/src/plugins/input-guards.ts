@@ -5,7 +5,9 @@ import {
   bindPageVisibilityCancel,
   eventOrigin,
   flatContains,
+  flatParent,
   isEditableElement,
+  resolveElement,
 } from '../sensor-state.js';
 
 const IME_POST_GUARD_MS = 100;
@@ -20,6 +22,14 @@ function isModalDialog(el: Element): boolean {
   }
 }
 
+/** Walks the flat tree from `node` to find an enclosing modal `<dialog>`, including inside Shadow DOM roots. */
+function findModalAncestor(node: Node | null): Element | null {
+  for (let cur = resolveElement(node); cur; cur = flatParent(cur)) {
+    if (cur.tagName === 'DIALOG' && isModalDialog(cur)) return cur;
+  }
+  return null;
+}
+
 interface SharedInputGuards {
   refs: number;
   teardown: () => void;
@@ -29,8 +39,8 @@ const DOC_INPUT_GUARDS = /* @__PURE__ */ new WeakMap<Document, SharedInputGuards
 
 /**
  * Internal ref-counted per-Document IME composition blocking (+ detached-target recovery & 100ms post-guard),
- * editable-descendant yield, stacked light-DOM top-layer dialog:modal blocking (safe for surfaces inside modal shadow trees),
- * and environment/dragstart/top-layer-toggle cancel guards.
+ * editable-descendant yield, stacked top-layer dialog:modal blocking (safe for surfaces inside modal shadow trees),
+ * and environment/dragstart/modal-dialog-toggle cancel guards.
  */
 export function bindInputGuards(doc: Document, signal: AbortSignal): () => void {
   if (signal.aborted) return () => {};
@@ -116,29 +126,25 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       },
       captureOpts,
     );
-    // Only cancel on top-layer popover/dialog toggles, never unrelated <details> accordions
+    // Only cancel on modal <dialog> toggles; non-modal popovers (e.g. toasts) and <details> do not block the page
     doc.addEventListener(
       'toggle',
       (event) => {
         const el = event.target as Element | null;
-        if (!el) return;
-        if (el.tagName === 'DIALOG') {
-          for (let i = openDialogs.length - 1; i >= 0; i--) {
-            const d = openDialogs[i] as Element;
-            if (!d.isConnected || d.ownerDocument !== doc) openDialogs.splice(i, 1);
-          }
-          const idx = openDialogs.indexOf(el);
-          const wasTracked = idx >= 0;
-          if (wasTracked) openDialogs.splice(idx, 1);
-          const newState = (event as Event & { readonly newState?: string }).newState;
-          const isModal = isModalDialog(el);
-          if (isModal && (newState === 'open' || newState === undefined)) {
-            openDialogs.push(el);
-            onEnvironmentChange(event);
-          } else if (wasTracked || el.hasAttribute?.('popover')) {
-            onEnvironmentChange(event);
-          }
-        } else if (el.hasAttribute?.('popover')) {
+        if (!el || el.tagName !== 'DIALOG') return;
+        for (let i = openDialogs.length - 1; i >= 0; i--) {
+          const d = openDialogs[i] as Element;
+          if (!d.isConnected || d.ownerDocument !== doc) openDialogs.splice(i, 1);
+        }
+        const idx = openDialogs.indexOf(el);
+        const wasTracked = idx >= 0;
+        if (wasTracked) openDialogs.splice(idx, 1);
+        const newState = (event as Event & { readonly newState?: string }).newState;
+        const isModal = isModalDialog(el);
+        if (isModal && (newState === 'open' || newState === undefined)) {
+          openDialogs.push(el);
+          onEnvironmentChange(event);
+        } else if (wasTracked) {
           onEnvironmentChange(event);
         }
       },
@@ -181,7 +187,7 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
       }
 
       try {
-        // Fast-path live HTMLCollection tag lookup to avoid full `querySelectorAll('dialog:modal')` scan when no <dialog> exists
+        // Fast-path live HTMLCollection tag lookup to avoid full `querySelectorAll('dialog:modal')` scan when no light-DOM <dialog> exists
         if (typeof doc.getElementsByTagName === 'function' && doc.getElementsByTagName('dialog').length === 0) {
           openDialogs.length = 0;
           return false;
@@ -197,6 +203,15 @@ export function bindInputGuards(doc: Document, signal: AbortSignal): () => void 
         for (let i = 0; i < modals.length; i++) {
           const m = modals[i] as Element;
           if (openDialogs.indexOf(m) < 0) openDialogs.push(m);
+        }
+        // Accept a target inside (or slotted into) a modal <dialog> living in a Shadow DOM tree above light-DOM modals
+        const targetModal = findModalAncestor(target);
+        if (
+          targetModal &&
+          targetModal.getRootNode?.()?.nodeType === 11 &&
+          (!originNode || flatContains(targetModal, originNode))
+        ) {
+          return false;
         }
         const topModal = openDialogs[openDialogs.length - 1] as Element;
         return !flatContains(topModal, target) || (originNode !== null && !flatContains(topModal, originNode));

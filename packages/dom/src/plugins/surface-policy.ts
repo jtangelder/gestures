@@ -79,11 +79,11 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       }
     };
 
-    const armClickSuppress = () => {
-      if (ctx.signal.aborted) return;
+    const armClickSuppress = (doc: Document | null = target.ownerDocument) => {
+      if (!doc) return;
       disarmClickSuppress();
       armedClickSuppress = true;
-      clickDoc = target.ownerDocument;
+      clickDoc = doc;
       clickDoc.addEventListener('click', onDocClick, { capture: true });
       disarmTimer = setTimeout(disarmClickSuppress, 0);
     };
@@ -115,8 +115,9 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
     ctx.dispatch = (frame) => {
       const isDirectContact = frame.kind === 'direct' && frame.phase !== 'hover';
       const first = isDirectContact ? (frame.changed[0] ?? frame.active[0]) : undefined;
+      const upDoc = target.ownerDocument;
       if (isDirectContact && frame.phase === 'down' && frame.active.length === frame.changed.length) {
-        const sel = getDocSelection(target.ownerDocument);
+        const sel = getDocSelection(upDoc);
         hadSelectionAtDown = Boolean(sel && !sel.isCollapsed);
         wasActiveNonTouch = false;
         inNonTouchStroke = Boolean(first && first.deviceKind !== 'touch');
@@ -125,13 +126,13 @@ export function surfacePolicyPlugin(options: SurfacePolicyOptions = {}): AttachP
       try {
         return nextDispatch(frame);
       } finally {
-        syncActiveState();
+        if (!ctx.signal.aborted) syncActiveState();
         if (isDirectContact && frame.active.length === 0) {
           if (frame.phase === 'up') {
             inNonTouchStroke = false;
             if (wasActiveNonTouch && first?.button === 0) {
               wasActiveNonTouch = false;
-              armClickSuppress();
+              armClickSuppress(upDoc);
             }
           } else if (frame.phase === 'cancel') {
             inNonTouchStroke = false;
