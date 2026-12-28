@@ -49,7 +49,7 @@ The surface horizontal layout `direction` (`ltr` or `rtl`) tracked in session me
 _Avoid_: RTL flag, `isRTL`
 
 **Slop**:
-The device-specific minimum spatial, angular, or multiplicative displacement (`slopPx`, `tapSlopPx`, `scaleSlop`, `arcSlopPx`, `minAngleDeg`) a **Contact** must exceed before leaving its initial rest zone, subtracted smoothly on activation so the **Surface** never jumps.
+The device-specific minimum spatial, angular, or multiplicative displacement (`slopPx`, `tapSlopPx`, `scaleSlop`, `arcSlopPx`, `minAngleDeg`) a **Contact** must exceed before leaving its initial rest zone. `pan` subtracts its spatial slop smoothly on activation so translations begin at zero without a jump, whereas `pinch` and `rotate` emit the full accumulated scale or rotation on activation so transforms immediately match finger geometry.
 _Avoid_: Threshold, deadzone, tolerance
 
 **Anchor Rebase**:

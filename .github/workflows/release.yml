@@ -74,6 +74,40 @@ jobs:
           DIST_TAG: ${{ inputs.dist_tag || 'auto' }}
         run: node scripts/release-check.mjs
 
+      - name: Pack @gestures/* tarballs in topological order
+        run: |
+          set -euo pipefail
+          OUT_DIR="${PWD}/release-tarballs"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          MANIFEST='[]'
+          for pkg in @gestures/core @gestures/physics @gestures/recognizers @gestures/dom @gestures/devtools @gestures/react; do
+            pnpm --filter "$pkg" pack --pack-destination "$OUT_DIR"
+            VER="$(node -e '
+              const { execFileSync } = require("node:child_process");
+              const list = JSON.parse(execFileSync("pnpm", ["list", "--filter", process.argv[1], "--depth", "-1", "--json"], { encoding: "utf8" }));
+              console.log(list[0].version);
+            ' "$pkg")"
+            BASE="$(echo "$pkg" | sed 's|^@||; s|/|-|')"
+            FILE="${BASE}-${VER}.tgz"
+            test -f "$OUT_DIR/$FILE"
+            MANIFEST="$(node -e '
+              const arr = JSON.parse(process.argv[1]);
+              arr.push({ name: process.argv[2], version: process.argv[3], file: process.argv[4] });
+              console.log(JSON.stringify(arr, null, 2));
+            ' "$MANIFEST" "$pkg" "$VER" "$FILE")"
+          done
+          printf '%s\n' "$MANIFEST" > "$OUT_DIR/manifest.json"
+          cat "$OUT_DIR/manifest.json"
+
+      - name: Upload packed tarballs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-tarballs
+          path: release-tarballs/
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     needs: verify
     runs-on: ubuntu-latest
@@ -87,12 +121,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: pnpm
+
+      - name: Download pre-packed tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-tarballs
+          path: release-tarballs
 
       - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
         run: |
@@ -105,51 +142,67 @@ jobs:
             if (!ok) execFileSync("npm", ["install", "-g", "npm@11.21.3"], { stdio: "inherit" });
           '
 
-      - name: Install dependencies and build packages
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm run build
-
-      - name: Re-verify release manifests before publish
-        env:
-          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
-          DIST_TAG: ${{ inputs.dist_tag || 'auto' }}
-        run: node scripts/release-check.mjs
-
-      - name: Publish @gestures/* packages to npm (OIDC Trusted Publishing)
+      - name: Publish @gestures/* tarballs to npm (OIDC Trusted Publishing)
         env:
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
           DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
           GITHUB_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
-          if [ "$DRY_RUN" = "true" ]; then
-            pnpm -r publish --dry-run --no-git-checks --access public --tag "$DIST_TAG"
-            exit 0
+          if [ "$DRY_RUN" != "true" ]; then
+            # Guard live OIDC publishing so only main or version tags (v*) can publish
+            case "$GITHUB_REF" in
+              refs/heads/main|refs/tags/v*) ;;
+              *)
+                echo "Refusing to publish from non-release ref: $GITHUB_REF" >&2
+                exit 1
+                ;;
+            esac
           fi
 
-          # Guard live OIDC publishing so only main or version tags (v*) can publish
-          case "$GITHUB_REF" in
-            refs/heads/main|refs/tags/v*) ;;
-            *)
-              echo "Refusing to publish from non-release ref: $GITHUB_REF" >&2
-              exit 1
-              ;;
-          esac
-
-          # Pure tokenless npm Trusted Publishing via GitHub Actions OIDC (id-token: write).
-          # Zero stored NPM_TOKEN secrets; provenance attestations are attached automatically.
-          pnpm -r publish --access public --provenance --no-git-checks --report-summary --tag "$DIST_TAG"
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dryRun = process.env.DRY_RUN === "true";
+            const distTag = process.env.DIST_TAG;
+            const entries = JSON.parse(fs.readFileSync("release-tarballs/manifest.json", "utf8"));
+            const published = [];
+            for (const { name, version, file } of entries) {
+              const tgz = path.join("release-tarballs", file);
+              if (dryRun) {
+                execFileSync("npm", ["publish", tgz, "--access", "public", "--tag", distTag, "--dry-run"], { stdio: "inherit" });
+                published.push({ name, version });
+                continue;
+              }
+              let alreadyPublished = false;
+              try {
+                execFileSync("npm", ["view", `${name}@${version}`, "version"], { stdio: "ignore" });
+                alreadyPublished = true;
+              } catch {
+                alreadyPublished = false;
+              }
+              if (alreadyPublished) {
+                console.log(`Skipping ${name}@${version} (already published).`);
+                continue;
+              }
+              // Pure tokenless npm Trusted Publishing via GitHub Actions OIDC (id-token: write).
+              // Zero dependency scripts run in this job; provenance attestations attach automatically.
+              execFileSync("npm", ["publish", tgz, "--access", "public", "--provenance", "--tag", distTag], { stdio: "inherit" });
+              published.push({ name, version });
+            }
+            fs.writeFileSync("published-summary.json", JSON.stringify({ publishedPackages: published }, null, 2));
+          '
 
       - name: Write publish summary
         if: always() && (inputs.dry_run != true)
         env:
           DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
         run: |
-          if [ -f pnpm-publish-summary.json ]; then
+          if [ -f published-summary.json ]; then
             node -e '
               const fs = require("node:fs");
-              const summary = JSON.parse(fs.readFileSync("pnpm-publish-summary.json", "utf8"));
+              const summary = JSON.parse(fs.readFileSync("published-summary.json", "utf8"));
               const pkgs = summary.publishedPackages ?? [];
               const lines = [
                 `### Published @gestures packages (\`${process.env.DIST_TAG}\`)`,

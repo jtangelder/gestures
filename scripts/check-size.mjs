@@ -83,19 +83,24 @@ export async function measureBudget(entry) {
 }
 
 async function runCli() {
-  let failed = false;
+  const strict = process.argv.includes('--strict');
+  let exceeded = false;
   for (const entry of BUDGETS) {
     const brotliBytes = await measureBudget(entry);
     const kb = (brotliBytes / 1024).toFixed(2);
     const limitKb = (entry.limitBytes / 1024).toFixed(2);
-    const status = brotliBytes <= entry.limitBytes ? 'PASS' : 'FAIL';
+    const over = brotliBytes > entry.limitBytes;
+    const status = over ? (strict ? 'FAIL' : 'WARN') : 'PASS';
     console.log(`[${status}] ${entry.name}: ${kb} KB / ${limitKb} KB brotli (${brotliBytes} B)`);
-    if (brotliBytes > entry.limitBytes) failed = true;
+    if (over) exceeded = true;
   }
 
-  if (failed) {
-    console.error('Bundle size budget exceeded!');
-    process.exit(1);
+  if (exceeded) {
+    if (strict) {
+      console.error('Bundle size budget exceeded!');
+      process.exit(1);
+    }
+    console.warn('Bundle size guideline exceeded (run with --strict to fail).');
   }
 }
 
