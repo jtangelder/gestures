@@ -9,7 +9,7 @@ import {
   type SemanticActionFrame,
 } from '@gestures/core';
 import { createManualClock } from '@gestures/core/testing';
-import { hold, pan, tap, type HoldPayload, type TapPayload } from '../src/index.js';
+import { hold, pan, quickScale, tap, type HoldPayload, type TapPayload } from '../src/index.js';
 import { makeContact, makeDirectFrame } from './helpers.js';
 
 const contact = (x: number, y: number, t: number, overrides: Partial<DirectContact> = {}): DirectContact =>
@@ -293,5 +293,91 @@ describe('hold recognizer (two-stage highlight + hold)', () => {
         s.dispatch(frame('cancel', 400, 50, 75));
       }),
     ).toEqual(['highlight', 'start', 'cancel:platform-cancel']);
+  });
+
+  it('ignores 4ms touch bounce during double-tap ITI without emitting extra single taps', () => {
+    const clock = createManualClock(0);
+    const recognized: string[] = [];
+    const s = new GestureSession({
+      clock,
+      gestures: exclusive(
+        tap({ taps: 2, onRecognize: () => recognized.push('double') }),
+        tap({ taps: 1, onRecognize: () => recognized.push('single') }),
+      ),
+    });
+
+    // Tap 1: t=0..20
+    s.dispatch(frame('down', 0, 50, 50, { epoch: asContactEpoch(1) }));
+    clock.set(20);
+    s.dispatch(frame('up', 20, 50, 50, { epoch: asContactEpoch(1), buttons: 0 }));
+
+    // 4ms capacitive bounce: t=24..28 -> ignored, first tap stays armed
+    clock.set(24);
+    s.dispatch(frame('down', 24, 50, 50, { epoch: asContactEpoch(2) }));
+    clock.set(28);
+    s.dispatch(frame('up', 28, 50, 50, { epoch: asContactEpoch(2), buttons: 0 }));
+
+    // Real Tap 2: t=120..140 -> recognizes double-tap only
+    clock.set(120);
+    s.dispatch(frame('down', 120, 50, 50, { epoch: asContactEpoch(3) }));
+    clock.set(140);
+    s.dispatch(frame('up', 140, 50, 50, { epoch: asContactEpoch(3), buttons: 0 }));
+
+    clock.advance(500);
+    expect(recognized).toEqual(['double']);
+    s.dispose();
+  });
+
+  it('honors Infinity timeouts in tap, quickScale, and hold', () => {
+    // 1. double tap with maxIntervalMs: Infinity
+    const tapClock = createManualClock(0);
+    const tapHits: number[] = [];
+    const sTap = new GestureSession({
+      clock: tapClock,
+      gestures: tap({ taps: 2, maxIntervalMs: Infinity, onRecognize: (p) => tapHits.push(p.taps) }),
+    });
+    sTap.dispatch(frame('down', 0, 10, 10, { epoch: asContactEpoch(1) }));
+    tapClock.set(20);
+    sTap.dispatch(frame('up', 20, 10, 10, { epoch: asContactEpoch(1), buttons: 0 }));
+    tapClock.advance(10_000);
+    sTap.dispatch(frame('down', 10_020, 10, 10, { epoch: asContactEpoch(2) }));
+    tapClock.set(10_040);
+    sTap.dispatch(frame('up', 10_040, 10, 10, { epoch: asContactEpoch(2), buttons: 0 }));
+    expect(tapHits).toEqual([2]);
+    sTap.dispose();
+
+    // 2. quickScale with maxIntervalMs: Infinity
+    const qsClock = createManualClock(0);
+    let qsStarted = false;
+    const sQs = new GestureSession({
+      clock: qsClock,
+      gestures: quickScale({ maxIntervalMs: Infinity, onStart: () => { qsStarted = true; } }),
+    });
+    sQs.dispatch(frame('down', 0, 50, 50, { epoch: asContactEpoch(1) }));
+    qsClock.set(20);
+    sQs.dispatch(frame('up', 20, 50, 50, { epoch: asContactEpoch(1), buttons: 0 }));
+    qsClock.advance(10_000);
+    sQs.dispatch(frame('down', 10_020, 50, 50, { epoch: asContactEpoch(2) }));
+    qsClock.set(10_040);
+    sQs.dispatch(frame('move', 10_040, 50, 90, { epoch: asContactEpoch(2) }));
+    expect(qsStarted).toBe(true);
+    sQs.dispose();
+
+    // 3. hold with delayMs: Infinity never fires highlight or hold
+    const hClock = createManualClock(0);
+    const holdEvents: string[] = [];
+    const sHold = new GestureSession({
+      clock: hClock,
+      gestures: hold({
+        delayMs: Infinity,
+        highlightDelayMs: 100,
+        onHighlight: () => holdEvents.push('highlight'),
+        onStart: () => holdEvents.push('start'),
+      }),
+    });
+    sHold.dispatch(frame('down', 0, 50, 50, { epoch: asContactEpoch(1) }));
+    hClock.advance(10_000);
+    expect(holdEvents).toEqual([]);
+    sHold.dispose();
   });
 });

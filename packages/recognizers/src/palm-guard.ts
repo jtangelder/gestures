@@ -448,6 +448,11 @@ function wrapPalmGuardLeaf<TPayload>(
           },
         }
       : {}),
+    isFreshStroke(frame: DirectContactFrame): boolean {
+      if (frame.phase !== 'down' || indirectActive) return false;
+      const filtered = guard.filterFrame(frame);
+      return Boolean(filtered && filtered.active.length > 0 && filtered.active.length === filtered.changed.length);
+    },
     onFrame(frame: InputFrame, ctx) {
       if (frame.kind === 'direct') {
         const filtered = guard.filterFrame(frame);

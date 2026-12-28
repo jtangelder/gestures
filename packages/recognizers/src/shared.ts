@@ -165,3 +165,37 @@ export function shouldIgnoreUpOrCancel(
     filterIgnoredContacts(ignored, frame.active).length >= minPointers
   );
 }
+
+/** Window after the first contact lifts from a multi-touch gesture during which centroid velocity is held. */
+export const MULTI_LIFT_HOLD_MS = 64;
+
+export interface MultiLiftVelocity {
+  record(timeStamp: number, vel: { readonly vx: number; readonly vy: number; readonly speed: number }): void;
+  clear(): void;
+  resolve<T extends { readonly vx: number; readonly vy: number; readonly speed: number }>(timeStamp: number, fallback: T): T;
+}
+
+/**
+ * Holds the multi-touch centroid velocity briefly after one finger lifts so the remaining finger's
+ * trailing spread motion during a 16-32ms staggered release does not synthesize a false fling.
+ */
+export function createMultiLiftVelocity(): MultiLiftVelocity {
+  let heldTime = -Infinity;
+  let heldVel: { readonly vx: number; readonly vy: number; readonly speed: number } | null = null;
+  return {
+    record(timeStamp, vel) {
+      if (heldVel === null || timeStamp - heldTime > MULTI_LIFT_HOLD_MS) {
+        heldTime = timeStamp;
+        heldVel = vel;
+      }
+    },
+    clear() {
+      heldTime = -Infinity;
+      heldVel = null;
+    },
+    resolve<T extends { readonly vx: number; readonly vy: number; readonly speed: number }>(timeStamp: number, fallback: T): T {
+      if (heldVel !== null && timeStamp - heldTime <= MULTI_LIFT_HOLD_MS) return heldVel as T;
+      return fallback;
+    },
+  };
+}

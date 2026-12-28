@@ -132,10 +132,10 @@ export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) =>
 
   const resolveDelay = (kind: DeviceKind): number => {
     const raw = cfg.delayMs;
-    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 400;
+    if (typeof raw === 'number') return Number.isFinite(raw) || raw === Infinity ? raw : 400;
     if (raw && typeof raw === 'object' && Object.prototype.hasOwnProperty.call(raw, kind)) {
       const value = raw[kind as KnownDeviceKind];
-      if (typeof value === 'number' && Number.isFinite(value)) return value;
+      if (typeof value === 'number' && (Number.isFinite(value) || value === Infinity)) return value;
     }
     return 400;
   };
@@ -206,8 +206,10 @@ export function hold(optionsOrOnStart?: HoldOptions | ((payload: HoldPayload) =>
       return { state: 'began', payload: makePayload('held', frame.timeStamp) };
     }
     lastCtx = ctx;
-    if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
-    holdTimer = ctx.scheduleTimer(delay);
+    if (Number.isFinite(delay)) {
+      if (hlDelay > 0 && hlDelay < delay) hlTimer = ctx.scheduleTimer(hlDelay);
+      holdTimer = ctx.scheduleTimer(delay);
+    }
     return { state: 'possible' };
   };
 

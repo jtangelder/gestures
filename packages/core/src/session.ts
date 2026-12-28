@@ -26,6 +26,7 @@ import {
   type CancelReason,
   type ContactEpoch,
   type DirectContact,
+  type DirectContactFrame,
   type GestureEmitState,
   type GestureNode,
   type IndirectPinchFrame,
@@ -310,7 +311,8 @@ export class GestureSession {
     }
 
     const contactCount = isDirect ? (phase === 'hover' ? this.#activeContacts.length : frame.active.length) : 1;
-    const freshDirect = isDirect && phase === 'down' && contactCount === frame.changed.length;
+    const directDownFrame = isDirect && phase === 'down' ? frame : undefined;
+    const freshDirect = Boolean(directDownFrame && contactCount === directDownFrame.changed.length);
     const isIndirectStart = !isDirect && phase === 'start';
     if (freshDirect || (isIndirectStart && this.#activeContacts.length === 0)) {
       this.#strokeEpoch++;
@@ -321,8 +323,16 @@ export class GestureSession {
     // is live), or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry.
     const resetAllDone = (isSemantic || freshDirect || isIndirectStart) && !this.#hasLive();
     const resetUnblockedDone = isSemantic || freshDirect || isIndirectStart;
-    if (resetUnblockedDone || (isDirect && phase === 'down')) {
-      this.#resetEligibleDoneSlots(resetAllDone, resetUnblockedDone, contactCount, isSemantic);
+    if (resetUnblockedDone || directDownFrame) {
+      this.#resetEligibleDoneSlots(
+        resetAllDone,
+        resetUnblockedDone,
+        contactCount,
+        isSemantic,
+        freshDirect,
+        isIndirectStart,
+        directDownFrame,
+      );
     }
 
     const generation = this.#generation;
@@ -374,6 +384,27 @@ export class GestureSession {
             slot.untrusted = true;
           }
           this.#applyResult(slot, result, frame.timeStamp, !slot.untrusted, frameCancelReason);
+          // If a filtering wrapper (e.g. withPalmGuard) cancelled an active touch stroke because a pen just landed,
+          // immediately start the fresh pen stroke on the same down frame so it is not dropped.
+          if (
+            result.state === 'cancelled' &&
+            directDownFrame &&
+            this.#generation === generation &&
+            slot.state === 'cancelled' &&
+            this.#isSlotEnabled(slot) &&
+            slot.recognizer.isFreshStroke?.(directDownFrame) &&
+            !(this.#slots.length > 1 && this.#isPeerBlocked(i, contactCount, isWinning))
+          ) {
+            slot.state = 'idle';
+            slot.untrusted = false;
+            const retryResult = slot.recognizer.onFrame(frame, slot.context);
+            if (this.#generation !== generation || !this.#isSlotEnabled(slot)) continue;
+            const retryIgnored = retryResult.state === 'idle' || retryResult.state === 'unchanged';
+            if (!frameTrusted && !retryIgnored) {
+              slot.untrusted = true;
+            }
+            this.#applyResult(slot, retryResult, frame.timeStamp, !slot.untrusted, frameCancelReason);
+          }
         } finally {
           this.#dispatchSlot = prevDispatchSlot;
         }
@@ -488,11 +519,20 @@ export class GestureSession {
     const prevSuppress = this.#suppressPolicyNotify;
     if (suppressPolicyNotify) this.#suppressPolicyNotify = true;
 
+    let firstErr: unknown;
+    let hasErr = false;
     try {
       for (const slot of this.#slots) {
-        if (isAborted()) return;
+        if (isAborted()) break;
         if (isPendingOrLive(slot.state) || slot.activated) {
-          this.#cancelSlot(slot, reason, slot.index === suppressSlot);
+          try {
+            this.#cancelSlot(slot, reason, slot.index === suppressSlot);
+          } catch (err) {
+            if (!hasErr) {
+              firstErr = err;
+              hasErr = true;
+            }
+          }
           if (isAborted()) {
             // If a re-entrant same-topology updateOptions() took over during onCancel, reset slots
             // already cancelled/reset by this loop back to 'idle' without touching unvisited siblings.
@@ -502,15 +542,29 @@ export class GestureSession {
                 if (visited === slot) break;
               }
             }
-            return;
+            break;
           }
         } else if (!finalizeDispose && isDone(slot.state)) {
-          slot.recognizer.reset();
+          try {
+            slot.recognizer.reset();
+          } catch (err) {
+            if (!hasErr) {
+              firstErr = err;
+              hasErr = true;
+            }
+          }
         }
         if (finalizeDispose) {
-          slot.recognizer.reset();
-          slot.recognizer.onDispose?.();
-          if (isAborted()) return;
+          try {
+            slot.recognizer.reset();
+            slot.recognizer.onDispose?.();
+          } catch (err) {
+            if (!hasErr) {
+              firstErr = err;
+              hasErr = true;
+            }
+          }
+          if (isAborted()) break;
         }
       }
     } finally {
@@ -529,6 +583,7 @@ export class GestureSession {
         }
       }
     }
+    if (hasErr) throw firstErr;
   }
 
   #maybeResetIdle(resetMode: 'all' | 'non-idle' = 'all', suppressPolicyNotify = false): void {
@@ -666,7 +721,7 @@ export class GestureSession {
             }
           });
         });
-        if (!fired && Number.isFinite(delayMs)) this.#activeTimers.set(timerId, slotIndex);
+        if (!fired && (Number.isFinite(delayMs) || delayMs === Infinity)) this.#activeTimers.set(timerId, slotIndex);
         return timerId;
       },
       cancelTimer: (timerId) => this.#cancelTimer(timerId),
@@ -767,14 +822,31 @@ export class GestureSession {
     resetUnblockedDone: boolean,
     contactCount: number,
     isSemantic: boolean,
+    freshDirect: boolean,
+    isIndirectStart: boolean,
+    directDownFrame?: DirectContactFrame,
   ): void {
+    let bumpedEpoch = false;
+    const hasLive = this.#hasLive();
     for (const slot of this.#slots) {
-      if (!isDone(slot.state)) {
-        if (resetUnblockedDone && slot.state === 'idle') slot.untrusted = false;
+      const slotDone = isDone(slot.state);
+      if (!slotDone && slot.state !== 'idle') continue;
+      const slotFreshDirect =
+        freshDirect ||
+        Boolean(directDownFrame && this.#isSlotEnabled(slot) && slot.unlocked && slot.recognizer.isFreshStroke?.(directDownFrame));
+      if (!freshDirect && slotFreshDirect && !hasLive && !bumpedEpoch) {
+        this.#strokeEpoch++;
+        this.#pendingUnlockSlots.clear();
+        bumpedEpoch = true;
+      }
+      const slotResetUnblocked = resetUnblockedDone || slotFreshDirect;
+      if (!slotDone) {
+        if (slotResetUnblocked) slot.untrusted = false;
         continue;
       }
+      const slotResetAll = resetAllDone || ((isSemantic || slotFreshDirect || isIndirectStart) && !hasLive);
       const canReviveSimultaneous =
-        resetUnblockedDone &&
+        slotResetUnblocked &&
         (slot.unlocked || isSemantic) &&
         !this.#isPeerBlocked(slot.index, contactCount, isLive) &&
         !this.#hasLiveSequenceSuccessor(slot.index);
@@ -784,7 +856,7 @@ export class GestureSession {
         contactCount >= slot.minContacts &&
         !this.#isPeerBlocked(slot.index, contactCount, isLive) &&
         !this.#hasLiveSequenceSuccessor(slot.index);
-      if (resetAllDone || canReviveSimultaneous || canReenterMultiTouch) {
+      if (slotResetAll || canReviveSimultaneous || canReenterMultiTouch) {
         slot.recognizer.reset();
         slot.state = 'idle';
         slot.untrusted = false;

@@ -447,5 +447,65 @@ describe('PalmGuard & withPalmGuard', () => {
       expect(inner.timerCalls).toBe(1);
       s.dispose();
     });
+
+    it('allows consecutive pen strokes while a palm is resting and starts pen stroke immediately when preempting an active palm pan', () => {
+      // 1. Resting palm + 3 consecutive pen strokes: all 3 must start and end
+      const events1: string[] = [];
+      const s1 = new GestureSession({
+        gestures: withPalmGuard(
+          pan({
+            slopPx: 4,
+            onStart: (p) => events1.push(`start:${p.deviceKind}`),
+            onEnd: (p) => events1.push(`end:${p.deviceKind}`),
+          }),
+          { maxTouchDiameterPx: 90 },
+        ),
+      });
+      const palm = pt(200, 200, 0, 1, { width: 120, height: 120 });
+      s1.dispatch(df('down', 0, [palm]));
+
+      for (let i = 0; i < 3; i++) {
+        const t = 100 + i * 100;
+        const penDown = pt(10, 10, t, 10 + i, { deviceKind: 'pen', isPrimary: false });
+        const penMove = pt(40, 10, t + 16, 10 + i, { deviceKind: 'pen', isPrimary: false });
+        const penUp = pt(40, 10, t + 32, 10 + i, { deviceKind: 'pen', isPrimary: false, buttons: 0 });
+        s1.dispatch(df('down', t, [palm, penDown], [penDown]));
+        s1.dispatch(df('move', t + 16, [palm, penMove], [penMove]));
+        s1.dispatch(df('up', t + 32, [palm], [penUp]));
+      }
+      expect(events1).toEqual([
+        'start:pen', 'end:pen',
+        'start:pen', 'end:pen',
+        'start:pen', 'end:pen',
+      ]);
+      s1.dispose();
+
+      // 2. Normal-sized finger is already panning when pen lands -> finger pan cancels AND pen stroke starts without re-down
+      const events2: string[] = [];
+      const s2 = new GestureSession({
+        gestures: withPalmGuard(
+          pan({
+            slopPx: 4,
+            onStart: (p) => events2.push(`start:${p.deviceKind}`),
+            onCancel: (p) => events2.push(`cancel:${p.reason}`),
+            onEnd: (p) => events2.push(`end:${p.deviceKind}`),
+          }),
+        ),
+      });
+      const f1 = pt(0, 0, 0, 1, { width: 20, height: 20 });
+      const f1m = pt(30, 0, 16, 1, { width: 20, height: 20 });
+      s2.dispatch(df('down', 0, [f1]));
+      s2.dispatch(df('move', 16, [f1m]));
+      expect(events2).toEqual(['start:touch']);
+
+      const pen2Down = pt(50, 50, 32, 2, { deviceKind: 'pen', isPrimary: false });
+      const pen2Move = pt(80, 50, 48, 2, { deviceKind: 'pen', isPrimary: false });
+      const pen2Up = pt(80, 50, 64, 2, { deviceKind: 'pen', isPrimary: false, buttons: 0 });
+      s2.dispatch(df('down', 32, [f1m, pen2Down], [pen2Down]));
+      s2.dispatch(df('move', 48, [f1m, pen2Move], [pen2Move]));
+      s2.dispatch(df('up', 64, [f1m], [pen2Up]));
+      expect(events2).toEqual(['start:touch', 'cancel:platform-cancel', 'start:pen', 'end:pen']);
+      s2.dispose();
+    });
   });
 });

@@ -18,6 +18,7 @@ import type {
 } from '@gestures/core';
 import {
   centroidOf,
+  createMultiLiftVelocity,
   createVelocityEngine,
   defaultSlop,
   feedVelocity,
@@ -101,6 +102,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
   const { id, explicitId } = makeRecognizerId('pan', cfg.id);
   // Chromium Aura/Android uses an 80ms UP stop tolerance for mouse (button-release micro-pause) vs 40ms for touch
   const velocity = createVelocityEngine();
+  const multiLift = createMultiLiftVelocity();
   const ignoredEpochs = new Set<number>();
 
   const panState: {
@@ -198,6 +200,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
 
   const reset = () => {
     velocity.reset();
+    multiLift.clear();
     ignoredEpochs.clear();
     centroid.epochs = [];
     centroid.anchorX =
@@ -493,6 +496,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     }
     if (active.length > maxPtrs) return cancelOrFail(panState.phase === 'active');
     if (active.length >= minPtrs) {
+      if (active.length >= 2) multiLift.clear();
       panState.streamTrusted = panState.streamTrusted && isDirectFrameTrusted(frame);
       const center = updateCentroid(active);
       panState.deviceKind = active[0]?.deviceKind ?? 'touch';
@@ -591,6 +595,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     const dy = stepX === 0 && stepY === 0 ? 0 : consumed.y;
     panState.totalX += dx;
     panState.totalY += dy;
+    const rawVel = velocity.compute(frame.timeStamp, panState.deviceKind === 'mouse');
     return buildResult({
       state: isFirstActive ? 'began' : 'changed',
       ctx,
@@ -599,7 +604,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       y: center.y,
       deltaX: dx,
       deltaY: dy,
-      vel: velocity.compute(frame.timeStamp, panState.deviceKind === 'mouse'),
+      vel: active.length === 1 ? multiLift.resolve(frame.timeStamp, rawVel) : rawVel,
       pointers: active.length,
       modality: 'direct',
       isTrusted: panState.streamTrusted,
@@ -617,6 +622,13 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     const active = filterIgnoredContacts(ignoredEpochs, frame.active);
     if (panState.phase === 'idle') return { state: 'idle' };
     if (active.length >= minPtrs) {
+      if (frame.phase === 'up' && centroid.epochs.length >= 2 && active.length < centroid.epochs.length) {
+        const heldVel =
+          panState.phase === 'active'
+            ? velocity.compute(frame.timeStamp, panState.deviceKind === 'mouse')
+            : { vx: 0, vy: 0, speed: 0 };
+        multiLift.record(frame.timeStamp, heldVel);
+      }
       panState.streamTrusted = panState.streamTrusted && isDirectFrameTrusted(frame);
       updateCentroid(active);
       return holdState();
@@ -624,6 +636,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
     if (frame.phase === 'cancel' || panState.phase !== 'active') return cancelOrFail(panState.phase === 'active');
     const isMouse = panState.deviceKind === 'mouse';
     velocity.endSample(frame.timeStamp, isMouse);
+    const endVel = multiLift.resolve(frame.timeStamp, velocity.compute(frame.timeStamp, isMouse));
     const endCenter =
       active.length === 0 && changedAllowed.length > 0
         ? centroidOf(changedAllowed)
@@ -636,7 +649,7 @@ export function pan(optionsOrOnChange?: PanOptions | ((payload: PanPayload) => v
       y: endCenter.y,
       deltaX: 0,
       deltaY: 0,
-      vel: velocity.compute(frame.timeStamp, isMouse),
+      vel: endVel,
       pointers: active.length,
       modality: 'direct',
       isTrusted: panState.streamTrusted && isDirectFrameTrusted(frame),

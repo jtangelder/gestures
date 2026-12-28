@@ -1128,5 +1128,64 @@ describe('Transform, pinch, rotate, and quickScale edge cases', () => {
       expect(rKinds).toEqual(['semantic', 'touch']);
       sKinds.dispose();
     });
+
+    it('suppresses false fling velocity after a 2-finger pinch spread with 16ms or 32ms lift gap while preserving intentional flings', () => {
+      for (const gapMs of [16, 32]) {
+        // transform
+        let trEndSpeed = -1;
+        const sTr = new GestureSession({
+          gestures: transform({
+            slopPx: 0,
+            scaleSlop: 0,
+            onEnd: (p) => { trEndSpeed = p.speed; },
+          }),
+        });
+        sTr.dispatch(df('down', 0, [pt(100, 100, 0, 1), pt(200, 100, 0, 2, { isPrimary: false })]));
+        sTr.dispatch(df('move', 16, [pt(80, 100, 16, 1), pt(220, 100, 16, 2, { isPrimary: false })]));
+        sTr.dispatch(df('move', 32, [pt(60, 100, 32, 1), pt(240, 100, 32, 2, { isPrimary: false })]));
+        // Finger 1 lifts at t=48 while finger 2 continues outward and lifts gapMs later
+        sTr.dispatch(df('up', 48, [pt(240, 100, 48, 2, { isPrimary: false })], [pt(60, 100, 48, 1, { buttons: 0 })]));
+        sTr.dispatch(df('move', 48 + gapMs / 2, [pt(255, 100, 48 + gapMs / 2, 2, { isPrimary: false })]));
+        sTr.dispatch(df('up', 48 + gapMs, [], [pt(270, 100, 48 + gapMs, 2, { isPrimary: false, buttons: 0 })]));
+        expect(trEndSpeed).toBe(0);
+        sTr.dispose();
+
+        // pan with pointers: 1
+        let panEndSpeed = -1;
+        const sPan = new GestureSession({
+          gestures: pan({
+            slopPx: 0,
+            onEnd: (p) => { panEndSpeed = p.speed; },
+          }),
+        });
+        sPan.dispatch(df('down', 0, [pt(100, 100, 0, 1), pt(200, 100, 0, 2, { isPrimary: false })]));
+        sPan.dispatch(df('move', 16, [pt(80, 100, 16, 1), pt(220, 100, 16, 2, { isPrimary: false })]));
+        sPan.dispatch(df('move', 32, [pt(60, 100, 32, 1), pt(240, 100, 32, 2, { isPrimary: false })]));
+        sPan.dispatch(df('up', 48, [pt(240, 100, 48, 2, { isPrimary: false })], [pt(60, 100, 48, 1, { buttons: 0 })]));
+        sPan.dispatch(df('move', 48 + gapMs / 2, [pt(255, 100, 48 + gapMs / 2, 2, { isPrimary: false })]));
+        sPan.dispatch(df('up', 48 + gapMs, [], [pt(270, 100, 48 + gapMs, 2, { isPrimary: false, buttons: 0 })]));
+        expect(panEndSpeed).toBe(0);
+        sPan.dispose();
+      }
+
+      // Intentional 1-finger pan+fling > 80ms after the first finger lifted still reports real velocity
+      let flingSpeed = 0;
+      const sFling = new GestureSession({
+        gestures: transform({
+          slopPx: 0,
+          scaleSlop: 0,
+          onEnd: (p) => { flingSpeed = p.speed; },
+        }),
+      });
+      sFling.dispatch(df('down', 0, [pt(100, 100, 0, 1), pt(200, 100, 0, 2, { isPrimary: false })]));
+      sFling.dispatch(df('move', 16, [pt(80, 100, 16, 1), pt(220, 100, 16, 2, { isPrimary: false })]));
+      sFling.dispatch(df('up', 32, [pt(220, 100, 32, 2, { isPrimary: false })], [pt(80, 100, 32, 1, { buttons: 0 })]));
+      sFling.dispatch(df('move', 120, [pt(240, 100, 120, 2, { isPrimary: false })]));
+      sFling.dispatch(df('move', 136, [pt(270, 100, 136, 2, { isPrimary: false })]));
+      sFling.dispatch(df('move', 152, [pt(300, 100, 152, 2, { isPrimary: false })]));
+      sFling.dispatch(df('up', 160, [], [pt(300, 100, 160, 2, { isPrimary: false, buttons: 0 })]));
+      expect(flingSpeed).toBeGreaterThan(500);
+      sFling.dispose();
+    });
   });
 });

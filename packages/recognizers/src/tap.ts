@@ -84,6 +84,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
   let itiTimer: TimerId | undefined;
   let lastCtx: RecognizerContext | undefined;
   const downByEpoch = new Map<number, readonly [x: number, y: number]>();
+  const ignoredBounceEpochs = new Set<number>();
 
   const clearTimers = (ctx?: RecognizerContext) => {
     const targetCtx = ctx ?? lastCtx;
@@ -106,6 +107,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     lastUpTime = -Infinity;
     streamTrusted = true;
     downByEpoch.clear();
+    ignoredBounceEpochs.clear();
   };
 
   const fail = (ctx?: RecognizerContext): RecognizerResult<TapPayload> => {
@@ -194,6 +196,14 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
 
     if (!downActive) {
       if (tapCount > 0) {
+        if (first.deviceKind === deviceKind) {
+          const iti = frame.timeStamp - lastUpTime;
+          const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
+          if (iti < minIti) {
+            for (const c of frame.changed) ignoredBounceEpochs.add(c.epoch);
+            return { state: 'possible' };
+          }
+        }
         if (!validateNextTapTiming(frame, first, pos, targetPtrs, interSlop, maxIti)) return fail(ctx);
       } else {
         deviceKind = first.deviceKind;
@@ -249,7 +259,10 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     scale: number,
     maxIti: number,
   ): RecognizerResult<TapPayload> => {
-    if (!downActive) return idleOrPossible();
+    if (!downActive) {
+      for (const c of frame.changed) ignoredBounceEpochs.delete(c.epoch);
+      return idleOrPossible();
+    }
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
     if (exceedsSlop(frame.changed, slop)) return fail(ctx);
@@ -345,6 +358,10 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, maxDur, scale);
       if (frame.phase === 'up') return onUp(frame, ctx, targetTaps, targetPtrs, maxDur, scale, maxIti);
       if (frame.phase === 'cancel') {
+        if (!downActive && frame.changed.length > 0 && frame.changed.every((c) => ignoredBounceEpochs.has(c.epoch))) {
+          for (const c of frame.changed) ignoredBounceEpochs.delete(c.epoch);
+          return idleOrPossible();
+        }
         if (downActive && frame.active.length > 0 && !frame.changed.some((c) => downByEpoch.has(c.epoch))) {
           return { state: 'unchanged' };
         }

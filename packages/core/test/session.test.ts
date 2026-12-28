@@ -1254,12 +1254,15 @@ describe('Algebra & GestureSession', () => {
     expect(cancels).toEqual(['a:platform-cancel', 'b:reconfigured']);
     s2.dispose();
 
-    // 3. Non-finite scheduleTimer(Infinity) must not leak a phantom #activeTimers entry blocking idle resets
+    // 3. Invalid non-finite scheduleTimer(NaN / -Infinity) must not leak a phantom #activeTimers entry blocking idle resets
     const clock3 = createManualClock(0);
     let resets3 = 0;
     const infRec = makeStubRecognizer('inf', {
       onFrame: (f, ctx) => {
-        if (f.kind === 'direct' && f.phase === 'down') ctx.scheduleTimer(Infinity);
+        if (f.kind === 'direct' && f.phase === 'down') {
+          ctx.scheduleTimer(Number.NaN);
+          ctx.scheduleTimer(-Infinity);
+        }
         return { state: 'possible' };
       },
       reset: () => {
@@ -3674,6 +3677,88 @@ describe('Algebra & GestureSession', () => {
     sessionRef.current.updateMetrics({ width: 100 });
     expect(sawDuringBind).toBeUndefined();
     sessionRef.current.dispose();
+  });
+
+  it('still cancels sibling recognizers, rethrows, and recovers on next stroke when onCancel throws in simultaneous(a, b)', () => {
+    const events: string[] = [];
+    const boom = new Error('cancel boom');
+    let shouldThrow = true;
+    const a = makeStubRecognizer('a', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') return { state: 'began', payload: 'a' };
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'a' };
+        return { state: 'unchanged' };
+      },
+      onCancel: () => {
+        events.push('cancel:a');
+        if (shouldThrow) {
+          shouldThrow = false;
+          throw boom;
+        }
+      },
+    });
+    const b = makeStubRecognizer('b', {
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') {
+          events.push('down:b');
+          return { state: 'began', payload: 'b' };
+        }
+        if (f.kind === 'direct' && f.phase === 'up') return { state: 'ended', payload: 'b' };
+        return { state: 'unchanged' };
+      },
+      onCancel: () => {
+        events.push('cancel:b');
+      },
+    });
+
+    const s = new GestureSession({ gestures: simultaneous(a, b) });
+    s.dispatch(makeDownFrame(0));
+    expect(() => s.cancelAll('platform-cancel')).toThrow(boom);
+    expect(events).toEqual(['down:b', 'cancel:a', 'cancel:b']);
+    expect(s.isActive).toBe(false);
+
+    // Next stroke must immediately reach b
+    s.dispatch(makeDownFrame(20));
+    expect(events).toEqual(['down:b', 'cancel:a', 'cancel:b', 'down:b']);
+    expect(s.isActive).toBe(true);
+    s.dispose();
+  });
+
+  it('tracks Infinity timers in #activeTimers so idle reset does not wipe pending slots', () => {
+    const clock = createManualClock(0);
+    let timerId: TimerId | undefined;
+    const waitInf = makeStubRecognizer('wait-inf', {
+      onFrame: (f, ctx) => {
+        if (f.kind === 'direct' && f.phase === 'up') {
+          timerId = ctx.scheduleTimer(Infinity);
+          return { state: 'possible' };
+        }
+        return { state: 'possible' };
+      },
+      onCancel: () => {},
+      reset: () => {},
+    });
+    const s = new GestureSession({ clock, gestures: [waitInf] });
+    s.dispatch(makeDownFrame(0));
+    const upContact = makeDownFrame(10).changed[0];
+    if (!upContact) throw new Error('expected contact');
+    s.dispatch({
+      kind: 'direct',
+      phase: 'up',
+      timeStamp: 10,
+      changed: [upContact],
+      active: [],
+      coalesced: [],
+      predicted: [],
+      isTrusted: true,
+      modifiers: 0,
+    });
+    expect(timerId).toBeDefined();
+    expect(clock.pendingCount).toBe(0);
+    expect(s.isPending).toBe(true);
+    clock.advance(1_000_000);
+    expect(s.isPending).toBe(true);
+    s.dispose();
   });
 });
 

@@ -166,11 +166,13 @@ describe('Recognizer palm-rejection, multi-touch, and disambiguation quirks', ()
     expect(count).toBe(0);
 
     // Too far apart (> 40 px) -> rejected (unlike Jetpack Compose missing spatial check)
+    clock.set(500);
     doTap(3, 10, 500, 520);
     doTap(4, 150, 620, 640);
     expect(count).toBe(0);
 
     // Valid spacing and timing -> recognized
+    clock.set(1000);
     doTap(5, 10, 1000, 1020);
     doTap(6, 15, 1120, 1140);
     expect(count).toBe(1);

@@ -19,6 +19,7 @@ import type {
 } from '@gestures/core';
 import { MultiTouchGeometry } from '@gestures/core/geometry';
 import {
+  createMultiLiftVelocity,
   createVelocityEngine,
   defaultSlop,
   feedVelocity,
@@ -76,7 +77,15 @@ export interface TransformOptions {
    * keeping focal-pinning math aligned after external springs, bounds clamping, or reset buttons.
    */
   readonly getState?: () => Partial<TransformState>;
+  /**
+   * Minimum allowed cumulative scale. Scale is clamped incrementally per frame (forgetting overshoot past the
+   * limit) so reversing away from the bound responds immediately without unwinding overshoot, unlike raw `pinch()`.
+   */
   readonly minScale?: number;
+  /**
+   * Maximum allowed cumulative scale. Scale is clamped incrementally per frame (forgetting overshoot past the
+   * limit) so reversing away from the bound responds immediately without unwinding overshoot, unlike raw `pinch()`.
+   */
   readonly maxScale?: number;
   readonly allowRotate?: boolean;
   readonly allowSinglePointerPan?: boolean;
@@ -108,12 +117,17 @@ const ZERO_VEL: VelocityEstimate = { vx: 0, vy: 0, speed: 0 };
 const finiteOr = (v: number | undefined, fallback: number): number => (v !== undefined && Number.isFinite(v) ? v : fallback);
 const resolveMinSpan = (v: number | undefined): number => (v !== undefined && Number.isFinite(v) && v >= 0 ? v : 16);
 
-/** Unified 2D affine pan+pinch+rotate camera manipulator with pre-clamped focal math (zero zoom-limit drift). */
+/**
+ * Unified 2D affine pan+pinch+rotate camera manipulator with pre-clamped focal math (zero zoom-limit drift).
+ * Scale clamping against `minScale`/`maxScale` is incremental per frame (forgetting overshoot) so reversing
+ * away from a zoom limit responds immediately without unwinding overshoot, unlike raw `pinch()`.
+ */
 export function transform(optionsOrOnChange?: TransformOptions | ((payload: TransformPayload) => void)): Recognizer<TransformPayload> {
   let cfg: TransformOptions = normalizeOptions<TransformOptions, TransformPayload>(optionsOrOnChange, 'onChange');
   const { id, explicitId } = makeRecognizerId('transform', cfg.id);
   const geom = new MultiTouchGeometry({ minSpanPx: resolveMinSpan(cfg.minSpanPx) });
   const vel = createVelocityEngine();
+  const multiLift = createMultiLiftVelocity();
   const ignoredEpochs = new Set<number>();
 
   const cam = {
@@ -220,6 +234,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
   const resetGesture = () => {
     geom.reset();
     vel.reset();
+    multiLift.clear();
     ignoredEpochs.clear();
     stroke.mode = 'none';
     stroke.indirectModality = 'none';
@@ -652,6 +667,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     }
     stroke.lastModifiers = frame.modifiers;
     if (allowed.length < minPtrs) return holdState();
+    if (allowed.length >= 2) multiLift.clear();
     stroke.trusted = stroke.trusted && isDirectFrameTrusted(frame);
     stroke.deviceKind = allowed[0]?.deviceKind ?? 'touch';
     const snap = geom.update(allowed);
@@ -708,7 +724,8 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     if (first) {
       for (const c of active) ctx.requestCapture(c.epoch);
     }
-    const v = vel.compute(frame.timeStamp, stroke.deviceKind === 'mouse');
+    const rawV = vel.compute(frame.timeStamp, stroke.deviceKind === 'mouse');
+    const v = active.length === 1 ? multiLift.resolve(frame.timeStamp, rawV) : rawV;
     return {
       state: first ? 'began' : 'changed',
       payload: makePayload({
@@ -732,6 +749,15 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
     const active = filterIgnoredContacts(ignoredEpochs, frame.active);
     if (stroke.mode !== 'direct' && !stroke.geomSeeded) return holdState();
     if (active.length >= minPtrs) {
+      const changedAllowed = filterIgnoredContacts(ignoredEpochs, frame.changed);
+      const prevCount = active.length + changedAllowed.length;
+      if (frame.phase === 'up' && prevCount >= 2 && active.length < prevCount) {
+        const heldVel =
+          stroke.mode === 'direct'
+            ? vel.compute(frame.timeStamp, stroke.deviceKind === 'mouse')
+            : ZERO_VEL;
+        multiLift.record(frame.timeStamp, heldVel);
+      }
       stroke.trusted = stroke.trusted && isDirectFrameTrusted(frame);
       const snap = geom.update(active);
       if (stroke.mode === 'none') stroke.startSpan = snap.span;
@@ -744,7 +770,7 @@ export function transform(optionsOrOnChange?: TransformOptions | ((payload: Tran
       stroke.lastModifiers = frame.modifiers;
       const isMouse = stroke.deviceKind === 'mouse';
       vel.endSample(frame.timeStamp, isMouse);
-      const v = vel.compute(frame.timeStamp, isMouse);
+      const v = multiLift.resolve(frame.timeStamp, vel.compute(frame.timeStamp, isMouse));
       const payload = makePayload({
         dx: 0,
         dy: 0,

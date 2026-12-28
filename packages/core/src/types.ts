@@ -278,6 +278,11 @@ export interface Recognizer<TPayload = unknown> {
   onTimer?(timerId: TimerId, now: number, ctx: RecognizerContext): RecognizerResult<TPayload>;
   onActivate?(seed: ActivationSeed, ctx: RecognizerContext): void;
   /**
+   * Optional hook allowing filtering wrappers (e.g. `withPalmGuard`) to report whether a direct `'down'` frame
+   * starts a fresh stroke after stripping ignored contacts (such as a resting palm).
+   */
+  isFreshStroke?(frame: DirectContactFrame): boolean;
+  /**
    * Replaces recognizer configuration in place during live `session.updateOptions({ gestures })` updates.
    * Built-in recognizers replace optional keys wholesale so removed options reset to defaults.
    */
