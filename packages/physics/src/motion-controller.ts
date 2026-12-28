@@ -231,12 +231,12 @@ export function createMotion(options: MotionOptions = {}): MotionController {
     const rawPrec = sp.precision;
     const rawVelPrec = sp.velocityPrecision;
     const precision = fine
-      ? rawPrec !== undefined && Number.isFinite(rawPrec) && rawPrec > 0
+      ? rawPrec !== undefined && Number.isFinite(rawPrec) && rawPrec >= 0
         ? Math.min(rawPrec, 1e-3)
         : 1e-3
       : (rawPrec ?? 0.1);
     const velocityPrecision = fine
-      ? rawVelPrec !== undefined && Number.isFinite(rawVelPrec) && rawVelPrec > 0
+      ? rawVelPrec !== undefined && Number.isFinite(rawVelPrec) && rawVelPrec >= 0
         ? Math.min(rawVelPrec, 1e-2)
         : 1e-2
       : (rawVelPrec ?? 0.5);

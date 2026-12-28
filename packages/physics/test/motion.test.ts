@@ -2587,6 +2587,22 @@ describe('withPhysics() composition integration', () => {
     expect(rotations.length).toBeGreaterThan(3);
     expect(m.state.rotationRad).toBeCloseTo(Math.PI / 2, 6);
     m.dispose();
+
+    // precision: 0 must still forward to compileSpring's 1e-6 max-precision mode on fine axes (not snap at 1e-3)
+    const fineZeroTicker = createTestTicker(0);
+    const fineZero = createMotion({
+      initial: { scale: 1 },
+      spring: { durationMs: 300, precision: 0, velocityPrecision: 0 },
+      ticker: fineZeroTicker,
+    });
+    fineZero.animateTo({ scale: 1.0005 });
+    expect(fineZeroTicker.pendingCount).toBe(1);
+    fineZeroTicker.advance(16);
+    expect(fineZero.state.scale).toBeGreaterThan(1);
+    expect(fineZero.state.scale).toBeLessThan(1.0005);
+    fineZeroTicker.drain();
+    expect(fineZero.state.scale).toBe(1.0005);
+    fineZero.dispose();
   });
 });
 
