@@ -229,12 +229,8 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
     if ('projector' in patch && patch.projector !== projectorInput) {
       projectorInput = patch.projector;
-      if (isStrokeBusy()) {
-        hasPendingProjector = true;
-      } else {
-        hasPendingProjector = false;
-        setProjector(resolveProjector(projectorInput));
-      }
+      hasPendingProjector = true;
+      flushPendingProjector();
     }
     if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     if (patch.gestures) session.updateOptions({ gestures: patch.gestures });

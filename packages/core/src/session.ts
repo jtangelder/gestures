@@ -323,17 +323,13 @@ export class GestureSession {
 
     // Reset finished slots on a fresh stroke or semantic action (even when a simultaneous hover/wheel recognizer
     // is live), or revive unlocked multi-touch recognizers on 1F -> 2F+ re-entry.
-    const resetAllDone = (isSemantic || freshDirect || isIndirectStart) && !this.#hasLive();
     const resetUnblockedDone = isSemantic || freshDirect || isIndirectStart;
     if (resetUnblockedDone || directDownFrame) {
       this.#resetEligibleDoneSlots(
-        resetAllDone,
         resetUnblockedDone,
         contactCount,
         isSemantic,
-        freshDirect,
-        isIndirectStart,
-        directDownFrame,
+        freshDirect ? undefined : directDownFrame,
       );
     }
 
@@ -820,23 +816,23 @@ export class GestureSession {
   }
 
   #resetEligibleDoneSlots(
-    resetAllDone: boolean,
     resetUnblockedDone: boolean,
     contactCount: number,
     isSemantic: boolean,
-    freshDirect: boolean,
-    isIndirectStart: boolean,
-    directDownFrame?: DirectContactFrame,
+    nonFreshDirectDownFrame?: DirectContactFrame,
   ): void {
     let bumpedEpoch = false;
     const hasLive = this.#hasLive();
     for (const slot of this.#slots) {
       const slotDone = isDone(slot.state);
       if (!slotDone && slot.state !== 'idle') continue;
-      const slotFreshDirect =
-        freshDirect ||
-        Boolean(directDownFrame && this.#isSlotEnabled(slot) && slot.unlocked && slot.recognizer.isFreshStroke?.(directDownFrame));
-      if (!freshDirect && slotFreshDirect && !hasLive && !bumpedEpoch) {
+      const slotFreshDirect = Boolean(
+        nonFreshDirectDownFrame &&
+          this.#isSlotEnabled(slot) &&
+          slot.unlocked &&
+          slot.recognizer.isFreshStroke?.(nonFreshDirectDownFrame),
+      );
+      if (slotFreshDirect && !hasLive && !bumpedEpoch) {
         this.#strokeEpoch++;
         this.#pendingUnlockSlots.clear();
         bumpedEpoch = true;
@@ -846,7 +842,7 @@ export class GestureSession {
         if (slotResetUnblocked) slot.untrusted = false;
         continue;
       }
-      const slotResetAll = resetAllDone || ((isSemantic || slotFreshDirect || isIndirectStart) && !hasLive);
+      const slotResetAll = slotResetUnblocked && !hasLive;
       const canReviveSimultaneous =
         slotResetUnblocked &&
         (slot.unlocked || isSemantic) &&

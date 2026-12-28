@@ -20,6 +20,7 @@ import {
   getSessionProjector,
   readModifiers,
   recordDocumentTouchTime,
+  refreshSessionProjector,
 } from '../sensor-state.js';
 
 const MAX_ACTIVE_CONTACTS = 32;
@@ -431,9 +432,7 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
 
         // Cold-boundary projector refresh before normalizing contact #1 of an idle session (zero pointermove / Finger-2 reflows)
         if (contactsByKey.size === 0 && !ownerSession?.isActive) {
-          const proj = getSessionProjector(elState, ownerSession);
-          proj?.invalidate?.();
-          proj?.sync?.();
+          refreshSessionProjector(elState, ownerSession);
         }
 
         // Pre-validate trust replacement, 32-contact cap, and null projection before mutating shared elState/DOC_TOUCH_TIMES

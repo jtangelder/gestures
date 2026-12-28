@@ -152,19 +152,20 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     targetPtrs: number,
     interSlop: number,
     maxIti: number,
-  ): boolean => {
-    if (first.deviceKind !== deviceKind) return false;
+  ): 'ok' | 'bounce' | 'fail' => {
+    if (first.deviceKind !== deviceKind) return 'fail';
     const iti = frame.timeStamp - lastUpTime;
     // Android AOSP DOUBLE_TAP_MIN_TIME = 40ms filters capacitive lift-off contact bounce on touchscreens,
     // while high-polling desktop mice legitimately double-click faster and default to 0ms.
     const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
-    if (iti < minIti || iti > maxIti) return false;
+    if (iti < minIti) return 'bounce';
+    if (iti > maxIti) return 'fail';
     if (targetPtrs === 1 || frame.active.length === targetPtrs) {
-      return Math.hypot(pos.x - lastTapX, pos.y - lastTapY) <= interSlop;
+      return Math.hypot(pos.x - lastTapX, pos.y - lastTapY) <= interSlop ? 'ok' : 'fail';
     }
     // 2-finger landings skew by up to ~100ms: defer centroid comparison until all targetPtrs arrive
     pendingInterCheck = true;
-    return true;
+    return 'ok';
   };
 
   const onDown = (
@@ -196,15 +197,12 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
 
     if (!downActive) {
       if (tapCount > 0) {
-        if (first.deviceKind === deviceKind) {
-          const iti = frame.timeStamp - lastUpTime;
-          const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
-          if (iti < minIti) {
-            for (const c of frame.changed) ignoredBounceEpochs.add(c.epoch);
-            return { state: 'possible' };
-          }
+        const timing = validateNextTapTiming(frame, first, pos, targetPtrs, interSlop, maxIti);
+        if (timing === 'bounce') {
+          for (const c of frame.changed) ignoredBounceEpochs.add(c.epoch);
+          return { state: 'possible' };
         }
-        if (!validateNextTapTiming(frame, first, pos, targetPtrs, interSlop, maxIti)) return fail(ctx);
+        if (timing === 'fail') return fail(ctx);
       } else {
         deviceKind = first.deviceKind;
       }

@@ -160,6 +160,14 @@ export function moveMotionWithFocal(
   MOTION_BRIDGES.get(controller)?.moveWithFocal(delta, focal);
 }
 
+function resolveAxisPrecision(raw: number | undefined, fine: boolean, fineCap: number, coarseDefault: number): number {
+  return fine
+    ? raw !== undefined && Number.isFinite(raw) && raw >= 0
+      ? Math.min(raw, fineCap)
+      : fineCap
+    : (raw ?? coarseDefault);
+}
+
 /**
  * Stateful, zero-DOM physics motion controller combining rubber-band bounds, exponential fling decay,
  * analytical boundary impact handoffs (`decayHitBoundary`), snap detents, and WWDC23 springs.
@@ -228,18 +236,6 @@ export function createMotion(options: MotionOptions = {}): MotionController {
   ) => {
     const sp = resolveSpring(opts.spring);
     const fine = axis === 'scale' || axis === 'rotationRad';
-    const rawPrec = sp.precision;
-    const rawVelPrec = sp.velocityPrecision;
-    const precision = fine
-      ? rawPrec !== undefined && Number.isFinite(rawPrec) && rawPrec >= 0
-        ? Math.min(rawPrec, 1e-3)
-        : 1e-3
-      : (rawPrec ?? 0.1);
-    const velocityPrecision = fine
-      ? rawVelPrec !== undefined && Number.isFinite(rawVelPrec) && rawVelPrec >= 0
-        ? Math.min(rawVelPrec, 1e-2)
-        : 1e-2
-      : (rawVelPrec ?? 0.5);
     const evaluate = compileSpring({
       ...sp,
       ...(bounceOverride !== undefined ? { bounce: bounceOverride } : {}),
@@ -247,8 +243,8 @@ export function createMotion(options: MotionOptions = {}): MotionController {
       to,
       velocity,
       reducedMotion: Boolean(isReducedMotion()),
-      precision,
-      velocityPrecision,
+      precision: resolveAxisPrecision(sp.precision, fine, 1e-3, 0.1),
+      velocityPrecision: resolveAxisPrecision(sp.velocityPrecision, fine, 1e-2, 0.5),
     });
     if (evaluate(0).done) {
       setAxisRest(axis, to);

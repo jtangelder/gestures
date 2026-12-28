@@ -122,6 +122,16 @@ export function getSessionProjector(
   return session ? elState.projectors?.get(session) : elState.projector;
 }
 
+/** Invalidates and re-syncs a session's cached projector at a cold stroke/hover boundary. */
+export function refreshSessionProjector(
+  elState: ElementSensorState,
+  session: GestureSession | null | undefined,
+): void {
+  const proj = getSessionProjector(elState, session);
+  proj?.invalidate?.();
+  proj?.sync?.();
+}
+
 /** Cross-realm monotonic clock lookup safe across iframes and detached documents. */
 export function docNow(doc: Document | null | undefined): number {
   return (doc?.defaultView?.performance ?? performance)?.now() ?? 0;

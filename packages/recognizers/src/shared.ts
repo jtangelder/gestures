@@ -6,6 +6,7 @@ import {
   type DirectContactFrame,
   type RecognizerId,
   type SurfaceMetrics,
+  type VelocityEstimate,
 } from '@gestures/core';
 import { lsq2Restricted, VelocityEngine } from '@gestures/core/velocity';
 
@@ -170,9 +171,9 @@ export function shouldIgnoreUpOrCancel(
 export const MULTI_LIFT_HOLD_MS = 64;
 
 export interface MultiLiftVelocity {
-  record(timeStamp: number, vel: { readonly vx: number; readonly vy: number; readonly speed: number }): void;
+  record(timeStamp: number, vel: VelocityEstimate): void;
   clear(): void;
-  resolve<T extends { readonly vx: number; readonly vy: number; readonly speed: number }>(timeStamp: number, fallback: T): T;
+  resolve(timeStamp: number, fallback: VelocityEstimate): VelocityEstimate;
 }
 
 /**
@@ -181,7 +182,7 @@ export interface MultiLiftVelocity {
  */
 export function createMultiLiftVelocity(): MultiLiftVelocity {
   let heldTime = -Infinity;
-  let heldVel: { readonly vx: number; readonly vy: number; readonly speed: number } | null = null;
+  let heldVel: VelocityEstimate | null = null;
   return {
     record(timeStamp, vel) {
       if (heldVel === null || timeStamp - heldTime > MULTI_LIFT_HOLD_MS) {
@@ -193,8 +194,8 @@ export function createMultiLiftVelocity(): MultiLiftVelocity {
       heldTime = -Infinity;
       heldVel = null;
     },
-    resolve<T extends { readonly vx: number; readonly vy: number; readonly speed: number }>(timeStamp: number, fallback: T): T {
-      if (heldVel !== null && timeStamp - heldTime <= MULTI_LIFT_HOLD_MS) return heldVel as T;
+    resolve(timeStamp, fallback) {
+      if (heldVel !== null && timeStamp - heldTime <= MULTI_LIFT_HOLD_MS) return heldVel;
       return fallback;
     },
   };

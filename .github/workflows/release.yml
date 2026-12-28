@@ -76,29 +76,30 @@ jobs:
 
       - name: Pack @gestures/* tarballs in topological order
         run: |
-          set -euo pipefail
-          OUT_DIR="${PWD}/release-tarballs"
-          rm -rf "$OUT_DIR"
-          mkdir -p "$OUT_DIR"
-          MANIFEST='[]'
-          for pkg in @gestures/core @gestures/physics @gestures/recognizers @gestures/dom @gestures/devtools @gestures/react; do
-            pnpm --filter "$pkg" pack --pack-destination "$OUT_DIR"
-            VER="$(node -e '
-              const { execFileSync } = require("node:child_process");
-              const list = JSON.parse(execFileSync("pnpm", ["list", "--filter", process.argv[1], "--depth", "-1", "--json"], { encoding: "utf8" }));
-              console.log(list[0].version);
-            ' "$pkg")"
-            BASE="$(echo "$pkg" | sed 's|^@||; s|/|-|')"
-            FILE="${BASE}-${VER}.tgz"
-            test -f "$OUT_DIR/$FILE"
-            MANIFEST="$(node -e '
-              const arr = JSON.parse(process.argv[1]);
-              arr.push({ name: process.argv[2], version: process.argv[3], file: process.argv[4] });
-              console.log(JSON.stringify(arr, null, 2));
-            ' "$MANIFEST" "$pkg" "$VER" "$FILE")"
-          done
-          printf '%s\n' "$MANIFEST" > "$OUT_DIR/manifest.json"
-          cat "$OUT_DIR/manifest.json"
+          node <<'EOF'
+          const { execFileSync } = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+
+          const outDir = path.resolve("release-tarballs");
+          fs.rmSync(outDir, { recursive: true, force: true });
+          fs.mkdirSync(outDir, { recursive: true });
+
+          const order = ["core", "physics", "recognizers", "dom", "devtools", "react"];
+          const manifest = [];
+          for (const dir of order) {
+            const pkg = JSON.parse(fs.readFileSync(path.join("packages", dir, "package.json"), "utf8"));
+            execFileSync("pnpm", ["--filter", pkg.name, "pack", "--pack-destination", outDir], { stdio: "inherit" });
+            const file = `${pkg.name.replace(/^@/, "").replace("/", "-")}-${pkg.version}.tgz`;
+            if (!fs.existsSync(path.join(outDir, file))) {
+              throw new Error(`Expected packed tarball not found: ${file}`);
+            }
+            manifest.push({ name: pkg.name, version: pkg.version, file });
+          }
+          const json = JSON.stringify(manifest, null, 2) + "\n";
+          fs.writeFileSync(path.join(outDir, "manifest.json"), json);
+          process.stdout.write(json);
+          EOF
 
       - name: Upload packed tarballs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

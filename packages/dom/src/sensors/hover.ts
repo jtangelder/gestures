@@ -8,6 +8,7 @@ import {
   getSessionProjector,
   matchesSurfacePolicy,
   readModifiers,
+  refreshSessionProjector,
 } from '../sensor-state.js';
 import { normalizeAltitudeAngle } from './pointer.js';
 
@@ -138,9 +139,7 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
                 !hasActiveSession() &&
                 !(ev.pointerType === 'mouse' && isPostTouch(ev, doc))
               ) {
-                const proj = getSessionProjector(elState, ownerSession);
-                proj?.invalidate?.();
-                proj?.sync?.();
+                refreshSessionProjector(elState, ownerSession);
               }
             },
             { passive: true, signal: listenerSignal },

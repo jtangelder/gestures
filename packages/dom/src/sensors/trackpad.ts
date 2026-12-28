@@ -19,6 +19,7 @@ import {
   getSessionProjector,
   matchesSurfacePolicy,
   readModifiers,
+  refreshSessionProjector,
 } from '../sensor-state.js';
 
 export interface TrackpadSensorOptions {
@@ -415,9 +416,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
                 !elState.activeTouchCount &&
                 !elState.activePenCount
               ) {
-                const proj = getSessionProjector(elState, ownerSession);
-                proj?.invalidate?.();
-                proj?.sync?.();
+                refreshSessionProjector(elState, ownerSession);
               }
             },
             { passive: true, signal: listenerSignal },
