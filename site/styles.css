@@ -949,7 +949,7 @@ a {
   outline-offset: -2px;
 }
 
-.tab-btn:nth-child(-n + 6) {
+.tab-btn:nth-child(-n + 3) {
   border-block-end: 1px solid var(--border);
 }
 
@@ -987,7 +987,7 @@ a {
     padding: 0.7rem 0.68rem;
   }
 
-  .tab-btn:nth-child(-n + 6) {
+  .tab-btn:nth-child(-n + 3) {
     border-block-end: 0;
   }
 

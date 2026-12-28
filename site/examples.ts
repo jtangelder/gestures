@@ -164,26 +164,6 @@ const session = new GestureSession({
 const c1 = createDirectContact({ epoch: asContactEpoch(1), pointerId: 1, x: 100, y: 120, timeStamp: 0 });
 session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });`,
   },
-  {
-    id: 'replay',
-    label: 'Replay',
-    install: 'pnpm add -D @gestures/devtools @gestures/core',
-    code: `// 1. In the browser: capture normalized zero-PII JSONL
-import { attachSurface, type InputFrame } from '@gestures/dom';
-import { serializeTrace } from '@gestures/devtools/trace';
-const frames: InputFrame[] = [];
-attachSurface(el, { onFrame: (f) => frames.push(f), gestures });
-const jsonl = serializeTrace(frames); // strips nativeEvent
-
-// 2. In Vitest (Node, zero DOM): replay the exact bug forever
-import { GestureSession } from '@gestures/core';
-import { createManualClock } from '@gestures/core/testing';
-import { parseTrace, replayTrace } from '@gestures/devtools/trace';
-const parsed = parseTrace(jsonl, { mode: 'strict' });
-const clock = createManualClock(parsed[0]?.timeStamp ?? 0);
-const session = new GestureSession({ clock, metrics: { width: 800, height: 600 }, gestures });
-replayTrace(parsed, session, clock, { flushMs: 500 });`,
-  },
 ];
 
 const KEYWORDS = new Set([
