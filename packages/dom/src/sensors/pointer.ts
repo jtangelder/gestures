@@ -29,6 +29,7 @@ const BUTTONS_ERASER_MASK = 32;
 const BUTTON_ERASER = 5;
 const BUTTON_MASK = [1, 4, 2, 8, 16, 32] as const;
 const HALF_PI = Math.PI / 2;
+const DEG_TO_RAD = Math.PI / 180;
 const COALESCED_BUCKET_MS = 4;
 const EMPTY_CONTACTS: readonly DirectContact[] = [];
 
@@ -46,14 +47,22 @@ const isMouseOrPen = (kind: DeviceKind): boolean => kind === 'mouse' || kind ===
 // empty pointerType represents an unrecognized device kind, never mislabeled as mouse
 const deviceKindOf = (event: PointerEvent): DeviceKind => (event.pointerType || 'unknown') as DeviceKind;
 
-/** avoids false flat-pen altitudeAngle===0 when tilt/azimuth are absent (internal to pointer/hover sensors). */
+/**
+ * Derives spherical altitudeAngle from tiltX/tiltY when browsers omit altitudeAngle, and avoids
+ * false flat-pen altitudeAngle===0 when tilt/azimuth are absent (internal to pointer/hover sensors).
+ */
 export function normalizeAltitudeAngle(event: ExtendedPointerEvent): number {
   const raw = event.altitudeAngle;
-  return raw && raw > 0
-    ? raw
-    : raw === 0 && (!!event.azimuthAngle || Math.max(Math.abs(event.tiltX || 0), Math.abs(event.tiltY || 0)) >= 89)
-      ? 0
-      : HALF_PI;
+  if (raw && raw > 0) return raw;
+  const tiltX = event.tiltX || 0;
+  const tiltY = event.tiltY || 0;
+  const maxTilt = Math.max(Math.abs(tiltX), Math.abs(tiltY));
+  if (raw === 0 && (!!event.azimuthAngle || maxTilt >= 89)) return 0;
+  if (maxTilt > 0) {
+    if (maxTilt >= 90) return 0;
+    return Math.atan2(1, Math.hypot(Math.tan(tiltX * DEG_TO_RAD), Math.tan(tiltY * DEG_TO_RAD)));
+  }
+  return HALF_PI;
 }
 
 let epochSeq = 0;
@@ -372,7 +381,18 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
           const eventTarget = rawTarget === doc ? (event.target as Node | null) : rawTarget;
           if (eventTarget) {
             if (!eventTarget.isConnected || eventTarget === doc) {
-              cancelContacts('lost-capture', event.timeStamp, event, (contact) => event.isTrusted || !contact.isTrusted);
+              const surfaceHoldsCapture = (contact: DirectContact, candidateKey: string) =>
+                eventTarget !== target &&
+                capturedKeys.has(candidateKey) &&
+                typeof target.hasPointerCapture === 'function' &&
+                target.hasPointerCapture(contact.pointerId);
+              if (surfaceHoldsCapture(prev, key)) return;
+              cancelContacts(
+                'lost-capture',
+                event.timeStamp,
+                event,
+                (contact, candidateKey) => (event.isTrusted || !contact.isTrusted) && !surfaceHoldsCapture(contact, candidateKey),
+              );
             } else if (
               capturedKeys.has(key) &&
               (eventTarget === target ||
@@ -400,8 +420,12 @@ export function pointerSensor(options: PointerSensorOptions = {}): Sensor<Elemen
         const deviceKind = deviceKindOf(event);
         if ((allowedKinds && !allowedKinds.includes(deviceKind)) || dispatcher.isBlocked(event, target)) return;
 
-        // Cold-boundary projector sync before normalizing contact #1 (zero pointermove / Finger-2 reflows)
-        if (contactsByKey.size === 0) getSessionProjector(elState, ownerSession)?.sync?.();
+        // Cold-boundary projector refresh before normalizing contact #1 of an idle session (zero pointermove / Finger-2 reflows)
+        if (contactsByKey.size === 0 && !ownerSession?.isActive) {
+          const proj = getSessionProjector(elState, ownerSession);
+          proj?.invalidate?.();
+          proj?.sync?.();
+        }
 
         // Pre-validate trust replacement, 32-contact cap, and null projection before mutating shared elState/DOC_TOUCH_TIMES
         const canReplace = (contact: DirectContact) => event.isTrusted || !contact.isTrusted;

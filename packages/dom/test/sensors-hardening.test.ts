@@ -1604,4 +1604,36 @@ describe('DOM sensors, key modifiers, and dispatcher edge cases', () => {
     h2.dispose();
     el.remove();
   });
+
+  it('still arms the wheel idle timer and closes the session when a wheel callback throws', () => {
+    vi.useFakeTimers();
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let ended = false;
+    const h = attach(el, {
+      sensors: [trackpadSensor({ idleTimeoutMs: 100 })],
+      gestures: pan({
+        axis: 'both',
+        onChange: () => {
+          throw new Error('wheel boom');
+        },
+        onEnd: () => {
+          ended = true;
+        },
+      }),
+    });
+    try {
+      expect(() =>
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: 20, bubbles: true, cancelable: true })),
+      ).toThrow('wheel boom');
+      expect(h.session.isActive).toBe(true);
+      vi.advanceTimersByTime(120);
+      expect(ended).toBe(true);
+      expect(h.session.isActive).toBe(false);
+    } finally {
+      h.dispose();
+      el.remove();
+      vi.useRealTimers();
+    }
+  });
 });

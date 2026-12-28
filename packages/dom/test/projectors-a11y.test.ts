@@ -41,6 +41,49 @@ describe('Projectors', () => {
 
     el.remove();
   });
+
+  it('refreshes elementProjector on initial press of an idle session after off-event element motion with zero move reflows', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let left = 0;
+    const rectSpy = vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => ({
+      left,
+      top: 0,
+      width: 200,
+      height: 100,
+      right: left + 200,
+      bottom: 100,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    }));
+
+    const taps: number[] = [];
+    const handle = attach(el, {
+      projector: elementProjector(el),
+      gestures: [tap({ onRecognize: (p) => taps.push(p.x) }), pan()],
+    });
+
+    // Element moves via rAF spring or ancestor drawer slide (no scroll/resize/transitionend)
+    left = 199;
+    rectSpy.mockClear();
+    const down = new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 239, clientY: 20, buttons: 1 });
+    el.dispatchEvent(down);
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+
+    // Moves during the active stroke incur zero extra layout reads
+    const move = new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 240, clientY: 20, buttons: 1 });
+    document.dispatchEvent(move);
+    expect(rectSpy).toHaveBeenCalledTimes(1);
+
+    const up = new PointerEvent('pointerup', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 240, clientY: 20, buttons: 0 });
+    document.dispatchEvent(up);
+    expect(taps).toEqual([41]);
+
+    handle.dispose();
+    rectSpy.mockRestore();
+    el.remove();
+  });
 });
 
 describe('A11ySensor', () => {

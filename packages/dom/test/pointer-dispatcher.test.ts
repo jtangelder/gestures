@@ -185,6 +185,46 @@ describe('DocumentDispatcher & BrowserPointerSensor', () => {
     surface.remove();
   });
 
+  it('does NOT cancel active touch drag when a touched child is replaced/detached while the surface still holds pointer capture', () => {
+    const surface = document.createElement('div');
+    const child = document.createElement('div');
+    surface.appendChild(child);
+    document.body.appendChild(surface);
+
+    const ac = new AbortController();
+    const frames: DirectContactFrame[] = [];
+    surface.setPointerCapture = () => {};
+    surface.hasPointerCapture = (id: number) => id === 9;
+    pointerSensor().connect(surface, (f) => {
+      if (f.kind === 'direct') frames.push(f);
+    }, ac.signal);
+
+    const down = makePointerEvent('pointerdown', { pointerId: 9, pointerType: 'touch', clientX: 20, clientY: 20, buttons: 1 });
+    Object.defineProperty(down, 'isTrusted', { value: true });
+    child.dispatchEvent(down);
+    const ep = frames.at(-1)?.active[0]?.epoch;
+    if (ep !== undefined) getElementState(surface).captureCallbacks?.forEach((cb) => cb(ep));
+
+    // Re-render swaps child out under the finger while surface still holds capture
+    child.remove();
+    const lpc = makePointerEvent('lostpointercapture', { pointerId: 9, pointerType: 'touch', clientX: 0, clientY: 0, buttons: 0 });
+    Object.defineProperties(lpc, { target: { value: child }, isTrusted: { value: true } });
+    document.dispatchEvent(lpc);
+
+    // Must NOT cancel — drag keeps running to pointerup
+    expect(frames.some((f) => f.phase === 'cancel')).toBe(false);
+    const move = makePointerEvent('pointermove', { pointerId: 9, pointerType: 'touch', clientX: 80, clientY: 20, buttons: 1 });
+    Object.defineProperty(move, 'isTrusted', { value: true });
+    document.dispatchEvent(move);
+    const up = makePointerEvent('pointerup', { pointerId: 9, pointerType: 'touch', clientX: 80, clientY: 20, buttons: 0 });
+    Object.defineProperty(up, 'isTrusted', { value: true });
+    document.dispatchEvent(up);
+    expect(frames.map((f) => f.phase)).toEqual(['down', 'move', 'up']);
+
+    ac.abort();
+    surface.remove();
+  });
+
   it('caps active contacts at 32 via oldest-stale LRU eviction and ignores events during IME composition', () => {
     const el = document.createElement('div');
     document.body.appendChild(el);

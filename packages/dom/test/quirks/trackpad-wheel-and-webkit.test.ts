@@ -412,4 +412,37 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
       vi.useRealTimers();
     }
   });
+
+  it('unlatches momentum heuristic when user gradually speeds back up from the lowest latched delta', () => {
+    const s = createSurface();
+    const momentumFlags: boolean[] = [];
+    const handle = attach(s.el, {
+      sensors: [trackpadSensor()],
+      gestures: [pan({ axis: 'y', acceptMomentum: true })],
+      onFrame: (f) => {
+        if (f.kind === 'indirect' && f.modality === 'scroll' && f.phase !== 'end') {
+          momentumFlags.push(f.isMomentum);
+        }
+      },
+    });
+    try {
+      let t = 10;
+      // Decelerate to latch momentum
+      for (const dy of [40, 32, 20, 10, 5]) {
+        s.el.dispatchEvent(we({ deltaY: dy, timeStamp: t, momentum: false }));
+        t += 16;
+      }
+      expect(momentumFlags.at(-1)).toBe(true);
+
+      // Gradually accelerate by ~15% per tick (each step <= 1.25x prev1, but eventually > 1.25x lowest 5px)
+      for (const dy of [5.8, 6.7, 7.7]) {
+        s.el.dispatchEvent(we({ deltaY: dy, timeStamp: t, momentum: false }));
+        t += 16;
+      }
+      expect(momentumFlags.at(-1)).toBe(false);
+    } finally {
+      handle.dispose();
+      s.cleanup();
+    }
+  });
 });

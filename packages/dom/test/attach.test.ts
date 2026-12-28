@@ -4,6 +4,7 @@ import { hold, pan, quickScale, tap } from '@gestures/recognizers';
 import {
   attach,
   attachSurface,
+  elementProjector,
   exclusive,
   pointerSensor,
   sequence,
@@ -721,6 +722,56 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     expect(optFrames).toBeGreaterThanOrEqual(2);
 
     h.dispose();
+    el.remove();
+  });
+
+  it('defers inline projector factory swaps passed to handle.update() until the active drag ends', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let left = 0;
+    const rectSpy = vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => ({
+      left,
+      top: 0,
+      width: 200,
+      height: 100,
+      right: left + 200,
+      bottom: 100,
+      x: left,
+      y: 0,
+      toJSON: () => ({}),
+    }));
+
+    const deltas: number[] = [];
+    const makeProj = (target: Element) => elementProjector(target);
+    const handle = attach(el, {
+      projector: makeProj,
+      gestures: pan({
+        axis: 'x',
+        slopPx: 0,
+        onChange: (p) => {
+          deltas.push(p.deltaX);
+          // Simulate React re-render passing a new inline projector factory and moving the element
+          left = p.totalX;
+          handle.update({ projector: (target) => elementProjector(target) });
+        },
+      }),
+    });
+
+    rectSpy.mockClear();
+    el.dispatchEvent(pe('pointerdown', 0, 0, 0));
+    const afterDownCalls = rectSpy.mock.calls.length;
+    document.dispatchEvent(pe('pointermove', 50, 0, 16));
+    document.dispatchEvent(pe('pointermove', 100, 0, 32));
+    // Zero layout reads during moves and full 100px drag reported without shifting origin mid-drag
+    expect(rectSpy.mock.calls.length).toBe(afterDownCalls);
+    expect(deltas.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 4);
+
+    // Once the stroke ends, the pending projector factory is applied
+    document.dispatchEvent(pe('pointerup', 100, 0, 48));
+    expect(rectSpy.mock.calls.length).toBeGreaterThan(afterDownCalls);
+
+    handle.dispose();
+    rectSpy.mockRestore();
     el.remove();
   });
 });

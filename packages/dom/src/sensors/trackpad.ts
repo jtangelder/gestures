@@ -68,6 +68,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
       let historyLen = 0;
       let historyPos = 0;
       let lethargyMomentum = false;
+      let momentumMin = Infinity;
       let prevDx = 0;
       let prevDy = 0;
 
@@ -133,6 +134,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         streamIntercepted = null;
         historyLen = prevDx = prevDy = 0;
         lethargyMomentum = false;
+        momentumMin = Infinity;
         if (!wasPassthrough) {
           const base = {
             kind: 'indirect' as const,
@@ -163,18 +165,24 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
         if ((prevDx !== 0 || prevDy !== 0) && prevDx * dx + prevDy * dy <= 0) {
           historyLen = 0;
           lethargyMomentum = false;
+          momentumMin = Infinity;
         }
         prevDx = dx;
         prevDy = dy;
 
         const magnitude = Math.hypot(dx, dy);
-        if (historyLen >= 3) {
+        if (lethargyMomentum) {
+          if (magnitude > momentumMin * 1.25 && magnitude > 4) {
+            lethargyMomentum = false;
+            momentumMin = Infinity;
+          } else if (magnitude > 0 && magnitude < momentumMin) {
+            momentumMin = magnitude;
+          }
+        } else if (historyLen >= 3) {
           const prev1 = history[(historyPos - 1) & MOMENTUM_MASK] as number;
           const prev2 = history[(historyPos - 2) & MOMENTUM_MASK] as number;
           const prev3 = history[(historyPos - 3) & MOMENTUM_MASK] as number;
-          if (magnitude > prev1 * 1.25 && magnitude > 4) {
-            lethargyMomentum = false;
-          } else if (
+          if (
             // Allow +1.5px adjacent jitter and compare 2-sample smoothed pair against prior pair so OS-quantized integer tails still classify
             magnitude > 0 &&
             magnitude <= prev1 + 1.5 &&
@@ -182,6 +190,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
             magnitude + prev1 < (prev2 + prev3) * 0.85
           ) {
             lethargyMomentum = true;
+            momentumMin = magnitude;
           }
         }
         history[historyPos] = magnitude;
@@ -372,15 +381,18 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           nativeEvent: event,
         };
 
-        if (isCtrl) {
-          dispatchPinchWheel(base, event, deltaMode, trackedMask, deltaY);
-        } else {
-          dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
+        try {
+          if (isCtrl) {
+            dispatchPinchWheel(base, event, deltaMode, trackedMask, deltaY);
+          } else {
+            dispatchScrollWheel(base, event, deltaMode, clientX, clientY, deltaX, deltaY);
+          }
+        } finally {
+          if (!signal.aborted && isBound() && activeMode !== null) {
+            clearIdle();
+            idleTimer = setTimeout(() => finishSession('end', event.timeStamp + idleMs), idleMs);
+          }
         }
-
-        if (signal.aborted || !isBound() || activeMode === null) return;
-        clearIdle();
-        idleTimer = setTimeout(() => finishSession('end', event.timeStamp + idleMs), idleMs);
       };
 
       // Only bind element-scoped { passive: false } wheel listener when a session needs Tick-#1 wheel or Safari pinch
@@ -393,7 +405,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           keyMods = acquireKeyModifiers(doc);
           // Element-scoped ONLY — never attach passive: false on window or document
           target.addEventListener('wheel', onWheel, { passive: false, signal: listenerSignal });
-          // Cold-boundary projector sync on cursor entry so wheel never forces a layout reflow
+          // Cold-boundary projector refresh on cursor entry so wheel never forces a layout reflow
           target.addEventListener(
             'pointerenter',
             (raw) => {
@@ -403,7 +415,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
                 !elState.activeTouchCount &&
                 !elState.activePenCount
               ) {
-                getSessionProjector(elState, ownerSession)?.sync?.();
+                const proj = getSessionProjector(elState, ownerSession);
+                proj?.invalidate?.();
+                proj?.sync?.();
               }
             },
             { passive: true, signal: listenerSignal },

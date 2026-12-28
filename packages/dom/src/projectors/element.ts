@@ -2,8 +2,9 @@ import type { CoordinateProjector, ProjectedDelta, ProjectedPoint } from '@gestu
 
 /**
  * Zero-hot-path-reflow element-local CSS pixel projector (`clientX - rect.left`, `clientY - rect.top`).
- * Caches `getBoundingClientRect()` on creation and cold-boundary `sync()` calls (never inside `pointermove`/`wheel`).
- * Pair with `attachSurface()` or `viewportMetricsPlugin()` so the cached rect auto-invalidates on scroll/resize.
+ * Caches `getBoundingClientRect()` on creation, cold-boundary `sync()` calls, and before the first contact
+ * of an idle session (never inside `pointermove`/`pointerup`/`wheel`).
+ * Pair with `attachSurface()` or `viewportMetricsPlugin()` so the cached rect also auto-invalidates on scroll/resize.
  */
 export function elementProjector(target: Element): CoordinateProjector {
   let dirty = true;

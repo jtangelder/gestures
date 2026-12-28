@@ -152,4 +152,43 @@ describe('Stylus, pen, and delegated ink browser quirks', () => {
     ac.abort();
     rec.cleanup();
   });
+
+  it('derives spherical altitudeAngle from tiltX/tiltY when altitudeAngle is absent on pointer and hover events', () => {
+    const rec = createRecorder();
+    const hovers: number[] = [];
+    const ac = new AbortController();
+    hoverSensor().connect(rec.el, (frame) => {
+      if (frame.kind === 'direct' && frame.phase === 'hover') {
+        hovers.push(frame.changed[0]?.altitudeAngle ?? -1);
+      }
+    }, ac.signal);
+
+    rec.el.dispatchEvent(
+      pe('pointerdown', { pointerId: 21, pointerType: 'pen', isPrimary: true, tiltX: 30, tiltY: 0, buttons: 1, timeStamp: 10 }),
+    );
+    rec.el.dispatchEvent(
+      pe('pointerdown', { pointerId: 22, pointerType: 'pen', isPrimary: true, tiltX: 45, tiltY: 45, buttons: 1, timeStamp: 20 }),
+    );
+    rec.el.dispatchEvent(
+      pe('pointerdown', { pointerId: 23, pointerType: 'pen', isPrimary: true, tiltX: 90, tiltY: 0, buttons: 1, timeStamp: 30 }),
+    );
+    rec.el.dispatchEvent(
+      pe('pointermove', { pointerId: 24, pointerType: 'pen', isPrimary: false, tiltX: 30, tiltY: 0, buttons: 0, timeStamp: 40 }),
+    );
+    const downs = rec.direct().filter((f) => f.phase === 'down');
+    expect(downs[0]?.changed[0]?.altitudeAngle).toBeCloseTo(Math.PI / 3, 5);
+    expect(downs[1]?.changed[0]?.altitudeAngle).toBeCloseTo(Math.atan2(1, Math.SQRT2), 5);
+    expect(downs[2]?.changed[0]?.altitudeAngle).toBe(0);
+    // Hover suppressed while pen is down; lift and re-test hover
+    rec.el.dispatchEvent(
+      pe('pointerup', { pointerId: 23, pointerType: 'pen', isPrimary: true, tiltX: 30, tiltY: 0, buttons: 0, timeStamp: 50 }),
+    );
+    rec.el.dispatchEvent(
+      pe('pointermove', { pointerId: 24, pointerType: 'pen', isPrimary: false, tiltX: 30, tiltY: 0, buttons: 0, timeStamp: 60 }),
+    );
+    expect(hovers[0]).toBeCloseTo(Math.PI / 3, 5);
+
+    ac.abort();
+    rec.cleanup();
+  });
 });

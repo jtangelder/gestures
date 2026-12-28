@@ -101,6 +101,8 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
   let userOnFrame = options.onFrame;
   let projectorInput = options.projector;
   let activeProjector: CoordinateProjector | undefined;
+  let activeDirect = false;
+  let hasPendingProjector = false;
   const resolveProjector = (input?: ProjectorInput): CoordinateProjector | undefined =>
     typeof input === 'function' ? input(target) : input;
   let userTouchActionMode: TouchActionMode = options.touchActionMode ?? 'auto';
@@ -158,14 +160,16 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     onPolicyChange: syncTouch,
   });
 
+  const isStrokeBusy = () =>
+    activeDirect || session.isActive || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
+
   const setProjector = (next?: CoordinateProjector) => {
     const map = elState.projectors;
     if (next) {
       (elState.projectors ??= new Map()).set(session, next);
       activeProjector = next;
       elState.projector = next;
-      const busy = session.isActive || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
-      if (!busy) next.sync?.();
+      if (!isStrokeBusy()) next.sync?.();
     } else {
       map?.delete(session);
       if (activeProjector && elState.projector === activeProjector) {
@@ -177,21 +181,39 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     }
   };
 
+  const flushPendingProjector = () => {
+    if (!disposed && hasPendingProjector && !isStrokeBusy()) {
+      hasPendingProjector = false;
+      setProjector(resolveProjector(projectorInput));
+    }
+  };
+
   const baseDispatch = (frame: InputFrame): boolean => {
     if (disposed) return false;
     const ctrl = bindingController;
-    userOnFrame?.(frame);
-    if (disposed || bindingController !== ctrl) return false;
-    const committed = session.dispatch(frame);
-    elState.lastFrameCommitted = committed;
-    if (holdsTouchGuard && !session.policy.deferTouch && !session.isActive) {
-      syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');
+    if (frame.kind === 'direct' && frame.phase !== 'hover') {
+      activeDirect = frame.active.length > 0;
     }
-    return committed;
+    try {
+      userOnFrame?.(frame);
+      if (disposed || bindingController !== ctrl) return false;
+      const committed = session.dispatch(frame);
+      elState.lastFrameCommitted = committed;
+      if (holdsTouchGuard && !session.policy.deferTouch && !session.isActive) {
+        syncAutoTouchAction(!touchActionOwnedByPlugin && userTouchActionMode !== 'manual');
+      }
+      return committed;
+    } finally {
+      flushPendingProjector();
+    }
   };
 
   const baseEmit = (snapshot: GestureSnapshot): void => {
-    userOnEmit?.(snapshot);
+    try {
+      userOnEmit?.(snapshot);
+    } finally {
+      if (snapshot.state === 'ended' || snapshot.state === 'cancelled') flushPendingProjector();
+    }
   };
 
   const baseUpdate = (patch: UpdateAttachOptions) => {
@@ -200,7 +222,12 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     if ('onFrame' in patch) userOnFrame = patch.onFrame;
     if ('projector' in patch && patch.projector !== projectorInput) {
       projectorInput = patch.projector;
-      setProjector(resolveProjector(projectorInput));
+      if (isStrokeBusy()) {
+        hasPendingProjector = true;
+      } else {
+        hasPendingProjector = false;
+        setProjector(resolveProjector(projectorInput));
+      }
     }
     if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
@@ -306,7 +333,12 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     bindingController?.abort();
     if (disposed || gen !== adoptGen) return;
     syncAutoTouchAction(false);
-    activeProjector?.invalidate();
+    if (hasPendingProjector) {
+      hasPendingProjector = false;
+      activeProjector = undefined;
+    } else {
+      activeProjector?.invalidate();
+    }
     try {
       bindRealm();
     } catch (err) {
@@ -318,6 +350,8 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    hasPendingProjector = false;
+    activeDirect = false;
     options.signal?.removeEventListener('abort', dispose);
     bindingController?.abort();
     ctx.dispatch = baseDispatch;

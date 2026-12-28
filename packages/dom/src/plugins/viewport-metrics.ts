@@ -411,8 +411,8 @@ export function viewportMetricsPlugin(): AttachPlugin {
     ctx.target.addEventListener('transitionend', onMotionEnd, { passive: true, signal: ctx.signal });
     ctx.target.addEventListener('animationend', onMotionEnd, { passive: true, signal: ctx.signal });
 
-    // Re-sync cached projector & origin ONLY on cold stroke start when an earlier scroll/resize marked metrics dirty
-    // (`pendingSync === true`) before the deferred rAF flush ran; clean pointerdowns incur zero style/layout reads.
+    // Re-sync cached viewport origin/direction on cold stroke start when an earlier scroll/resize marked metrics dirty
+    // (`pendingSync === true`) before the deferred rAF flush ran (sensors separately refresh cached projectors on idle press).
     ctx.target.addEventListener(
       'pointerdown',
       () => {

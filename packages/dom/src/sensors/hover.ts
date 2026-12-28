@@ -138,7 +138,9 @@ export function hoverSensor(options: HoverSensorOptions = {}): Sensor<Element> {
                 !hasActiveSession() &&
                 !(ev.pointerType === 'mouse' && isPostTouch(ev, doc))
               ) {
-                getSessionProjector(elState, ownerSession)?.sync?.();
+                const proj = getSessionProjector(elState, ownerSession);
+                proj?.invalidate?.();
+                proj?.sync?.();
               }
             },
             { passive: true, signal: listenerSignal },
