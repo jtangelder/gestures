@@ -185,9 +185,9 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   // Gestures & combinators reference lists all 9 recognizers/wrappers + 5 combinators/wrappers
   expect(await page.locator('#gestures .ref-row').count()).toBe(14);
 
-  // Accessible Quick Start tabs: click + keyboard ArrowRight across all 9 tabs
+  // Accessible Quick Start tabs: click + keyboard ArrowRight across all 7 tabs
   const tabs = page.locator('#codeTabsRoot [role="tab"]');
-  expect(await tabs.count()).toBe(9);
+  expect(await tabs.count()).toBe(7);
   const seqTab = tabs.nth(1);
   await seqTab.click();
   await expect(seqTab).toHaveAttribute('aria-selected', 'true');
@@ -211,12 +211,6 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   await expect(page.locator('#qs-panel-headless')).toBeVisible();
   await tabs.nth(5).press('ArrowRight');
   await expect(tabs.nth(6)).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#qs-panel-vue')).toBeVisible();
-  await tabs.nth(6).press('ArrowRight');
-  await expect(tabs.nth(7)).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#qs-panel-svelte')).toBeVisible();
-  await tabs.nth(7).press('ArrowRight');
-  await expect(tabs.nth(8)).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('#qs-panel-replay')).toBeVisible();
   await expect(page.locator('#qs-panel-replay')).toContainText('replayTrace');
 
@@ -273,8 +267,8 @@ test('landing page loads cleanly, runs 3-mode showcase (Canvas, Hold -> Drag, Fl
   expect(Math.abs(duringFling.hudHeight - baseline.hudHeight)).toBeLessThanOrEqual(0.5);
   expect(Math.abs(trackDuring - trackBefore)).toBeLessThanOrEqual(0.5);
 
-  // Switching all 9 Quick Start code tabs must not shift sections below
-  for (let i = 0; i < 9; i++) {
+  // Switching all 7 Quick Start code tabs must not shift sections below
+  for (let i = 0; i < 7; i++) {
     await tabs.nth(i).click();
     const afterTab = await readLayout();
     expect(Math.abs(afterTab.gesturesTop - baseline.gesturesTop)).toBeLessThanOrEqual(0.5);

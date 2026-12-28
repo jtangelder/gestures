@@ -165,56 +165,6 @@ const c1 = createDirectContact({ epoch: asContactEpoch(1), pointerId: 1, x: 100,
 session.dispatch({ kind: 'direct', phase: 'down', timeStamp: 0, active: [c1], changed: [c1], coalesced: [], predicted: [], isTrusted: true, modifiers: 0 });`,
   },
   {
-    id: 'vue',
-    label: 'Vue',
-    install: 'pnpm add @gestures/dom @gestures/recognizers',
-    code: `<script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
-import { attachSurface, simultaneous } from '@gestures/dom';
-import { pan, pinch } from '@gestures/recognizers';
-
-const el = ref<HTMLElement | null>(null);
-let handle: ReturnType<typeof attachSurface> | null = null;
-
-onMounted(() => {
-  if (!el.value) return;
-  handle = attachSurface(el.value, {
-    gestures: simultaneous(
-      pan({ onChange: (e) => console.log(e.deltaX, e.deltaY) }),
-      pinch({ onChange: (e) => console.log(e.scale) }),
-    ),
-  });
-});
-
-onBeforeUnmount(() => handle?.dispose());
-</script>
-
-<template><div ref="el" tabindex="0" class="canvas" /></template>`,
-  },
-  {
-    id: 'svelte',
-    label: 'Svelte',
-    install: 'pnpm add @gestures/dom @gestures/recognizers',
-    code: `<script lang="ts">
-import { attachSurface, simultaneous } from '@gestures/dom';
-import { pan, pinch } from '@gestures/recognizers';
-
-function gesturable(node: HTMLElement) {
-  const handle = attachSurface(node, {
-    gestures: simultaneous(
-      pan({ onChange: (e) => console.log(e.deltaX, e.deltaY) }),
-      pinch({ onChange: (e) => console.log(e.scale) }),
-    ),
-  });
-  return {
-    destroy: () => handle.dispose(),
-  };
-}
-</script>
-
-<div use:gesturable tabindex="0" class="canvas" />`,
-  },
-  {
     id: 'replay',
     label: 'Replay',
     install: 'pnpm add -D @gestures/devtools @gestures/core',
