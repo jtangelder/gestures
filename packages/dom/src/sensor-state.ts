@@ -36,6 +36,8 @@ export function readModifiers(ev: {
 export interface ElementSensorState {
   projector?: CoordinateProjector | null;
   projectors?: Map<GestureSession, CoordinateProjector>;
+  /** Per-session cold-boundary callbacks flushing deferred projector updates before contact #1. */
+  projectorFlushers?: Map<GestureSession, () => boolean>;
   activeTouchCount?: number;
   activePenCount?: number;
   safariGestureActive?: boolean;
@@ -127,6 +129,7 @@ export function refreshSessionProjector(
   elState: ElementSensorState,
   session: GestureSession | null | undefined,
 ): void {
+  if (session && elState.projectorFlushers?.get(session)?.()) return;
   const proj = getSessionProjector(elState, session);
   proj?.invalidate?.();
   proj?.sync?.();

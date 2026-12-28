@@ -766,10 +766,78 @@ describe('attach(), attachSurface(), GestureHandle, rAF scheduling, and WAAPI mo
     expect(rectSpy.mock.calls.length).toBe(afterDownCalls);
     expect(deltas.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 4);
 
-    // Once the stroke ends, the pending projector factory is applied
+    // Zero layout reads inside pointerup (INP/LoAF rule); pending projector flushes cleanly on next cold press
     document.dispatchEvent(pe('pointerup', 100, 0, 48));
-    expect(rectSpy.mock.calls.length).toBeGreaterThan(afterDownCalls);
+    expect(rectSpy.mock.calls.length).toBe(afterDownCalls);
 
+    // Next stroke picks up the deferred projector factory and uses the moved rect (left = 100)
+    const nextFrames: number[] = [];
+    handle.update({
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') nextFrames.push(f.active[0]?.x ?? -1);
+      },
+    });
+    el.dispatchEvent(pe('pointerdown', 125, 0, 64));
+    expect(rectSpy.mock.calls.length).toBeGreaterThan(afterDownCalls);
+    expect(nextFrames).toEqual([25]);
+    document.dispatchEvent(pe('pointerup', 125, 0, 80));
+
+    handle.dispose();
+    rectSpy.mockRestore();
+    el.remove();
+  });
+
+  it('clears activeDirect and pending projector: undefined cleanly when adopt() runs mid-drag', () => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    let factoryCalls = 0;
+    const handle = attach(el, {
+      projector: (target) => {
+        factoryCalls++;
+        return elementProjector(target);
+      },
+      gestures: pan({ slopPx: 4 }),
+    });
+
+    // Mid-drag adopt() must clear activeDirect so subsequent idle update({ projector }) applies immediately
+    el.dispatchEvent(pe('pointerdown', 10, 10, 0));
+    handle.adopt();
+    const beforeUpdate = factoryCalls;
+    handle.update({
+      projector: (target) => {
+        factoryCalls++;
+        return elementProjector(target);
+      },
+    });
+    expect(factoryCalls).toBe(beforeUpdate + 1);
+
+    // Mid-drag deferred projector: undefined + adopt() must remove the old projector from element state
+    el.dispatchEvent(pe('pointerdown', 10, 10, 20));
+    handle.update({ projector: undefined });
+    handle.adopt();
+    const xs: number[] = [];
+    handle.update({
+      onFrame: (f) => {
+        if (f.kind === 'direct' && f.phase === 'down') xs.push(f.active[0]?.x ?? -1);
+      },
+    });
+    const rectSpy = vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+      left: 50,
+      top: 0,
+      right: 150,
+      bottom: 100,
+      width: 100,
+      height: 100,
+      x: 50,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    el.dispatchEvent(pe('pointerdown', 80, 10, 40));
+    // With projector removed (viewport fallback), x equals raw clientX 80 (not 80 - 50 = 30) and rect is not read
+    expect(xs).toEqual([80]);
+    expect(rectSpy).not.toHaveBeenCalled();
+
+    document.dispatchEvent(pe('pointerup', 80, 10, 56));
     handle.dispose();
     rectSpy.mockRestore();
     el.remove();

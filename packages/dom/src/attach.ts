@@ -167,8 +167,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     onPolicyChange: syncTouch,
   });
 
-  const isStrokeBusy = () =>
-    activeDirect || session.isActive || (elState.activeTouchCount ?? 0) > 0 || (elState.activePenCount ?? 0) > 0;
+  const isStrokeBusy = () => activeDirect || session.isActive;
 
   const setProjector = (next?: CoordinateProjector) => {
     const map = elState.projectors;
@@ -188,10 +187,37 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     }
   };
 
-  const flushPendingProjector = () => {
-    if (!disposed && hasPendingProjector && !isStrokeBusy()) {
-      hasPendingProjector = false;
-      setProjector(resolveProjector(projectorInput));
+  let projectorRafId: number | null = null;
+  let projectorRafWin: Window | null = null;
+  const cancelProjectorFlush = () => {
+    if (projectorRafId !== null) {
+      projectorRafWin?.cancelAnimationFrame?.(projectorRafId);
+      projectorRafId = null;
+      projectorRafWin = null;
+    }
+  };
+
+  const flushPendingProjector = (): boolean => {
+    cancelProjectorFlush();
+    if (disposed || !hasPendingProjector || isStrokeBusy()) return false;
+    hasPendingProjector = false;
+    const wasFactory = typeof projectorInput === 'function';
+    setProjector(resolveProjector(projectorInput));
+    return wasFactory;
+  };
+
+  const scheduleProjectorFlush = () => {
+    if (disposed || !hasPendingProjector || isStrokeBusy() || projectorRafId !== null) return;
+    // Defer factory invocation off pointerup so elementProjector(target) never forces synchronous layout in INP/LoAF;
+    // cold-boundary refreshSessionProjector() also flushes synchronously before contact #1 if the next stroke beats rAF.
+    const win = target.ownerDocument?.defaultView;
+    if (win && typeof win.requestAnimationFrame === 'function') {
+      projectorRafWin = win;
+      projectorRafId = win.requestAnimationFrame(() => {
+        projectorRafId = null;
+        projectorRafWin = null;
+        flushPendingProjector();
+      });
     }
   };
 
@@ -211,7 +237,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
       }
       return committed;
     } finally {
-      flushPendingProjector();
+      scheduleProjectorFlush();
     }
   };
 
@@ -219,7 +245,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     try {
       userOnEmit?.(snapshot);
     } finally {
-      if (snapshot.state === 'ended' || snapshot.state === 'cancelled') flushPendingProjector();
+      if (snapshot.state === 'ended' || snapshot.state === 'cancelled') scheduleProjectorFlush();
     }
   };
 
@@ -230,7 +256,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     if ('projector' in patch && patch.projector !== projectorInput) {
       projectorInput = patch.projector;
       hasPendingProjector = true;
-      flushPendingProjector();
+      if (!isStrokeBusy()) flushPendingProjector();
     }
     if (patch.touchActionMode) userTouchActionMode = patch.touchActionMode;
     if (patch.gestures) session.updateOptions({ gestures: patch.gestures });
@@ -292,6 +318,7 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
   } else {
     // Register session in per-element Set so trackpadSensor supports order-independent Tick-#1 wheel checks
     sessions.add(session);
+    (elState.projectorFlushers ??= new Map()).set(session, flushPendingProjector);
     setSessionFrameRecorder(session, (frame) => {
       if (!disposed) userOnFrame?.(frame);
     });
@@ -338,10 +365,12 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     if (disposed || gen !== adoptGen) return;
     bindingController?.abort();
     if (disposed || gen !== adoptGen) return;
+    activeDirect = false;
+    cancelProjectorFlush();
     syncAutoTouchAction(false);
     if (hasPendingProjector) {
       hasPendingProjector = false;
-      activeProjector = undefined;
+      setProjector();
     } else {
       activeProjector?.invalidate();
     }
@@ -358,6 +387,8 @@ export function attach<T extends Element = Element>(target: T, options: AttachOp
     disposed = true;
     hasPendingProjector = false;
     activeDirect = false;
+    cancelProjectorFlush();
+    elState.projectorFlushers?.delete(session);
     setSessionFrameRecorder(session, null);
     options.signal?.removeEventListener('abort', dispose);
     bindingController?.abort();
