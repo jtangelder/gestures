@@ -4,6 +4,8 @@ import {
   applyBound,
   AXES,
   axisOverscroll,
+  boundMax,
+  boundMin,
   boundOut,
   clampFloor,
   clampToBounds,
@@ -261,14 +263,23 @@ export function createMotion(options: MotionOptions = {}): MotionController {
           setAxisRest(axis, to);
           return false;
         }
-        const b = resolveBounds();
+        const mayHardClamp =
+          bounceOverride === undefined && opts.rubberBand !== true && opts.rubberBand !== undefined;
+        const b = axis === 'scale' || mayHardClamp ? resolveBounds() : undefined;
         let val = axis === 'scale' ? Math.max(scaleFloorFor(b), sample.value) : sample.value;
         let v = sample.velocity;
-        if (bounceOverride === undefined) {
+        if (mayHardClamp) {
           const axisBound = b?.[axis];
           if (axisBound !== undefined && resolveRubberDim(opts.rubberBand, axis, axisBound) <= 0) {
-            const clamped = clampToBounds(val, axisBound);
+            // Allow smooth inward return when `from` started outside bounds (e.g. shrunk bounds), while hard-clamping overshoot
+            const clampLo = Math.min(boundMin(axisBound), from);
+            const clampHi = Math.max(boundMax(axisBound), from);
+            const clamped = val < clampLo ? clampLo : val > clampHi ? clampHi : val;
             if (clamped !== val) {
+              if (clamped === to) {
+                setAxisRest(axis, to);
+                return false;
+              }
               val = clamped;
               v = 0;
             }

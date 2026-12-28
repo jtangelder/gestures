@@ -84,7 +84,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
   let itiTimer: TimerId | undefined;
   let lastCtx: RecognizerContext | undefined;
   const downByEpoch = new Map<number, readonly [x: number, y: number]>();
-  const ignoredBounceEpochs = new Set<number>();
+  const bounceOrigins = new Map<number, readonly [x: number, y: number]>();
 
   const clearTimers = (ctx?: RecognizerContext) => {
     const targetCtx = ctx ?? lastCtx;
@@ -107,7 +107,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     lastUpTime = -Infinity;
     streamTrusted = true;
     downByEpoch.clear();
-    ignoredBounceEpochs.clear();
+    bounceOrigins.clear();
   };
 
   const fail = (ctx?: RecognizerContext): RecognizerResult<TapPayload> => {
@@ -158,11 +158,11 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     // Android AOSP DOUBLE_TAP_MIN_TIME = 40ms filters capacitive lift-off contact bounce on touchscreens,
     // while high-polling desktop mice legitimately double-click faster and default to 0ms.
     const minIti = cfg.minIntervalMs ?? (deviceKind === 'touch' ? 40 : 0);
-    if (iti < minIti) return 'bounce';
+    const checkSpatial = targetPtrs === 1 || frame.active.length === targetPtrs;
+    const withinInterSlop = !checkSpatial || Math.hypot(pos.x - lastTapX, pos.y - lastTapY) <= interSlop;
+    if (iti < minIti) return withinInterSlop ? 'bounce' : 'fail';
     if (iti > maxIti) return 'fail';
-    if (targetPtrs === 1 || frame.active.length === targetPtrs) {
-      return Math.hypot(pos.x - lastTapX, pos.y - lastTapY) <= interSlop ? 'ok' : 'fail';
-    }
+    if (checkSpatial) return withinInterSlop ? 'ok' : 'fail';
     // 2-finger landings skew by up to ~100ms: defer centroid comparison until all targetPtrs arrive
     pendingInterCheck = true;
     return 'ok';
@@ -190,7 +190,6 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     const first = frame.active[0];
     if (!first) return { state: 'idle' };
 
-    streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     const pos = centroidOf(frame.active);
     // Inter-tap radius: 5px desktop mouse (Win32 SM_CXDOUBLECLK / Qt), 14px pen, 100px touch (Android AOSP DOUBLE_TAP_SLOP)
     const interSlop = (cfg.interTapSlopPx ?? pickByDevice(first.deviceKind, 5, 14, 100)) / scale;
@@ -199,13 +198,14 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       if (tapCount > 0) {
         const timing = validateNextTapTiming(frame, first, pos, targetPtrs, interSlop, maxIti);
         if (timing === 'bounce') {
-          for (const c of frame.changed) ignoredBounceEpochs.add(c.epoch);
+          for (const c of frame.changed) bounceOrigins.set(c.epoch, [c.x, c.y]);
           return { state: 'possible' };
         }
         if (timing === 'fail') return fail(ctx);
       } else {
         deviceKind = first.deviceKind;
       }
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       clearTimers(ctx);
       downByEpoch.clear();
       downActive = true;
@@ -213,6 +213,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       maxPtrs = frame.active.length;
       durTimer = ctx.scheduleTimer(maxDur);
     } else {
+      streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
       if (liftedInTap) return fail(ctx);
       maxPtrs = Math.max(maxPtrs, frame.active.length);
       if (pendingInterCheck && frame.active.length === targetPtrs) {
@@ -235,7 +236,11 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     maxDur: number,
     scale: number,
   ): RecognizerResult<TapPayload> => {
-    if (!downActive) return idleOrPossible();
+    const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
+    if (!downActive) {
+      if (bounceOrigins.size > 0 && exceedsOriginLimit(bounceOrigins, frame.active, slop)) return fail(ctx);
+      return idleOrPossible();
+    }
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
     if (frame.timeStamp - downTime > maxDur) return fail(ctx);
     const pos = centroidOf(frame.active);
@@ -243,7 +248,6 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       lastX = pos.x;
       lastY = pos.y;
     }
-    const slop = defaultSlop(deviceKind, scale, cfg.slopPx);
     if (exceedsSlop(frame.active, slop)) return fail(ctx);
     return { state: 'possible' };
   };
@@ -258,7 +262,7 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
     maxIti: number,
   ): RecognizerResult<TapPayload> => {
     if (!downActive) {
-      for (const c of frame.changed) ignoredBounceEpochs.delete(c.epoch);
+      for (const c of frame.changed) bounceOrigins.delete(c.epoch);
       return idleOrPossible();
     }
     streamTrusted = streamTrusted && isDirectFrameTrusted(frame);
@@ -356,8 +360,8 @@ export function tap(optionsOrOnRecognize?: TapOptions | ((payload: TapPayload) =
       if (frame.phase === 'move' || frame.phase === 'chord') return onMove(frame, ctx, maxDur, scale);
       if (frame.phase === 'up') return onUp(frame, ctx, targetTaps, targetPtrs, maxDur, scale, maxIti);
       if (frame.phase === 'cancel') {
-        if (!downActive && frame.changed.length > 0 && frame.changed.every((c) => ignoredBounceEpochs.has(c.epoch))) {
-          for (const c of frame.changed) ignoredBounceEpochs.delete(c.epoch);
+        if (!downActive && frame.changed.length > 0 && frame.changed.every((c) => bounceOrigins.has(c.epoch))) {
+          for (const c of frame.changed) bounceOrigins.delete(c.epoch);
           return idleOrPossible();
         }
         if (downActive && frame.active.length > 0 && !frame.changed.some((c) => downByEpoch.has(c.epoch))) {

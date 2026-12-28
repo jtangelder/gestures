@@ -3,6 +3,7 @@ import {
   type DirectContactFrame,
   exclusive,
   GestureSession,
+  race,
   sequence,
   simultaneous,
 } from '@gestures/core';
@@ -13,6 +14,7 @@ import {
   PalmGuard,
   pan,
   pinch,
+  quickScale,
   swipe,
   tap,
   withPalmGuard,
@@ -506,6 +508,53 @@ describe('PalmGuard & withPalmGuard', () => {
       s2.dispatch(df('up', 64, [f1m], [pen2Up]));
       expect(events2).toEqual(['start:touch', 'cancel:platform-cancel', 'start:pen', 'end:pen']);
       s2.dispose();
+
+      // 3. Multi-leaf exclusive(pan, tap) and exclusive(tap, pan): pen landing during touch pan must revive tap sibling
+      for (const order of ['pan-first', 'tap-first'] as const) {
+        const log: string[] = [];
+        const p = pan({ slopPx: 4, onStart: () => log.push('pan:start'), onCancel: () => log.push('pan:cancel') });
+        const t = tap({ onRecognize: () => log.push('tap:ok') });
+        const s3 = new GestureSession({
+          gestures: withPalmGuard(order === 'pan-first' ? exclusive(p, t) : exclusive(t, p)),
+        });
+        const tf1 = pt(0, 0, 0, 1, { width: 20, height: 20 });
+        const tf1m = pt(30, 0, 16, 1, { width: 20, height: 20 });
+        const penD = pt(100, 100, 32, 2, { deviceKind: 'pen', isPrimary: false });
+        const penU = pt(100, 100, 48, 2, { deviceKind: 'pen', isPrimary: false, buttons: 0 });
+        s3.dispatch(df('down', 0, [tf1]));
+        s3.dispatch(df('move', 16, [tf1m]));
+        s3.dispatch(df('down', 32, [tf1m, penD], [penD]));
+        s3.dispatch(df('up', 48, [tf1m], [penU]));
+        expect(log).toEqual(['pan:start', 'pan:cancel', 'tap:ok']);
+        s3.dispose();
+      }
+
+      // 4. Resting palm + all slots 'possible' (race(exclusive(tap2, tap1), quickScale)): stroke 2 must still bump strokeEpoch
+      const histLog: string[] = [];
+      const s4 = new GestureSession({
+        gestures: withPalmGuard(
+          race(
+            exclusive(
+              tap({ id: 't2', taps: 2, slopPx: 20, onRecognize: () => histLog.push('double') }),
+              tap({ id: 't1', taps: 1, slopPx: 20, onRecognize: () => histLog.push('single') }),
+            ),
+            quickScale({ id: 'qs', onStart: () => histLog.push('qs:start') }),
+          ),
+          { maxTouchDiameterPx: 90 },
+        ),
+      });
+      const palm4 = pt(10, 10, 0, 1, { width: 120, height: 120 });
+      const p1d = pt(200, 200, 10, 2, { deviceKind: 'pen', isPrimary: false });
+      const p1u = pt(200, 200, 20, 2, { deviceKind: 'pen', isPrimary: false, buttons: 0 });
+      const p2d = pt(200, 200, 80, 3, { deviceKind: 'pen', isPrimary: false });
+      const p2m = pt(200, 215, 96, 3, { deviceKind: 'pen', isPrimary: false });
+      s4.dispatch(df('down', 0, [palm4]));
+      s4.dispatch(df('down', 10, [palm4, p1d], [p1d]));
+      s4.dispatch(df('up', 20, [palm4], [p1u]));
+      s4.dispatch(df('down', 80, [palm4, p2d], [p2d]));
+      s4.dispatch(df('move', 96, [palm4, p2m], [p2m]));
+      expect(histLog).toEqual(['single', 'qs:start']);
+      s4.dispose();
     });
   });
 });

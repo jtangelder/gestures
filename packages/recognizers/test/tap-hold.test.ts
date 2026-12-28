@@ -326,6 +326,51 @@ describe('hold recognizer (two-stage highlight + hold)', () => {
     clock.advance(500);
     expect(recognized).toEqual(['double']);
     s.dispose();
+
+    // Far-away fast tap (<40ms, 500px away) must NOT be ignored as bounce and must NOT let a 3rd tap complete double-tap
+    const farHits: string[] = [];
+    const sFar = new GestureSession({
+      gestures: tap({ taps: 2, onRecognize: () => farHits.push('double') }),
+    });
+    sFar.dispatch(frame('down', 0, 50, 50, { epoch: asContactEpoch(1) }));
+    sFar.dispatch(frame('up', 20, 50, 50, { epoch: asContactEpoch(1), buttons: 0 }));
+    sFar.dispatch(frame('down', 30, 550, 550, { epoch: asContactEpoch(2) }));
+    sFar.dispatch(frame('up', 50, 550, 550, { epoch: asContactEpoch(2), buttons: 0 }));
+    sFar.dispatch(frame('down', 120, 50, 50, { epoch: asContactEpoch(3) }));
+    sFar.dispatch(frame('up', 140, 50, 50, { epoch: asContactEpoch(3), buttons: 0 }));
+    expect(farHits).toEqual([]);
+    sFar.dispose();
+
+    // Fast tap-then-drag (<40ms, dragging 150px) must fail pending double-tap instead of staying armed
+    const dragHits: string[] = [];
+    const sDrag = new GestureSession({
+      gestures: tap({ taps: 2, onRecognize: () => dragHits.push('double') }),
+    });
+    sDrag.dispatch(frame('down', 0, 50, 50, { epoch: asContactEpoch(1) }));
+    sDrag.dispatch(frame('up', 20, 50, 50, { epoch: asContactEpoch(1), buttons: 0 }));
+    sDrag.dispatch(frame('down', 30, 50, 50, { epoch: asContactEpoch(2) }));
+    sDrag.dispatch(frame('move', 50, 200, 50, { epoch: asContactEpoch(2) }));
+    sDrag.dispatch(frame('up', 70, 200, 50, { epoch: asContactEpoch(2), buttons: 0 }));
+    sDrag.dispatch(frame('down', 140, 50, 50, { epoch: asContactEpoch(3) }));
+    sDrag.dispatch(frame('up', 160, 50, 50, { epoch: asContactEpoch(3), buttons: 0 }));
+    expect(dragHits).toEqual([]);
+    sDrag.dispose();
+
+    // Untrusted bounce must not taint isTrusted of the genuine double-tap
+    let doubleTrusted: boolean | undefined;
+    const sTrust = new GestureSession({
+      gestures: tap({ taps: 2, onRecognize: (p) => { doubleTrusted = p.isTrusted; } }),
+    });
+    sTrust.dispatch(frame('down', 0, 50, 50, { epoch: asContactEpoch(1) }));
+    sTrust.dispatch(frame('up', 20, 50, 50, { epoch: asContactEpoch(1), buttons: 0 }));
+    const untrustedBounceDown = { ...frame('down', 24, 50, 50, { epoch: asContactEpoch(2), isTrusted: false }), isTrusted: false };
+    const untrustedBounceUp = { ...frame('up', 28, 50, 50, { epoch: asContactEpoch(2), buttons: 0, isTrusted: false }), isTrusted: false };
+    sTrust.dispatch(untrustedBounceDown);
+    sTrust.dispatch(untrustedBounceUp);
+    sTrust.dispatch(frame('down', 120, 50, 50, { epoch: asContactEpoch(3) }));
+    sTrust.dispatch(frame('up', 140, 50, 50, { epoch: asContactEpoch(3), buttons: 0 }));
+    expect(doubleTrusted).toBe(true);
+    sTrust.dispose();
   });
 
   it('honors Infinity timeouts in tap, quickScale, and hold', () => {

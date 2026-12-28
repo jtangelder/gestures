@@ -2551,6 +2551,27 @@ describe('withPhysics() composition integration', () => {
     expect(maxOver).toBe(0);
     expect(m.state.x).toBe(300);
     m.dispose();
+
+    // Shrinking bounds from outside under rubberBand: false must animate smoothly inward (no tick-1 teleport or stall)
+    const shrinkTicker = createTestTicker(0);
+    const shrinkSamples: { x: number; phase: string }[] = [];
+    const m2 = createMotion({
+      initial: { x: 280 },
+      bounds: { x: [0, 300] },
+      rubberBand: false,
+      spring: 'snappy',
+      ticker: shrinkTicker,
+      onUpdate: (st) => shrinkSamples.push({ x: st.x, phase: st.phase }),
+    });
+    m2.updateOptions({ bounds: { x: [0, 200] } });
+    shrinkTicker.advance(16);
+    expect(m2.state.x).toBeGreaterThan(200);
+    expect(m2.state.x).toBeLessThan(280);
+    shrinkTicker.drain();
+    expect(m2.state.x).toBe(200);
+    const dupSettlingAt200 = shrinkSamples.filter((s) => s.x === 200 && s.phase === 'settling').length;
+    expect(dupSettlingAt200).toBe(0);
+    m2.dispose();
   });
 
   it('caps spring.precision separately for scale and rotation so precision: 1 still animates smoothly without focal drift', () => {
