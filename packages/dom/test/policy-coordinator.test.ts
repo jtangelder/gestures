@@ -929,8 +929,10 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
     document.body.appendChild(outer);
 
     const childFrames: InputFrame[] = [];
+    const outerFrames: InputFrame[] = [];
     const childCancels: string[] = [];
     const hOuter = attachSurface(outer, {
+      onFrame: (f) => outerFrames.push(f),
       gestures: pan({ pointers: 2, slopPx: 0 }),
     });
     const hInner = attachSurface(inner, {
@@ -946,18 +948,59 @@ describe('SurfacePolicy, inputGuardsPlugin, and DocumentCoordinator edge cases',
       const f1 = pe('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 10 });
       inner.dispatchEvent(f1);
       document.dispatchEvent(pe('pointermove', { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 10, buttons: 1, timeStamp: 20 }));
+      // Idle 2F-only outer must NOT record a spurious semantic cancel when 1F inner claims ep1
+      expect(outerFrames.filter((f) => f.kind === 'semantic' && f.action === 'cancel')).toHaveLength(0);
+
       const f2 = pe('pointerdown', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 80, clientY: 10, buttons: 1, timeStamp: 30 });
       inner.dispatchEvent(f2);
       document.dispatchEvent(pe('pointermove', { pointerId: 2, pointerType: 'touch', isPrimary: false, clientX: 120, clientY: 10, buttons: 1, timeStamp: 40 }));
 
       expect(childCancels).toEqual(['escalated']);
-      const recordedCancel = childFrames.find((f) => f.kind === 'semantic' && f.action === 'cancel');
-      expect(recordedCancel).toBeDefined();
+      // Multi-epoch 2F preemption must record EXACTLY ONE semantic cancel frame (not 1 per epoch)
+      const recordedCancels = childFrames.filter((f) => f.kind === 'semantic' && f.action === 'cancel');
+      expect(recordedCancels).toHaveLength(1);
+      const recordedCancel = recordedCancels[0];
       expect(recordedCancel && recordedCancel.kind === 'semantic' && recordedCancel.action === 'cancel' ? recordedCancel.reason : undefined).toBe('escalated');
     } finally {
       hInner.dispose();
       hOuter.dispose();
       outer.remove();
+    }
+
+    // Throwing userOnFrame during coordinator cancel must still execute session.cancelAll()
+    const outer2 = document.createElement('div');
+    const inner2 = document.createElement('div');
+    outer2.appendChild(inner2);
+    document.body.appendChild(outer2);
+    let inner2Cancelled = false;
+    const hOuter2 = attachSurface(outer2, { gestures: pan({ pointers: 2, slopPx: 0 }) });
+    const hInner2 = attachSurface(inner2, {
+      onFrame: (f) => {
+        if (f.kind === 'semantic' && f.action === 'cancel') throw new Error('recorder boom');
+      },
+      gestures: pan({
+        pointers: 1,
+        slopPx: 0,
+        onCancel: () => { inner2Cancelled = true; },
+      }),
+    });
+    try {
+      inner2.dispatchEvent(pe('pointerdown', { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 10, clientY: 10, buttons: 1, timeStamp: 100 }));
+      document.dispatchEvent(pe('pointermove', { pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 30, clientY: 10, buttons: 1, timeStamp: 110 }));
+      inner2.dispatchEvent(pe('pointerdown', { pointerId: 12, pointerType: 'touch', isPrimary: false, clientX: 80, clientY: 10, buttons: 1, timeStamp: 120 }));
+      let err: unknown;
+      try {
+        document.dispatchEvent(pe('pointermove', { pointerId: 12, pointerType: 'touch', isPrimary: false, clientX: 120, clientY: 10, buttons: 1, timeStamp: 130 }));
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(Error);
+      expect(inner2Cancelled).toBe(true);
+      expect(hInner2.session.isActive).toBe(false);
+    } finally {
+      hInner2.dispose();
+      hOuter2.dispose();
+      outer2.remove();
     }
   });
 });

@@ -21,19 +21,30 @@ export function coordinatorPlugin(): AttachPlugin {
     let reanchorPending = false;
     let suppressDiscrete = false;
     let claimingBegan = false;
+    let strokeCancelRecorded = false;
 
     const surfaceId = ctx.session.surfaceId;
-    const cancelWithRecord = (reason: CancelReason, options?: { readonly suppressUncommittedBegan?: boolean }) => {
-      if (ctx.session.isActive || ctx.session.isPending || activeEpochs.size > 0 || pendingEpochs.size > 0) {
-        recordSessionFrame(ctx.session, {
-          kind: 'semantic',
-          action: 'cancel',
-          reason,
-          timeStamp: lastDirectFrame?.timeStamp ?? docNow(coordDoc),
-          isTrusted: lastDirectFrame?.isTrusted ?? true,
-        });
+    const cancelWithRecord = (
+      reason: CancelReason,
+      options?: { readonly suppressUncommittedBegan?: boolean; readonly forceRecord?: boolean },
+    ) => {
+      const shouldRecord =
+        !strokeCancelRecorded &&
+        (Boolean(options?.forceRecord) || ctx.session.isActive || ctx.session.isPending || claimingBegan);
+      try {
+        if (shouldRecord) {
+          strokeCancelRecorded = true;
+          recordSessionFrame(ctx.session, {
+            kind: 'semantic',
+            action: 'cancel',
+            reason,
+            timeStamp: lastDirectFrame?.timeStamp ?? docNow(coordDoc),
+            isTrusted: lastDirectFrame?.isTrusted ?? true,
+          });
+        }
+      } finally {
+        ctx.session.cancelAll(reason, options);
       }
-      ctx.session.cancelAll(reason, options);
     };
     const registerOnCoordinator = () =>
       coordinator.registerSurface(ctx.target, surfaceId, {
@@ -160,12 +171,14 @@ export function coordinatorPlugin(): AttachPlugin {
       if (isDirectContact) {
         lastDirectFrame = frame;
         if (frame.phase === 'down') {
+          strokeCancelRecorded = false;
           if (!ctx.session.isPending) clearPendingEpochs();
           pruneStaleEpochs(frame.active);
           observeNewEpochs(frame.active);
           primaryEpoch = frame.active[0]?.epoch ?? frame.changed[0]?.epoch ?? null;
         } else if (reanchorPending && frame.phase === 'move' && frame.active.length > 0) {
           reanchorPending = false;
+          strokeCancelRecorded = false;
           outbound = { ...frame, phase: 'down', changed: frame.active, coalesced: frame.active };
         }
         if (
@@ -192,6 +205,7 @@ export function coordinatorPlugin(): AttachPlugin {
           if (frame.active.length === 0) {
             lastDirectFrame = null;
             reanchorPending = false;
+            strokeCancelRecorded = false;
             if (!keepPending) {
               suppressDiscrete = false;
               clearPendingEpochs();
@@ -209,7 +223,7 @@ export function coordinatorPlugin(): AttachPlugin {
             suppressDiscrete = false;
           } else if (snapshot.state === 'ended' && !direct.hasActiveDirect()) {
             elState.emitDenied = true;
-            cancelWithRecord('arbitration-denied');
+            cancelWithRecord('arbitration-denied', { forceRecord: true });
             return;
           }
         }
@@ -222,7 +236,10 @@ export function coordinatorPlugin(): AttachPlugin {
           const epochs = [...new Set([...activeEpochs, ...pendingEpochs])];
           if (epochs.length > 1 && epochs.some((ep) => !coordinator.canClaim(ep, surfaceId, { minContacts }))) {
             elState.emitDenied = true;
-            cancelWithRecord('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
+            cancelWithRecord('arbitration-denied', {
+              suppressUncommittedBegan: snapshot.state === 'began',
+              forceRecord: true,
+            });
             return;
           }
           const claimedEpochs: ContactEpoch[] = [];
@@ -238,7 +255,10 @@ export function coordinatorPlugin(): AttachPlugin {
                   coordinator.observe(ep, surfaceId);
                 }
                 elState.emitDenied = true;
-                cancelWithRecord('arbitration-denied', { suppressUncommittedBegan: snapshot.state === 'began' });
+                cancelWithRecord('arbitration-denied', {
+                  suppressUncommittedBegan: snapshot.state === 'began',
+                  forceRecord: true,
+                });
                 return;
               }
               claimedEpochs.push(epoch);
