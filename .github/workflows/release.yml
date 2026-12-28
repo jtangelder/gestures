@@ -170,7 +170,7 @@ jobs:
             const entries = JSON.parse(fs.readFileSync("release-tarballs/manifest.json", "utf8"));
             const published = [];
             for (const { name, version, file } of entries) {
-              const tgz = path.join("release-tarballs", file);
+              const tgz = path.resolve("release-tarballs", file);
               if (dryRun) {
                 execFileSync("npm", ["publish", tgz, "--access", "public", "--tag", distTag, "--dry-run"], { stdio: "inherit" });
                 published.push({ name, version });
