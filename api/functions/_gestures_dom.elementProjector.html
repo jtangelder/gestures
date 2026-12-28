@@ -17,8 +17,9 @@
 <div class="tsd-signature tsd-anchor-link" id="elementprojector"><span class="tsd-kind-call-signature">elementProjector</span><span class="tsd-signature-symbol">(</span><span class="tsd-kind-parameter">target</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">Element</span><span class="tsd-signature-symbol">)</span><span class="tsd-signature-symbol">:</span> <a href="../interfaces/_gestures_core.CoordinateProjector.html" class="tsd-signature-type tsd-kind-interface">CoordinateProjector</a><a href="#elementprojector" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></div>
 <div class="tsd-description">
 <div class="tsd-comment tsd-typography"><p>Zero-hot-path-reflow element-local CSS pixel projector (<code>clientX - rect.left</code>, <code>clientY - rect.top</code>).
-Caches <code>getBoundingClientRect()</code> on creation and cold-boundary <code>sync()</code> calls (never inside <code>pointermove</code>/<code>wheel</code>).
-Pair with <code>attachSurface()</code> or <code>viewportMetricsPlugin()</code> so the cached rect auto-invalidates on scroll/resize.</p>
+Caches <code>getBoundingClientRect()</code> on creation, cold-boundary <code>sync()</code> calls, and before the first contact
+of an idle session (never inside <code>pointermove</code>/<code>pointerup</code>/<code>wheel</code>).
+Pair with <code>attachSurface()</code> or <code>viewportMetricsPlugin()</code> so the cached rect also auto-invalidates on scroll/resize.</p>
 </div>
 <div class="tsd-parameters">
 <h4 class="tsd-parameters-title">Parameters</h4>
@@ -26,7 +27,7 @@ Pair with <code>attachSurface()</code> or <code>viewportMetricsPlugin()</code> s
 <li><span><span class="tsd-kind-parameter">target</span>: <span class="tsd-signature-type">Element</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="../interfaces/_gestures_core.CoordinateProjector.html" class="tsd-signature-type tsd-kind-interface">CoordinateProjector</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/3560493cdaf3ee801efa4ae82095e55ae93b3075/packages/dom/src/projectors/element.ts#L8">packages/dom/src/projectors/element.ts:8</a></li></ul></aside></div></li></ul></section></div>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/b4f529e415ad1ff8789ecb97b7be13adf763a032/packages/dom/src/projectors/element.ts#L9">packages/dom/src/projectors/element.ts:9</a></li></ul></aside></div></li></ul></section></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
