@@ -440,6 +440,28 @@ describe('Trackpad, wheel, and WebKit GestureEvent browser quirks', () => {
         t += 16;
       }
       expect(momentumFlags.at(-1)).toBe(false);
+
+      // Fresh stream: decelerate [40, 30, 15, 5], unlatch at 6.3, then continue accelerating at 7.5 -> must NOT re-latch
+      const flags2: boolean[] = [];
+      const h2 = attach(s.el, {
+        sensors: [trackpadSensor()],
+        gestures: [pan({ axis: 'y', acceptMomentum: true })],
+        onFrame: (f) => {
+          if (f.kind === 'indirect' && f.modality === 'scroll' && f.phase !== 'end') {
+            flags2.push(f.isMomentum);
+          }
+        },
+      });
+      try {
+        let t2 = 1000;
+        for (const dy of [40, 30, 15, 5, 6.3, 7.5]) {
+          s.el.dispatchEvent(we({ deltaY: dy, timeStamp: t2, momentum: false }));
+          t2 += 16;
+        }
+        expect(flags2).toEqual([false, false, false, true, false, false]);
+      } finally {
+        h2.dispose();
+      }
     } finally {
       handle.dispose();
       s.cleanup();

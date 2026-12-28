@@ -12,6 +12,7 @@ import {
   matchesSurfacePolicy,
   readModifiers,
   recordDocumentSafariGestureEndTime,
+  refreshSessionProjector,
 } from '../sensor-state.js';
 
 interface SafariGestureEvent extends UIEvent {
@@ -131,11 +132,10 @@ export function webkitGestureSensor(): Sensor<Element> {
         if (claimedBy && claimedBy !== target) return;
         const isStart = event.type === 'gesturestart';
         const isEnd = event.type === 'gestureend';
-        const projector = getSessionProjector(elState, ownerSession);
-
         if (isStart) {
           if ((active && sessionTrusted && !event.isTrusted) || hasActiveTouch() || !wantsSafariGesture()) return;
-          projector?.sync?.();
+          if (!active && !ownerSession?.isActive) refreshSessionProjector(elState, ownerSession);
+          else getSessionProjector(elState, ownerSession)?.sync?.();
         } else {
           // Enforce isTrusted lock-in during active trusted Safari GestureEvent sessions
           if (!active || (sessionTrusted && !event.isTrusted)) return;
@@ -145,6 +145,7 @@ export function webkitGestureSensor(): Sensor<Element> {
           }
         }
 
+        const projector = getSessionProjector(elState, ownerSession);
         // Reject out-of-content-rect starts before claiming/preventing native GestureEvent
         const clientX = event.clientX || 0;
         const clientY = event.clientY || 0;

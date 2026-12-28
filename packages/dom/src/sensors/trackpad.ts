@@ -176,6 +176,7 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
           if (magnitude > momentumMin * 1.25 && magnitude > 4) {
             lethargyMomentum = false;
             momentumMin = Infinity;
+            historyLen = 0;
           } else if (magnitude > 0 && magnitude < momentumMin) {
             momentumMin = magnitude;
           }
@@ -414,7 +415,9 @@ export function trackpadSensor(options: TrackpadSensorOptions = {}): Sensor<Elem
                 activeMode === null &&
                 !(raw as PointerEvent).buttons &&
                 !elState.activeTouchCount &&
-                !elState.activePenCount
+                !elState.activePenCount &&
+                !elState.safariGestureActive &&
+                !ownerSession?.isActive
               ) {
                 refreshSessionProjector(elState, ownerSession);
               }

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { SemanticActionFrame } from '@gestures/core';
 import { pan, pinch, rotate, tap } from '@gestures/recognizers';
-import { a11ySensor, attach, elementProjector, pointerSensor, viewportProjector } from '../src/index.js';
+import { a11ySensor, attach, elementProjector, pointerSensor, viewportProjector, webkitGestureSensor } from '../src/index.js';
 
 describe('Projectors', () => {
   it('elementProjector caches rect with zero move reflows', () => {
@@ -83,6 +83,46 @@ describe('Projectors', () => {
     handle.dispose();
     rectSpy.mockRestore();
     el.remove();
+
+    // Safari webkitGestureSensor must also refresh cached elementProjector on idle gesturestart
+    const origGestureEvent = (window as unknown as Record<string, unknown>)['GestureEvent'];
+    (window as unknown as Record<string, unknown>)['GestureEvent'] = class MockGestureEvent extends Event {};
+    const el2 = document.createElement('div');
+    document.body.appendChild(el2);
+    let left2 = 0;
+    const rectSpy2 = vi.spyOn(el2, 'getBoundingClientRect').mockImplementation(() => ({
+      left: left2,
+      top: 0,
+      width: 200,
+      height: 200,
+      right: left2 + 200,
+      bottom: 200,
+      x: left2,
+      y: 0,
+      toJSON: () => ({}),
+    }));
+    const pinchXs: number[] = [];
+    const h2 = attach(el2, {
+      sensors: [webkitGestureSensor()],
+      projector: elementProjector,
+      onFrame: (f) => {
+        if (f.kind === 'indirect') pinchXs.push(f.x);
+      },
+      gestures: pinch(),
+    });
+    try {
+      left2 = 100;
+      const gs = new Event('gesturestart', { bubbles: true, cancelable: true });
+      Object.assign(gs, { scale: 1, rotation: 0, clientX: 150, clientY: 50 });
+      el2.dispatchEvent(gs);
+      expect(pinchXs).toEqual([50]);
+    } finally {
+      h2.dispose();
+      rectSpy2.mockRestore();
+      el2.remove();
+      if (origGestureEvent === undefined) delete (window as unknown as Record<string, unknown>)['GestureEvent'];
+      else (window as unknown as Record<string, unknown>)['GestureEvent'] = origGestureEvent;
+    }
   });
 });
 

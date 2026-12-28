@@ -27,7 +27,7 @@ export interface DocumentDispatcher {
   setActive(listener: DispatcherListener, active: boolean, target?: Element): void;
 }
 
-const DISPATCHERS = /* @__PURE__ */ new WeakMap<Document, DocumentDispatcher>();
+const DISPATCHER_KEY = Symbol.for('@gestures/dispatcher:v1');
 const DOC_POINTER_EVENTS = ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'] as const;
 const flatDepth = (el: Element | null | undefined): number => {
   let d = 0;
@@ -126,7 +126,11 @@ function createDocumentDispatcher(doc: Document): DocumentDispatcher {
 }
 
 export function getDocumentDispatcher(doc: Document): DocumentDispatcher {
-  let dispatcher = DISPATCHERS.get(doc);
-  if (!dispatcher) DISPATCHERS.set(doc, (dispatcher = createDocumentDispatcher(doc)));
+  const host = doc as unknown as Record<symbol, DocumentDispatcher | undefined>;
+  let dispatcher = host[DISPATCHER_KEY];
+  if (!dispatcher) {
+    dispatcher = createDocumentDispatcher(doc);
+    host[DISPATCHER_KEY] = dispatcher;
+  }
   return dispatcher;
 }

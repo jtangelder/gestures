@@ -515,8 +515,9 @@ describe('Ref-Counted SurfacePolicy', () => {
   it('shares surfaceId counter, ContactEpoch map/counter, and claimedIndirectOwner across two library copies', async () => {
     const outer = document.createElement('div');
     const inner = document.createElement('div');
+    const siblingA = document.createElement('div');
     outer.appendChild(inner);
-    document.body.append(outer);
+    document.body.append(outer, siblingA);
 
     // Simulate two independent copies of @gestures/core + @gestures/dom loaded on the same page
     vi.resetModules();
@@ -527,6 +528,9 @@ describe('Ref-Counted SurfacePolicy', () => {
     const copyBpan = (await import('@gestures/recognizers')).pan;
 
     const starts: string[] = [];
+    const hSibA = copyA.attachSurface(siblingA, {
+      gestures: copyApan({ axis: 'x', slopPx: 0 }),
+    });
     const hOuter = copyA.attachSurface(outer, {
       gestures: copyApan({ axis: 'x', slopPx: 0, onStart: () => starts.push('outer') }),
     });
@@ -536,14 +540,18 @@ describe('Ref-Counted SurfacePolicy', () => {
 
     try {
       expect(hOuter.session.surfaceId).not.toBe(hInner.session.surfaceId);
-      inner.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1 }));
-      document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: 25, clientY: 0, buttons: 1 }));
-      // Inner claims the shared epoch; outer must NOT also fire
+      // Arm Copy A's DocumentDispatcher first via siblingA so outer would beat inner if dispatchers were not shared
+      siblingA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 99, pointerType: 'touch', isPrimary: true, clientX: 0, clientY: 0, buttons: 1 }));
+      inner.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: false, clientX: 0, clientY: 0, buttons: 1 }));
+      document.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: false, clientX: 25, clientY: 0, buttons: 1 }));
+      // Inner claims the shared epoch first via shared DocumentDispatcher; outer must NOT also fire
       expect(starts).toEqual(['inner']);
     } finally {
       hInner.dispose();
       hOuter.dispose();
+      hSibA.dispose();
       outer.remove();
+      siblingA.remove();
     }
   });
 });
