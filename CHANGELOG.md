@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-28
+
+### Changed
+
+- Tooling & CI: Made `scripts/check-size.mjs` advisory by default (exit `0` with `[WARN]`; pass `--strict` to fail) to match `CONSTRAINTS.md`/`AGENTS.md`, and isolated `.github/workflows/release.yml` so `verify` (`contents: read`) packs and uploads tarballs while `publish` (`contents: write`, `id-token: write`) publishes pre-packed `.tgz` artifacts with zero `pnpm install` or build steps.
+- Docs: Amended ADRs `0006` and `0007` for `v0.1.0` removals and idle-press projector refresh, clarified **Slop** in `docs/GLOSSARY.md` (`pan` subtracts smoothly; `pinch`/`rotate` emit full accumulated amount), and documented `transform()` immediate-response incremental scale clamping.
+
+### Fixed
+
+- `@gestures/core`: Fixed `withPalmGuard()` pen preemption across both single-leaf and multi-leaf combinators (resetting done siblings in topological order and bumping `#strokeEpoch` even when all slots are `'possible'`), isolated throwing `onCancel`/`reset`/`onDispose` callbacks in `#stopAll()` so siblings still cancel and reset cleanly, supported `Infinity` timeouts without allocating real timers, shared `surfaceId` counters across duplicate library copies via `Symbol.for`, and forwarded optional `reason` on semantic `'cancel'` frames.
+- `@gestures/recognizers`: Held multi-touch centroid velocity across 16–32 ms staggered finger lifts (`pan` and `transform`) to prevent false flings, filtered capacitive touch bounce in `tap` (requiring spatial proximity within `interSlop`, failing on bounce drag past slop, and avoiding untrusted taint), and fixed `hold({ delayMs: Infinity })` so neither highlight nor hold timers fire prematurely.
+- `@gestures/physics`: Made `withPhysics(node, options)` survive dispose and re-attach while preserving the last pose, hard-clamped spring overshoot under `rubberBand: false` without teleporting or stalling out-of-bounds return springs (skipping redundant `bounds()` calls under default `rubberBand: true`), and capped `spring.precision`/`velocityPrecision` on fine `scale`/`rotationRad` axes while preserving `precision: 0` max-precision mode.
+- `@gestures/dom`: Preserved active touch drags when a touched child detaches while the surface holds pointer capture, deferred inline `projector` factory swaps off `pointerup` onto `requestAnimationFrame` / cold press boundary (and cleared `activeDirect` and pending `projector: undefined` cleanly in `adopt()`), refreshed cached `elementProjector` bounds before the first contact of an idle session across `pointerSensor`, `trackpadSensor`, `hoverSensor`, and `webkitGestureSensor`, fixed sticky trackpad wheel momentum unlatching (including resetting `historyLen` to avoid immediate re-latch) and throwing wheel callback timer cleanup, derived `altitudeAngle` from `tiltX`/`tiltY` for tilt-only styluses, scoped top-layer toggle cancellation to modal `<dialog>` only (ignoring non-modal `[popover]` such as toasts) while accepting surfaces inside Shadow DOM modals above light DOM modals, shared `ContactEpoch`, `claimedIndirectOwner`, and `DocumentDispatcher` across duplicate library copies, preserved post-drag mouse click suppression when `onEnd` calls `handle.dispose()`, and recorded deduplicated coordinator cancel frames on `onFrame` (with `cancelAll()` guaranteed in `finally`).
+- `@gestures/react`: Re-clamped `useMotion()` bounds when revealed mid-overscroll with a stable `bounds` reference across React 19 `<Activity>` / `<StrictMode>` cycles.
+- `@gestures/devtools`: Validated optional `reason` on semantic `'cancel'` frames in `TraceLog` parsing and replay.
+
 ## [0.1.0] - 2026-12-28
 
 ### Added
@@ -88,7 +104,8 @@ Initial public release of the `@gestures/*` package suite.
 - **Diagnostics & Replay (`@gestures/devtools`)**: JSONL `TraceLog` serialization/replay (`@gestures/devtools/trace`), passive `DomTraceRecorder`, and WCAG/policy `auditSurface()` warnings.
 - **Verification & Demos**: 10 standalone demo apps, cross-browser Playwright E2E tests (Chromium, Firefox, WebKit), 15,330+ randomized `fast-check` fuzz runs, SSR/tree-shaking/external-TypeScript package contract tests, and automated OIDC npm release workflow.
 
-[Unreleased]: https://github.com/jtangelder/gestures/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jtangelder/gestures/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/jtangelder/gestures/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/jtangelder/gestures/compare/v0.0.2...v0.1.0
 [0.0.2]: https://github.com/jtangelder/gestures/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/jtangelder/gestures/releases/tag/v0.0.1

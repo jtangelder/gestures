@@ -1,6 +1,6 @@
 {
   "name": "@gestures/physics",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-DOM closed-form gesture physics: exponential decay, rubber-band clamping, WWDC23 springs, focal camera, and composable motion.",
   "author": "J. Tangelder",
   "license": "MIT",
