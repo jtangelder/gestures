@@ -15,7 +15,7 @@
 <div class="tsd-comment tsd-typography"><p>Pure headless gesture session with topological arbitration, timers, and re-entrant dispose().</p>
 </div></section><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L105">packages/core/src/session.ts:105</a></li></ul></aside>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L117">packages/core/src/session.ts:117</a></li></ul></aside>
 <section class="tsd-panel-group tsd-index-group">
 <section class="tsd-panel tsd-index-panel">
 <details class="tsd-index-content tsd-accordion" open><summary class="tsd-accordion-summary tsd-index-summary"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
@@ -33,6 +33,7 @@
 <h3 class="tsd-index-heading tsd-anchor-link" id="accessors">Accessors<a href="#accessors" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-index-list"><a href="#isactive" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Active</span></a>
 <a href="#isdisposed" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Disposed</span></a>
+<a href="#ispending" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Pending</span></a>
 <a href="#metrics" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>metrics</span></a>
 <a href="#policy" class="tsd-index-link"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>policy</span></a>
 </div></section>
@@ -61,7 +62,7 @@
 <li><span><span class="tsd-kind-parameter">options</span>: <a href="../interfaces/_gestures_core.GestureSessionOptions.html" class="tsd-signature-type tsd-kind-interface">GestureSessionOptions</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="" class="tsd-signature-type tsd-kind-class">GestureSession</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L161">packages/core/src/session.ts:161</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L159">packages/core/src/session.ts:159</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="properties-1">Properties<a href="#properties-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -69,7 +70,7 @@
 <h3 class="tsd-anchor-link" id="surfaceid"><code class="tsd-tag">Readonly</code><span>surface<wbr/>Id</span><a href="#surfaceid" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <div class="tsd-signature"><span class="tsd-kind-property">surfaceId</span><span class="tsd-signature-symbol">:</span> <a href="../types/_gestures_core.SurfaceId.html" class="tsd-signature-type tsd-kind-type-alias">SurfaceId</a></div><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L106">packages/core/src/session.ts:106</a></li></ul></aside></section></section></details>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L118">packages/core/src/session.ts:118</a></li></ul></aside></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="accessors-1">Accessors<a href="#accessors-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -81,7 +82,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L192">packages/core/src/session.ts:192</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L190">packages/core/src/session.ts:190</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="isdisposed"><span>is<wbr/>Disposed</span><a href="#isdisposed" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -90,7 +91,16 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L188">packages/core/src/session.ts:188</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L186">packages/core/src/session.ts:186</a></li></ul></aside></div></li></ul></section>
+<section class="tsd-panel tsd-member">
+<h3 class="tsd-anchor-link" id="ispending"><span>is<wbr/>Pending</span><a href="#ispending" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
+<ul class="tsd-signatures">
+<li>
+<div class="tsd-signature" id="ispendingispending"><span class="tsd-signature-keyword">get</span> <span class="tsd-kind-get-signature">isPending</span><span class="tsd-signature-symbol">()</span><span class="tsd-signature-symbol">:</span> <span class="tsd-signature-type">boolean</span></div>
+<div class="tsd-description">
+<h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
+<ul>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L194">packages/core/src/session.ts:194</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="metrics"><span>metrics</span><a href="#metrics" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -99,7 +109,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <a href="../interfaces/_gestures_core.SurfaceMetrics.html" class="tsd-signature-type tsd-kind-interface">SurfaceMetrics</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L184">packages/core/src/session.ts:184</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L182">packages/core/src/session.ts:182</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="policy"><span>policy</span><a href="#policy" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -108,7 +118,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <a href="../interfaces/_gestures_core.SurfacePolicyRequirements.html" class="tsd-signature-type tsd-kind-interface">SurfacePolicyRequirements</a></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L180">packages/core/src/session.ts:180</a></li></ul></aside></div></li></ul></section></section></details>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L178">packages/core/src/session.ts:178</a></li></ul></aside></div></li></ul></section></section></details>
 <details class="tsd-panel-group tsd-member-group tsd-accordion" open><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>
 <h2 class="tsd-anchor-link" id="methods-1">Methods<a href="#methods-1" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h2></summary>
 <section>
@@ -125,7 +135,7 @@
 <li><span><code class="tsd-tag">Optional</code><span class="tsd-kind-parameter">options</span>: <span class="tsd-signature-symbol">{</span> <span class="tsd-kind-property">suppressUncommittedBegan</span><span class="tsd-signature-symbol">?:</span> <span class="tsd-signature-type">boolean</span> <span class="tsd-signature-symbol">}</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L425">packages/core/src/session.ts:425</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L407">packages/core/src/session.ts:407</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="dispatch"><span>dispatch</span><a href="#dispatch" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -138,7 +148,7 @@
 <li><span><span class="tsd-kind-parameter">frame</span>: <a href="../types/_gestures_core.InputFrame.html" class="tsd-signature-type tsd-kind-type-alias">InputFrame</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">boolean</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L290">packages/core/src/session.ts:290</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L286">packages/core/src/session.ts:286</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="dispose"><span>dispose</span><a href="#dispose" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -147,7 +157,7 @@
 <div class="tsd-description">
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L431">packages/core/src/session.ts:431</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L413">packages/core/src/session.ts:413</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="getrecognizer"><span>get<wbr/>Recognizer</span><a href="#getrecognizer" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -160,7 +170,7 @@
 <li><span><span class="tsd-kind-parameter">id</span>: <span class="tsd-signature-type">string</span> <span class="tsd-signature-symbol">|</span> <a href="../types/_gestures_core.RecognizerId.html" class="tsd-signature-type tsd-kind-type-alias">RecognizerId</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <a href="../interfaces/_gestures_core.Recognizer.html" class="tsd-signature-type tsd-kind-interface">Recognizer</a><span class="tsd-signature-symbol">&lt;</span><span class="tsd-signature-type">unknown</span><span class="tsd-signature-symbol">&gt;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">undefined</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L196">packages/core/src/session.ts:196</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L198">packages/core/src/session.ts:198</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="shouldinterceptwheel"><span>should<wbr/>Intercept<wbr/>Wheel</span><a href="#shouldinterceptwheel" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -173,7 +183,7 @@
 <li><span><span class="tsd-kind-parameter">frame</span>: <a href="../interfaces/_gestures_core.IndirectScrollFrame.html" class="tsd-signature-type tsd-kind-interface">IndirectScrollFrame</a> <span class="tsd-signature-symbol">|</span> <a href="../interfaces/_gestures_core.IndirectPinchFrame.html" class="tsd-signature-type tsd-kind-interface">IndirectPinchFrame</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">&quot;intercept&quot;</span> <span class="tsd-signature-symbol">|</span> <span class="tsd-signature-type">&quot;passthrough&quot;</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L275">packages/core/src/session.ts:275</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L271">packages/core/src/session.ts:271</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="updatemetrics"><span>update<wbr/>Metrics</span><a href="#updatemetrics" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -186,7 +196,7 @@
 <li><span><span class="tsd-kind-parameter">patch</span>: <span class="tsd-signature-type">Partial</span><span class="tsd-signature-symbol">&lt;</span><a href="../interfaces/_gestures_core.SurfaceMetrics.html" class="tsd-signature-type tsd-kind-interface">SurfaceMetrics</a><span class="tsd-signature-symbol">&gt;</span></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L200">packages/core/src/session.ts:200</a></li></ul></aside></div></li></ul></section>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L202">packages/core/src/session.ts:202</a></li></ul></aside></div></li></ul></section>
 <section class="tsd-panel tsd-member">
 <h3 class="tsd-anchor-link" id="updateoptions"><span>update<wbr/>Options</span><a href="#updateoptions" aria-label="Permalink" class="tsd-anchor-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="../assets/icons.svg#icon-anchor"></use></svg></a></h3>
 <ul class="tsd-signatures">
@@ -199,7 +209,7 @@
 <li><span><span class="tsd-kind-parameter">patch</span>: <a href="../interfaces/_gestures_core.GestureSessionUpdateOptions.html" class="tsd-signature-type tsd-kind-interface">GestureSessionUpdateOptions</a></span></li></ul></div>
 <h4 class="tsd-returns-title">Returns <span class="tsd-signature-type">void</span></h4><aside class="tsd-sources">
 <ul>
-<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/6fc3955889c742f18e17027dba705ad8cc908905/packages/core/src/session.ts#L212">packages/core/src/session.ts:212</a></li></ul></aside></div></li></ul></section></section></details></div>
+<li>Defined in <a href="https://github.com/jtangelder/gestures/blob/0f8d2e5421cce94fc1098c5830adc9699a437049/packages/core/src/session.ts#L214">packages/core/src/session.ts:214</a></li></ul></aside></div></li></ul></section></section></details></div>
 <div class="col-sidebar">
 <div class="page-menu">
 <div class="tsd-navigation settings">
@@ -219,7 +229,7 @@
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Properties"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Properties</summary>
 <div><a href="#surfaceid"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Property"><use href="../assets/icons.svg#icon-1024"></use></svg><span>surface<wbr/>Id</span></a></div></details>
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Accessors"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Accessors</summary>
-<div><a href="#isactive"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Active</span></a><a href="#isdisposed"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Disposed</span></a><a href="#metrics"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>metrics</span></a><a href="#policy"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>policy</span></a></div></details>
+<div><a href="#isactive"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Active</span></a><a href="#isdisposed"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Disposed</span></a><a href="#ispending"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>is<wbr/>Pending</span></a><a href="#metrics"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>metrics</span></a><a href="#policy"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Accessor"><use href="../assets/icons.svg#icon-262144"></use></svg><span>policy</span></a></div></details>
 <details open class="tsd-accordion tsd-page-navigation-section"><summary class="tsd-accordion-summary" data-key="section-Methods"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="../assets/icons.svg#icon-chevronDown"></use></svg>Methods</summary>
 <div><a href="#cancelall"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>cancel<wbr/>All</span></a><a href="#dispatch"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>dispatch</span></a><a href="#dispose"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>dispose</span></a><a href="#getrecognizer"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>get<wbr/>Recognizer</span></a><a href="#shouldinterceptwheel"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>should<wbr/>Intercept<wbr/>Wheel</span></a><a href="#updatemetrics"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>update<wbr/>Metrics</span></a><a href="#updateoptions"><svg class="tsd-kind-icon" viewBox="0 0 24 24" aria-label="Method"><use href="../assets/icons.svg#icon-2048"></use></svg><span>update<wbr/>Options</span></a></div></details></div></details></div>
 <div class="site-menu">
